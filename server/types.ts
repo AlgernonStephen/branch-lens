@@ -1,0 +1,208 @@
+// BranchLens（枝镜）前后端共享类型契约（Single Source of Truth）
+
+export interface ChangedFileStat {
+  path: string;
+  status: string; // 'A' | 'M' | 'D' | 'R' | ...
+  additions: number;
+  deletions: number;
+  isFrontend: boolean;
+}
+
+export interface CommitBrief {
+  sha: string;
+  shortSha: string;
+  subject: string;
+  author: string;
+  date: string;
+  relativeDate: string;
+}
+
+export interface BranchNode {
+  /** 分支名；特殊值 '__working__' 表示当前工作区（含未提交改动） */
+  ref: string;
+  /** 中文展示名 */
+  label: string;
+  sha: string;
+  shortSha: string;
+  subject: string;
+  author: string;
+  date: string;
+  relativeDate: string;
+  isWorkingTree: boolean;
+  isCurrent: boolean;
+  isBase: boolean;
+  /** 竖向树父分支名；主干为 null */
+  parentBranch: string | null;
+  /** 与父分支/主干的分叉点 SHA */
+  mergeBaseSha: string | null;
+  mergeBaseShortSha: string | null;
+  ahead: number;
+  behind: number;
+  aheadOfParent: number;
+  /** 竖向树轨道编号：0 为主干，>=1 为子轨道 */
+  lane: number;
+  colorIndex: number;
+  changedFilesCount: number;
+  changedFrontendFilesCount: number;
+  changedFiles: ChangedFileStat[];
+  recentCommits: CommitBrief[];
+  dirtyFilesCount?: number;
+  thumbnailUrl?: string | null;
+  aiSummary?: string | null;
+}
+
+export type InstanceStatus =
+  | 'idle'
+  | 'preparing'
+  | 'installing'
+  | 'starting'
+  | 'ready'
+  | 'error'
+  | 'stopped';
+
+export interface PreviewInstance {
+  id: string;
+  ref: string;
+  sha: string;
+  label: string;
+  status: InstanceStatus;
+  statusMessage: string;
+  upstreamPort: number | null;
+  proxyPort: number | null;
+  previewUrl: string | null;
+  worktreePath: string | null;
+  startedAt: number;
+  lastUsedAt: number;
+  error?: string | null;
+  logs: string[];
+}
+
+export interface RepoTreeResponse {
+  repoPath: string;
+  repoHash: string;
+  repoName: string;
+  baseBranch: string;
+  currentBranch: string;
+  framework: 'vite' | 'nextjs' | 'nuxt' | 'unknown';
+  packageManager: 'pnpm' | 'npm' | 'yarn' | 'bun';
+  detectedDevCommand: string;
+  branches: BranchNode[];
+  instances: Record<string, PreviewInstance>;
+}
+
+export interface BoundingBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type AnnotationCategory =
+  | '新增'
+  | '样式调整'
+  | '文案变更'
+  | '布局移动'
+  | '删除'
+  | '综合改动';
+
+export interface AnnotatedRegion {
+  id: number;
+  box: BoundingBox;
+  /** 0..1 归一化坐标，供前端响应式叠层渲染 */
+  normBox: BoundingBox;
+  diffPixels: number;
+  diffRatio: number;
+  category: AnnotationCategory;
+  title: string;
+  description: string;
+  beforeDesc?: string;
+  afterDesc?: string;
+  relatedFiles: string[];
+  domHints: string[];
+}
+
+export interface AnnotationResult {
+  cacheKey: string;
+  cached: boolean;
+  aiPowered: boolean;
+  aiProvider?: string;
+  aiFallbackReason?: string;
+  baseRef: string;
+  baseSha: string;
+  targetRef: string;
+  targetSha: string;
+  route: string;
+  viewport: { width: number; height: number };
+  imageSize: { width: number; height: number };
+  baseImageUrl: string;
+  targetImageUrl: string;
+  diffImageUrl: string;
+  annotatedImageUrl: string;
+  totalDiffRatio: number;
+  summary: string;
+  highlights: string[];
+  regions: AnnotatedRegion[];
+  changedFiles: ChangedFileStat[];
+  createdAt: string;
+}
+
+export type AiProviderType = 'openai' | 'gemini' | 'anthropic' | 'none';
+
+export interface AiConfigInput {
+  provider: AiProviderType;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+export interface AiConfigPublic {
+  provider: AiProviderType;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+}
+
+export interface RepoOverrideConfig {
+  devCommand?: string;
+  installCommand?: string;
+  copyFiles?: string[];
+  baseBranch?: string;
+  defaultRoute?: string;
+  maxConcurrentInstances?: number;
+}
+
+export interface RecentRepoItem {
+  path: string;
+  name: string;
+  lastOpenedAt: string;
+}
+
+export interface AppConfigResponse {
+  activeRepoPath: string | null;
+  recentRepos: RecentRepoItem[];
+  repoConfig: RepoOverrideConfig;
+  ai: AiConfigPublic;
+  chromePath: string | null;
+}
+
+export interface BranchDiffResponse {
+  baseRef: string;
+  targetRef: string;
+  files: ChangedFileStat[];
+  selectedFile?: string;
+  patch: string;
+}
+
+export interface BatchSnapshotItem {
+  ref: string;
+  sha: string;
+  status: 'ok' | 'error';
+  thumbnailUrl?: string;
+  error?: string;
+}
+
+export interface SseEventPayload {
+  type: 'instance:update' | 'instance:log' | 'ai:progress' | 'snapshot:update' | 'repo:update';
+  data: unknown;
+}

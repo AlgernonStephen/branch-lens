@@ -1,0 +1,45 @@
+{
+  "name": "branch-lens",
+  "version": "0.1.0",
+  "description": "BranchLens（枝镜）— 面向 Vite 前端开发的全中文多分支可视化对比与 AI 视觉批注工作台",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "branch-lens": "./dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev:server": "tsx watch server/cli.ts --no-open",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build:web": "vite build --config web/vite.config.ts",
+    "build:server": "tsup server/cli.ts --format esm --platform node --target node20 --out-dir dist --no-splitting --banner.js \"#!/usr/bin/env node\"",
+    "build": "npm run build:web && npm run build:server && chmod +x dist/cli.js",
+    "test": "tsx --test server/**/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.1",
+    "hono": "^4.7.7",
+    "pixelmatch": "^6.0.0",
+    "playwright-core": "^1.52.0",
+    "pngjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/node": "^22.15.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "lucide-react": "^0.503.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.4",
+    "tsup": "^8.4.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2"
+  }
+}
