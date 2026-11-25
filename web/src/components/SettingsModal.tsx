@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { X, Sparkles, Sliders, Wrench, Save, Trash2, CheckCircle2 } from 'lucide-react';
 import type { AiProviderType, AppConfigResponse, RepoOverrideConfig } from '../types';
 
 interface SettingsModalProps {
@@ -17,22 +16,22 @@ const PROVIDER_DEFAULTS: Record<AiProviderType, { baseUrl: string; model: string
   openai: {
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
-    hint: '兼容 OpenAI、通义千问 VL (DashScope)、DeepSeek、OpenRouter 及各类中转站',
+    hint: '兼容 OpenAI、通义千问 VL、DeepSeek、OpenRouter 及各类兼容中转接口。',
   },
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com',
     model: 'gemini-2.5-flash',
-    hint: 'Google Gemini 原生多模态接口，视觉理解与中文批注性价比高',
+    hint: 'Google Gemini 原生多模态接口，适合高性价比中文视觉批注。',
   },
   anthropic: {
-    baseUrl: 'https://api.anthropic.com',
+    baseUrl: 'https://api.anthropic.com/v1',
     model: 'claude-3-5-sonnet-latest',
-    hint: 'Anthropic Claude 原生多模态接口',
+    hint: 'Anthropic Claude 原生多模态接口。',
   },
   none: {
     baseUrl: '',
     model: '',
-    hint: '不调用外部大模型，纯本地像素差精准红框 + DOM 差异摘要',
+    hint: '不调用外部大模型，仅使用本地像素差红框与 DOM 差异分析。',
   },
 };
 
@@ -117,85 +116,83 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ background: 'rgba(20, 19, 17, 0.45)' }}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl rounded-2xl bg-slate-950 border border-slate-700/80 shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-lg flex flex-col overflow-hidden"
+        style={{ background: 'var(--bg)', border: '1.5px solid var(--rule)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div className="h-12 px-4 border-b border-slate-800 flex items-center justify-between">
-          <span className="text-sm font-semibold text-slate-100">枝镜 BranchLens 设置</span>
+        <div
+          className="h-12 px-5 flex items-center justify-between"
+          style={{ borderBottom: '2px solid var(--rule)' }}
+        >
+          <span className="text-sm font-semibold">设置 · SETTINGS</span>
           <button
             type="button"
             onClick={onClose}
-            className="h-7 w-7 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
+            className="mono text-sm px-1 opacity-60 hover:opacity-100"
+            aria-label="关闭设置"
           >
-            <X className="w-4 h-4" />
+            ×
           </button>
         </div>
 
-        {/* Tab 导航 */}
-        <div className="px-4 pt-3 flex gap-1 border-b border-slate-800/80">
+        {/* Tab */}
+        <div className="px-5 flex gap-6" style={{ borderBottom: '1px solid var(--hair)' }}>
           {(
             [
-              { id: 'ai', label: 'AI 视觉批注模型', icon: Sparkles },
-              { id: 'repo', label: '当前项目启动配置', icon: Sliders },
-              { id: 'env', label: '本机环境与清理', icon: Wrench },
+              { id: 'ai', label: 'AI 批注模型' },
+              { id: 'repo', label: '项目启动参数' },
+              { id: 'env', label: '本机环境' },
             ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`px-3 py-2 text-xs font-medium flex items-center gap-1.5 border-b-2 transition-colors ${
-                  active
-                    ? 'border-indigo-500 text-indigo-300'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className="sheet-tab text-xs py-2.5"
+              aria-selected={tab === item.id}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-4 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 space-y-4">
           {tab === 'ai' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  模型服务商
-                </label>
+                <div className="caps mb-2">服务商</div>
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      { id: 'openai', label: 'OpenAI 兼容接口' },
+                      { id: 'openai', label: 'OpenAI 兼容' },
                       { id: 'gemini', label: 'Google Gemini' },
-                      { id: 'anthropic', label: 'Anthropic Claude' },
-                      { id: 'none', label: '仅本地像素分析' },
+                      { id: 'anthropic', label: 'Claude' },
+                      { id: 'none', label: '仅本地像素' },
                     ] as const
                   ).map((item) => (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => handleProviderChange(item.id)}
-                      className={`h-9 px-3 rounded-lg border text-xs font-medium text-left transition-colors ${
-                        provider === item.id
-                          ? 'bg-indigo-600/20 border-indigo-500 text-indigo-200'
-                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
+                      className="h-8 px-3 text-xs text-left transition-colors"
+                      style={{
+                        border: `1px solid ${provider === item.id ? 'var(--rule)' : 'var(--hair-strong)'}`,
+                        background: provider === item.id ? 'var(--ink)' : 'transparent',
+                        color: provider === item.id ? 'var(--bg)' : 'var(--ink)',
+                        fontWeight: provider === item.id ? 600 : 400,
+                      }}
                     >
                       {item.label}
                     </button>
                   ))}
                 </div>
-                <p className="mt-1.5 text-[11px] text-slate-500">
+                <p className="mt-2 text-[11px]" style={{ color: 'var(--muted)' }}>
                   {PROVIDER_DEFAULTS[provider].hint}
                 </p>
               </div>
@@ -203,43 +200,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {provider !== 'none' && (
                 <>
                   <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      API Base URL
-                    </label>
+                    <label className="caps block mb-1">API BASE URL</label>
                     <input
                       type="text"
                       value={baseUrl}
                       onChange={(e) => setBaseUrl(e.target.value)}
                       placeholder={PROVIDER_DEFAULTS[provider].baseUrl}
-                      className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                      className="sheet-input w-full h-8 text-xs mono"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      视觉模型名称 (Model)
-                    </label>
+                    <label className="caps block mb-1">模型名称 (MODEL)</label>
                     <input
                       type="text"
                       value={model}
                       onChange={(e) => setModel(e.target.value)}
                       placeholder={PROVIDER_DEFAULTS[provider].model}
-                      className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                      className="sheet-input w-full h-8 text-xs mono"
                     />
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs font-medium text-slate-300">API Key</label>
+                    <div className="flex items-baseline justify-between mb-1">
+                      <label className="caps">API KEY</label>
                       {config?.ai.hasApiKey && !clearKey && (
-                        <div className="flex items-center gap-2 text-[11px]">
-                          <span className="text-emerald-400 font-mono">
-                            已保存：{config.ai.apiKeyMasked}
+                        <div className="flex items-baseline gap-2.5 text-[11px]">
+                          <span className="mono" style={{ color: 'var(--muted)' }}>
+                            已存 {config.ai.apiKeyMasked}
                           </span>
                           <button
                             type="button"
                             onClick={() => setClearKey(true)}
-                            className="text-rose-400 hover:text-rose-300"
+                            className="hover:underline"
+                            style={{ color: 'var(--accent)' }}
                           >
                             清除
                           </button>
@@ -255,10 +249,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }}
                       placeholder={
                         config?.ai.hasApiKey && !clearKey
-                          ? '留空保持已保存的 Key 不变，或输入新 Key 替换'
-                          : '输入 API Key（仅保存在本机 ~/.branch-lens/config.json）'
+                          ? '留空保持不变，或输入新 Key 替换'
+                          : '仅保存在本机 ~/.branch-lens/config.json'
                       }
-                      className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                      className="sheet-input w-full h-8 text-xs mono"
                     />
                   </div>
                 </>
@@ -267,137 +261,110 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {tab === 'repo' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  自定义前端启动命令（留空则自动识别 Vite）
-                </label>
+                <label className="caps block mb-1">自定义启动命令（留空自动识别 Vite）</label>
                 <input
                   type="text"
                   value={devCommand}
                   onChange={(e) => setDevCommand(e.target.value)}
-                  placeholder="例如：npx vite --port {port} --host 127.0.0.1 --strictPort"
-                  className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                  placeholder="npx vite --port {port} --host 127.0.0.1 --strictPort"
+                  className="sheet-input w-full h-8 text-xs mono"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  自定义依赖安装命令（留空则自动识别 pnpm / npm / yarn）
-                </label>
+                <label className="caps block mb-1">自定义依赖安装命令</label>
                 <input
                   type="text"
                   value={installCommand}
                   onChange={(e) => setInstallCommand(e.target.value)}
-                  placeholder="例如：pnpm install --prefer-offline"
-                  className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                  placeholder="pnpm install --prefer-offline"
+                  className="sheet-input w-full h-8 text-xs mono"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    默认主干基准分支
-                  </label>
+                  <label className="caps block mb-1">默认主干分支</label>
                   <input
                     type="text"
                     value={baseBranch}
                     onChange={(e) => setBaseBranch(e.target.value)}
-                    placeholder="自动检测 main / master"
-                    className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                    placeholder="自动检测 main"
+                    className="sheet-input w-full h-8 text-xs mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    最大同时保活预览数
-                  </label>
+                  <label className="caps block mb-1">最大保活实例数</label>
                   <input
                     type="number"
                     min={1}
                     max={8}
                     value={maxConcurrent}
                     onChange={(e) => setMaxConcurrent(Number(e.target.value))}
-                    className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                    className="sheet-input w-full h-8 text-xs mono"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  自动复制到 Worktree 的未跟踪文件（逗号分隔）
-                </label>
+                <label className="caps block mb-1">自动复制到 Worktree 的文件（逗号分隔）</label>
                 <input
                   type="text"
                   value={copyFilesText}
                   onChange={(e) => setCopyFilesText(e.target.value)}
-                  placeholder=".env, .env.local, .env.development"
-                  className="w-full h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 focus:outline-none focus:border-indigo-500"
+                  placeholder=".env, .env.local"
+                  className="sheet-input w-full h-8 text-xs mono"
                 />
               </div>
             </div>
           )}
 
           {tab === 'env' && (
-            <div className="space-y-3 text-xs">
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-1.5">
-                <div className="text-slate-400">当前工作仓库</div>
-                <div className="font-mono text-slate-200 break-all">
-                  {config?.activeRepoPath || '尚未选择'}
+            <div className="space-y-4 text-xs">
+              <div className="pb-3" style={{ borderBottom: '1px solid var(--hair)' }}>
+                <div className="caps mb-1">当前工作仓库</div>
+                <div className="mono break-all">{config?.activeRepoPath || '尚未选择'}</div>
+              </div>
+              <div className="pb-3" style={{ borderBottom: '1px solid var(--hair)' }}>
+                <div className="caps mb-1">本机 CHROME 路径</div>
+                <div className="mono break-all" style={{ color: 'var(--muted)' }}>
+                  {config?.chromePath || '未检测到'}
                 </div>
               </div>
-
-              <div className="rounded-xl bg-slate-900 border border-slate-800 p-3 space-y-1.5">
-                <div className="text-slate-400">本机无头截图 Chrome 路径</div>
-                <div className="font-mono text-emerald-300 break-all">
-                  {config?.chromePath || '未自动检测到 Chrome（可设置 BRANCH_LENS_CHROME_PATH）'}
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-4 pt-1">
                 <div>
-                  <div className="font-medium text-amber-200">清理临时 Worktree 缓存</div>
-                  <div className="text-[11px] text-amber-200/70 mt-0.5">
-                    停止当前项目全部运行中的预览实例并释放磁盘空间（不会影响主仓库代码）。
+                  <div className="font-medium">清理临时 Worktree 缓存</div>
+                  <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+                    停止全部预览进程并释放磁盘空间，不影响主仓库。
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => void onCleanWorktrees()}
-                  className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-medium flex items-center gap-1 shrink-0"
+                  className="sheet-btn sheet-btn-accent shrink-0"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
                   立即清理
                 </button>
               </div>
             </div>
           )}
 
-          {/* 底部按钮 */}
-          <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
-            <div>
-              {savedNotice && (
-                <span className="text-xs text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  配置已保存生效
-                </span>
-              )}
+          <div
+            className="pt-3 flex items-center justify-between"
+            style={{ borderTop: '1px solid var(--hair)' }}
+          >
+            <div className="text-xs" style={{ color: 'var(--accent)' }}>
+              {savedNotice ? '已保存生效' : ''}
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300"
-              >
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={onClose} className="sheet-btn">
                 关闭
               </button>
               {tab !== 'env' && (
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="h-8 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white flex items-center gap-1.5"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  {saving ? '保存中...' : '保存配置'}
+                <button type="submit" disabled={saving} className="sheet-btn sheet-btn-primary">
+                  {saving ? '保存中…' : '保存配置'}
                 </button>
               )}
             </div>

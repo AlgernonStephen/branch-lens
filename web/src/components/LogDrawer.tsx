@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Terminal, X, Square, Trash2 } from 'lucide-react';
 import type { PreviewInstance } from '../types';
 
 interface LogDrawerProps {
@@ -40,17 +39,20 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <div className="h-56 shrink-0 border-t border-slate-800 bg-slate-950 flex flex-col">
-      {/* 顶栏 */}
-      <div className="h-9 px-3 border-b border-slate-800/80 flex items-center justify-between gap-2 bg-slate-900/60 shrink-0">
-        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
-          <Terminal className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-          <span className="text-[11px] font-semibold text-slate-300 shrink-0 mr-1">
-            分支运行日志
-          </span>
-
+    <div
+      className="h-52 shrink-0 flex flex-col"
+      style={{ borderTop: '2px solid var(--rule)', background: 'var(--bg)' }}
+    >
+      <div
+        className="h-9 px-4 flex items-center justify-between gap-4 shrink-0"
+        style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}
+      >
+        <div className="flex items-center gap-4 overflow-x-auto min-w-0">
+          <span className="caps shrink-0">运行日志</span>
           {list.length === 0 ? (
-            <span className="text-[11px] text-slate-500">暂无已启动的预览实例</span>
+            <span className="text-[11px]" style={{ color: 'var(--faint)' }}>
+              暂无运行实例
+            </span>
           ) : (
             list.map((inst) => {
               const active = current?.ref === inst.ref;
@@ -59,26 +61,18 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
                   key={inst.ref}
                   type="button"
                   onClick={() => setActiveRef(inst.ref)}
-                  className={`h-6 px-2 rounded text-[11px] flex items-center gap-1.5 shrink-0 transition-colors ${
-                    active
-                      ? 'bg-slate-800 text-white border border-slate-700'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
-                  }`}
+                  className="text-xs shrink-0 pb-0.5 flex items-baseline gap-1.5"
+                  style={{
+                    color: active ? 'var(--ink)' : 'var(--muted)',
+                    fontWeight: active ? 600 : 400,
+                    borderBottom: active ? '1.5px solid var(--ink)' : '1.5px solid transparent',
+                  }}
                 >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      inst.status === 'ready'
-                        ? 'bg-emerald-400'
-                        : inst.status === 'error'
-                          ? 'bg-rose-500'
-                          : inst.status === 'stopped'
-                            ? 'bg-slate-600'
-                            : 'bg-amber-400 animate-pulse'
-                    }`}
-                  />
-                  <span className="max-w-[120px] truncate">{inst.label}</span>
+                  <span>{inst.label}</span>
                   {inst.proxyPort && inst.status === 'ready' && (
-                    <span className="font-mono text-[10px] text-slate-500">:{inst.proxyPort}</span>
+                    <span className="mono text-[10px]" style={{ color: 'var(--faint)' }}>
+                      :{inst.proxyPort}
+                    </span>
                   )}
                 </button>
               );
@@ -86,14 +80,14 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-3 text-xs shrink-0">
           {current && current.status !== 'stopped' && current.status !== 'idle' && (
             <button
               type="button"
               onClick={() => onStopInstance(current.ref)}
-              className="h-6 px-2 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-[11px] flex items-center gap-1"
+              className="hover:underline underline-offset-4"
+              style={{ color: 'var(--accent)' }}
             >
-              <Square className="w-2.5 h-2.5 fill-current" />
               停止当前
             </button>
           )}
@@ -101,30 +95,28 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
             <button
               type="button"
               onClick={onStopAll}
-              className="h-6 px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] flex items-center gap-1"
+              className="hover:underline underline-offset-4"
+              style={{ color: 'var(--muted)' }}
             >
-              <Trash2 className="w-3 h-3" />
               全部停止
             </button>
           )}
           <button
             type="button"
             onClick={onClose}
-            className="h-6 w-6 rounded hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
+            className="mono text-sm px-1 opacity-60 hover:opacity-100"
+            aria-label="关闭日志"
           >
-            <X className="w-3.5 h-3.5" />
+            ×
           </button>
         </div>
       </div>
 
-      {/* 日志内容区 */}
-      <div className="flex-1 overflow-y-auto p-2.5 font-mono text-[11px] leading-5 text-slate-300 bg-slate-950">
+      <div className="flex-1 overflow-y-auto px-4 py-2.5 mono text-[11px] leading-5" style={{ color: 'var(--muted)' }}>
         {!current ? (
-          <div className="h-full flex items-center justify-center text-slate-600">
-            在左侧分支树点击“一键对比原版”或播放按钮启动分支后，这里会实时输出安装与 Vite 启动日志。
-          </div>
+          <div style={{ color: 'var(--faint)' }}>在左侧点击任意分支后，此处实时输出启动日志。</div>
         ) : current.logs.length === 0 ? (
-          <div className="text-slate-500">状态：{current.statusMessage}</div>
+          <div>{current.statusMessage}</div>
         ) : (
           current.logs.map((line, i) => (
             <div key={i} className="whitespace-pre-wrap break-all">

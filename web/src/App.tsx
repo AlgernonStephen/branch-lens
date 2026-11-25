@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { FolderOpen, GitCompareArrows, Sparkles, AlertCircle } from 'lucide-react';
 import { api, subscribeEvents } from './api';
 import type {
   AiConfigInput,
@@ -21,6 +20,13 @@ import { LogDrawer } from './components/LogDrawer';
 import { SettingsModal } from './components/SettingsModal';
 
 export default function App() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window !== 'undefined' && localStorage.getItem('branch-lens-theme') === 'dark') {
+      return 'dark';
+    }
+    return 'light';
+  });
+
   const [config, setConfig] = useState<AppConfigResponse | null>(null);
   const [repo, setRepo] = useState<RepoTreeResponse | null>(null);
   const [instances, setInstances] = useState<Record<string, PreviewInstance>>({});
@@ -45,16 +51,18 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
-
-  // 空态打开仓库输入
   const [initRepoInput, setInitRepoInput] = useState('');
 
-  // 代码 Diff 弹窗
   const [diffOpen, setDiffOpen] = useState(false);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffData, setDiffData] = useState<BranchDiffResponse | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [diffPair, setDiffPair] = useState<{ base: string; target: string } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('branch-lens-theme', theme);
+  }, [theme]);
 
   const loadRepoTree = useCallback(async () => {
     setRefreshing(true);
@@ -100,7 +108,6 @@ export default function App() {
     void loadInitial();
   }, [loadInitial]);
 
-  // 订阅后端 SSE 实时事件
   useEffect(() => {
     return subscribeEvents((ev) => {
       if (ev.type === 'instance:update' && ev.data && typeof ev.data === 'object') {
@@ -113,10 +120,7 @@ export default function App() {
           if (!cur) return prev;
           return {
             ...prev,
-            [ref]: {
-              ...cur,
-              logs: [...cur.logs.slice(-249), line],
-            },
+            [ref]: { ...cur, logs: [...cur.logs.slice(-249), line] },
           };
         });
       } else if (ev.type === 'ai:progress' && ev.data && typeof ev.data === 'object') {
@@ -181,7 +185,7 @@ export default function App() {
       setMode('annotate');
       setAnnotating(true);
       setAnnotateError(null);
-      setAnnotateProgress('正在准备原版与目标分支预览服务...');
+      setAnnotateProgress('正在准备原版与目标分支预览服务…');
       try {
         const res = await api.runAnnotation({
           baseRef,
@@ -192,18 +196,13 @@ export default function App() {
           forceRefresh,
         });
         setAnnotation(res);
-        // 同步把最新摘要与缩略图写回分支卡片
         setRepo((prev) => {
           if (!prev) return prev;
           return {
             ...prev,
             branches: prev.branches.map((b) =>
               b.ref === targetRef
-                ? {
-                    ...b,
-                    thumbnailUrl: res.targetImageUrl,
-                    aiSummary: res.summary,
-                  }
+                ? { ...b, thumbnailUrl: res.targetImageUrl, aiSummary: res.summary }
                 : b.ref === baseRef
                   ? { ...b, thumbnailUrl: b.thumbnailUrl || res.baseImageUrl }
                   : b,
@@ -222,7 +221,6 @@ export default function App() {
 
   const handleQuickCompareOriginal = async (branch: BranchNode, openAnnotate = false) => {
     if (!repo) return;
-    // 确定“原版”基准：分叉原点 mergeBaseSha 或主干 baseBranch
     let baseToUse = repo.baseBranch;
     if (useMergeBaseDefault && branch.mergeBaseSha && !branch.isBase) {
       baseToUse = branch.mergeBaseSha;
@@ -230,14 +228,14 @@ export default function App() {
     if (branch.isBase) {
       setCompareBaseRef(branch.ref);
       await ensureStart(branch.ref);
-      setMode('compare');
+      if (mode === 'gallery') setMode('compare');
       return;
     }
 
     setCompareBaseRef(baseToUse);
     setCompareTargetRef(branch.ref);
 
-    if (openAnnotate) {
+    if (openAnnotate || mode === 'annotate') {
       await runAnnotationPair(baseToUse, branch.ref, false);
     } else {
       setMode('compare');
@@ -267,8 +265,7 @@ export default function App() {
   const handleStopBranch = async (ref: string) => {
     try {
       await api.stopInstance({ ref });
-      const latest = await api.getInstances();
-      setInstances(latest);
+      setInstances(await api.getInstances());
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : String(err));
     }
@@ -277,8 +274,7 @@ export default function App() {
   const handleStopAll = async () => {
     try {
       await api.stopInstance({ all: true });
-      const latest = await api.getInstances();
-      setInstances(latest);
+      setInstances(await api.getInstances());
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : String(err));
     }
@@ -288,8 +284,7 @@ export default function App() {
     setCleaning(true);
     try {
       await api.cleanWorktrees();
-      const latest = await api.getInstances();
-      setInstances(latest);
+      setInstances(await api.getInstances());
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -300,11 +295,10 @@ export default function App() {
   const handleBatchSnapshot = async () => {
     if (!repo) return;
     setBatchSnapshotting(true);
-    setSnapshotProgress('正在依次启动各分支并抓取页面缩略图...');
+    setSnapshotProgress('正在依次抓取各分支缩略图…');
     try {
-      const refs = repo.branches.map((b) => b.ref);
       await api.batchSnapshots({
-        refs,
+        refs: repo.branches.map((b) => b.ref),
         route,
         width: viewport.width,
         height: viewport.height,
@@ -324,8 +318,7 @@ export default function App() {
     setDiffError(null);
     setDiffPair({ base: baseRef, target: targetRef });
     try {
-      const res = await api.getBranchDiff(baseRef, targetRef, filePath);
-      setDiffData(res);
+      setDiffData(await api.getBranchDiff(baseRef, targetRef, filePath));
     } catch (err) {
       setDiffError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -339,13 +332,11 @@ export default function App() {
   }) => {
     const updated = await api.updateConfig(payload);
     setConfig(updated);
-    if (repo) {
-      await loadRepoTree();
-    }
+    if (repo) await loadRepoTree();
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
       <TopBar
         repo={repo}
         config={config}
@@ -353,48 +344,39 @@ export default function App() {
         onModeChange={setMode}
         route={route}
         onRouteApply={setRoute}
-        viewport={viewport}
-        onViewportChange={setViewport}
         instances={instances}
         logOpen={logOpen}
         onToggleLogs={() => setLogOpen((v) => !v)}
         onOpenSettings={() => setSettingsOpen(true)}
-        onCleanWorktrees={() => void handleCleanWorktrees()}
         onRefreshRepo={() => void loadRepoTree()}
         onSelectRepo={handleSelectRepo}
         refreshing={refreshing}
-        cleaning={cleaning}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        annotationCount={annotation?.regions.length ?? 0}
       />
 
       {globalError && (
-        <div className="px-4 py-2 bg-rose-950/80 border-b border-rose-500/40 text-xs text-rose-200 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-            <span>{globalError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setGlobalError(null)}
-            className="text-rose-300 hover:text-white text-[11px]"
-          >
-            关闭
+        <div
+          className="px-5 py-2 text-xs flex items-center justify-between gap-3 shrink-0"
+          style={{ borderBottom: '1px solid var(--accent)', color: 'var(--accent)', background: 'var(--accent-soft)' }}
+        >
+          <span>■ {globalError}</span>
+          <button type="button" onClick={() => setGlobalError(null)} className="mono">
+            ×
           </button>
         </div>
       )}
 
-      {/* 主工作区 */}
       {!repo ? (
-        /* 欢迎空态：输入或选择本地前端仓库 */
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="w-full max-w-lg rounded-2xl bg-slate-900/80 border border-slate-800 p-8 text-center shadow-2xl">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 flex items-center justify-center mb-4 shadow-lg shadow-indigo-500/20">
-              <GitCompareArrows className="w-7 h-7 text-white" />
-            </div>
-            <h1 className="text-lg font-bold text-slate-100 mb-1.5">
-              欢迎使用 枝镜 BranchLens
+        <div className="flex-1 flex items-center justify-center p-8">
+          <div className="w-full max-w-lg py-10" style={{ borderTop: '2px solid var(--rule)' }}>
+            <div className="caps mb-2">BRANCHLENS · 前端多分支视觉校图工作台</div>
+            <h1 className="text-[36px] font-extralight tracking-tight leading-tight">
+              打开一个前端仓库。
             </h1>
-            <p className="text-xs text-slate-400 leading-relaxed mb-6">
-              竖向可视化 Git 分支树 · 零侵入多分支实时同屏对比 · AI 自动视觉圈注与一键闪看原版
+            <p className="text-xs leading-relaxed mt-3 mb-6" style={{ color: 'var(--muted)' }}>
+              输入本地 Vite Git 仓库绝对路径，即可按竖向分支树浏览所有前端版本、双屏实时对比并用红框标注视觉改动。
             </p>
 
             <form
@@ -402,45 +384,43 @@ export default function App() {
                 e.preventDefault();
                 if (initRepoInput.trim()) void handleSelectRepo(initRepoInput.trim());
               }}
-              className="flex gap-2 mb-5"
+              className="flex items-end gap-3 mb-8"
             >
               <input
                 type="text"
                 value={initRepoInput}
                 onChange={(e) => setInitRepoInput(e.target.value)}
-                placeholder="输入本地前端 Git 仓库绝对路径，例如 /Users/you/my-vite-app"
-                className="flex-1 h-10 px-3.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                placeholder="/Users/you/my-vite-app"
+                className="sheet-input flex-1 h-9 text-xs mono"
               />
-              <button
-                type="submit"
-                disabled={!initRepoInput.trim()}
-                className="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-semibold text-white flex items-center gap-1.5 shrink-0"
-              >
-                <FolderOpen className="w-4 h-4" />
-                打开项目
+              <button type="submit" disabled={!initRepoInput.trim()} className="sheet-btn sheet-btn-primary">
+                打开 →
               </button>
             </form>
 
             {config && config.recentRepos.length > 0 && (
-              <div className="text-left">
-                <div className="text-[11px] text-slate-500 mb-2">最近打开的项目</div>
-                <div className="space-y-1.5">
-                  {config.recentRepos.slice(0, 5).map((item) => (
+              <div>
+                <div className="caps mb-2">最近打开</div>
+                <div style={{ borderTop: '1px solid var(--hair)' }}>
+                  {config.recentRepos.slice(0, 5).map((item, idx) => (
                     <button
                       key={item.path}
                       type="button"
                       onClick={() => void handleSelectRepo(item.path)}
-                      className="w-full text-left px-3 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 transition-colors flex items-center justify-between gap-2"
+                      className="w-full text-left py-2.5 flex items-baseline justify-between gap-4 group"
+                      style={{ borderBottom: '1px solid var(--hair)' }}
                     >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-slate-200 truncate">
+                      <div className="flex items-baseline gap-3 min-w-0">
+                        <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span className="text-sm font-medium group-hover:underline underline-offset-4 truncate">
                           {item.name}
-                        </div>
-                        <div className="text-[10px] font-mono text-slate-500 truncate">
-                          {item.path}
-                        </div>
+                        </span>
                       </div>
-                      <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                      <span className="mono text-[11px] truncate max-w-[240px]" style={{ color: 'var(--faint)' }}>
+                        {item.path}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -451,7 +431,6 @@ export default function App() {
       ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="flex-1 min-h-0 flex overflow-hidden">
-            {/* 左侧：竖向 Git 分支树 */}
             <BranchTree
               branches={repo.branches}
               baseBranch={repo.baseBranch}
@@ -464,17 +443,12 @@ export default function App() {
                 void handleQuickCompareOriginal(branch, openAnnotate)
               }
               onSelectAsBase={(ref) => void handleSelectBase(ref)}
-              onSelectAsTarget={(ref) => void handleSelectTarget(ref)}
-              onStartBranch={(b) => void ensureStart(b.ref)}
               onStopBranch={(ref) => void handleStopBranch(ref)}
-              onOpenFileDiff={(base, target, file) =>
-                void handleOpenFileDiff(base, target, file)
-              }
-              onBatchSnapshot={() => void handleBatchSnapshot()}
-              batchSnapshotting={batchSnapshotting}
+              onOpenFileDiff={(base, target, file) => void handleOpenFileDiff(base, target, file)}
+              onCleanWorktrees={() => void handleCleanWorktrees()}
+              cleaning={cleaning}
             />
 
-            {/* 右侧工作画布 */}
             {mode === 'compare' && (
               <CompareStage
                 branches={repo.branches}
@@ -483,6 +457,7 @@ export default function App() {
                 targetRef={compareTargetRef}
                 route={route}
                 viewport={viewport}
+                onViewportChange={setViewport}
                 onBaseChange={(ref) => void handleSelectBase(ref)}
                 onTargetChange={(ref) => void handleSelectTarget(ref)}
                 onSwap={() => {
@@ -519,9 +494,7 @@ export default function App() {
                   }
                 }}
                 onOpenSettings={() => setSettingsOpen(true)}
-                onOpenFileDiff={(base, target, file) =>
-                  void handleOpenFileDiff(base, target, file)
-                }
+                onOpenFileDiff={(base, target, file) => void handleOpenFileDiff(base, target, file)}
                 onBackToLiveCompare={() => setMode('compare')}
               />
             )}
@@ -541,7 +514,6 @@ export default function App() {
             )}
           </div>
 
-          {/* 底部实时日志抽屉 */}
           <LogDrawer
             open={logOpen}
             instances={instances}
@@ -552,7 +524,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 代码 Diff 弹窗 */}
       <DiffModal
         open={diffOpen}
         loading={diffLoading}
@@ -564,7 +535,6 @@ export default function App() {
         onClose={() => setDiffOpen(false)}
       />
 
-      {/* 设置弹窗 */}
       <SettingsModal
         open={settingsOpen}
         config={config}

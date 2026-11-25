@@ -1,5 +1,4 @@
 import React from 'react';
-import { X, FileCode2, Loader2 } from 'lucide-react';
 import type { BranchDiffResponse } from '../types';
 
 interface DiffModalProps {
@@ -25,20 +24,23 @@ export const DiffModal: React.FC<DiffModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-6"
+      style={{ background: 'rgba(20, 19, 17, 0.45)' }}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl h-[82vh] rounded-2xl bg-slate-950 border border-slate-700/80 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden"
+        style={{ background: 'var(--bg)', border: '1.5px solid var(--rule)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 标题栏 */}
-        <div className="h-12 px-4 border-b border-slate-800 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 text-xs">
-            <FileCode2 className="w-4 h-4 text-indigo-400" />
-            <span className="font-semibold text-slate-100">代码变更 Diff</span>
+        <div
+          className="h-12 px-5 flex items-center justify-between shrink-0"
+          style={{ borderBottom: '2px solid var(--rule)' }}
+        >
+          <div className="flex items-baseline gap-3 text-xs min-w-0">
+            <span className="font-semibold text-sm">代码差异</span>
             {diff && (
-              <span className="font-mono text-slate-400">
+              <span className="mono truncate" style={{ color: 'var(--muted)' }}>
                 {diff.baseRef} → {diff.targetRef}
                 {diff.selectedFile ? ` · ${diff.selectedFile}` : ''}
               </span>
@@ -47,19 +49,20 @@ export const DiffModal: React.FC<DiffModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="h-7 w-7 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
+            className="mono text-sm px-2 hover:opacity-100 opacity-60"
+            aria-label="关闭"
           >
-            <X className="w-4 h-4" />
+            ×
           </button>
         </div>
 
-        {/* 主体：左侧文件列表 + 右侧 Patch */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {diff && diff.files.length > 0 && (
-            <div className="w-64 shrink-0 border-r border-slate-800 overflow-y-auto p-2 space-y-0.5 bg-slate-950">
-              <div className="text-[10px] font-medium text-slate-500 px-2 py-1">
-                改动文件 ({diff.files.length})
-              </div>
+            <div
+              className="w-60 shrink-0 overflow-y-auto px-3 py-2"
+              style={{ borderRight: '1px solid var(--hair)' }}
+            >
+              <div className="caps py-2">改动文件 · {String(diff.files.length).padStart(2, '0')}</div>
               {diff.files.map((f) => {
                 const active = diff.selectedFile === f.path;
                 return (
@@ -67,16 +70,16 @@ export const DiffModal: React.FC<DiffModalProps> = ({
                     key={f.path}
                     type="button"
                     onClick={() => onSelectFile(f.path)}
-                    className={`w-full text-left px-2 py-1.5 rounded-lg text-[11px] flex items-center justify-between gap-2 transition-colors ${
-                      active
-                        ? 'bg-indigo-600/20 text-indigo-200 border border-indigo-500/40'
-                        : 'hover:bg-slate-900 text-slate-300'
-                    }`}
+                    className="w-full text-left py-2 flex items-baseline justify-between gap-2 text-[11.5px]"
+                    style={{
+                      borderBottom: '1px solid var(--hair)',
+                      color: active ? 'var(--accent)' : 'var(--ink)',
+                      fontWeight: active ? 600 : 400,
+                    }}
                   >
-                    <span className="truncate font-mono">{f.path}</span>
-                    <span className="shrink-0 font-mono text-[10px]">
-                      <span className="text-emerald-400">+{f.additions}</span>{' '}
-                      <span className="text-rose-400">-{f.deletions}</span>
+                    <span className="truncate mono">{f.path}</span>
+                    <span className="shrink-0 mono text-[10px]" style={{ color: 'var(--faint)' }}>
+                      +{f.additions}/-{f.deletions}
                     </span>
                   </button>
                 );
@@ -84,31 +87,35 @@ export const DiffModal: React.FC<DiffModalProps> = ({
             </div>
           )}
 
-          <div className="flex-1 min-w-0 overflow-auto bg-slate-950 p-3 font-mono text-[11px] leading-5">
+          <div className="flex-1 min-w-0 overflow-auto p-4 mono text-[11.5px] leading-5">
             {loading ? (
-              <div className="h-full flex items-center justify-center text-slate-400 gap-2">
-                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
-                正在加载代码 Diff...
+              <div className="py-12 text-center" style={{ color: 'var(--muted)' }}>
+                正在加载 Diff…
               </div>
             ) : error ? (
-              <div className="text-rose-400 p-4">{error}</div>
+              <div style={{ color: 'var(--accent)' }}>{error}</div>
             ) : !diff?.patch ? (
-              <div className="text-slate-500 p-4 text-center">无文本差异内容</div>
+              <div className="py-12 text-center" style={{ color: 'var(--faint)' }}>
+                无文本差异
+              </div>
             ) : (
               <div>
                 {lines.map((line, idx) => {
-                  let cls = 'text-slate-300';
+                  const style: React.CSSProperties = { color: 'var(--ink)' };
                   if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git')) {
-                    cls = 'text-sky-300 font-semibold bg-sky-500/5';
+                    style.color = 'var(--muted)';
+                    style.fontWeight = 600;
                   } else if (line.startsWith('@@')) {
-                    cls = 'text-violet-300 bg-violet-500/10';
+                    style.color = 'var(--accent)';
                   } else if (line.startsWith('+')) {
-                    cls = 'text-emerald-300 bg-emerald-500/10';
+                    style.background = 'var(--diff-add-bg)';
+                    style.color = 'var(--diff-add-ink)';
                   } else if (line.startsWith('-')) {
-                    cls = 'text-rose-300 bg-rose-500/10';
+                    style.background = 'var(--diff-del-bg)';
+                    style.color = 'var(--diff-del-ink)';
                   }
                   return (
-                    <div key={idx} className={`px-2 whitespace-pre-wrap break-all ${cls}`}>
+                    <div key={idx} className="px-2 whitespace-pre-wrap break-all" style={style}>
                       {line || ' '}
                     </div>
                   );
