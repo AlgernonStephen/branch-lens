@@ -102,7 +102,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
   const getColor = (colorIndex: number) => LANE_COLORS[colorIndex % LANE_COLORS.length];
 
   return (
-    <aside className="w-[370px] xl:w-[400px] shrink-0 border-r border-slate-800/90 bg-slate-950 flex flex-col h-full select-none">
+    <aside className="w-[320px] xl:w-[360px] shrink-0 border-r border-slate-800/90 bg-slate-950 flex flex-col h-full select-none">
       {/* 顶部标题与控制区 */}
       <div className="p-3 border-b border-slate-800/80 space-y-2.5 bg-slate-950/90">
         <div className="flex items-center justify-between">

@@ -182,16 +182,22 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
                 : 'bg-transparent hover:bg-rose-500/10 z-10'
           }`}
         >
-          {/* 左上角编号徽章 */}
+          {/* 左上角编号徽章（贴顶边时内嵌防裁切） */}
           <span
-            className={`absolute -top-3 -left-1.5 h-5 min-w-[20px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center shadow-md ${style.badge}`}
+            className={`absolute h-5 min-w-[20px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center shadow-md ${style.badge} ${
+              region.normBox.y < 0.04 ? 'top-0.5 left-0.5' : '-top-3 -left-1.5'
+            }`}
           >
             #{region.id}
           </span>
 
-          {/* 悬停或选中时显示中文标题浮标 */}
+          {/* 悬停或选中时显示中文标题浮标（靠近右侧/底部自动反向对齐防裁切） */}
           {(isSelected || isHovered) && (
-            <div className="absolute left-0 -bottom-7 whitespace-nowrap max-w-[240px] truncate px-2 py-0.5 rounded bg-slate-950/95 border border-slate-700 text-[11px] text-slate-100 shadow-xl pointer-events-none">
+            <div
+              className={`absolute whitespace-nowrap max-w-[240px] truncate px-2 py-0.5 rounded bg-slate-950/95 border border-slate-700 text-[11px] text-slate-100 shadow-xl pointer-events-none ${
+                region.normBox.x + region.normBox.width > 0.65 ? 'right-0' : 'left-0'
+              } ${region.normBox.y + region.normBox.height > 0.85 ? '-top-7' : '-bottom-7'}`}
+            >
               <span className={`font-semibold mr-1 ${style.text}`}>[{region.category}]</span>
               {region.title}
             </div>
@@ -204,7 +210,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full bg-slate-900/40">
       {/* 顶部批注操作栏 */}
-      <div className="h-11 shrink-0 border-b border-slate-800/80 bg-slate-950/75 px-3 flex items-center justify-between gap-2 flex-wrap">
+      <div className="min-h-11 py-1.5 shrink-0 border-b border-slate-800/80 bg-slate-950/75 px-3 flex items-center justify-between gap-2 flex-wrap z-10">
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
             原版
@@ -496,7 +502,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         </div>
 
         {/* 右侧：中文 AI 批注与文件抽屉 */}
-        <div className="w-[340px] xl:w-[370px] shrink-0 border-l border-slate-800/90 bg-slate-950 flex flex-col h-full">
+        <div className="w-[300px] xl:w-[340px] shrink-0 border-l border-slate-800/90 bg-slate-950 flex flex-col h-full">
           {/* AI 总览头部 */}
           <div className="p-3 border-b border-slate-800/80 space-y-2">
             <div className="flex items-center justify-between">

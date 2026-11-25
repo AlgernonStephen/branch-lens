@@ -207,7 +207,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full bg-slate-900/40">
       {/* 对比控制二级顶栏 */}
-      <div className="h-11 shrink-0 border-b border-slate-800/80 bg-slate-950/70 px-3 flex items-center justify-between gap-2 flex-wrap">
+      <div className="min-h-11 py-1.5 shrink-0 border-b border-slate-800/80 bg-slate-950/70 px-3 flex items-center justify-between gap-2 flex-wrap z-10">
         {/* 左侧：A vs B 下拉选择器 */}
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
