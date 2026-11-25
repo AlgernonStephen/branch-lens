@@ -90,6 +90,8 @@
   padding: 6px 0;
   font-size: 13.5px;
   color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color 0.12s ease;
 }
 
