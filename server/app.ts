@@ -1,0 +1,243 @@
+import { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { ConfigStore, dataHome } from './store/configStore.js';
+import { inspectRepo, getBranchDiff, resolveRefToSha, repoHash } from './git/tree.js';
+import { cleanRepoWorktrees } from './git/worktree.js';
+import { InstancePool } from './runner/pool.js';
+import { capturePage } from './ai/capture.js';
+import { annotate } from './ai/annotate.js';
+import type { BatchSnapshotItem } from './types.js';
+function snapshotFolder(ref: string, sha: string): string {
+    const safeRef = ref.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+    const refHash = createHash('sha256').update(ref).digest('hex').slice(0, 8);
+    return `${safeRef}_${refHash}_${sha.startsWith('working-') ? sha : sha.slice(0, 7)}`;
+}
+
+async function latestSummaries(hash: string): Promise<Map<string, string>> {
+    const root = path.join(dataHome(), 'cache', hash);
+    let folders: string[];
+    try {
+        folders = await fs.readdir(root);
+    }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+            return new Map();
+        throw error;
+    }
+    const latest = new Map<string, {
+        date: number;
+        summary: string;
+    }>();
+    for (const folder of folders) {
+        if (!/^[a-f0-9]{16}$/.test(folder))
+            continue;
+        try {
+            const result = JSON.parse(await fs.readFile(path.join(root, folder, 'result.json'), 'utf8'));
+            if (typeof result.targetRef !== 'string' || typeof result.targetSha !== 'string' || typeof result.summary !== 'string')
+                continue;
+            const date = Date.parse(result.createdAt);
+            if (!Number.isFinite(date))
+                continue;
+            const key = JSON.stringify([result.targetRef, result.targetSha]);
+            if (!latest.has(key) || latest.get(key)!.date < date)
+                latest.set(key, { date, summary: result.summary });
+        }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError))
+                throw error;
+        }
+    }
+    return new Map([...latest].map(([key, value]) => [key, value.summary]));
+}
+
+async function webRoot(): Promise<string> {
+    const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    const bundled = path.resolve(moduleDir, 'web');
+    try {
+        await fs.access(bundled);
+        return bundled;
+    }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+            throw error;
+        return path.resolve(moduleDir, '../dist/web');
+    }
+}
+
+export function createApp() {
+    const app = new Hono(), store = new ConfigStore(), pool = new InstancePool(), events = new EventEmitter();
+    for (const type of ['instance:update', 'instance:log'])
+        pool.on(type, data => events.emit('event', type, data));
+    const emit = (type: string, data: unknown) => events.emit('event', type, data);
+    const repo = async () => {
+        const c = await store.public();
+        if (!c.activeRepoPath)
+            throw new Error('尚未选择仓库');
+        return c.activeRepoPath;
+    };
+    const tree = async () => {
+        const r = await repo(), c = await store.public(), t = await inspectRepo(r, c.repoConfig.baseBranch);
+        t.instances = Object.fromEntries(pool.instances);
+        const summaries = await latestSummaries(t.repoHash);
+        for (const b of t.branches) {
+            const sha = b.isWorkingTree ? await resolveRefToSha(r, b.ref) : b.sha;
+            const folder = snapshotFolder(b.ref, sha);
+            b.aiSummary = summaries.get(JSON.stringify([b.ref, sha])) || null;
+            try {
+                await fs.access(path.join(dataHome(), 'snapshots', t.repoHash, folder, 'thumbnail.png'));
+                b.thumbnailUrl = `/api/assets/snapshots/${t.repoHash}/${folder}/thumbnail.png`;
+            }
+            catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+                    throw e;
+            }
+        }
+        return t;
+    };
+    app.onError((e, c) => c.json({ error: e.message || '服务器发生错误' }, 400));
+    app.get('/api/health', async (c) => c.json({
+        ok: true,
+        version: '0.1.0',
+        activeRepoPath: (await store.public()).activeRepoPath
+    }));
+    app.get('/api/config', async (c) => c.json(await store.public()));
+    app.put('/api/config', async (c) => c.json(await store.update(await c.req.json())));
+    app.get('/api/events', c => streamSSE(c, async (stream) => {
+        const listener = (type: string, data: unknown) => {
+            void stream.writeSSE({ event: type, data: JSON.stringify(data) }).catch(() => {
+            });
+        };
+        events.on('event', listener);
+        stream.onAbort(() => {
+            events.off('event', listener);
+        });
+        try {
+            while (!stream.aborted) {
+                await stream.write(': 心跳\n\n');
+                await stream.sleep(20000);
+            }
+        }
+        finally {
+            events.off('event', listener);
+        }
+    }));
+    app.post('/api/repo/select', async (c) => {
+        const { repoPath } = await c.req.json();
+        if (typeof repoPath !== 'string' || !repoPath)
+            throw new Error('请输入仓库路径');
+        const t = await inspectRepo(path.resolve(repoPath));
+        await pool.stopAll();
+        pool.instances.clear();
+        await store.select(t.repoPath);
+        emit('repo:update', t);
+        return c.json(t);
+    });
+    app.get('/api/repo/tree', async (c) => c.json(await tree()));
+    app.get('/api/repo/diff', async (c) => c.json(await getBranchDiff(await repo(), c.req.query('base') || '', c.req.query('target') || '', c.req.query('file'))));
+    app.get('/api/instances', c => c.json(Object.fromEntries(pool.instances)));
+    app.post('/api/instances/start', async (c) => {
+        const body = await c.req.json();
+        if (typeof body.ref !== 'string')
+            throw new Error('请输入分支');
+        return c.json(await pool.start(await repo(), body.ref, { ...body, config: (await store.public()).repoConfig }));
+    });
+    app.post('/api/instances/stop', async (c) => {
+        const b = await c.req.json();
+        const refs = b.all ? [...pool.instances.keys()] : b.ref ? [b.ref] : [];
+        await Promise.all(refs.map((r: string) => pool.stop(r)));
+        return c.json({ stopped: refs });
+    });
+    app.post('/api/worktrees/clean', async (c) => {
+        await pool.stopAll();
+        return c.json({ cleaned: await cleanRepoWorktrees(await repo()) });
+    });
+    app.post('/api/annotate', async (c) => {
+        const input = await c.req.json();
+        return c.json(await annotate(await repo(), pool, store, input, message => emit('ai:progress', { message })));
+    });
+    app.post('/api/snapshots/batch', async (c) => {
+        const input = await c.req.json(), r = await repo(), t = await tree(), cfg = (await store.public()).repoConfig;
+        const refs: string[] = input.refs || t.branches.filter(b => !b.isWorkingTree).map(b => b.ref);
+        const result: BatchSnapshotItem[] = [];
+        for (const [index, ref] of refs.entries()) {
+            emit('snapshot:update', { ref, message: `正在抓取 (${index + 1}/${refs.length})：${ref}` });
+            let sha = '';
+            try {
+                sha = await resolveRefToSha(r, ref);
+                const instance = await pool.start(r, ref, { waitReady: true, config: cfg });
+                if (instance.status !== 'ready' || !instance.previewUrl)
+                    throw new Error(instance.error || '预览启动失败');
+                const { png } = await capturePage(instance.previewUrl, input.route || cfg.defaultRoute || '/', { width: input.width || 1280, height: input.height || 800 });
+                const folder = snapshotFolder(ref, sha), dest = path.join(dataHome(), 'snapshots', repoHash(r), folder);
+                await fs.mkdir(dest, { recursive: true });
+                await fs.writeFile(path.join(dest, 'thumbnail.png'), png);
+                result.push({
+                    ref,
+                    sha,
+                    status: 'ok',
+                    thumbnailUrl: `/api/assets/snapshots/${t.repoHash}/${folder}/thumbnail.png`
+                });
+            }
+            catch (e) {
+                result.push({
+                    ref,
+                    sha,
+                    status: 'error',
+                    error: e instanceof Error ? e.message : '截图失败'
+                });
+            }
+            emit('snapshot:update', { ...result[result.length - 1], message: `已完成 (${index + 1}/${refs.length})：${ref}` });
+        }
+        return c.json(result);
+    });
+    app.get('/api/assets/:kind/:hash/:folder/:filename', async (c) => {
+        const { kind, hash, folder, filename } = c.req.param();
+        if (!['cache', 'snapshots'].includes(kind) || !/^[a-f0-9]{12}$/.test(hash) || !/^[a-zA-Z0-9_-]+$/.test(folder) || !['base.png', 'target.png', 'diff.png', 'annotated.png', 'thumbnail.png'].includes(filename))
+            return c.notFound();
+        try {
+            const data = await fs.readFile(path.join(dataHome(), kind, hash, folder, filename));
+            return c.body(data, 200, { 'Content-Type': 'image/png' });
+        }
+        catch {
+            return c.notFound();
+        }
+    });
+    app.get('*', async (c) => {
+        if (c.req.path.startsWith('/api/'))
+            return c.notFound();
+        const root = await webRoot(), relative = c.req.path === '/' ? 'index.html' : c.req.path.slice(1), candidate = path.resolve(root, relative);
+        if (!candidate.startsWith(root + path.sep))
+            return c.notFound();
+        try {
+            let file = candidate;
+            try {
+                await fs.access(file);
+            }
+            catch {
+                file = path.join(root, 'index.html');
+            }
+            const data = await fs.readFile(file);
+            const ext = path.extname(file);
+            return c.body(data, 200, { 'Content-Type': ({
+                    '.html': 'text/html; charset=utf-8',
+                    '.js': 'text/javascript',
+                    '.css': 'text/css',
+                    '.svg': 'image/svg+xml',
+                    '.png': 'image/png'
+                } as Record<string, string>)[ext] || 'application/octet-stream' });
+        }
+        catch {
+            return c.notFound();
+        }
+    });
+    return {
+        app,
+        pool,
+        store
+    };
+}

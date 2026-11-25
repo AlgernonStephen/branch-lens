@@ -1,0 +1,55 @@
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { git, repoHash } from './tree.js';
+import { dataHome } from '../store/configStore.js';
+const dir = (repo: string) => path.join(dataHome(), 'projects', repoHash(repo), 'worktrees');
+export async function prepareWorktree(repo: string, slot: string, sha: string, copyFiles: string[] = []) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(slot))
+        throw new Error('无效的工作树槽位');
+    const root = dir(repo), dest = path.join(root, slot);
+    await fs.mkdir(root, { recursive: true });
+    try {
+        await fs.access(path.join(dest, '.git'));
+        await git(dest, 'checkout', '--detach', '--force', sha);
+        await git(dest, 'clean', '-fd', '-e', 'node_modules', '-e', '.env*', '-e', '.branch-lens-lockhash');
+    }
+    catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+            throw e;
+        await git(repo, 'worktree', 'add', '--detach', dest, sha);
+    }
+    for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
+        const source = path.resolve(repo, file), target = path.resolve(dest, file);
+        if (!source.startsWith(repo + path.sep) || !target.startsWith(dest + path.sep))
+            throw new Error('复制文件路径无效');
+        try {
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await fs.cp(source, target, { recursive: true });
+        }
+        catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+                throw e;
+        }
+    }
+    return dest;
+}
+
+export async function cleanRepoWorktrees(repo: string) {
+    let entries: string[];
+    try {
+        entries = await fs.readdir(dir(repo));
+    }
+    catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT')
+            return 0;
+        throw e;
+    }
+    let count = 0;
+    for (const entry of entries) {
+        const target = path.join(dir(repo), entry);
+        await git(repo, 'worktree', 'remove', '--force', target);
+        count++;
+    }
+    await git(repo, 'worktree', 'prune');
+    return count;
+}

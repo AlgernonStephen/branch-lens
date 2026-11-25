@@ -14,9 +14,9 @@
     "dev:server": "tsx watch server/cli.ts --no-open",
     "dev:web": "vite --config web/vite.config.ts",
     "build:web": "vite build --config web/vite.config.ts",
-    "build:server": "tsup server/cli.ts --format esm --platform node --target node20 --out-dir dist --no-splitting --banner.js \"#!/usr/bin/env node\"",
+    "build:server": "tsup",
     "build": "npm run build:web && npm run build:server && chmod +x dist/cli.js",
-    "test": "tsx --test server/**/*.test.ts",
+    "test": "node --import tsx --test 'server/**/*.test.ts'",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
