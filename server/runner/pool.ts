@@ -9,7 +9,7 @@ import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
 import { repoHash, resolveRefToSha } from '../git/tree.js';
 import { prepareWorktree } from '../git/worktree.js';
 import { installDeps } from './deps.js';
-import { buildAllowedParentOrigins, createProxy } from './proxy.js';
+import { createProxy } from './proxy.js';
 import type { RepoSessionStore } from './sessionStore.js';
 export async function findFreePort(reserved: Set<number>) {
     for (let n = 4410; n <= 65535; n++) {
@@ -36,7 +36,7 @@ export class InstancePool extends EventEmitter {
     private reserved = new Set<number>();
     private sessionStore?: RepoSessionStore;
     private readonly allowedParentOrigins: readonly string[];
-    constructor(sessionStore?: RepoSessionStore, allowedParentOrigins: readonly string[] = buildAllowedParentOrigins()) {
+    constructor(sessionStore?: RepoSessionStore, allowedParentOrigins: readonly string[] = []) {
         super();
         this.sessionStore = sessionStore;
         this.allowedParentOrigins = Object.freeze([...allowedParentOrigins]);

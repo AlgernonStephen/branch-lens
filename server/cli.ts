@@ -31,7 +31,8 @@ while (port <= 65535) {
 }
 if (port > 65535)
     throw new Error('没有可用端口');
-const { app, store, pool } = createApp({ serverPort: port });
+const devMode = import.meta.url.endsWith('.ts') || process.env.BRANCH_LENS_DEV === '1';
+const { app, store, pool } = createApp({ serverPort: port, devMode });
 try {
     const t = await inspectRepo(path.resolve(repo || process.cwd()));
     await store.select(t.repoPath);

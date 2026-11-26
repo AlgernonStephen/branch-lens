@@ -54,8 +54,10 @@ async function latestSummaries(hash: string): Promise<Map<string, string>> {
 }
 
 export interface AppContextOptions {
+    serverPort: number;
+    devMode?: boolean;
+    extraOrigins?: string;
     webRootDir?: string;
-    serverPort?: number;
 }
 
 export interface AppContext {
@@ -79,10 +81,18 @@ export interface AppContext {
     setCachedBranchThumbnail: (repoPath: string, ref: string, thumbnailUrl: string) => void;
 }
 
-export function createAppContext(options?: AppContextOptions): AppContext {
+export function createAppContext(options: AppContextOptions): AppContext {
+    const serverPort = options?.serverPort;
+    if (typeof serverPort !== 'number' || !Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535) {
+        throw new Error('必须提供实际监听端口');
+    }
+    const allowedParentOrigins = buildAllowedParentOrigins(serverPort, {
+        devMode: options.devMode,
+        extraOrigins: options.extraOrigins
+    });
     const store = new ConfigStore();
     const sessionStore = new RepoSessionStore();
-    const pool = new InstancePool(sessionStore, buildAllowedParentOrigins(options?.serverPort));
+    const pool = new InstancePool(sessionStore, allowedParentOrigins);
     const bus = createEventBus();
     let repoGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();

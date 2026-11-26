@@ -11,7 +11,7 @@ import { register as registerSnapshots } from './http/routes/snapshots.js';
 import { register as registerAssets } from './http/routes/assets.js';
 import { register as registerStatic } from './http/routes/static.js';
 
-export function createApp(options?: AppContextOptions) {
+export function createApp(options: AppContextOptions) {
     const app = new Hono();
     const ctx = createAppContext(options);
 

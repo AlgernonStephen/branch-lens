@@ -23,7 +23,7 @@ test('仓库树读取带点号分支、工作区缩略图和最新摘要', async
         git('commit', '-m', '初始');
         git('branch', 'release/v1.2');
         await writeFile(path.join(repo, 'a.txt'), '改动');
-        const { app, store } = createApp();
+        const { app, store } = createApp({ serverPort: 4950 });
         const noRepo = await app.request('/api/repo/tree');
         assert.match((await noRepo.json() as {
             error: string;

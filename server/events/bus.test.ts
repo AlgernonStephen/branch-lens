@@ -45,7 +45,7 @@ test('EventBus：订阅、派发、异常隔离与幂等退订', () => {
 });
 
 test('GET /api/events：通过事件总线推送事件，多次连接断开后订阅者数量归零', async () => {
-    const { app, bus, pool } = createApp();
+    const { app, bus, pool } = createApp({ serverPort: 4950 });
     assert.equal(bus.subscriberCount, 0);
 
     const decoder = new TextDecoder();

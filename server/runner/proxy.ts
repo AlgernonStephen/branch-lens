@@ -3,9 +3,51 @@ import net from 'node:net';
 import type { Socket } from 'node:net';
 import type { RepoSessionStore } from './sessionStore.js';
 
-export function buildAllowedParentOrigins(port = 4950): readonly string[] {
-    const validPort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 4950;
-    return [`http://127.0.0.1:${validPort}`, `http://localhost:${validPort}`];
+const DEV_UI_ORIGINS: readonly string[] = [
+    'http://127.0.0.1:5179',
+    'http://localhost:5179'
+];
+
+const EXTRA_ORIGIN_PATTERN = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/;
+
+export function parseExtraParentOrigins(raw?: string): string[] {
+    if (raw === undefined || raw.trim() === '')
+        return [];
+    const result: string[] = [];
+    for (const rawItem of raw.split(',')) {
+        const item = rawItem.trim();
+        const match = EXTRA_ORIGIN_PATTERN.exec(item);
+        if (!match) {
+            throw new Error(`环境变量 BRANCH_LENS_EXTRA_ORIGINS 格式非法（仅允许 http://127.0.0.1:<端口> 或 http://localhost:<端口>）：${item || '(空项)'}`);
+        }
+        const portNum = Number(match[1]);
+        if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535 || String(portNum) !== match[1]) {
+            throw new Error(`环境变量 BRANCH_LENS_EXTRA_ORIGINS 端口非法：${item}`);
+        }
+        result.push(item);
+    }
+    return result;
+}
+
+export function buildAllowedParentOrigins(
+    port: number,
+    opts?: { devMode?: boolean; extraOrigins?: string }
+): readonly string[] {
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('必须提供实际监听端口');
+    }
+    const origins: string[] = [
+        `http://127.0.0.1:${port}`,
+        `http://localhost:${port}`
+    ];
+    if (opts?.devMode) {
+        origins.push(...DEV_UI_ORIGINS);
+    }
+    const extraRaw = opts?.extraOrigins !== undefined
+        ? opts.extraOrigins
+        : process.env.BRANCH_LENS_EXTRA_ORIGINS;
+    origins.push(...parseExtraParentOrigins(extraRaw));
+    return [...new Set(origins)];
 }
 
 export function normalizeLocalOrigin(raw?: string | null): string | null {
@@ -311,7 +353,7 @@ function buildSessionBootstrapScript(local: Record<string, string>, session: Rec
     return `<script>(function(){try{var d=${payload};for(var k in d.local){if(localStorage.getItem(k)===null)localStorage.setItem(k,d.local[k]);}for(var j in d.session){if(sessionStorage.getItem(j)===null)sessionStorage.setItem(j,d.session[j]);}}catch(e){}})();</script><script src="/__branch_lens_bridge.js"></script>`;
 }
 
-export function buildBridgeScript(allowedParentOrigins: readonly string[] = buildAllowedParentOrigins()): string {
+export function buildBridgeScript(allowedParentOrigins: readonly string[]): string {
     const safeOrigins = [...new Set(
         allowedParentOrigins
             .map(origin => normalizeLocalOrigin(origin))
@@ -324,7 +366,7 @@ export async function createProxy(
     upstreamPort: number,
     port = 0,
     sessionCtx?: { repoHash: string; sessionStore: RepoSessionStore },
-    allowedParentOrigins: readonly string[] = buildAllowedParentOrigins()
+    allowedParentOrigins: readonly string[] = []
 ) {
     const bridgeScript = buildBridgeScript(allowedParentOrigins);
     const sockets = new Set<Socket>();
@@ -398,6 +440,7 @@ export async function createProxy(
                         html = `${inject}${html}`;
                     }
                     const buf = Buffer.from(html, 'utf8');
+                    delete headers['transfer-encoding'];
                     delete headers['content-length'];
                     headers['content-length'] = String(buf.length);
                     res.writeHead(r.statusCode || 200, headers);

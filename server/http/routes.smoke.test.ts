@@ -33,7 +33,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
 ];
 
 test('路由表注册顺序与重构前完全一致，兜底路由 /* 排在最后', () => {
-    const { app } = createApp();
+    const { app } = createApp({ serverPort: 4950 });
     const actual = app.routes.map(route => ({ method: route.method, path: route.path }));
     assert.deepEqual(actual, EXPECTED_ROUTES);
     assert.deepEqual(actual[actual.length - 1], { method: 'GET', path: '/*' });
@@ -69,7 +69,7 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
 
         runGit('checkout', 'main');
 
-        const { app, bus } = createApp();
+        const { app, bus } = createApp({ serverPort: 4950 });
         const events: BusEvent[] = [];
         const unsubscribe = bus.subscribe(event => events.push(event));
 
@@ -306,7 +306,7 @@ test('静态资源兜底路由：支持 SPA 入口、静态资源 Content-Type�
         await writeFile(path.join(tempWeb, 'assets', 'main.js'), 'console.log("ok");');
         await writeFile(path.join(tempWeb, 'assets', 'app.css'), 'body { color: #111; }');
 
-        const { app } = createApp({ webRootDir: tempWeb });
+        const { app } = createApp({ serverPort: 4950, webRootDir: tempWeb });
 
         const rootRes = await app.request('/');
         assert.equal(rootRes.status, 200);
@@ -340,7 +340,7 @@ test('静态资源兜底路由：支持 SPA 入口、静态资源 Content-Type�
     const distWebDir = path.resolve(process.cwd(), 'dist', 'web');
     const hasDistWeb = await access(path.join(distWebDir, 'index.html')).then(() => true, () => false);
     if (hasDistWeb) {
-        const { app } = createApp();
+        const { app } = createApp({ serverPort: 4950 });
         const rootRes = await app.request('/');
         assert.equal(rootRes.status, 200);
         assert.match(rootRes.headers.get('content-type') || '', /^text\/html/);
