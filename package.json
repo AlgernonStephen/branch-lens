@@ -17,6 +17,7 @@
     "build:server": "tsup",
     "build": "npm run build:web && npm run build:server && chmod +x dist/cli.js",
     "test": "node --import tsx --test 'server/**/*.test.ts'",
+    "test:web": "vitest run --root web",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -40,6 +41,7 @@
     "tsup": "^8.4.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
-    "vite": "^6.3.2"
+    "vite": "^6.3.2",
+    "vitest": "^3.2.7"
   }
 }
