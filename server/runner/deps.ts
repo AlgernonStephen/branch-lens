@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { terminateProcessTree } from '../core/processTree.js';
 
 const locks = [['pnpm-lock.yaml', 'pnpm'], ['package-lock.json', 'npm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']] as const;
 
@@ -30,13 +31,24 @@ async function lock(dir: string) {
     return { manager: 'npm' as const, hash: 'no-lockfile' };
 }
 
+export interface InstallDepsOptions {
+    signal?: AbortSignal;
+    terminateGraceMs?: number;
+}
+
 export async function installDeps(
     main: string,
     worktree: string,
     log: (s: string) => void,
     command?: string,
-    signal?: AbortSignal
+    signalOrOpts?: AbortSignal | InstallDepsOptions
 ) {
+    const opts: InstallDepsOptions = signalOrOpts instanceof AbortSignal
+        ? { signal: signalOrOpts }
+        : (signalOrOpts || {});
+    const signal = opts.signal;
+    const terminateGraceMs = opts.terminateGraceMs ?? 3000;
+
     throwIfAborted(signal);
     if (!command) {
         try {
@@ -61,7 +73,7 @@ export async function installDeps(
     if (!command && process.platform === 'darwin' && (await lock(main)).hash === l.hash) {
         try {
             await fs.rm(path.join(worktree, 'node_modules'), { recursive: true, force: true });
-            await run('cp', ['-c', '-R', path.join(main, 'node_modules'), path.join(worktree, 'node_modules')], worktree, log, false, signal);
+            await run('cp', ['-c', '-R', path.join(main, 'node_modules'), path.join(worktree, 'node_modules')], worktree, log, false, signal, terminateGraceMs);
             throwIfAborted(signal);
             await fs.writeFile(marker, l.hash);
             return;
@@ -74,18 +86,18 @@ export async function installDeps(
     }
     const args = l.manager === 'pnpm' ? ['install', '--prefer-offline'] : l.manager === 'npm' ? ['install', '--no-audit', '--no-fund'] : l.manager === 'yarn' ? ['install', '--prefer-offline'] : ['install'];
     if (command)
-        await run(command, [], worktree, log, true, signal);
+        await run(command, [], worktree, log, true, signal, terminateGraceMs);
     else
-        await run(l.manager, args, worktree, log, false, signal);
+        await run(l.manager, args, worktree, log, false, signal, terminateGraceMs);
     throwIfAborted(signal);
     await fs.writeFile(marker, l.hash);
 }
 
 /**
- * 启动依赖安装子进程并支持 AbortSignal：
- * - 以独立进程组（detached: true）运行，abort 时向整个进程组发 SIGTERM（超时升级 SIGKILL），
- *   确保 shell 包装下的孙子进程一并终止；
- * - 严格等待子进程 close 事件后才 reject，保证调用方 await 返回时子进程已彻底退出。
+ * 启动依赖安装子进程并可靠终止整个进程树：
+ * - Unix 下以 `detached: true` 启动新进程组；
+ * - abort 时调用公共 `terminateProcessTree`，绝不因直接子进程先触发 close 而跳过整组宽限期/SIGKILL；
+ * - 只有当直接子进程关闭且整个进程组终止（ESRCH 或 SIGKILL/taskkill 完成）后，Promise 才 settle。
  */
 function run(
     cmd: string,
@@ -93,7 +105,8 @@ function run(
     cwd: string,
     log: (s: string) => void,
     shell = false,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    terminateGraceMs = 3000
 ) {
     return new Promise<void>((resolve, reject) => {
         if (signal?.aborted) {
@@ -103,25 +116,44 @@ function run(
         const p = spawn(cmd, args, {
             cwd,
             shell,
-            detached: true,
+            detached: process.platform !== 'win32',
             stdio: ['ignore', 'pipe', 'pipe']
         });
-        let aborted = false;
-        let killTimer: ReturnType<typeof setTimeout> | null = null;
 
-        const terminateGroup = (sig: NodeJS.Signals) => {
-            if (p.pid) {
-                try {
-                    process.kill(-p.pid, sig);
-                    return;
-                }
-                catch {
-                }
+        let aborted = false;
+        let settled = false;
+        let terminationPromise: Promise<void> | null = null;
+        let closed = false;
+        let exitCode: number | null = null;
+        let spawnErr: Error | null = null;
+
+        const tryFinish = () => {
+            if (settled)
+                return;
+            if (!closed && !spawnErr)
+                return;
+            if (terminationPromise) {
+                const wait = terminationPromise;
+                settled = true;
+                void wait.finally(() => {
+                    signal?.removeEventListener('abort', onAbort);
+                    reject(createAbortError());
+                });
+                return;
             }
-            try {
-                p.kill(sig);
+            settled = true;
+            signal?.removeEventListener('abort', onAbort);
+            if (spawnErr) {
+                reject(aborted ? createAbortError() : spawnErr);
             }
-            catch {
+            else if (aborted || signal?.aborted) {
+                reject(createAbortError());
+            }
+            else if (exitCode === 0) {
+                resolve();
+            }
+            else {
+                reject(new Error(`依赖安装失败（退出码 ${exitCode}）`));
             }
         };
 
@@ -129,17 +161,11 @@ function run(
             if (aborted)
                 return;
             aborted = true;
-            terminateGroup('SIGTERM');
-            killTimer = setTimeout(() => terminateGroup('SIGKILL'), 1500);
-            killTimer.unref();
-        };
-
-        const cleanupListeners = () => {
-            if (killTimer) {
-                clearTimeout(killTimer);
-                killTimer = null;
-            }
-            signal?.removeEventListener('abort', onAbort);
+            terminationPromise = terminateProcessTree(p.pid, {
+                graceMs: terminateGraceMs,
+                initialSignal: 'SIGTERM'
+            });
+            tryFinish();
         };
 
         signal?.addEventListener('abort', onAbort, { once: true });
@@ -150,20 +176,13 @@ function run(
         p.stdout.on('data', d => log(String(d)));
         p.stderr.on('data', d => log(String(d)));
         p.on('error', (err) => {
-            cleanupListeners();
-            reject(aborted ? createAbortError() : err);
+            spawnErr = err;
+            tryFinish();
         });
         p.on('close', (code) => {
-            cleanupListeners();
-            if (aborted || signal?.aborted) {
-                reject(createAbortError());
-            }
-            else if (code === 0) {
-                resolve();
-            }
-            else {
-                reject(new Error(`依赖安装失败（退出码 ${code}）`));
-            }
+            closed = true;
+            exitCode = code;
+            tryFinish();
         });
     });
 }

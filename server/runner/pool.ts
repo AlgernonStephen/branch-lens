@@ -9,6 +9,7 @@ import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
 import { repoHash, resolveRefToSha } from '../git/tree.js';
 import { prepareWorktreeUnlocked } from '../git/worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
+import { terminateProcessTree } from '../core/processTree.js';
 import { installDeps } from './deps.js';
 import { createProxy } from './proxy.js';
 import type { RepoSessionStore } from './sessionStore.js';
@@ -366,25 +367,11 @@ export class InstancePool extends EventEmitter {
             await installTask;
         }
 
-        // 2. 若有运行中的预览子进程，终止进程组并等待退出
+        // 2. 若有运行中的预览子进程，可靠终止整个进程树并等待退出
         const child = this.children.get(ref);
         const childExit = this.childExits.get(ref);
         if (child?.pid) {
-            try {
-                process.kill(-child.pid, 'SIGTERM');
-            }
-            catch {
-            }
-            const pid = child.pid;
-            const timer = setTimeout(() => {
-                try {
-                    process.kill(-pid, 'SIGKILL');
-                }
-                catch {
-                }
-            }, 2500);
-            timer.unref();
-            child.once('exit', () => clearTimeout(timer));
+            await terminateProcessTree(child.pid, { graceMs: 2500, initialSignal: 'SIGTERM' });
         }
         if (childExit) {
             await childExit;
