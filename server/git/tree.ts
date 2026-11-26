@@ -17,26 +17,25 @@ export function validRef(ref: string) {
 
 export async function resolveRefToSha(repo: string, ref: string) {
     if (ref === '__working__') {
-        const status = await git(repo, 'status', '--porcelain=v1', '-z');
-        const diff = await git(repo, 'diff', 'HEAD', '--binary');
-        const hash = createHash('sha256').update(await git(repo, 'rev-parse', 'HEAD')).update(status).update(diff);
-        const untracked = await git(repo, 'ls-files', '--others', '--exclude-standard', '-z');
-        for (const file of untracked.split('\0').filter(Boolean)) {
-            hash.update(file);
+        const [headSha, status, diffStat, untracked] = await Promise.all([
+            git(repo, 'rev-parse', 'HEAD'),
+            git(repo, 'status', '--porcelain=v1', '-z'),
+            git(repo, 'diff', '--raw', 'HEAD'),
+            git(repo, 'ls-files', '--others', '--exclude-standard', '-z')
+        ]);
+        const hash = createHash('sha256').update(headSha).update(status).update(diffStat);
+        const filesList = untracked.split('\0').filter(Boolean).slice(0, 500);
+        const entries = await Promise.all(filesList.map(async (file) => {
             const fullPath = path.join(repo, file);
             try {
                 const stat = await fs.lstat(fullPath);
-                if (stat.isFile()) {
-                    hash.update(await fs.readFile(fullPath));
-                }
-                else if (stat.isSymbolicLink()) {
-                    hash.update(await fs.readlink(fullPath));
-                }
+                return `${file}:${stat.size}:${Math.floor(stat.mtimeMs)}`;
             }
             catch {
-                // ignore nested repos, directories, or transient files
+                return file;
             }
-        }
+        }));
+        for (const entry of entries) hash.update(entry);
         return `working-${hash.digest('hex').slice(0, 16)}`;
     }
     validRef(ref);
@@ -50,20 +49,17 @@ function relative(date: string) {
 
 const frontend = (p: string) => /\.(tsx?|jsx?|vue|svelte|css|scss|less|html|svg)$/i.test(p);
 async function files(repo: string, args: string[]): Promise<ChangedFileStat[]> {
-    const [names, nums] = await Promise.all([git(repo, 'diff', '--name-status', '--no-renames', ...args), git(repo, 'diff', '--numstat', '--no-renames', ...args)]);
-    const stats = new Map(nums.split('\n').filter(Boolean).map(l => {
-        const [a, d, ...p] = l.split('\t');
-        return [p.join('\t'), [Number(a) || 0, Number(d) || 0]];
-    }));
-    return names.split('\n').filter(Boolean).map(l => {
-        const [status, ...parts] = l.split('\t');
+    const nums = await git(repo, 'diff', '--numstat', '--no-renames', ...args);
+    return nums.split('\n').filter(Boolean).map(l => {
+        const [a, d, ...parts] = l.split('\t');
         const p = parts.join('\t');
-        const n = stats.get(p) || [0, 0];
+        const additions = Number(a) || 0;
+        const deletions = Number(d) || 0;
         return {
             path: p,
-            status,
-            additions: n[0],
-            deletions: n[1],
+            status: additions > 0 && deletions === 0 ? 'A' : deletions > 0 && additions === 0 ? 'D' : 'M',
+            additions,
+            deletions,
             isFrontend: frontend(p)
         };
     });
