@@ -64,6 +64,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [repoMenuOpen, setRepoMenuOpen] = useState(false);
   const [customRepoPath, setCustomRepoPath] = useState('');
   const [switchingRepo, setSwitchingRepo] = useState(false);
+  const [repoSwitchError, setRepoSwitchError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const navRef = useRef<HTMLElement>(null);
@@ -150,10 +151,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   const handleSwitchRepo = async (targetPath: string) => {
     if (!targetPath.trim()) return;
     setSwitchingRepo(true);
+    setRepoSwitchError(null);
     try {
       await onSelectRepo(targetPath.trim());
       setCustomRepoPath('');
       setRepoMenuOpen(false);
+    } catch (err) {
+      setRepoSwitchError(err instanceof Error ? err.message : String(err));
     } finally {
       setSwitchingRepo(false);
     }
@@ -219,6 +223,18 @@ export const TopBar: React.FC<TopBarProps> = ({
                   打开 →
                 </button>
               </form>
+
+              {repoSwitchError && (
+                <div
+                  className="mb-3 px-3 py-2 text-xs rounded-lg"
+                  style={{
+                    color: 'var(--redline, var(--accent))',
+                    background: 'var(--redline-soft, var(--accent-soft))',
+                  }}
+                >
+                  切换失败：{repoSwitchError}
+                </div>
+              )}
 
               {config && config.recentRepos.length > 0 && (
                 <div>

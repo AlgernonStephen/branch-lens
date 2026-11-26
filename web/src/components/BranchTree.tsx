@@ -521,7 +521,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                         }}
                         className="w-full relative z-10 text-center"
                       >
-                        <div className="flex items-center justify-center gap-2">
+                        <div className="flex items-center justify-center gap-2 min-w-0">
                           <span
                             className="inline-block w-2.5 h-2.5 shrink-0"
                             style={{
@@ -531,14 +531,16 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                               boxShadow: seg.isHead && isGlass ? '0 0 8px rgba(0, 113, 227, 0.45)' : undefined,
                             }}
                           />
-                          <span className="mono text-[15px] font-semibold">{baseBranch}</span>
-                          <span className="mono text-[12px]" style={{ color: 'var(--faint)' }}>
+                          <span className="mono text-[15px] font-semibold truncate max-w-[190px]" title={baseBranch}>
+                            {baseBranch}
+                          </span>
+                          <span className="mono text-[12px] shrink-0" style={{ color: 'var(--faint)' }}>
                             {seg.shortSha}
                           </span>
-                          {isSegA && <span className="mono bl-badge-a">A 原版</span>}
-                          {isSegB && <span className="mono bl-badge-b">B 对比</span>}
+                          {isSegA && <span className="mono bl-badge-a whitespace-nowrap shrink-0">A 原版</span>}
+                          {isSegB && <span className="mono bl-badge-b whitespace-nowrap shrink-0">B 对比</span>}
                           {seg.isHead && !isSegA && !isSegB && (
-                            <span className="mono text-[11.5px] font-medium" style={{ color: 'var(--accent)' }}>
+                            <span className="mono text-[11.5px] font-medium whitespace-nowrap shrink-0" style={{ color: 'var(--accent)' }}>
                               主线最新
                             </span>
                           )}
@@ -641,14 +643,15 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
       {/* 底部对比启动栏（液态玻璃风自动呈现高奢悬浮 3D 液态玻璃胶囊 Dock） */}
       <div className="bl-dock-wrap select-none">
         <div
-          className="bl-dock flex items-center justify-between gap-4 flex-wrap"
+          className="bl-dock flex items-center justify-between gap-4 flex-nowrap"
           data-ready={canCompare ? 'true' : undefined}
         >
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="caps">已选对比</span>
+          <div className="flex items-center gap-2.5 min-w-0 flex-nowrap">
+            <span className="caps shrink-0">已选对比</span>
 
             <span
-              className="bl-dock-chip mono"
+              className="bl-dock-chip mono truncate max-w-[180px]"
+              title={labelOf(selectedA) || '请点选第 1 个分支'}
               style={{
                 borderColor: selectedA ? 'var(--rule)' : undefined,
                 color: selectedA ? 'var(--ink)' : 'var(--faint)',
@@ -662,13 +665,14 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               onClick={onSwapSelection}
               disabled={!selectedA && !selectedB}
               title="互换 A 与 B"
-              className="mono px-1.5 text-sm opacity-65 hover:opacity-100 disabled:opacity-25 transition-transform active:scale-90"
+              className="mono px-1.5 text-sm shrink-0 opacity-65 hover:opacity-100 disabled:opacity-25 transition-transform active:scale-90"
             >
               ⇄
             </button>
 
             <span
-              className="bl-dock-chip mono"
+              className="bl-dock-chip mono truncate max-w-[180px]"
+              title={labelOf(selectedB) || '请点选第 2 个分支'}
               style={{
                 borderColor: selectedB ? 'var(--accent)' : undefined,
                 color: selectedB ? 'var(--accent)' : 'var(--faint)',
@@ -681,7 +685,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               <button
                 type="button"
                 onClick={onClearSelection}
-                className="text-[13px] font-medium hover:underline underline-offset-4 ml-1"
+                className="text-[13px] font-medium whitespace-nowrap shrink-0 hover:underline underline-offset-4 ml-1"
                 style={{ color: 'var(--muted)' }}
               >
                 清空

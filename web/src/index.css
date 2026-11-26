@@ -958,9 +958,13 @@
   background: rgba(255, 255, 255, 0.58);
   border: 1px solid rgba(255, 255, 255, 0.84);
   border-radius: 999px;
-  padding: 4px 12px;
+  height: 30px;
+  padding: 0 12px;
   font-size: 13px;
   font-weight: 520;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
@@ -1640,8 +1644,8 @@
 
 [data-style="glass"] .bl-popover {
   border-radius: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  background: rgba(255, 255, 255, 0.98);
   backdrop-filter: blur(42px) saturate(180%);
   -webkit-backdrop-filter: blur(42px) saturate(180%);
   box-shadow:
@@ -1654,7 +1658,7 @@
 
 [data-style="glass"][data-theme="dark"] .bl-popover {
   border-color: rgba(255, 255, 255, 0.18);
-  background: rgba(24, 27, 36, 0.95);
+  background: rgba(24, 27, 36, 0.98);
   box-shadow:
     0 0 0 0.5px rgba(0, 0, 0, 0.65),
     0 18px 48px rgba(0, 0, 0, 0.72),

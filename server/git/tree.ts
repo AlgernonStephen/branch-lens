@@ -23,7 +23,19 @@ export async function resolveRefToSha(repo: string, ref: string) {
         const untracked = await git(repo, 'ls-files', '--others', '--exclude-standard', '-z');
         for (const file of untracked.split('\0').filter(Boolean)) {
             hash.update(file);
-            hash.update(await fs.readFile(path.join(repo, file)));
+            const fullPath = path.join(repo, file);
+            try {
+                const stat = await fs.lstat(fullPath);
+                if (stat.isFile()) {
+                    hash.update(await fs.readFile(fullPath));
+                }
+                else if (stat.isSymbolicLink()) {
+                    hash.update(await fs.readlink(fullPath));
+                }
+            }
+            catch {
+                // ignore nested repos, directories, or transient files
+            }
         }
         return `working-${hash.digest('hex').slice(0, 16)}`;
     }
@@ -182,7 +194,7 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
     }
     visit(nodes.find(n => n.isBase)!);
     const head = nodes.find(n => n.ref === current) || nodes[0];
-    const trunkLogs = await git(root, 'log', '--first-parent', '-40', '--format=%H%x00%h%x00%s%x00%an%x00%aI', base);
+    const trunkLogs = await git(root, 'log', '--first-parent', '-120', '--format=%H%x00%h%x00%s%x00%an%x00%aI', base);
     const trunkCommits: CommitBrief[] = trunkLogs.split('\n').filter(Boolean).map(l => {
         const [sha, shortSha, subject, author, date] = l.split('\0');
         return {
