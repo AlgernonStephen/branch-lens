@@ -1,0 +1,175 @@
+import React from 'react';
+import type { CompareTarget } from '../../types';
+import type { LiveDiffSpot } from './lib/computeLiveDiffs';
+
+interface LiveDiffPanelProps {
+  route: string;
+  onRouteChange: (route: string) => void;
+  compareTargets: CompareTarget[];
+  liveDiffs: LiveDiffSpot[];
+  activeDiffIdx: number;
+  baseUrl: string | null;
+  targetUrl: string | null;
+  spotlightEnabled: boolean;
+  syncEnabled: boolean;
+  hasSavedSession: boolean;
+  isOnLoginScreen: boolean;
+  onFocusDiffSpot: (nextIndex: number) => void;
+  onToggleSpotlight: () => void;
+  onTriggerRescan: () => void;
+  onToggleSync: () => void;
+  onClearSession: () => void;
+}
+
+export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
+  route,
+  onRouteChange,
+  compareTargets,
+  liveDiffs,
+  activeDiffIdx,
+  baseUrl,
+  targetUrl,
+  spotlightEnabled,
+  syncEnabled,
+  hasSavedSession,
+  isOnLoginScreen,
+  onFocusDiffSpot,
+  onToggleSpotlight,
+  onTriggerRescan,
+  onToggleSync,
+  onClearSession,
+}) => {
+  if (compareTargets.length === 0 && liveDiffs.length === 0 && !hasSavedSession && !isOnLoginScreen) {
+    return null;
+  }
+
+  return (
+    <div
+      className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-10"
+      style={{
+        borderBottom: '1px solid var(--hair)',
+        background: 'var(--surface)',
+      }}
+    >
+      {/* 左：自动检测的改动页面直达胶囊 */}
+      <div className="flex items-center gap-2 flex-wrap min-w-0">
+        <span className="caps shrink-0">改动直达</span>
+        {compareTargets.slice(0, 5).map((t) => {
+          const active = route === t.route;
+          return (
+            <button
+              key={t.route}
+              type="button"
+              onClick={() => onRouteChange(t.route)}
+              title={`${t.route} · ${t.reason}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors text-[12px]"
+              style={{
+                background: active ? 'var(--accent-soft)' : 'transparent',
+                color: active ? 'var(--accent)' : 'var(--ink)',
+                border: `1px solid ${active ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                fontWeight: active ? 600 : 480,
+              }}
+            >
+              <span>{t.label}</span>
+              <span className="mono text-[10.5px] opacity-70">{t.route}</span>
+              {t.noLogin && /\/design-review\//i.test(t.route) && (
+                <span
+                  className="text-[10px] px-1 rounded"
+                  style={{ background: 'var(--accent)', color: '#fff' }}
+                >
+                  免登录
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 右：实时页面差异跳转器 + 同步操作 + 登录态 */}
+      <div className="flex items-center gap-3 shrink-0 flex-wrap">
+        {baseUrl && targetUrl && (
+          <div className="flex items-center gap-1.5">
+            {liveDiffs.length > 0 ? (
+              <>
+                <span
+                  className="mono font-semibold text-[11.5px] px-2 py-0.5 rounded-full"
+                  style={{
+                    background: 'var(--redline-soft, var(--accent-soft))',
+                    color: 'var(--redline, var(--accent))',
+                  }}
+                  title={liveDiffs[activeDiffIdx]?.label}
+                >
+                  ✦ 发现 {liveDiffs.length} 处页面差异
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onFocusDiffSpot(activeDiffIdx - 1)}
+                  className="bl-card-action mono"
+                  title="跳到上一处差异"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onFocusDiffSpot(activeDiffIdx + 1)}
+                  className="bl-card-action font-medium"
+                  style={{ color: 'var(--redline, var(--accent))' }}
+                  title={liveDiffs[activeDiffIdx]?.label || '定位到下一处差异'}
+                >
+                  定位差异 ({activeDiffIdx + 1}/{liveDiffs.length}) ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleSpotlight}
+                  className="hover:underline underline-offset-4"
+                  style={{ color: 'var(--muted)' }}
+                >
+                  {spotlightEnabled ? '高亮:开' : '高亮:关'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onTriggerRescan}
+                className="hover:underline underline-offset-4"
+                style={{ color: 'var(--muted)' }}
+                title="重新扫描当前双端页面找出差异元素"
+              >
+                ↻ 扫描页面差异
+              </button>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onToggleSync}
+          className="hover:underline underline-offset-4"
+          style={{
+            color: syncEnabled ? 'var(--accent)' : 'var(--muted)',
+            fontWeight: syncEnabled ? 600 : 450,
+          }}
+          title="开启后，在一侧滚动或切换页面将自动同步到另一侧"
+        >
+          同步联动：{syncEnabled ? '开' : '关'}
+        </button>
+
+        {hasSavedSession ? (
+          <span className="inline-flex items-center gap-1.5" style={{ color: '#15803d' }}>
+            <span>✓ 已同步登录态</span>
+            <button
+              type="button"
+              onClick={onClearSession}
+              className="hover:underline underline-offset-4"
+              style={{ color: 'var(--faint)' }}
+            >
+              清除
+            </button>
+          </span>
+        ) : isOnLoginScreen ? (
+          <span style={{ color: 'var(--muted)' }}>一侧登录后另一侧自动同步免登</span>
+        ) : null}
+      </div>
+    </div>
+  );
+};

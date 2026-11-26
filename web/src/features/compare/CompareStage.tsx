@@ -1,0 +1,231 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ViewportPreset } from '../../stores';
+import type { BranchNode, CompareTarget, PreviewInstance } from '../../types';
+import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
+import { LiveDiffPanel } from './LiveDiffPanel';
+import { ViewportRuler } from './ViewportRuler';
+import { useFrameBridge, type FrameSlot } from './hooks/useFrameBridge';
+import { useScrollSync } from './hooks/useScrollSync';
+import { useSessionCapture } from './hooks/useSessionCapture';
+import { useSpotlight } from './hooks/useSpotlight';
+import { buildFrameUrl } from './lib/buildFrameUrl';
+import { computeLiveDiffs } from './lib/computeLiveDiffs';
+import { StageCanvas } from './views/StageCanvas';
+
+export type { CompareViewMode };
+
+interface CompareStageProps {
+  branches: BranchNode[];
+  instances: Record<string, PreviewInstance>;
+  baseRef: string | null;
+  targetRef: string | null;
+  route: string;
+  onRouteChange: (route: string) => void;
+  compareTargets: CompareTarget[];
+  hasSavedSession: boolean;
+  onSessionSaved: () => void;
+  onClearSession: () => void;
+  viewport: ViewportPreset;
+  onViewportChange: (v: ViewportPreset) => void;
+  onBaseChange: (ref: string) => void;
+  onTargetChange: (ref: string) => void;
+  onSwap: () => void;
+  onRetryStart: (ref: string) => void;
+  onGoAnnotate: () => void;
+  onBackToTree: () => void;
+  onOpenLogs: () => void;
+}
+
+export const CompareStage: React.FC<CompareStageProps> = ({
+  branches,
+  instances,
+  baseRef,
+  targetRef,
+  route,
+  onRouteChange,
+  compareTargets,
+  hasSavedSession,
+  onSessionSaved,
+  onClearSession,
+  viewport,
+  onViewportChange,
+  onBaseChange,
+  onTargetChange,
+  onSwap,
+  onRetryStart,
+  onGoAnnotate,
+  onBackToTree,
+  onOpenLogs,
+}) => {
+  const [viewMode, setViewMode] = useState<CompareViewMode>('split');
+  const [sliderPos, setSliderPos] = useState(50);
+  const [opacity, setOpacity] = useState(50);
+  const [draggingSlider, setDraggingSlider] = useState(false);
+  const [holdingOriginal, setHoldingOriginal] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [syncEnabled, setSyncEnabled] = useState(true);
+
+  const sliderContainerRef = useRef<HTMLDivElement>(null);
+  const iframeARef = useRef<HTMLIFrameElement>(null);
+  const iframeBRef = useRef<HTMLIFrameElement>(null);
+
+  const bridgeA = useFrameBridge(iframeARef, 'a', route);
+  const bridgeB = useFrameBridge(iframeBRef, 'b', route);
+  const { post: postA, rescan: rescanA, resetSnapshot: resetSnapshotA } = bridgeA;
+  const { post: postB, rescan: rescanB, resetSnapshot: resetSnapshotB } = bridgeB;
+
+  const baseInst = baseRef ? instances[baseRef] : undefined;
+  const targetInst = targetRef ? instances[targetRef] : undefined;
+  const baseLabel = branches.find((b) => b.ref === baseRef)?.label || baseRef || '未选择';
+  const targetLabel = branches.find((b) => b.ref === targetRef)?.label || targetRef || '未选择';
+
+  const baseUrl = buildFrameUrl(baseInst?.status === 'ready' ? baseInst.previewUrl : null, route, reloadNonce, 'a');
+  const targetUrl = buildFrameUrl(targetInst?.status === 'ready' ? targetInst.previewUrl : null, route, reloadNonce, 'b');
+
+  const liveDiffs = useMemo(
+    () => computeLiveDiffs(bridgeA.snapshot, bridgeB.snapshot),
+    [bridgeA.snapshot, bridgeB.snapshot],
+  );
+  const isOnLoginScreen = !!(bridgeA.snapshot?.isLoginLike || bridgeB.snapshot?.isLoginLike);
+
+  const postToFrame = useCallback(
+    (slot: FrameSlot, payload: Record<string, unknown>) => {
+      if (slot === 'a') postA(payload);
+      else postB(payload);
+    },
+    [postA, postB],
+  );
+
+  const triggerDomRescan = useCallback(() => {
+    rescanA();
+    rescanB();
+  }, [rescanA, rescanB]);
+
+  const { spotlightEnabled, activeDiffIdx, toggleSpotlight, resetActiveDiff, focusDiffSpot } =
+    useSpotlight(liveDiffs, postToFrame);
+
+  useEffect(() => {
+    resetSnapshotA();
+    resetSnapshotB();
+    resetActiveDiff();
+  }, [route, baseRef, targetRef, reloadNonce, resetSnapshotA, resetSnapshotB, resetActiveDiff]);
+
+  useScrollSync(syncEnabled, { iframeARef, iframeBRef, postToFrame, rescanAll: triggerDomRescan });
+  useSessionCapture({
+    iframeARef,
+    iframeBRef,
+    postToFrame,
+    onSessionSaved,
+    isLoginLikeA: bridgeA.snapshot?.isLoginLike,
+    isLoginLikeB: bridgeB.snapshot?.isLoginLike,
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.repeat) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        setHoldingOriginal(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setHoldingOriginal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draggingSlider) return;
+    const onMove = (e: MouseEvent) => {
+      const rect = sliderContainerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
+      setSliderPos(pct);
+    };
+    const onUp = () => setDraggingSlider(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingSlider]);
+
+  return (
+    <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
+      <CompareToolbar
+        branches={branches}
+        baseRef={baseRef}
+        targetRef={targetRef}
+        viewMode={viewMode}
+        opacity={opacity}
+        holdingOriginal={holdingOriginal}
+        onViewModeChange={setViewMode}
+        onOpacityChange={setOpacity}
+        onHoldingOriginalChange={setHoldingOriginal}
+        onBaseChange={onBaseChange}
+        onTargetChange={onTargetChange}
+        onSwap={onSwap}
+        onReload={() => setReloadNonce((n) => n + 1)}
+        onGoAnnotate={onGoAnnotate}
+        onBackToTree={onBackToTree}
+      />
+
+      <LiveDiffPanel
+        route={route}
+        onRouteChange={onRouteChange}
+        compareTargets={compareTargets}
+        liveDiffs={liveDiffs}
+        activeDiffIdx={activeDiffIdx}
+        baseUrl={baseUrl}
+        targetUrl={targetUrl}
+        spotlightEnabled={spotlightEnabled}
+        syncEnabled={syncEnabled}
+        hasSavedSession={hasSavedSession}
+        isOnLoginScreen={isOnLoginScreen}
+        onFocusDiffSpot={focusDiffSpot}
+        onToggleSpotlight={toggleSpotlight}
+        onTriggerRescan={triggerDomRescan}
+        onToggleSync={() => setSyncEnabled((v) => !v)}
+        onClearSession={onClearSession}
+      />
+
+      <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">
+        <StageCanvas
+          viewMode={viewMode}
+          holdingOriginal={holdingOriginal}
+          sliderPos={sliderPos}
+          opacity={opacity}
+          draggingSlider={draggingSlider}
+          viewport={viewport}
+          branches={branches}
+          baseRef={baseRef}
+          targetRef={targetRef}
+          baseLabel={baseLabel}
+          targetLabel={targetLabel}
+          baseUrl={baseUrl}
+          targetUrl={targetUrl}
+          baseInst={baseInst}
+          targetInst={targetInst}
+          sliderContainerRef={sliderContainerRef}
+          iframeARef={iframeARef}
+          iframeBRef={iframeBRef}
+          onDragStart={() => setDraggingSlider(true)}
+          onBaseChange={onBaseChange}
+          onTargetChange={onTargetChange}
+          onRetryStart={onRetryStart}
+          onBackToTree={onBackToTree}
+          onOpenLogs={onOpenLogs}
+        />
+
+        <ViewportRuler route={route} viewport={viewport} onViewportChange={onViewportChange} />
+      </div>
+    </div>
+  );
+};

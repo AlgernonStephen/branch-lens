@@ -1,6 +1,6 @@
 import React from 'react';
 import { BranchTree } from '../components/BranchTree';
-import { CompareStage } from '../components/CompareStage';
+import { CompareStage } from '../features/compare/CompareStage';
 import { AiAnnotator } from '../components/AiAnnotator';
 import {
   useAnalysisStore,
