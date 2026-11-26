@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, chmod, access, rm, realpath } from
 import path from 'node:path';
 import os from 'node:os';
 import { PNG } from 'pngjs';
+import pixelmatch from 'pixelmatch';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
 import { TaskStore } from './taskStore.js';
@@ -1359,6 +1360,68 @@ test('M2 Round 3（项1）：基于真实 diff PNG 逐像素验收——(a) 跨�
     assert.equal(resC.hitRate, Number((5000 / 15000).toFixed(4)), '命中率应按去重并集 maskArea=15000 计算');
     assert.equal(resC.sideEffects.length, 0);
     assert.equal(resC.passed, true);
+});
+
+test('M2-B1 回归（minor）：使用真实 pixelmatch（与 annotate 相同参数）生成差异图并验证逐像素验收', () => {
+    const W = 200;
+    const H = 200;
+    const totalPixels = W * H; // 40000 px
+
+    const fillRect = (
+        png: PNG,
+        rect: { x: number; y: number; width: number; height: number },
+        rgba: [number, number, number, number]
+    ) => {
+        for (let y = rect.y; y < rect.y + rect.height; y++) {
+            for (let x = rect.x; x < rect.x + rect.width; x++) {
+                const idx = (y * png.width + x) * 4;
+                png.data[idx] = rgba[0];
+                png.data[idx + 1] = rgba[1];
+                png.data[idx + 2] = rgba[2];
+                png.data[idx + 3] = rgba[3];
+            }
+        }
+    };
+
+    // 构造两张 200×200 真实 PNG：全图一致浅灰背景，仅 [20..50, 20..40]（30×20 = 600 px）变为高对比蓝色
+    const basePng = new PNG({ width: W, height: H });
+    const targetPng = new PNG({ width: W, height: H });
+    fillRect(basePng, { x: 0, y: 0, width: W, height: H }, [240, 242, 245, 255]);
+    fillRect(targetPng, { x: 0, y: 0, width: W, height: H }, [240, 242, 245, 255]);
+    fillRect(targetPng, { x: 20, y: 20, width: 30, height: 20 }, [24, 90, 220, 255]);
+
+    const diffPng = new PNG({ width: W, height: H });
+    // 与 server/ai/diffRegions.ts 中完全一致的 pixelmatch 参数
+    const matchedDiffCount = pixelmatch(basePng.data, targetPng.data, diffPng.data, W, H, {
+        threshold: 0.12,
+        includeAA: false,
+        diffMask: true
+    });
+    assert.equal(matchedDiffCount, 600, 'pixelmatch 应精确识别局部 30×20 变化区域（600 px）');
+    const diffBuffer = PNG.sync.write(diffPng);
+
+    const diffRegion = makeSampleRegion(1, 20, 20, 30, 20, 1);
+    const ann = makeMockAnnotation('main', 'bl/task-real-pm', [diffRegion], '3333333333333333', '/', W, H);
+
+    // 场景 1：原批注区域覆盖变化区 [10..60, 10..50]（2000 px）→ 600 px 全部命中，未变化背景 0 误报
+    const targetHit = [makeSampleRegion(1, 10, 10, 50, 40, 0.05)];
+    const resHit = evaluateVerificationFromDiffPng(targetHit, ann, diffBuffer, 0.005);
+    assert.equal(resHit.insideChanged, 600, '真实 pixelmatch 输出的变化像素应全部计入 insideChanged');
+    assert.equal(resHit.outsideChanged, 0, '未变化的背景像素绝不可被误识别为差异像素');
+    assert.deepEqual(resHit.hitRegions, [1]);
+    assert.equal(resHit.hitRate, Number((600 / 2000).toFixed(4)));
+    assert.equal(resHit.sideEffects.length, 0);
+    assert.equal(resHit.passed, true);
+
+    // 场景 2：原批注区域位于无关位置 [120..170, 120..170] → mask 内 0 变化，mask 外 600 px 报告副作用
+    const targetMiss = [makeSampleRegion(2, 120, 120, 50, 50, 0.05)];
+    const resMiss = evaluateVerificationFromDiffPng(targetMiss, ann, diffBuffer, 0.005);
+    assert.equal(resMiss.insideChanged, 0);
+    assert.equal(resMiss.outsideChanged, 600);
+    assert.equal(resMiss.outsideRatio, 600 / totalPixels);
+    assert.deepEqual(resMiss.hitRegions, []);
+    assert.equal(resMiss.sideEffects.length, 1);
+    assert.equal(resMiss.passed, false);
 });
 
 test('M2 Round 3（项2）：采纳后清理失败保持 accepted 且带 cleanupError，调用 /cleanup 重试删除残留分支和 worktree 且不重复 squash', { timeout: TEST_TIMEOUT_MS }, async () => {
