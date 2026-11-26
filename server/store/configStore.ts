@@ -34,9 +34,10 @@ export class ConfigStore {
     async select(repoPath: string) {
         const c = await this.read();
         c.activeRepoPath = repoPath;
+        const existing = c.recentRepos.find(r => r.path === repoPath);
         c.recentRepos = [{
                 path: repoPath,
-                name: path.basename(repoPath),
+                name: existing?.name || path.basename(repoPath),
                 lastOpenedAt: new Date().toISOString()
             }, ...c.recentRepos.filter(r => r.path !== repoPath)].slice(0, 12);
         await this.save(c);

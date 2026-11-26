@@ -17,6 +17,16 @@ async function lock(dir: string) {
 }
 
 export async function installDeps(main: string, worktree: string, log: (s: string) => void, command?: string) {
+    if (!command) {
+        try {
+            await fs.access(path.join(worktree, 'package.json'));
+        }
+        catch (e) {
+            if ((e as NodeJS.ErrnoException).code === 'ENOENT')
+                return;
+            throw e;
+        }
+    }
     const l = await lock(worktree);
     const marker = path.join(worktree, '.branch-lens-lockhash');
     try {

@@ -82,6 +82,8 @@ export function createApp() {
     };
     const tree = async () => {
         const r = await repo(), c = await store.public(), t = await inspectRepo(r, c.repoConfig.baseBranch);
+        const recent = c.recentRepos.find(item => item.path === t.repoPath);
+        if (recent?.name) t.repoName = recent.name;
         t.instances = Object.fromEntries(pool.instances);
         const summaries = await latestSummaries(t.repoHash);
         for (const b of t.branches) {
@@ -130,12 +132,13 @@ export function createApp() {
         const { repoPath } = await c.req.json();
         if (typeof repoPath !== 'string' || !repoPath)
             throw new Error('请输入仓库路径');
-        const t = await inspectRepo(path.resolve(repoPath));
+        const resolved = await inspectRepo(path.resolve(repoPath));
         await pool.stopAll();
         pool.instances.clear();
-        await store.select(t.repoPath);
-        emit('repo:update', t);
-        return c.json(t);
+        await store.select(resolved.repoPath);
+        const full = await tree();
+        emit('repo:update', full);
+        return c.json(full);
     });
     app.get('/api/repo/tree', async (c) => c.json(await tree()));
     app.get('/api/repo/diff', async (c) => c.json(await getBranchDiff(await repo(), c.req.query('base') || '', c.req.query('target') || '', c.req.query('file'))));
