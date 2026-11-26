@@ -231,7 +231,7 @@ async function discoverStaticHtmlRoutes(repo: string, devCommand?: string): Prom
             return;
         }
         for (const entry of entries) {
-            if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'assets') continue;
+            if (entry.name.startsWith('.') || ['node_modules', 'assets', 'outputs', 'output', 'docs', 'qa', 'exports', 'design-previews', 'deployments', 'tmp', 'tests', 'test'].includes(entry.name)) continue;
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) {
                 await walk(full, depth + 1);
@@ -303,7 +303,10 @@ export async function discoverCompareTargets(
     }
 
     const allRoutesMap = new Map<string, DiscoveredRoute>();
-    for (const r of [...reactRoutes, ...nextRoutes, ...staticRoutes]) {
+    const combinedRoutes = reactRoutes.length > 0 || nextRoutes.length > 0
+        ? [...reactRoutes, ...nextRoutes]
+        : staticRoutes;
+    for (const r of combinedRoutes) {
         if (!allRoutesMap.has(r.route)) allRoutesMap.set(r.route, r);
     }
     const allRoutes = [...allRoutesMap.values()];
