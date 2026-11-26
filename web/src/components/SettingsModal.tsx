@@ -1,11 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { api } from '../api';
 import type { AiProviderType, AppConfigResponse, RepoOverrideConfig } from '../types';
 
 interface SettingsModalProps {
   open: boolean;
   config: AppConfigResponse | null;
   onSave: (payload: {
-    ai?: { provider: AiProviderType; apiKey?: string; baseUrl?: string; model?: string };
+    ai?: {
+      provider: AiProviderType;
+      apiKey?: string;
+      baseUrl?: string;
+      model?: string;
+      autoAnalyzeNewBranches?: boolean;
+    };
     repoConfig?: RepoOverrideConfig;
   }) => Promise<void>;
   onCleanWorktrees: () => Promise<void>;
@@ -13,15 +20,15 @@ interface SettingsModalProps {
 }
 
 const PROVIDER_DEFAULTS: Record<AiProviderType, { baseUrl: string; model: string; hint: string }> = {
+  gemini: {
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    model: 'gemini-2.5-flash',
+    hint: 'Google Gemini 原生多模态接口（支持 Google AI Studio 免费额度与赠额，自动同时读取前后版本截图 + Git Diff）。',
+  },
   openai: {
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
     hint: '兼容 OpenAI、通义千问 VL、DeepSeek、OpenRouter 及各类兼容中转接口。',
-  },
-  gemini: {
-    baseUrl: 'https://generativelanguage.googleapis.com',
-    model: 'gemini-2.5-flash',
-    hint: 'Google Gemini 原生多模态接口，适合高性价比中文视觉批注。',
   },
   anthropic: {
     baseUrl: 'https://api.anthropic.com/v1',
@@ -31,9 +38,15 @@ const PROVIDER_DEFAULTS: Record<AiProviderType, { baseUrl: string; model: string
   none: {
     baseUrl: '',
     model: '',
-    hint: '不调用外部大模型，仅使用本地像素差红框与 DOM 差异分析。',
+    hint: '不调用外部大模型，仅使用本地像素差红框与 Git 提交差异摘要。',
   },
 };
+
+const GEMINI_MODEL_PRESETS = [
+  { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash（推荐 · 免费额度高）' },
+  { id: 'gemini-2.5-pro', label: 'gemini-2.5-pro（深度分析）' },
+  { id: 'gemini-2.0-flash', label: 'gemini-2.0-flash（极速）' },
+];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -43,11 +56,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<'ai' | 'repo' | 'env'>('ai');
-  const [provider, setProvider] = useState<AiProviderType>('openai');
+  const [provider, setProvider] = useState<AiProviderType>('gemini');
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
+  const [autoAnalyzeNewBranches, setAutoAnalyzeNewBranches] = useState(true);
+  const [testingAi, setTestingAi] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [devCommand, setDevCommand] = useState('');
   const [installCommand, setInstallCommand] = useState('');
@@ -60,11 +76,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!config || !open) return;
-    setProvider(config.ai.provider);
-    setBaseUrl(config.ai.baseUrl || PROVIDER_DEFAULTS[config.ai.provider].baseUrl);
-    setModel(config.ai.model || PROVIDER_DEFAULTS[config.ai.provider].model);
+    const effectiveProvider: AiProviderType =
+      config.ai.provider === 'none' && !config.ai.hasApiKey ? 'gemini' : config.ai.provider;
+    setProvider(effectiveProvider);
+    setBaseUrl(config.ai.baseUrl || PROVIDER_DEFAULTS[effectiveProvider].baseUrl);
+    setModel(config.ai.model || PROVIDER_DEFAULTS[effectiveProvider].model);
     setApiKey('');
     setClearKey(false);
+    setAutoAnalyzeNewBranches(config.ai.autoAnalyzeNewBranches !== false);
+    setTestResult(null);
 
     setDevCommand(config.repoConfig.devCommand || '');
     setInstallCommand(config.repoConfig.installCommand || '');
@@ -105,6 +125,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           provider,
           baseUrl: baseUrl.trim(),
           model: model.trim(),
+          autoAnalyzeNewBranches,
           ...(clearKey ? { apiKey: '' } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         },
         repoConfig: {
@@ -120,6 +141,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setClearKey(false);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestAi = async () => {
+    setTestingAi(true);
+    setTestResult(null);
+    try {
+      const res = await api.testAi({
+        provider,
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      });
+      setTestResult({ ok: true, text: `✓ 连通成功 · ${res.model} (${res.latencyMs}ms)` });
+    } catch (err) {
+      setTestResult({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setTestingAi(false);
     }
   };
 
@@ -175,8 +214,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
+                      { id: 'gemini', label: 'Google Gemini（推荐）' },
                       { id: 'openai', label: 'OpenAI 兼容' },
-                      { id: 'gemini', label: 'Google Gemini' },
                       { id: 'anthropic', label: 'Claude' },
                       { id: 'none', label: '仅本地像素' },
                     ] as const
@@ -219,12 +258,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       placeholder={PROVIDER_DEFAULTS[provider].model}
                       className="sheet-input w-full h-8 text-xs mono"
                     />
+                    {provider === 'gemini' && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {GEMINI_MODEL_PRESETS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setModel(p.id)}
+                            className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
+                            style={{
+                              border: `1px solid ${model === p.id ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                              color: model === p.id ? 'var(--accent)' : 'var(--muted)',
+                              background: model === p.id ? 'var(--accent-soft)' : 'transparent',
+                            }}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div>
                     <div className="flex items-baseline justify-between mb-1">
                       <label className="caps">API KEY</label>
-                      {config?.ai.hasApiKey && !clearKey && (
+                      {config?.ai.hasApiKey && !clearKey ? (
                         <div className="flex items-baseline gap-2.5 text-[11px]">
                           <span className="mono" style={{ color: 'var(--muted)' }}>
                             已存 {config.ai.apiKeyMasked}
@@ -238,23 +296,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             清除
                           </button>
                         </div>
-                      )}
+                      ) : provider === 'gemini' ? (
+                        <a
+                          href="https://aistudio.google.com/apikey"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] hover:underline"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          获取 Google AI Studio Key ↗
+                        </a>
+                      ) : null}
                     </div>
-                    <input
-                      type="password"
-                      value={apiKey}
-                      onChange={(e) => {
-                        setApiKey(e.target.value);
-                        setClearKey(false);
-                      }}
-                      placeholder={
-                        config?.ai.hasApiKey && !clearKey
-                          ? '留空保持不变，或输入新 Key 替换'
-                          : '仅保存在本机 ~/.branch-lens/config.json'
-                      }
-                      className="sheet-input w-full h-8 text-xs mono"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="password"
+                        value={apiKey}
+                        onChange={(e) => {
+                          setApiKey(e.target.value);
+                          setClearKey(false);
+                          setTestResult(null);
+                        }}
+                        placeholder={
+                          config?.ai.hasApiKey && !clearKey
+                            ? '留空保持不变，或输入新 Key 替换'
+                            : provider === 'gemini'
+                              ? '粘贴 AIza...（仅存本机 ~/.branch-lens/config.json）'
+                              : '仅保存在本机 ~/.branch-lens/config.json'
+                        }
+                        className="sheet-input flex-1 h-8 text-xs mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleTestAi()}
+                        disabled={testingAi || (!apiKey.trim() && !config?.ai.hasApiKey)}
+                        className="sheet-btn shrink-0"
+                        style={{ height: 32, padding: '0 12px', fontSize: 12 }}
+                      >
+                        {testingAi ? '测试中…' : '测试连通'}
+                      </button>
+                    </div>
+                    {testResult && (
+                      <div
+                        className="mt-1.5 text-[11.5px] mono"
+                        style={{ color: testResult.ok ? '#15803d' : 'var(--redline, var(--accent))' }}
+                      >
+                        {testResult.text}
+                      </div>
+                    )}
                   </div>
+
+                  <label className="flex items-center gap-2.5 text-xs cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={autoAnalyzeNewBranches}
+                      onChange={(e) => setAutoAnalyzeNewBranches(e.target.checked)}
+                      style={{ accentColor: 'var(--accent)' }}
+                    />
+                    <span>新分支进来时，自动调用 AI 分析它与前置版本的差别（结果按分支 SHA 本地缓存）</span>
+                  </label>
                 </>
               )}
             </div>

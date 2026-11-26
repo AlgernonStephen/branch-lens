@@ -18,12 +18,23 @@ interface BranchTreeProps {
   onEnterCompare: () => void;
   onEnterAnnotate: () => void;
   onQuickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => void;
+  onComparePair: (baseRef: string, targetRef: string) => void;
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
   onBatchSnapshot: () => void;
   onSnapshotSingle: (ref: string) => void;
   snapshottingRef: string | null;
   batchSnapshotting: boolean;
   snapshotProgress: string;
+  aiHasKey: boolean;
+  aiModel: string;
+  autoAnalyze: boolean;
+  onToggleAutoAnalyze: () => void;
+  analyzingRefs: Record<string, boolean>;
+  batchAnalyzing: boolean;
+  analysisProgress: string;
+  onAnalyzeBranch: (ref: string, forceRefresh?: boolean) => void;
+  onAnalyzeAll: (forceRefresh?: boolean) => void;
+  onOpenSettings: () => void;
   onCleanWorktrees: () => void;
   cleaning: boolean;
 }
@@ -52,16 +63,28 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
   onEnterCompare,
   onEnterAnnotate,
   onQuickCompareWithBase,
+  onComparePair,
   onOpenFileDiff,
   onBatchSnapshot,
   onSnapshotSingle,
   snapshottingRef,
   batchSnapshotting,
   snapshotProgress,
+  aiHasKey,
+  aiModel,
+  autoAnalyze,
+  onToggleAutoAnalyze,
+  analyzingRefs,
+  batchAnalyzing,
+  analysisProgress,
+  onAnalyzeBranch,
+  onAnalyzeAll,
+  onOpenSettings,
   onCleanWorktrees,
   cleaning,
 }) => {
   const [keyword, setKeyword] = useState('');
+  const [expandedAnalysis, setExpandedAnalysis] = useState<Record<string, boolean>>({});
   const [showThumbs, setShowThumbs] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('branch-lens-show-thumbs');
@@ -261,6 +284,18 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     const idxRaw = indexMap.get(branch.ref) ?? 0;
     const idxNum = isGlass ? String(idxRaw) : String(idxRaw).padStart(2, '0');
     const subChildren = (childrenMap.get(branch.ref) || []).filter((c) => !c.isWorkingTree);
+    const analysis = branch.aiAnalysis ?? null;
+    const isAnalyzing = !!analyzingRefs[branch.ref];
+    const isExpanded = !!expandedAnalysis[branch.ref];
+
+    const toggleExpandAnalysis = () => {
+      if (!analysis && !isAnalyzing) {
+        setExpandedAnalysis((prev) => ({ ...prev, [branch.ref]: true }));
+        onAnalyzeBranch(branch.ref, false);
+        return;
+      }
+      setExpandedAnalysis((prev) => ({ ...prev, [branch.ref]: !prev[branch.ref] }));
+    };
 
     return (
       <div className="flex flex-col items-stretch w-full min-w-0">
@@ -306,10 +341,161 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               </div>
             </div>
 
-            <p className="bl-node-subject mt-2 truncate">
-              {branch.aiSummary || branch.subject || '无提交说明'}
-            </p>
+            <div className="mt-2 flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {analysis?.aiPowered && (
+                  <span
+                    className="mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
+                    style={{
+                      background: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                    }}
+                    title={analysis.usedScreenshots ? 'Gemini 多模态（画面+代码）分析' : 'AI 代码差异分析'}
+                  >
+                    ✦ AI
+                  </span>
+                )}
+                <p className="bl-node-subject truncate min-w-0">
+                  {analysis?.summary || branch.aiSummary || branch.subject || '无提交说明'}
+                </p>
+              </div>
+              {!branch.isBase && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!isAnalyzing) toggleExpandAnalysis();
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && !isAnalyzing) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      toggleExpandAnalysis();
+                    }
+                  }}
+                  className="bl-card-action shrink-0 font-medium text-[11px] whitespace-nowrap"
+                  style={{ color: analysis?.aiPowered || isExpanded ? 'var(--accent)' : 'var(--muted)' }}
+                  title="查看 AI 分析此分支与前置版本的具体差别"
+                >
+                  {isAnalyzing ? '分析中…' : isExpanded ? '收起' : '✦ 解读'}
+                </span>
+              )}
+            </div>
           </button>
+
+          {/* 展开的「与前置版本差别」AI 解析面板 */}
+          {(isExpanded || isAnalyzing) && (
+            <div
+              className="mt-2.5 p-3 text-xs space-y-2 relative z-10"
+              style={{
+                borderRadius: isGlass ? '14px' : '0px',
+                background: isGlass ? 'rgba(0, 113, 227, 0.055)' : 'var(--surface)',
+                border: '1px solid var(--hair)',
+              }}
+            >
+              {isAnalyzing ? (
+                <div className="flex items-center gap-2.5 py-1">
+                  <div className="bl-spinner" style={{ width: 15, height: 15 }} />
+                  <span style={{ color: 'var(--muted)' }}>
+                    正在调用 {aiHasKey ? aiModel : '本地分析器'} 对比前置版本差异…
+                  </span>
+                </div>
+              ) : analysis ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span className="caps">对比前置</span>
+                      <span className="mono font-medium truncate max-w-[160px]" style={{ color: 'var(--ink)' }}>
+                        {analysis.comparedToLabel}
+                      </span>
+                      {analysis.usedScreenshots && (
+                        <span
+                          className="mono text-[10px] px-1.5 py-0.5 rounded-full"
+                          style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                        >
+                          画面+代码
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {analysis.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="text-[10.5px] px-1.5 py-0.5 rounded-full"
+                          style={{
+                            border: '1px solid var(--hair-strong)',
+                            color: 'var(--muted)',
+                          }}
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {analysis.highlights.length > 0 && (
+                    <ul className="space-y-1 pl-3.5 list-disc" style={{ color: 'var(--ink)' }}>
+                      {analysis.highlights.map((item, i) => (
+                        <li key={i} className="leading-relaxed text-[12px]">
+                          {item}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {!analysis.aiPowered && (
+                    <div
+                      className="pt-1.5 flex items-center justify-between gap-2 flex-wrap text-[11px]"
+                      style={{ borderTop: '1px dashed var(--hair)', color: 'var(--muted)' }}
+                    >
+                      <span className="truncate">{analysis.fallbackReason || '当前为本地 Git 差异摘要'}</span>
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="sheet-link shrink-0 text-[11px]"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        配 Gemini Key →
+                      </button>
+                    </div>
+                  )}
+
+                  <div
+                    className="pt-1.5 flex items-center justify-between gap-2 text-[11px]"
+                    style={{ borderTop: '1px solid var(--hair)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onComparePair(analysis.comparedToRef, branch.ref)}
+                      className="font-medium hover:underline underline-offset-4"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      直接对比前置版本 →
+                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onAnalyzeBranch(branch.ref, true)}
+                        className="hover:underline underline-offset-4"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        重新分析
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedAnalysis((prev) => ({ ...prev, [branch.ref]: false }))}
+                        className="hover:underline underline-offset-4"
+                        style={{ color: 'var(--faint)' }}
+                      >
+                        收起
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          )}
 
           {showThumbs && (
             branch.thumbnailUrl ? (
@@ -479,6 +665,40 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => onAnalyzeAll(false)}
+                disabled={batchAnalyzing}
+                className="bl-pill-action disabled:opacity-40"
+                style={{ color: 'var(--accent)', fontWeight: 600 }}
+                title={
+                  aiHasKey
+                    ? `使用 ${aiModel} 批量分析所有分支与前置版本的差别`
+                    : '批量生成分支与前置版本的差别摘要（在设置中填入 Google Gemini Key 即可启用多模态深度分析）'
+                }
+              >
+                {batchAnalyzing ? 'AI 分析中…' : '✦ AI 分析全部分支'}
+              </button>
+              <button
+                type="button"
+                onClick={onToggleAutoAnalyze}
+                className="bl-pill-action"
+                style={{ fontWeight: autoAnalyze ? 600 : 500 }}
+                title="开启且配置 Gemini Key 后，新分支进来时自动分析它与前置版本的差别"
+              >
+                新分支自动分析：{autoAnalyze ? '开' : '关'}
+              </button>
+              {!aiHasKey && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="bl-pill-action"
+                  style={{ color: 'var(--accent)' }}
+                  title="填入你的 Google Gemini API Key 启用免费额度多模态分析"
+                >
+                  配置 Gemini Key →
+                </button>
+              )}
+              <button
+                type="button"
                 onClick={onCleanWorktrees}
                 disabled={cleaning}
                 className="bl-pill-action disabled:opacity-40"
@@ -488,9 +708,10 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
             </div>
           </div>
 
-          {snapshotProgress && (
-            <div className="mb-6 text-center mono text-xs font-medium" style={{ color: 'var(--accent)' }}>
-              {snapshotProgress}
+          {(snapshotProgress || analysisProgress) && (
+            <div className="mb-6 text-center mono text-xs font-medium space-y-1" style={{ color: 'var(--accent)' }}>
+              {analysisProgress && <div>✦ {analysisProgress}</div>}
+              {snapshotProgress && <div>{snapshotProgress}</div>}
             </div>
           )}
 

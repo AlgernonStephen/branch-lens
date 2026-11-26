@@ -3,6 +3,7 @@ import type {
   AnnotationResult,
   AppConfigResponse,
   BatchSnapshotItem,
+  BranchAnalysis,
   BranchDiffResponse,
   PreviewInstance,
   RepoOverrideConfig,
@@ -100,6 +101,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  analyzeBranches: (payload: { refs?: string[]; forceRefresh?: boolean }) =>
+    request<BranchAnalysis[]>('/api/branches/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  testAi: (payload: Partial<AiConfigInput>) =>
+    request<{ ok: true; provider: string; model: string; latencyMs: number }>('/api/ai/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function subscribeEvents(onEvent: (event: SseEventPayload) => void): () => void {
@@ -115,6 +128,7 @@ export function subscribeEvents(onEvent: (event: SseEventPayload) => void): () =
       'instance:log',
       'ai:progress',
       'snapshot:update',
+      'analysis:update',
       'repo:update',
     ];
     for (const type of types) {

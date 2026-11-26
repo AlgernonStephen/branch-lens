@@ -14,7 +14,12 @@ const defaults = (): Config => ({
     activeRepoPath: null,
     recentRepos: [],
     repoConfigs: {},
-    ai: { provider: 'none' }
+    ai: {
+        provider: 'gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        model: 'gemini-2.5-flash',
+        autoAnalyzeNewBranches: true
+    }
 });
 export class ConfigStore {
     async read(): Promise<Config> {
@@ -61,8 +66,18 @@ export class ConfigStore {
     async effectiveAi() {
         const c = await this.read();
         const a = c.ai;
-        const env = a.provider === 'openai' ? process.env.OPENAI_API_KEY : a.provider === 'gemini' ? process.env.GEMINI_API_KEY : a.provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : undefined;
-        return { ...a, apiKey: a.apiKey === undefined ? env : a.apiKey };
+        const env = a.provider === 'openai'
+            ? process.env.OPENAI_API_KEY
+            : a.provider === 'gemini'
+                ? (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
+                : a.provider === 'anthropic'
+                    ? process.env.ANTHROPIC_API_KEY
+                    : undefined;
+        return {
+            ...a,
+            apiKey: a.apiKey === undefined || a.apiKey === '' ? env : a.apiKey,
+            autoAnalyzeNewBranches: a.autoAnalyzeNewBranches !== false
+        };
     }
     async public(): Promise<AppConfigResponse> {
         const c = await this.read();
@@ -77,7 +92,8 @@ export class ConfigStore {
                 baseUrl: ai.baseUrl || '',
                 model: ai.model || '',
                 hasApiKey: !!key,
-                apiKeyMasked: key ? `${key.slice(0, 3)}****${key.slice(-4)}` : ''
+                apiKeyMasked: key ? `${key.slice(0, 3)}****${key.slice(-4)}` : '',
+                autoAnalyzeNewBranches: ai.autoAnalyzeNewBranches !== false
             },
             chromePath: await findChrome()
         };

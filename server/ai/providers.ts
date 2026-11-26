@@ -62,3 +62,148 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
         regions: Partial<AnnotatedRegion>[];
     };
 }
+
+async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000): Promise<unknown> {
+    if (!ai.apiKey || ai.provider === 'none')
+        throw new Error('未配置 AI 密钥');
+    const encodedImages = images.map(b => b.toString('base64'));
+    let url: string, headers: Record<string, string> = { 'content-type': 'application/json' }, body: unknown;
+    if (ai.provider === 'gemini') {
+        const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+        const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
+        url = `${versioned}/models/${encodeURIComponent(ai.model || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(ai.apiKey)}`;
+        body = {
+            contents: [{
+                parts: [
+                    { text: prompt },
+                    ...encodedImages.map(data => ({ inline_data: { mime_type: 'image/png', data } }))
+                ]
+            }],
+            generationConfig: { responseMimeType: 'application/json' }
+        };
+    }
+    else if (ai.provider === 'anthropic') {
+        url = `${(ai.baseUrl || 'https://api.anthropic.com/v1').replace(/\/$/, '')}/messages`;
+        headers['x-api-key'] = ai.apiKey;
+        headers['anthropic-version'] = '2023-06-01';
+        body = {
+            model: ai.model || 'claude-3-5-sonnet-latest',
+            max_tokens: 2048,
+            messages: [{
+                role: 'user',
+                content: [
+                    { type: 'text', text: prompt },
+                    ...encodedImages.map(data => ({
+                        type: 'image',
+                        source: { type: 'base64', media_type: 'image/png', data }
+                    }))
+                ]
+            }]
+        };
+    }
+    else {
+        url = `${(ai.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`;
+        headers.authorization = `Bearer ${ai.apiKey}`;
+        body = {
+            model: ai.model || 'gpt-4o-mini',
+            response_format: { type: 'json_object' },
+            messages: [{
+                role: 'user',
+                content: encodedImages.length > 0
+                    ? [
+                        { type: 'text', text: prompt },
+                        ...encodedImages.map(data => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${data}` } }))
+                    ]
+                    : prompt
+            }]
+        };
+    }
+    let response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (ai.provider === 'openai' && response.status === 400) {
+        const { response_format: _ignored, ...retryBody } = body as Record<string, unknown>;
+        await response.body?.cancel();
+        response = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(retryBody),
+            signal: AbortSignal.timeout(timeoutMs)
+        });
+    }
+    if (!response.ok) {
+        let detail = '';
+        try {
+            const errJson: any = await response.json();
+            detail = errJson?.error?.message || errJson?.message || '';
+        }
+        catch {
+        }
+        throw new Error(`AI 服务请求失败（${response.status}${detail ? `：${detail.slice(0, 120)}` : ''}）`);
+    }
+    const data: any = await response.json();
+    const text = ai.provider === 'gemini'
+        ? data.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('')
+        : ai.provider === 'anthropic'
+            ? data.content?.map((p: any) => p.text || '').join('')
+            : data.choices?.[0]?.message?.content;
+    if (typeof text !== 'string' || !text.trim())
+        throw new Error('AI 返回内容无效');
+    return JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
+}
+
+export async function analyzeBranchDiff(ai: AiConfigInput, input: {
+    branchLabel: string;
+    comparedToLabel: string;
+    commits: string[];
+    files: ChangedFileStat[];
+    patch: string;
+    baseScreenshot?: Buffer | null;
+    targetScreenshot?: Buffer | null;
+}): Promise<{ summary: string; highlights: string[]; tags: string[] }> {
+    const imgs: Buffer[] = [];
+    if (input.baseScreenshot && input.targetScreenshot) {
+        imgs.push(input.baseScreenshot, input.targetScreenshot);
+    }
+    const visualNote = imgs.length === 2
+        ? '同时附带了两张页面截图：第 1 张是前置版本，第 2 张是当前分支。请结合画面视觉变化与代码差异一起分析。'
+        : '当前仅提供代码提交记录与 Diff 差异，请结合改动内容清晰概括页面与功能差别。';
+    const prompt = [
+        `你是资深前端产品与 UI/UX 审查专家。请分析新分支「${input.branchLabel}」相比前置版本「${input.comparedToLabel}」的具体差别。`,
+        visualNote,
+        '请用自然、精炼、产品视角的简体中文严格返回 JSON（不要 Markdown 包裹）：',
+        '{"summary":"一句话核心变化总结（22~42字，直接说清改了什么）","highlights":["具体变化点1（画面/交互/功能层面）","具体变化点2","具体变化点3"],"tags":["标签1","标签2"]}',
+        '要求：highlights 给 2~4 条，每条简明扼要（15~45字）；tags 从 ["UI 视觉","布局调整","交互升级","新增功能","问题修复","文案优化","样式重构","逻辑调整"] 中选 1~2 个。',
+        `提交记录：${JSON.stringify(input.commits.slice(0, 12))}`,
+        `改动文件：${JSON.stringify(input.files.slice(0, 25))}`,
+        `核心 Diff 片段：\n${input.patch.slice(0, 11000)}`
+    ].join('\n');
+
+    const raw = (await callJsonLlm(ai, prompt, imgs, 60000)) as {
+        summary?: string;
+        highlights?: string[];
+        tags?: string[];
+    };
+    if (!raw || typeof raw.summary !== 'string' || !raw.summary.trim()) {
+        throw new Error('AI 返回的分析摘要为空');
+    }
+    return {
+        summary: raw.summary.trim(),
+        highlights: Array.isArray(raw.highlights) ? raw.highlights.filter(x => typeof x === 'string' && x.trim()).slice(0, 5) : [],
+        tags: Array.isArray(raw.tags) ? raw.tags.filter(x => typeof x === 'string' && x.trim()).slice(0, 3) : []
+    };
+}
+
+export async function testAiConnection(ai: AiConfigInput): Promise<{ ok: true; provider: string; model: string; latencyMs: number }> {
+    const start = Date.now();
+    await callJsonLlm(ai, '请严格返回 JSON：{"ok":true}', [], 25000);
+    return {
+        ok: true,
+        provider: ai.provider,
+        model: ai.model || (ai.provider === 'gemini' ? 'gemini-2.5-flash' : ai.provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'),
+        latencyMs: Date.now() - start
+    };
+}

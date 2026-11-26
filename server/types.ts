@@ -17,6 +17,23 @@ export interface CommitBrief {
   relativeDate: string;
 }
 
+export interface BranchAnalysis {
+  ref: string;
+  sha: string;
+  comparedToRef: string;
+  comparedToSha: string;
+  comparedToLabel: string;
+  summary: string;
+  highlights: string[];
+  tags: string[];
+  aiPowered: boolean;
+  aiProvider?: string;
+  aiModel?: string;
+  usedScreenshots: boolean;
+  fallbackReason?: string;
+  createdAt: string;
+}
+
 export interface BranchNode {
   /** 分支名；特殊值 '__working__' 表示当前工作区（含未提交改动） */
   ref: string;
@@ -49,6 +66,7 @@ export interface BranchNode {
   dirtyFilesCount?: number;
   thumbnailUrl?: string | null;
   aiSummary?: string | null;
+  aiAnalysis?: BranchAnalysis | null;
 }
 
 export type InstanceStatus =
@@ -155,6 +173,7 @@ export interface AiConfigInput {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  autoAnalyzeNewBranches?: boolean;
 }
 
 export interface AiConfigPublic {
@@ -163,6 +182,7 @@ export interface AiConfigPublic {
   model: string;
   hasApiKey: boolean;
   apiKeyMasked: string;
+  autoAnalyzeNewBranches: boolean;
 }
 
 export interface RepoOverrideConfig {
@@ -205,6 +225,6 @@ export interface BatchSnapshotItem {
 }
 
 export interface SseEventPayload {
-  type: 'instance:update' | 'instance:log' | 'ai:progress' | 'snapshot:update' | 'repo:update';
+  type: 'instance:update' | 'instance:log' | 'ai:progress' | 'snapshot:update' | 'analysis:update' | 'repo:update';
   data: unknown;
 }

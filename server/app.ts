@@ -11,7 +11,9 @@ import { cleanRepoWorktrees } from './git/worktree.js';
 import { InstancePool } from './runner/pool.js';
 import { capturePage } from './ai/capture.js';
 import { annotate } from './ai/annotate.js';
-import type { BatchSnapshotItem } from './types.js';
+import { analyzeBranchEvolution, loadCachedBranchAnalyses } from './ai/branchAnalysis.js';
+import { testAiConnection } from './ai/providers.js';
+import type { BatchSnapshotItem, BranchAnalysis } from './types.js';
 function snapshotFolder(ref: string, sha: string): string {
     const safeRef = ref.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
     const refHash = createHash('sha256').update(ref).digest('hex').slice(0, 8);
@@ -86,11 +88,16 @@ export function createApp() {
         const recent = c.recentRepos.find(item => item.path === t.repoPath);
         if (recent?.name) t.repoName = recent.name;
         t.instances = Object.fromEntries(pool.instances);
-        const summaries = await latestSummaries(t.repoHash);
+        const [summaries, analyses] = await Promise.all([
+            latestSummaries(t.repoHash),
+            loadCachedBranchAnalyses(t.repoHash)
+        ]);
         for (const b of t.branches) {
             const sha = b.isWorkingTree ? await resolveRefToSha(r, b.ref) : b.sha;
             const folder = snapshotFolder(b.ref, sha);
-            b.aiSummary = summaries.get(JSON.stringify([b.ref, sha])) || null;
+            const key = JSON.stringify([b.ref, sha]);
+            b.aiAnalysis = analyses.get(key) || null;
+            b.aiSummary = b.aiAnalysis?.summary || summaries.get(key) || null;
             try {
                 await fs.access(path.join(dataHome(), 'snapshots', t.repoHash, folder, 'thumbnail.png'));
                 b.thumbnailUrl = `/api/assets/snapshots/${t.repoHash}/${folder}/thumbnail.png`;
@@ -164,6 +171,52 @@ export function createApp() {
     app.post('/api/annotate', async (c) => {
         const input = await c.req.json();
         return c.json(await annotate(await repo(), pool, store, input, message => emit('ai:progress', { message })));
+    });
+    app.post('/api/ai/test', async (c) => {
+        const body = await c.req.json().catch(() => ({}));
+        const effective = await store.effectiveAi();
+        const probe = {
+            provider: body.provider || effective.provider,
+            baseUrl: body.baseUrl !== undefined ? body.baseUrl : effective.baseUrl,
+            model: body.model !== undefined ? body.model : effective.model,
+            apiKey: body.apiKey && !/^\S*\*+\S*$/.test(body.apiKey) ? body.apiKey : effective.apiKey
+        };
+        return c.json(await testAiConnection(probe));
+    });
+    app.post('/api/branches/analyze', async (c) => {
+        const gen = repoGeneration;
+        const input = await c.req.json().catch(() => ({}));
+        const r = await repo(), t = await tree();
+        const targetRefs: string[] = Array.isArray(input.refs) && input.refs.length > 0
+            ? input.refs
+            : t.branches.filter(b => !b.isBase).map(b => b.ref);
+        const forceRefresh = !!input.forceRefresh;
+        const results: BranchAnalysis[] = [];
+        for (const [index, ref] of targetRefs.entries()) {
+            if (gen !== repoGeneration) break;
+            const branch = t.branches.find(b => b.ref === ref);
+            if (!branch) continue;
+            emit('analysis:update', { ref, status: 'analyzing', message: `AI 正在分析 (${index + 1}/${targetRefs.length})：${branch.label}` });
+            try {
+                const analysis = await analyzeBranchEvolution(r, branch, t.branches, t.baseBranch, store, forceRefresh);
+                results.push(analysis);
+                emit('analysis:update', {
+                    ref,
+                    status: 'ok',
+                    analysis,
+                    message: `已完成 AI 分析 (${index + 1}/${targetRefs.length})：${branch.label}`
+                });
+            }
+            catch (e) {
+                emit('analysis:update', {
+                    ref,
+                    status: 'error',
+                    error: e instanceof Error ? e.message : '分析失败',
+                    message: `分析失败 (${index + 1}/${targetRefs.length})：${branch.label}`
+                });
+            }
+        }
+        return c.json(results);
     });
     app.post('/api/snapshots/batch', async (c) => {
         const gen = repoGeneration;

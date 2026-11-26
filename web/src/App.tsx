@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, subscribeEvents } from './api';
 import type {
   AiConfigInput,
   AnnotationResult,
   AppConfigResponse,
+  BranchAnalysis,
   BranchDiffResponse,
   BranchNode,
   PreviewInstance,
@@ -61,6 +62,11 @@ export default function App() {
   const [batchSnapshotting, setBatchSnapshotting] = useState(false);
   const [snapshottingRef, setSnapshottingRef] = useState<string | null>(null);
   const [snapshotProgress, setSnapshotProgress] = useState('');
+
+  const [batchAnalyzing, setBatchAnalyzing] = useState(false);
+  const [analyzingRefs, setAnalyzingRefs] = useState<Record<string, boolean>>({});
+  const [analysisProgress, setAnalysisProgress] = useState('');
+  const autoAnalyzedKeysRef = useRef<Set<string>>(new Set());
 
   const [logOpen, setLogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -170,6 +176,33 @@ export default function App() {
             };
           });
         }
+      } else if (ev.type === 'analysis:update' && ev.data && typeof ev.data === 'object') {
+        const { ref, status, analysis, message } = ev.data as {
+          ref?: string;
+          status?: 'analyzing' | 'ok' | 'error';
+          analysis?: BranchAnalysis;
+          message?: string;
+        };
+        if (message) setAnalysisProgress(message);
+        if (ref) {
+          setAnalyzingRefs((prev) => {
+            const next = { ...prev };
+            if (status === 'analyzing') next[ref] = true;
+            else delete next[ref];
+            return next;
+          });
+        }
+        if (ref && analysis) {
+          setRepo((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              branches: prev.branches.map((b) =>
+                b.ref === ref ? { ...b, aiAnalysis: analysis, aiSummary: analysis.summary } : b,
+              ),
+            };
+          });
+        }
       } else if (ev.type === 'repo:update') {
         if (ev.data && typeof ev.data === 'object' && 'branches' in ev.data) {
           const nextTree = ev.data as RepoTreeResponse;
@@ -186,6 +219,9 @@ export default function App() {
     setGlobalError(null);
     setBatchSnapshotting(false);
     setSnapshotProgress('');
+    setBatchAnalyzing(false);
+    setAnalyzingRefs({});
+    setAnalysisProgress('');
     const tree = await api.selectRepo(repoPath);
     setRepo(tree);
     setInstances(tree.instances || {});
@@ -196,6 +232,97 @@ export default function App() {
     const cfg = await api.getConfig();
     setConfig(cfg);
   };
+
+  const handleAnalyzeBranch = useCallback(async (ref: string, forceRefresh = false) => {
+    setAnalyzingRefs((prev) => ({ ...prev, [ref]: true }));
+    setAnalysisProgress(`正在用 AI 分析分支 ${ref} 与前置版本的差别…`);
+    try {
+      const results = await api.analyzeBranches({ refs: [ref], forceRefresh });
+      const item = results[0];
+      if (item) {
+        setRepo((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            branches: prev.branches.map((b) =>
+              b.ref === ref ? { ...b, aiAnalysis: item, aiSummary: item.summary } : b,
+            ),
+          };
+        });
+      }
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAnalyzingRefs((prev) => {
+        const next = { ...prev };
+        delete next[ref];
+        return next;
+      });
+      setTimeout(() => setAnalysisProgress(''), 2500);
+    }
+  }, []);
+
+  const handleAnalyzeAllBranches = useCallback(async (forceRefresh = false) => {
+    if (!repo) return;
+    const targets = repo.branches.filter((b) => !b.isBase).map((b) => b.ref);
+    if (targets.length === 0) return;
+    setBatchAnalyzing(true);
+    setAnalysisProgress(`正在分析 ${targets.length} 个分支与前置版本的差别…`);
+    try {
+      await api.analyzeBranches({ refs: targets, forceRefresh });
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBatchAnalyzing(false);
+      setTimeout(() => setAnalysisProgress(''), 3000);
+    }
+  }, [repo]);
+
+  const handleToggleAutoAnalyze = async () => {
+    if (!config) return;
+    const next = !config.ai.autoAnalyzeNewBranches;
+    const updated = await api.updateConfig({
+      ai: {
+        provider: config.ai.provider,
+        baseUrl: config.ai.baseUrl,
+        model: config.ai.model,
+        autoAnalyzeNewBranches: next,
+      },
+    });
+    setConfig(updated);
+  };
+
+  // 新分支进入时（或首次切到带未分析分支的项目），若已配置 Gemini/AI Key 且开启自动分析，则后台自动分析新分支差异
+  useEffect(() => {
+    if (!repo || !config?.ai.hasApiKey || !config.ai.autoAnalyzeNewBranches || batchAnalyzing) return;
+    const pending = repo.branches.filter((b) => {
+      if (b.isBase) return false;
+      if (b.aiAnalysis?.aiPowered) return false;
+      const key = `${repo.repoHash}:${b.ref}:${b.sha}:${config.ai.provider}:${config.ai.model}`;
+      return !autoAnalyzedKeysRef.current.has(key);
+    });
+    if (pending.length === 0) return;
+    for (const b of pending) {
+      autoAnalyzedKeysRef.current.add(`${repo.repoHash}:${b.ref}:${b.sha}:${config.ai.provider}:${config.ai.model}`);
+    }
+    let cancelled = false;
+    setBatchAnalyzing(true);
+    setAnalysisProgress(`检测到 ${pending.length} 个新分支，正在调用 ${config.ai.model || 'AI'} 自动分析与前置版本的差别…`);
+    void api
+      .analyzeBranches({ refs: pending.map((b) => b.ref), forceRefresh: false })
+      .catch((err) => {
+        if (!cancelled) setGlobalError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setBatchAnalyzing(false);
+          setTimeout(() => setAnalysisProgress(''), 3000);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repo?.repoHash, repo?.branches.length, config?.ai.hasApiKey, config?.ai.autoAnalyzeNewBranches, config?.ai.provider, config?.ai.model]);
 
   const ensureStart = useCallback(
     async (ref: string, shaOverride?: string, labelOverride?: string) => {
@@ -567,12 +694,23 @@ export default function App() {
               onQuickCompareWithBase={(branch, openAnnotate) =>
                 void handleQuickCompareWithBase(branch, openAnnotate)
               }
+              onComparePair={(base, target) => void handleEnterCompare(base, target)}
               onOpenFileDiff={(base, target, file) => void handleOpenFileDiff(base, target, file)}
               onBatchSnapshot={() => void handleBatchSnapshot()}
               onSnapshotSingle={(ref) => void handleSnapshotSingle(ref)}
               snapshottingRef={snapshottingRef}
               batchSnapshotting={batchSnapshotting}
               snapshotProgress={snapshotProgress}
+              aiHasKey={!!config?.ai.hasApiKey}
+              aiModel={config?.ai.model || 'gemini-2.5-flash'}
+              autoAnalyze={config?.ai.autoAnalyzeNewBranches !== false}
+              onToggleAutoAnalyze={() => void handleToggleAutoAnalyze()}
+              analyzingRefs={analyzingRefs}
+              batchAnalyzing={batchAnalyzing}
+              analysisProgress={analysisProgress}
+              onAnalyzeBranch={(ref, force) => void handleAnalyzeBranch(ref, force)}
+              onAnalyzeAll={(force) => void handleAnalyzeAllBranches(force)}
+              onOpenSettings={() => setSettingsOpen(true)}
               onCleanWorktrees={() => void handleCleanWorktrees()}
               cleaning={cleaning}
             />
