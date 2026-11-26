@@ -98,10 +98,17 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     };
   }, [draggingSlider]);
 
-  const frameBoxStyle: React.CSSProperties =
-    viewport.id === 'auto'
-      ? { width: '100%', height: '100%' }
-      : { width: `${viewport.width}px`, height: `${viewport.height}px`, maxWidth: '100%' };
+  const isAutoViewport = viewport.id === 'auto';
+  const frameBoxStyle: React.CSSProperties = isAutoViewport
+    ? { width: '100%', height: '100%' }
+    : {
+        width: `${viewport.width}px`,
+        height: `${viewport.height}px`,
+        flexShrink: 0,
+      };
+  const viewportHostClass = isAutoViewport
+    ? 'flex-1 min-h-0 flex items-stretch justify-stretch overflow-hidden bg-white'
+    : 'flex-1 min-h-0 overflow-auto p-3';
 
   const renderPlaceholder = (
     role: string,
@@ -244,6 +251,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             className="sheet-select text-[13px] font-medium py-0.5 max-w-[170px]"
           >
             <option value="" disabled>选择分支</option>
+            {targetRef && !branches.some((b) => b.ref === targetRef) && (
+              <option value={targetRef}>历史提交 {targetRef.slice(0, 7)}</option>
+            )}
             {branches.map((b) => (
               <option key={b.ref} value={b.ref}>{b.label}</option>
             ))}
@@ -329,23 +339,26 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       </div>
 
       {/* 主画布 */}
-      <div className="flex-1 min-h-0 relative overflow-auto p-6 flex flex-col">
+      <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">
         {holdingOriginal && baseUrl ? (
-          <div className="flex-1 flex flex-col items-center justify-center">
-            <div className="w-full mb-2.5 flex items-baseline justify-between text-[13px]">
+          <div className="flex-1 min-h-0 flex flex-col">
+            <div className="w-full mb-2.5 flex items-baseline justify-between text-[13px] shrink-0">
               <span className="mono font-medium" style={{ color: 'var(--accent)' }}>
                 ■ 正在闪看原版 · {baseBranchNode?.label || baseRef}
               </span>
               <span className="caps">松开 SPACE 恢复</span>
             </div>
-            <div className="flex-1 w-full flex items-center justify-center min-h-0">
-              <div style={{ ...frameBoxStyle, border: '2px solid var(--accent)' }} className="bl-frame bg-white">
-                <iframe src={baseUrl} title="原版快览" className="w-full h-full border-0 bg-white" />
+            <div className={viewportHostClass} style={{ background: isAutoViewport ? undefined : 'var(--surface)' }}>
+              <div
+                style={{ ...frameBoxStyle, border: '2px solid var(--accent)' }}
+                className={`bl-frame bg-white ${isAutoViewport ? '' : 'mx-auto'}`}
+              >
+                <iframe src={baseUrl} title="原版快览" className="w-full h-full border-0 bg-white block" />
               </div>
             </div>
           </div>
         ) : viewMode === 'split' ? (
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-0">
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-5 min-h-0">
             {/* 左 A */}
             <div className="bl-frame flex flex-col min-h-[360px]">
               <div className="bl-frame-head flex items-center justify-between shrink-0">
@@ -365,9 +378,20 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                   </a>
                 )}
               </div>
-              <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto bg-white">
+              <div
+                className={viewportHostClass}
+                style={{ background: baseUrl ? (isAutoViewport ? '#ffffff' : 'var(--surface)') : 'var(--bg)' }}
+              >
                 {baseUrl ? (
-                  <iframe src={baseUrl} title={`原版-${baseRef}`} style={frameBoxStyle} className="border-0 bg-white" />
+                  <iframe
+                    src={baseUrl}
+                    title={`原版-${baseRef}`}
+                    style={{
+                      ...frameBoxStyle,
+                      border: isAutoViewport ? 0 : '1px solid var(--hair-strong)',
+                    }}
+                    className={`bg-white block ${isAutoViewport ? '' : 'mx-auto shadow-sm'}`}
+                  />
                 ) : (
                   <div className="w-full h-full flex" style={{ background: 'var(--bg)' }}>
                     {renderPlaceholder('原版分支 A', baseRef, baseInst)}
@@ -395,9 +419,20 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                   </a>
                 )}
               </div>
-              <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto bg-white">
+              <div
+                className={viewportHostClass}
+                style={{ background: targetUrl ? (isAutoViewport ? '#ffffff' : 'var(--surface)') : 'var(--bg)' }}
+              >
                 {targetUrl ? (
-                  <iframe src={targetUrl} title={`新版-${targetRef}`} style={frameBoxStyle} className="border-0 bg-white" />
+                  <iframe
+                    src={targetUrl}
+                    title={`新版-${targetRef}`}
+                    style={{
+                      ...frameBoxStyle,
+                      border: isAutoViewport ? 0 : '1px solid var(--hair-strong)',
+                    }}
+                    className={`bg-white block ${isAutoViewport ? '' : 'mx-auto shadow-sm'}`}
+                  />
                 ) : (
                   <div className="w-full h-full flex" style={{ background: 'var(--bg)' }}>
                     {renderPlaceholder('对比分支 B', targetRef, targetInst, true)}
@@ -425,9 +460,20 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                 </a>
               )}
             </div>
-            <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto bg-white">
+            <div
+              className={viewportHostClass}
+              style={{ background: targetUrl ? (isAutoViewport ? '#ffffff' : 'var(--surface)') : 'var(--bg)' }}
+            >
               {targetUrl ? (
-                <iframe src={targetUrl} title={`独览-${targetRef}`} style={frameBoxStyle} className="border-0 bg-white" />
+                <iframe
+                  src={targetUrl}
+                  title={`独览-${targetRef}`}
+                  style={{
+                    ...frameBoxStyle,
+                    border: isAutoViewport ? 0 : '1px solid var(--hair-strong)',
+                  }}
+                  className={`bg-white block ${isAutoViewport ? '' : 'mx-auto shadow-sm'}`}
+                />
               ) : (
                 <div className="w-full h-full flex" style={{ background: 'var(--bg)' }}>
                   {renderPlaceholder('对比分支 B', targetRef, targetInst, true)}
@@ -436,58 +482,88 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             </div>
           </div>
         ) : (
-          <div className="flex-1 flex items-center justify-center min-h-0">
+          <div className="flex-1 min-h-0 flex flex-col">
             {baseUrl && targetUrl ? (
-              <div
-                ref={sliderContainerRef}
-                style={frameBoxStyle}
-                className="bl-frame bl-frame-primary relative overflow-hidden bg-white select-none"
-              >
-                <iframe
-                  src={baseUrl}
-                  title="叠加原版"
-                  className={`absolute inset-0 w-full h-full border-0 bg-white ${draggingSlider ? 'pointer-events-none' : ''}`}
-                />
-                <div
-                  className="absolute inset-0"
-                  style={{
-                    clipPath: viewMode === 'slider' ? `inset(0 0 0 ${sliderPos}%)` : undefined,
-                    mixBlendMode: viewMode === 'blend' ? 'difference' : 'normal',
-                    opacity: viewMode === 'onion' ? opacity / 100 : 1,
-                    pointerEvents: draggingSlider || viewMode !== 'slider' ? 'none' : 'auto',
-                  }}
-                >
-                  <iframe src={targetUrl} title="叠加新版" className="w-full h-full border-0 bg-white" />
+              <>
+                {/* 位于画框外部的清晰图例 / 卷帘标识栏，绝不遮挡被测应用顶栏 */}
+                <div className="mb-2.5 flex items-center justify-between gap-3 text-xs shrink-0 flex-wrap">
+                  {viewMode === 'slider' ? (
+                    <>
+                      <span className="mono font-medium" style={{ color: 'var(--ink)' }}>
+                        左 · A 原版：{baseBranchNode?.label || baseRef}
+                      </span>
+                      <span className="mono" style={{ color: 'var(--faint)' }}>
+                        左右拖动中线对比（{Math.round(sliderPos)}%）
+                      </span>
+                      <span className="mono font-medium" style={{ color: 'var(--accent)' }}>
+                        右 · B 对比：{targetBranchNode?.label || targetRef}
+                      </span>
+                    </>
+                  ) : viewMode === 'blend' ? (
+                    <>
+                      <span className="mono font-medium" style={{ color: 'var(--ink)' }}>
+                        像素差异高亮 · {baseBranchNode?.label || baseRef} vs {targetBranchNode?.label || targetRef}
+                      </span>
+                      <span className="mono" style={{ color: 'var(--muted)' }}>
+                        纯黑区域 = 像素完全一致 · 亮色区域 = 发生视觉变化
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="mono font-medium" style={{ color: 'var(--ink)' }}>
+                        透明叠图 · A {baseBranchNode?.label || baseRef} + B {targetBranchNode?.label || targetRef}
+                      </span>
+                      <span className="mono" style={{ color: 'var(--muted)' }}>
+                        当前 B 叠层不透明度：{opacity}%
+                      </span>
+                    </>
+                  )}
                 </div>
 
-                {viewMode === 'slider' && (
-                  <>
+                <div
+                  className={isAutoViewport ? 'flex-1 min-h-0 flex' : 'flex-1 min-h-0 overflow-auto p-1'}
+                >
+                  <div
+                    ref={sliderContainerRef}
+                    style={frameBoxStyle}
+                    className={`bl-frame bl-frame-primary relative overflow-hidden bg-white select-none ${
+                      isAutoViewport ? '' : 'mx-auto'
+                    }`}
+                  >
+                    <iframe
+                      src={baseUrl}
+                      title="叠加原版"
+                      className={`absolute inset-0 w-full h-full border-0 bg-white ${draggingSlider ? 'pointer-events-none' : ''}`}
+                    />
                     <div
-                      onMouseDown={() => setDraggingSlider(true)}
-                      style={{ left: `${sliderPos}%`, background: 'var(--accent)' }}
-                      className="absolute top-0 bottom-0 w-[2px] -ml-[1px] cursor-ew-resize z-20"
+                      className="absolute inset-0"
+                      style={{
+                        clipPath: viewMode === 'slider' ? `inset(0 0 0 ${sliderPos}%)` : undefined,
+                        mixBlendMode: viewMode === 'blend' ? 'difference' : 'normal',
+                        opacity: viewMode === 'onion' ? opacity / 100 : 1,
+                        pointerEvents: draggingSlider || viewMode !== 'slider' ? 'none' : 'auto',
+                      }}
                     >
+                      <iframe src={targetUrl} title="叠加新版" className="w-full h-full border-0 bg-white" />
+                    </div>
+
+                    {viewMode === 'slider' && (
                       <div
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 w-7 h-11 flex items-center justify-center mono text-xs text-white"
-                        style={{ background: 'var(--accent)', borderRadius: '999px' }}
+                        onMouseDown={() => setDraggingSlider(true)}
+                        style={{ left: `${sliderPos}%`, background: 'var(--accent)' }}
+                        className="absolute top-0 bottom-0 w-[2px] -ml-[1px] cursor-ew-resize z-20"
                       >
-                        ⇄
+                        <div
+                          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 w-7 h-11 flex items-center justify-center mono text-xs text-white"
+                          style={{ background: 'var(--accent)', borderRadius: '999px' }}
+                        >
+                          ⇄
+                        </div>
                       </div>
-                    </div>
-                    <div
-                      className="bl-dock-chip absolute top-3 left-3 z-10 mono pointer-events-none"
-                      style={{ color: 'var(--ink)' }}
-                    >
-                      A · {baseBranchNode?.label || baseRef}
-                    </div>
-                    <div
-                      className="bl-badge-b absolute top-3 right-3 z-10 mono pointer-events-none"
-                    >
-                      B · {targetBranchNode?.label || targetRef}
-                    </div>
-                  </>
-                )}
-              </div>
+                    )}
+                  </div>
+                </div>
+              </>
             ) : (
               <div className="w-full h-full grid grid-cols-2 gap-6">
                 <div className="bl-frame flex">

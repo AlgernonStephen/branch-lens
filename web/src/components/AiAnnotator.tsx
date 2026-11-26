@@ -104,6 +104,33 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
       const nearTop = region.normBox.y < 0.05;
       const nearRight = region.normBox.x + region.normBox.width > 0.62;
       const nearBottom = region.normBox.y + region.normBox.height > 0.84;
+      const isDeleted = region.category === '删除';
+      const showDeletedGhost = isDeleted && effectiveMode === 'annotated' && !!result?.baseImageUrl;
+
+      // 编号角标优先放框外左上角，避免压住被测元素文字；贴顶时优先放框外左下角或右上角
+      const badgeStyle: React.CSSProperties = !nearTop
+        ? { top: -19, left: -1 }
+        : !nearBottom
+          ? { bottom: -19, left: -1 }
+          : { top: 2, right: 2 };
+
+      // 悬浮标题气泡避开编号角标与画布边界
+      const tooltipStyle: React.CSSProperties =
+        nearTop && nearBottom
+          ? {
+              background: 'var(--ink)',
+              color: 'var(--bg)',
+              top: 24,
+              right: 2,
+            }
+          : {
+              background: 'var(--ink)',
+              color: 'var(--bg)',
+              right: nearRight ? 0 : undefined,
+              left: nearRight ? undefined : 0,
+              top: nearBottom ? -30 : undefined,
+              bottom: nearBottom ? undefined : nearTop ? -46 : -30,
+            };
 
       return (
         <button
@@ -120,7 +147,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             top: `${region.normBox.y * 100}%`,
             width: `${region.normBox.width * 100}%`,
             height: `${region.normBox.height * 100}%`,
-            border: `${isSelected ? 2 : 1.5}px solid var(--redline, var(--accent))`,
+            border: `${isSelected ? 2 : 1.5}px ${isDeleted ? 'dashed' : 'solid'} var(--redline, var(--accent))`,
             background: isSelected || isHovered ? 'var(--redline-soft, var(--accent-soft))' : 'transparent',
           }}
           className={`bl-redbox absolute cursor-pointer text-left transition-colors ${
@@ -128,29 +155,54 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           }`}
           aria-label={`批注 ${numLabel}：${region.title}`}
         >
+          {/* 已删除区域：叠加原版虚影切片 + 细斜纹，无需按住空格即可一眼看清被移除的元素 */}
+          {showDeletedGhost && region.normBox.width > 0 && region.normBox.height > 0 && (
+            <span
+              aria-hidden="true"
+              className="absolute inset-0 overflow-hidden pointer-events-none"
+              style={{ borderRadius: 'inherit' }}
+            >
+              <img
+                src={result!.baseImageUrl}
+                alt=""
+                draggable={false}
+                style={{
+                  position: 'absolute',
+                  left: `${-(region.normBox.x / region.normBox.width) * 100}%`,
+                  top: `${-(region.normBox.y / region.normBox.height) * 100}%`,
+                  width: `${100 / region.normBox.width}%`,
+                  height: `${100 / region.normBox.height}%`,
+                  maxWidth: 'none',
+                  opacity: isSelected || isHovered ? 0.44 : 0.26,
+                  filter: 'grayscale(30%)',
+                }}
+              />
+              <span
+                className="absolute inset-0"
+                style={{
+                  background:
+                    'repeating-linear-gradient(-45deg, rgba(215, 0, 21, 0.08) 0 6px, transparent 6px 12px)',
+                }}
+              />
+            </span>
+          )}
+
           {/* 编号标 */}
           <span
-            className="bl-redbox-tag absolute mono text-[10.5px] font-semibold px-1.5 leading-[18px] text-white"
+            className="bl-redbox-tag absolute mono text-[10.5px] font-semibold px-1.5 leading-[18px] text-white pointer-events-none"
             style={{
               background: 'var(--redline, var(--accent))',
-              top: nearTop ? 1 : -19,
-              left: -1,
+              ...badgeStyle,
             }}
           >
             {numLabel}
+            {isDeleted ? ' · 已移除' : ''}
           </span>
 
           {(isSelected || isHovered) && (
             <div
-              className="bl-redbox-tag absolute whitespace-nowrap max-w-[250px] truncate px-2.5 py-1 text-xs font-medium pointer-events-none"
-              style={{
-                background: 'var(--ink)',
-                color: 'var(--bg)',
-                right: nearRight ? 0 : undefined,
-                left: nearRight ? undefined : 0,
-                top: nearBottom ? -28 : undefined,
-                bottom: nearBottom ? undefined : -28,
-              }}
+              className="bl-redbox-tag absolute whitespace-nowrap max-w-[260px] truncate px-2.5 py-1 text-xs font-medium pointer-events-none"
+              style={tooltipStyle}
             >
               <span className="mono mr-1.5 opacity-75">{numLabel}</span>
               {region.title}
@@ -197,6 +249,9 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             className="sheet-select text-[13px] font-medium py-0.5 max-w-[160px]"
           >
             <option value="" disabled>目标版</option>
+            {targetRef && !branches.some((b) => b.ref === targetRef) && (
+              <option value={targetRef}>历史提交 {targetRef.slice(0, 7)}</option>
+            )}
             {branches.map((b) => (
               <option key={b.ref} value={b.ref}>{b.label}</option>
             ))}
@@ -417,16 +472,26 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
                       </div>
                     </div>
                   </>
+                ) : effectiveMode === 'heatmap' ? (
+                  <>
+                    {/* 底层叠入 24% 原版参考轮廓，让红色像素差异点拥有清晰空间坐标 */}
+                    <img
+                      src={result.baseImageUrl}
+                      alt="差异底图参考"
+                      draggable={false}
+                      className="w-full h-full object-contain block opacity-25 grayscale"
+                    />
+                    <img
+                      src={result.diffImageUrl}
+                      alt="像素差异热力图"
+                      draggable={false}
+                      className="absolute inset-0 w-full h-full object-contain block pointer-events-none"
+                    />
+                  </>
                 ) : (
                   <>
                     <img
-                      src={
-                        effectiveMode === 'original'
-                          ? result.baseImageUrl
-                          : effectiveMode === 'heatmap'
-                            ? result.diffImageUrl
-                            : result.targetImageUrl
-                      }
+                      src={effectiveMode === 'original' ? result.baseImageUrl : result.targetImageUrl}
                       alt="对比截图"
                       draggable={false}
                       className="w-full h-full object-contain block"

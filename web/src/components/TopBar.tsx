@@ -187,7 +187,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           {repoMenuOpen && (
-            <div className="bl-popover absolute left-0 top-10 w-96 p-4 z-50">
+            <div className="bl-popover absolute left-0 top-10 w-[420px] max-w-[calc(100vw-32px)] p-4 z-50">
               <div className="flex items-baseline justify-between mb-3">
                 <span className="caps">切换本地仓库</span>
                 {repo && (
@@ -233,6 +233,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           onClick={() => void handleSwitchRepo(item.path)}
                           className="w-full text-left py-2.5 flex items-baseline justify-between gap-3 hover:underline underline-offset-4"
                           style={{ borderBottom: '1px solid var(--hair)' }}
+                          title={item.path}
                         >
                           <div className="min-w-0">
                             <div

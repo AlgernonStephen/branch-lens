@@ -59,6 +59,7 @@ export default function App() {
   const [annotateError, setAnnotateError] = useState<string | null>(null);
 
   const [batchSnapshotting, setBatchSnapshotting] = useState(false);
+  const [snapshottingRef, setSnapshottingRef] = useState<string | null>(null);
   const [snapshotProgress, setSnapshotProgress] = useState('');
 
   const [logOpen, setLogOpen] = useState(false);
@@ -353,6 +354,26 @@ export default function App() {
     }
   };
 
+  const handleSnapshotSingle = async (ref: string) => {
+    if (!repo) return;
+    setSnapshottingRef(ref);
+    setSnapshotProgress(`正在抓取分支 ${ref} 的页面缩略图…`);
+    try {
+      await api.batchSnapshots({
+        refs: [ref],
+        route,
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await loadRepoTree();
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSnapshottingRef(null);
+      setTimeout(() => setSnapshotProgress(''), 2200);
+    }
+  };
+
   const handleOpenFileDiff = async (baseRef: string, targetRef: string, filePath?: string) => {
     setDiffOpen(true);
     setDiffLoading(true);
@@ -540,6 +561,8 @@ export default function App() {
               }
               onOpenFileDiff={(base, target, file) => void handleOpenFileDiff(base, target, file)}
               onBatchSnapshot={() => void handleBatchSnapshot()}
+              onSnapshotSingle={(ref) => void handleSnapshotSingle(ref)}
+              snapshottingRef={snapshottingRef}
               batchSnapshotting={batchSnapshotting}
               snapshotProgress={snapshotProgress}
               onCleanWorktrees={() => void handleCleanWorktrees()}

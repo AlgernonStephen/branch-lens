@@ -36,10 +36,19 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
     }
   }, [open, current?.logs.length]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
-    <div className="bl-drawer h-52 shrink-0 flex flex-col">
+    <div role="dialog" aria-label="运行日志" className="bl-drawer h-52 shrink-0 flex flex-col">
       <div
         className="h-9 px-4 flex items-center justify-between gap-4 shrink-0"
         style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}

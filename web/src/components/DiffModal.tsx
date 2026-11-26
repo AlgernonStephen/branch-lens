@@ -38,6 +38,9 @@ export const DiffModal: React.FC<DiffModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="代码差异"
         className="bl-modal w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -120,7 +123,7 @@ export const DiffModal: React.FC<DiffModalProps> = ({
                     style.color = 'var(--diff-del-ink)';
                   }
                   return (
-                    <div key={idx} className="px-2 whitespace-pre-wrap break-all" style={style}>
+                    <div key={idx} className="px-2 whitespace-pre min-w-max" style={style}>
                       {line || ' '}
                     </div>
                   );

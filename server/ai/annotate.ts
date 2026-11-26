@@ -7,7 +7,91 @@ import { InstancePool } from '../runner/pool.js';
 import { capturePage } from './capture.js';
 import { diffRegions } from './diffRegions.js';
 import { describeChanges } from './providers.js';
-import type { AnnotationResult } from '../types.js';
+import type { AnnotatedRegion, AnnotationResult, ChangedFileStat } from '../types.js';
+
+interface ParsedDomHint {
+    tag: string;
+    text: string;
+}
+
+function parseDomHints(hints: string[]): { removed: ParsedDomHint[]; added: ParsedDomHint[] } {
+    const removed: ParsedDomHint[] = [];
+    const added: ParsedDomHint[] = [];
+    for (const raw of hints) {
+        const isRemoved = raw.startsWith('消失：');
+        const isAdded = raw.startsWith('新增：');
+        if (!isRemoved && !isAdded) continue;
+        const body = raw.slice(3);
+        const sep = body.indexOf('：');
+        const tag = (sep > 0 ? body.slice(0, sep) : '元素').trim().toLowerCase();
+        const text = (sep > 0 ? body.slice(sep + 1) : body).replace(/\s+/g, ' ').trim();
+        if (!text) continue;
+        (isRemoved ? removed : added).push({ tag, text });
+    }
+    return { removed, added };
+}
+
+function clipText(text: string, max = 14): string {
+    return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function applySmartLocalFallback(regions: AnnotatedRegion[], gitFiles: ChangedFileStat[]): {
+    summary: string;
+    highlights: string[];
+} {
+    const frontendFiles = gitFiles.filter(f => f.isFrontend).slice(0, 5).map(f => f.path);
+    const fallbackFiles = frontendFiles.length > 0 ? frontendFiles : gitFiles.slice(0, 5).map(f => f.path);
+
+    for (const r of regions) {
+        const pos = r.normBox.y < 0.28 ? '顶部' : r.normBox.y > 0.68 ? '底部' : '中部';
+        const { removed, added } = parseDomHints(r.domHints || []);
+        r.relatedFiles = fallbackFiles;
+
+        if (removed.length > 0 && added.length === 0) {
+            r.category = '删除';
+            const first = clipText(removed[0].text, 14);
+            r.title = `移除「${first}」`;
+            r.beforeDesc = removed.slice(0, 3).map(x => `${x.tag}「${clipText(x.text, 34)}」`).join('、');
+            r.afterDesc = '该区域内容在新版中已移除';
+            r.description = `原版页面${pos}的 ${removed.length} 处内容在新版中已被移除，可按住空格键闪看原版核对。`;
+        }
+        else if (added.length > 0 && removed.length === 0) {
+            r.category = '新增';
+            const first = clipText(added[0].text, 14);
+            r.title = `新增「${first}」`;
+            r.beforeDesc = '原版该区域未包含此内容';
+            r.afterDesc = added.slice(0, 3).map(x => `${x.tag}「${clipText(x.text, 34)}」`).join('、');
+            r.description = `新版在页面${pos}新增了 ${added.length} 处展示元素。`;
+        }
+        else if (removed.length > 0 && added.length > 0) {
+            const sameTag = removed[0].tag === added[0].tag;
+            const oldTxt = clipText(removed[0].text, 10);
+            const newTxt = clipText(added[0].text, 10);
+            r.category = sameTag && removed.length <= 2 && added.length <= 2 ? '文案变更' : '布局移动';
+            r.title = oldTxt !== newTxt
+                ? `「${oldTxt}」改为「${newTxt}」`
+                : `页面${pos}内容与排版调整`;
+            r.beforeDesc = removed.slice(0, 2).map(x => clipText(x.text, 40)).join('；');
+            r.afterDesc = added.slice(0, 2).map(x => clipText(x.text, 40)).join('；');
+            r.description = `页面${pos}区域发生内容替换或结构调整，涉及 ${removed.length} 处旧元素与 ${added.length} 处新元素。`;
+        }
+        else {
+            r.category = '样式调整';
+            r.title = `页面${pos}视觉样式调整`;
+            r.beforeDesc = '原版视觉配色与样式';
+            r.afterDesc = `新版该区域像素变化占比 ${Math.max(1, Math.round(r.diffRatio * 100))}%`;
+            r.description = `页面${pos}区域未检测到文字增删，但配色、背景、边框或间距等视觉样式发生了明显变化。`;
+        }
+    }
+
+    const highlights = regions.map(r => r.title);
+    const preview = highlights.slice(0, 2).join('、');
+    const summary = regions.length === 1
+        ? `共 1 处变化：${preview}`
+        : `共 ${regions.length} 处变化：${preview}${regions.length > 2 ? ' 等' : ''}`;
+    return { summary, highlights };
+}
+
 export async function annotate(repo: string, pool: InstancePool, store: ConfigStore, input: {
     baseRef: string;
     targetRef: string;
@@ -21,7 +105,7 @@ export async function annotate(repo: string, pool: InstancePool, store: ConfigSt
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 100 || height < 100 || width > 4096 || height > 4096)
         throw new Error('视口尺寸无效');
     const [baseSha, targetSha] = await Promise.all([resolveRefToSha(repo, input.baseRef), resolveRefToSha(repo, input.targetRef)]);
-    const key = createHash('sha256').update(JSON.stringify([baseSha, targetSha, route, width, height, ai.provider, ai.model, ai.baseUrl])).digest('hex').slice(0, 16), hash = repoHash(repo), dir = path.join(dataHome(), 'cache', hash, key);
+    const key = createHash('sha256').update(JSON.stringify(['v2', baseSha, targetSha, route, width, height, ai.provider, ai.model, ai.baseUrl])).digest('hex').slice(0, 16), hash = repoHash(repo), dir = path.join(dataHome(), 'cache', hash, key);
     if (!input.forceRefresh)
         try {
             return { ...JSON.parse(await fs.readFile(path.join(dir, 'result.json'), 'utf8')), cached: true };
@@ -73,13 +157,9 @@ export async function annotate(repo: string, pool: InstancePool, store: ConfigSt
         }
         catch (e) {
             reason = `AI 批注不可用：${e instanceof Error ? e.message : '请求失败'}`;
-            for (const r of diff.regions) {
-                const pos = r.normBox.y < .33 ? '顶部' : r.normBox.y > .66 ? '底部' : '中部';
-                r.title = `页面${pos}区域发生变化`;
-                r.description = r.domHints.join('；') || `页面${pos}出现视觉变化，请结合代码核对。`;
-                r.relatedFiles = gitDiff.files.filter(f => f.isFrontend).slice(0, 5).map(f => f.path);
-            }
-            highlights = diff.regions.map(r => r.title);
+            const local = applySmartLocalFallback(diff.regions, gitDiff.files);
+            summary = local.summary;
+            highlights = local.highlights;
         }
     const prefix = `/api/assets/cache/${hash}/${key}`;
     const result: AnnotationResult = {

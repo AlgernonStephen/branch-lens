@@ -20,6 +20,8 @@ interface BranchTreeProps {
   onQuickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => void;
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
   onBatchSnapshot: () => void;
+  onSnapshotSingle: (ref: string) => void;
+  snapshottingRef: string | null;
   batchSnapshotting: boolean;
   snapshotProgress: string;
   onCleanWorktrees: () => void;
@@ -52,6 +54,8 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
   onQuickCompareWithBase,
   onOpenFileDiff,
   onBatchSnapshot,
+  onSnapshotSingle,
+  snapshottingRef,
   batchSnapshotting,
   snapshotProgress,
   onCleanWorktrees,
@@ -90,6 +94,16 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     return map;
   }, [branches, baseBranch]);
 
+  const workingMatches = useMemo(() => {
+    if (!workingNode) return false;
+    if (!kw) return true;
+    return (
+      workingNode.label.toLowerCase().includes(kw) ||
+      workingNode.subject.toLowerCase().includes(kw) ||
+      workingNode.ref.toLowerCase().includes(kw)
+    );
+  }, [workingNode, kw]);
+
   const segments = useMemo<TrunkSegment[]>(() => {
     const directChildren = (childrenMap.get(baseBranch) || []).filter((b) => {
       if (!kw) return true;
@@ -98,7 +112,10 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
         b.subject.toLowerCase().includes(kw) ||
         b.ref.toLowerCase().includes(kw);
       const matchDescendant = (childrenMap.get(b.ref) || []).some(
-        (c) => c.label.toLowerCase().includes(kw) || c.subject.toLowerCase().includes(kw),
+        (c) =>
+          c.label.toLowerCase().includes(kw) ||
+          c.subject.toLowerCase().includes(kw) ||
+          c.ref.toLowerCase().includes(kw),
       );
       return matchSelf || matchDescendant;
     });
@@ -135,8 +152,24 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     }
 
     const headSha = baseNode?.sha || orderedTrunk[orderedTrunk.length - 1]?.sha || null;
-    if (headSha && !groups.has(headSha)) {
+    const baseMatchesKw =
+      !kw ||
+      baseBranch.toLowerCase().includes(kw) ||
+      (baseNode?.subject || '').toLowerCase().includes(kw) ||
+      (baseNode?.shortSha || '').toLowerCase().includes(kw);
+
+    // 搜索关键词时，仅在主干自身匹配或有子分支命中时才保留主干节点，避免空搜索留下孤立竖线
+    if (headSha && !groups.has(headSha) && baseMatchesKw) {
       groups.set(headSha, []);
+    }
+    if (kw) {
+      for (const c of orderedTrunk) {
+        const hit =
+          c.subject.toLowerCase().includes(kw) || c.shortSha.toLowerCase().includes(kw);
+        if (hit && !groups.has(c.sha)) {
+          groups.set(c.sha, []);
+        }
+      }
     }
 
     const sortedKeys = [...groups.keys()].sort((a, b) => {
@@ -189,6 +222,8 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
 
     return out;
   }, [childrenMap, baseBranch, trunkCommits, baseNode, kw]);
+
+  const hasSearchMiss = kw.length > 0 && segments.length === 0 && !workingMatches;
 
   const labelOf = (ref: string | null) => {
     if (!ref) return null;
@@ -256,10 +291,14 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
             <p className="bl-node-subject mt-2 truncate">
               {branch.aiSummary || branch.subject || '无提交说明'}
             </p>
+          </button>
 
-            {showThumbs && branch.thumbnailUrl && (
-              <div
-                className="mt-3 aspect-[16/10] overflow-hidden"
+          {showThumbs && (
+            branch.thumbnailUrl ? (
+              <button
+                type="button"
+                onClick={() => onTogglePick(branch.ref)}
+                className="mt-3 block w-full aspect-[16/10] overflow-hidden relative z-10"
                 style={{
                   border: '1px solid var(--hair-strong)',
                   background: 'var(--surface)',
@@ -271,15 +310,48 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                   alt={branch.label}
                   className="w-full h-full object-cover object-top block transition-transform duration-500 group-hover:scale-[1.03]"
                 />
-              </div>
-            )}
-          </button>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={batchSnapshotting || snapshottingRef === branch.ref}
+                onClick={() => onSnapshotSingle(branch.ref)}
+                className="mt-3 w-full aspect-[16/10] flex flex-col items-center justify-center gap-2 text-center px-3 relative z-10 cursor-pointer disabled:opacity-60"
+                style={{
+                  border: '1px dashed var(--hair-strong)',
+                  background: 'var(--surface)',
+                  borderRadius: isGlass ? '12px' : '0px',
+                }}
+              >
+                {snapshottingRef === branch.ref ? (
+                  <>
+                    <div className="bl-spinner" />
+                    <span className="text-[11.5px] mono" style={{ color: 'var(--muted)' }}>
+                      正在抓取此分支快照…
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-[12px]" style={{ color: 'var(--faint)' }}>
+                      尚未抓取页面缩略图
+                    </span>
+                    <span
+                      className="text-[11.5px] font-medium underline underline-offset-4"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      点击单独抓图 →
+                    </span>
+                  </>
+                )}
+              </button>
+            )
+          )}
 
           <div
             className="mt-3.5 pt-2.5 flex items-center justify-between gap-2 bl-node-meta relative z-10"
             style={{ borderTop: '1px solid var(--hair)' }}
           >
-            <span className="mono truncate">
+            <span className="mono truncate min-w-0" title={`${branch.shortSha} · ${branch.relativeDate}${branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''}`}>
               {branch.shortSha} · {branch.relativeDate}
               {branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''}
             </span>
@@ -293,7 +365,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                   style={{ color: 'var(--ink)' }}
                   title={`直接对比 ${baseBranch} 与 ${branch.label}`}
                 >
-                  对比原版 →
+                  对比 →
                 </button>
               )}
               {!branch.isBase && (
@@ -342,7 +414,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     <main className="bl-stage-enter flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
       {/* 居中滚动主画布 */}
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-20">
+        <div className="max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-28">
           {/* 顶部标题区 */}
           <div className="bl-tree-header pb-5 mb-10 flex items-end justify-between gap-6 flex-wrap">
             <div>
@@ -399,7 +471,23 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
             </div>
           )}
 
-          {/* 正中央立体流光主线 + 左右对称直线分叉 */}
+          {/* 正中央立体流光主线 + 左右对称直线分叉（或空筛选提示） */}
+          {hasSearchMiss ? (
+            <div className="bl-empty-card max-w-md mx-auto text-center my-8">
+              <div className="caps mb-2">NO MATCHING BRANCHES</div>
+              <div className="text-[19px] font-semibold mb-2">未找到匹配的分支</div>
+              <p className="text-[13.5px] mb-5" style={{ color: 'var(--muted)' }}>
+                没有分支名称或提交说明包含「{keyword.trim()}」。
+              </p>
+              <button
+                type="button"
+                onClick={() => setKeyword('')}
+                className="sheet-btn sheet-btn-primary"
+              >
+                清空筛选
+              </button>
+            </div>
+          ) : (
           <div className="relative flex flex-col items-stretch">
             <div className="bl-spine-line pointer-events-none absolute top-5 bottom-5 left-1/2 -translate-x-1/2" />
 
@@ -429,7 +517,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                         onClick={() => {
                           if (segRef) onTogglePick(segRef);
                         }}
-                        className="w-full px-5 py-2.5 sm:px-0 sm:py-0 relative z-10"
+                        className="w-full relative z-10 text-center"
                       >
                         <div className="flex items-center justify-center gap-2">
                           <span
@@ -515,7 +603,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
             })}
 
             {/* 末端居中：当前工作区 */}
-            {workingNode && (!kw || workingNode.label.toLowerCase().includes(kw)) && (
+            {workingNode && workingMatches && (
               <div
                 className="bl-stagger-item relative z-10 flex justify-center mt-5"
                 style={{ animationDelay: isGlass ? `${segments.length * 70}ms` : undefined }}
@@ -526,6 +614,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               </div>
             )}
           </div>
+          )}
         </div>
       </div>
 
