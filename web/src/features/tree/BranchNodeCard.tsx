@@ -1,0 +1,266 @@
+import React from 'react';
+import { TiltGlass } from '../../components/TiltGlass';
+import type { BranchNode, PreviewInstance } from '../../types';
+import { BranchAnalysisPanel } from './BranchAnalysisPanel';
+
+export interface BranchNodeCardProps {
+  branch: BranchNode;
+  baseBranch: string;
+  isGlass: boolean;
+  idxNum: string;
+  instance: PreviewInstance | undefined;
+  isA: boolean;
+  isB: boolean;
+  showThumbs: boolean;
+  isSnapshotting: boolean;
+  batchSnapshotting: boolean;
+  isAnalyzing: boolean;
+  isExpanded: boolean;
+  aiHasKey: boolean;
+  aiModel: string;
+  onTogglePick: (ref: string) => void;
+  onToggleExpandAnalysis: (ref: string, hasAnalysis: boolean, isAnalyzing: boolean) => void;
+  onCollapseAnalysis: (ref: string) => void;
+  onQuickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => void;
+  onComparePair: (baseRef: string, targetRef: string) => void;
+  onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
+  onSnapshotSingle: (ref: string) => void;
+  onAnalyzeBranch: (ref: string, forceRefresh?: boolean) => void;
+}
+
+const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
+  branch,
+  baseBranch,
+  isGlass,
+  idxNum,
+  instance,
+  isA,
+  isB,
+  showThumbs,
+  isSnapshotting,
+  batchSnapshotting,
+  isAnalyzing,
+  isExpanded,
+  aiHasKey,
+  aiModel,
+  onTogglePick,
+  onToggleExpandAnalysis,
+  onCollapseAnalysis,
+  onQuickCompareWithBase,
+  onComparePair,
+  onOpenFileDiff,
+  onSnapshotSingle,
+  onAnalyzeBranch,
+}) => {
+  const pickState = isB ? 'b' : isA ? 'a' : undefined;
+  const isRunning = instance?.status === 'ready';
+  const analysis = branch.aiAnalysis ?? null;
+
+  return (
+    <TiltGlass
+      enabled={isGlass}
+      maxTilt={4.2}
+      className="bl-branch-node w-full min-w-0 group"
+      data-pick={pickState}
+      data-card-ref={branch.ref}
+    >
+      <button
+        type="button"
+        onClick={() => onTogglePick(branch.ref)}
+        className="w-full text-left block min-w-0 relative z-10"
+      >
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className="mono bl-node-index shrink-0"
+              style={{ color: isB ? 'var(--accent)' : isA ? 'var(--ink)' : 'var(--faint)' }}
+            >
+              {idxNum}
+            </span>
+            <span
+              className="bl-node-name truncate group-hover:underline underline-offset-4"
+              style={{ fontWeight: isA || isB || branch.isBase ? 600 : undefined }}
+            >
+              {branch.label}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isRunning && (
+              <span className="mono text-[11px] flex items-center gap-1" style={{ color: 'var(--faint)' }}>
+                <span
+                  className="inline-block w-1.5 h-1.5 rounded-full"
+                  style={{ background: '#30d158', boxShadow: '0 0 6px rgba(48, 209, 88, 0.7)' }}
+                />
+                :{instance.proxyPort}
+              </span>
+            )}
+            {isA && <span className="mono bl-badge-a">A 原版</span>}
+            {isB && <span className="mono bl-badge-b">B 对比</span>}
+          </div>
+        </div>
+
+        <div className="mt-2 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {analysis?.aiPowered && (
+              <span
+                className="mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
+                style={{
+                  background: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+                title={analysis.usedScreenshots ? 'Gemini 多模态（画面+代码）分析' : 'AI 代码差异分析'}
+              >
+                ✦ AI
+              </span>
+            )}
+            <p className="bl-node-subject truncate min-w-0">
+              {analysis?.summary || branch.aiSummary || branch.subject || '无提交说明'}
+            </p>
+          </div>
+          {!branch.isBase && (
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!isAnalyzing) onToggleExpandAnalysis(branch.ref, !!analysis, isAnalyzing);
+              }}
+              onKeyDown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && !isAnalyzing) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onToggleExpandAnalysis(branch.ref, !!analysis, isAnalyzing);
+                }
+              }}
+              className="bl-card-action shrink-0 font-medium text-[11px] whitespace-nowrap"
+              style={{ color: analysis?.aiPowered || isExpanded ? 'var(--accent)' : 'var(--muted)' }}
+              title="查看 AI 分析此分支与前置版本的具体差别"
+            >
+              {isAnalyzing ? '分析中…' : isExpanded ? '收起' : '✦ 解读'}
+            </span>
+          )}
+        </div>
+      </button>
+
+      {/* 展开的「与前置版本差别」AI 解析面板 */}
+      {(isExpanded || isAnalyzing) && (
+        <BranchAnalysisPanel
+          branchRef={branch.ref}
+          isGlass={isGlass}
+          isAnalyzing={isAnalyzing}
+          analysis={analysis}
+          aiHasKey={aiHasKey}
+          aiModel={aiModel}
+          onComparePair={onComparePair}
+          onAnalyzeBranch={onAnalyzeBranch}
+          onCollapse={onCollapseAnalysis}
+        />
+      )}
+
+      {showThumbs &&
+        (branch.thumbnailUrl ? (
+          <button
+            type="button"
+            onClick={() => onTogglePick(branch.ref)}
+            className="mt-3 block w-full aspect-[16/10] overflow-hidden relative z-10"
+            style={{
+              border: '1px solid var(--hair-strong)',
+              background: 'var(--surface)',
+              borderRadius: isGlass ? '12px' : '0px',
+            }}
+          >
+            <img
+              src={branch.thumbnailUrl}
+              alt={branch.label}
+              className="w-full h-full object-cover object-top block transition-transform duration-500 group-hover:scale-[1.03]"
+            />
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={batchSnapshotting || isSnapshotting}
+            onClick={() => onSnapshotSingle(branch.ref)}
+            className="mt-3 w-full aspect-[16/10] flex flex-col items-center justify-center gap-2 text-center px-3 relative z-10 cursor-pointer disabled:opacity-60"
+            style={{
+              border: '1px dashed var(--hair-strong)',
+              background: 'var(--surface)',
+              borderRadius: isGlass ? '12px' : '0px',
+            }}
+          >
+            {isSnapshotting ? (
+              <>
+                <div className="bl-spinner" />
+                <span className="text-[11.5px] mono" style={{ color: 'var(--muted)' }}>
+                  正在抓取此分支快照…
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-[12px]" style={{ color: 'var(--faint)' }}>
+                  尚未抓取页面缩略图
+                </span>
+                <span
+                  className="text-[11.5px] font-medium underline underline-offset-4"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  点击单独抓图 →
+                </span>
+              </>
+            )}
+          </button>
+        ))}
+
+      <div
+        className="mt-3.5 pt-2.5 flex items-center justify-between gap-2 bl-node-meta relative z-10"
+        style={{ borderTop: '1px solid var(--hair)' }}
+      >
+        <span
+          className="mono truncate min-w-0"
+          title={`${branch.shortSha} · ${branch.relativeDate}${
+            branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''
+          }`}
+        >
+          {branch.shortSha} · {branch.relativeDate}
+          {branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''}
+        </span>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!branch.isBase && (
+            <button
+              type="button"
+              onClick={() => onQuickCompareWithBase(branch, false)}
+              className="bl-card-action font-medium"
+              style={{ color: 'var(--ink)' }}
+              title={`直接对比 ${baseBranch} 与 ${branch.label}`}
+            >
+              对比 →
+            </button>
+          )}
+          {!branch.isBase && (
+            <button
+              type="button"
+              onClick={() => onQuickCompareWithBase(branch, true)}
+              className="bl-card-action font-medium"
+              style={{ color: 'var(--accent)' }}
+            >
+              批注
+            </button>
+          )}
+          {branch.changedFilesCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onOpenFileDiff(baseBranch, branch.ref)}
+              className="bl-card-action font-medium"
+              style={{ color: 'var(--muted)' }}
+            >
+              Diff
+            </button>
+          )}
+        </div>
+      </div>
+    </TiltGlass>
+  );
+};
+
+export const BranchNodeCard = React.memo(BranchNodeCardInner);

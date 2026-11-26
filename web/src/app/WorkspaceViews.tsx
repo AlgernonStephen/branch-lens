@@ -1,5 +1,5 @@
-import React from 'react';
-import { BranchTree } from '../components/BranchTree';
+import React, { useCallback } from 'react';
+import { BranchTree } from '../features/tree/BranchTree';
 import { CompareStage } from '../features/compare/CompareStage';
 import { AiAnnotator } from '../components/AiAnnotator';
 import {
@@ -121,6 +121,58 @@ export const BranchTreeContainer: React.FC = () => {
   const analyzeAllBranches = useAnalysisStore((s) => s.analyzeAllBranches);
   const toggleAutoAnalyze = useAnalysisStore((s) => s.toggleAutoAnalyze);
 
+  const handleEnterCompare = useCallback(() => {
+    void enterCompare();
+  }, [enterCompare]);
+  const handleEnterAnnotate = useCallback(() => {
+    void enterAnnotate();
+  }, [enterAnnotate]);
+  const handleQuickCompareWithBase = useCallback(
+    (branch: Parameters<typeof quickCompareWithBase>[0], openAnnotate?: boolean) => {
+      void quickCompareWithBase(branch, openAnnotate);
+    },
+    [quickCompareWithBase],
+  );
+  const handleComparePair = useCallback(
+    (base: string, target: string) => {
+      void enterCompare(base, target);
+    },
+    [enterCompare],
+  );
+  const handleOpenFileDiff = useCallback(
+    (base: string, target: string, file?: string) => {
+      void openFileDiff(base, target, file);
+    },
+    [openFileDiff],
+  );
+  const handleBatchSnapshot = useCallback(() => {
+    void batchSnapshot();
+  }, [batchSnapshot]);
+  const handleSnapshotSingle = useCallback(
+    (ref: string) => {
+      void snapshotSingle(ref);
+    },
+    [snapshotSingle],
+  );
+  const handleToggleAutoAnalyze = useCallback(() => {
+    void toggleAutoAnalyze();
+  }, [toggleAutoAnalyze]);
+  const handleAnalyzeBranch = useCallback(
+    (ref: string, force?: boolean) => {
+      void analyzeBranch(ref, force);
+    },
+    [analyzeBranch],
+  );
+  const handleAnalyzeAll = useCallback(
+    (force?: boolean) => {
+      void analyzeAllBranches(force);
+    },
+    [analyzeAllBranches],
+  );
+  const handleCleanWorktrees = useCallback(() => {
+    void cleanWorktrees();
+  }, [cleanWorktrees]);
+
   if (!repo) return null;
 
   return (
@@ -136,28 +188,26 @@ export const BranchTreeContainer: React.FC = () => {
       onTogglePick={togglePick}
       onClearSelection={clearSelection}
       onSwapSelection={swapSelection}
-      onEnterCompare={() => void enterCompare()}
-      onEnterAnnotate={() => void enterAnnotate()}
-      onQuickCompareWithBase={(branch, openAnnotate) =>
-        void quickCompareWithBase(branch, openAnnotate)
-      }
-      onComparePair={(base, target) => void enterCompare(base, target)}
-      onOpenFileDiff={(base, target, file) => void openFileDiff(base, target, file)}
-      onBatchSnapshot={() => void batchSnapshot()}
-      onSnapshotSingle={(ref) => void snapshotSingle(ref)}
+      onEnterCompare={handleEnterCompare}
+      onEnterAnnotate={handleEnterAnnotate}
+      onQuickCompareWithBase={handleQuickCompareWithBase}
+      onComparePair={handleComparePair}
+      onOpenFileDiff={handleOpenFileDiff}
+      onBatchSnapshot={handleBatchSnapshot}
+      onSnapshotSingle={handleSnapshotSingle}
       snapshottingRef={snapshottingRef}
       batchSnapshotting={batchSnapshotting}
       snapshotProgress={snapshotProgress}
       aiHasKey={!!config?.ai.hasApiKey}
       aiModel={config?.ai.model || 'gemini-2.5-flash'}
       autoAnalyze={config?.ai.autoAnalyzeNewBranches !== false}
-      onToggleAutoAnalyze={() => void toggleAutoAnalyze()}
+      onToggleAutoAnalyze={handleToggleAutoAnalyze}
       analyzingRefs={analyzingRefs}
       batchAnalyzing={batchAnalyzing}
       analysisProgress={analysisProgress}
-      onAnalyzeBranch={(ref, force) => void analyzeBranch(ref, force)}
-      onAnalyzeAll={(force) => void analyzeAllBranches(force)}
-      onCleanWorktrees={() => void cleanWorktrees()}
+      onAnalyzeBranch={handleAnalyzeBranch}
+      onAnalyzeAll={handleAnalyzeAll}
+      onCleanWorktrees={handleCleanWorktrees}
       cleaning={cleaning}
     />
   );

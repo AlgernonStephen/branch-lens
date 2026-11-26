@@ -1,0 +1,234 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import type { VisualStyle } from '../../stores';
+import type { BranchNode, CommitBrief, PreviewInstance } from '../../types';
+import { TreeDock } from './TreeDock';
+import { SHOW_THUMBS_STORAGE_KEY, TreeToolbar } from './TreeToolbar';
+import { TrunkSpine } from './TrunkSpine';
+import { buildTreeIndex } from './lib/treeIndex';
+import { buildTrunkSegments, matchesWorkingNode } from './lib/trunkSegments';
+
+export interface BranchTreeProps {
+  repoName: string;
+  visualStyle: VisualStyle;
+  branches: BranchNode[];
+  trunkCommits?: CommitBrief[];
+  baseBranch: string;
+  instances: Record<string, PreviewInstance>;
+  selectedA: string | null;
+  selectedB: string | null;
+  onTogglePick: (ref: string) => void;
+  onClearSelection: () => void;
+  onSwapSelection: () => void;
+  onEnterCompare: () => void;
+  onEnterAnnotate: () => void;
+  onQuickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => void;
+  onComparePair: (baseRef: string, targetRef: string) => void;
+  onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
+  onBatchSnapshot: () => void;
+  onSnapshotSingle: (ref: string) => void;
+  snapshottingRef: string | null;
+  batchSnapshotting: boolean;
+  snapshotProgress: string;
+  aiHasKey: boolean;
+  aiModel: string;
+  autoAnalyze: boolean;
+  onToggleAutoAnalyze: () => void;
+  analyzingRefs: Record<string, boolean>;
+  batchAnalyzing: boolean;
+  analysisProgress: string;
+  onAnalyzeBranch: (ref: string, forceRefresh?: boolean) => void;
+  onAnalyzeAll: (forceRefresh?: boolean) => void;
+  onCleanWorktrees: () => void;
+  cleaning: boolean;
+}
+
+export const BranchTree: React.FC<BranchTreeProps> = (props) => {
+  const {
+    repoName,
+    visualStyle,
+    branches,
+    trunkCommits,
+    baseBranch,
+    instances,
+    selectedA,
+    selectedB,
+    onTogglePick,
+    onClearSelection,
+    onSwapSelection,
+    onEnterCompare,
+    onEnterAnnotate,
+    onQuickCompareWithBase,
+    onComparePair,
+    onOpenFileDiff,
+    onBatchSnapshot,
+    onSnapshotSingle,
+    snapshottingRef,
+    batchSnapshotting,
+    snapshotProgress,
+    aiHasKey,
+    aiModel,
+    autoAnalyze,
+    onToggleAutoAnalyze,
+    analyzingRefs,
+    batchAnalyzing,
+    analysisProgress,
+    onAnalyzeBranch,
+    onAnalyzeAll,
+    onCleanWorktrees,
+    cleaning,
+  } = props;
+
+  const [keyword, setKeyword] = useState('');
+  const [expandedAnalysis, setExpandedAnalysis] = useState<Record<string, boolean>>({});
+  const [showThumbs, setShowThumbs] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && localStorage.getItem(SHOW_THUMBS_STORAGE_KEY) === 'false') {
+      return false;
+    }
+    return true;
+  });
+
+  const toggleThumbs = useCallback(() => {
+    setShowThumbs((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SHOW_THUMBS_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRefreshSnapshots = useCallback(() => {
+    setShowThumbs(true);
+    try {
+      localStorage.setItem(SHOW_THUMBS_STORAGE_KEY, 'true');
+    } catch {
+      // ignore
+    }
+    onBatchSnapshot();
+  }, [onBatchSnapshot]);
+
+  const handleToggleExpandAnalysis = useCallback(
+    (ref: string, hasAnalysis: boolean, isAnalyzing: boolean) => {
+      if (!hasAnalysis && !isAnalyzing) {
+        setExpandedAnalysis((prev) => ({ ...prev, [ref]: true }));
+        onAnalyzeBranch(ref, false);
+        return;
+      }
+      setExpandedAnalysis((prev) => ({ ...prev, [ref]: !prev[ref] }));
+    },
+    [onAnalyzeBranch],
+  );
+
+  const handleCollapseAnalysis = useCallback((ref: string) => {
+    setExpandedAnalysis((prev) => ({ ...prev, [ref]: false }));
+  }, []);
+
+  const isGlass = visualStyle === 'glass';
+  const kw = keyword.trim().toLowerCase();
+  const treeIndex = useMemo(() => buildTreeIndex(branches, baseBranch), [branches, baseBranch]);
+  const { indexMap, branchByRef, childrenMap, workingNode, baseNode } = treeIndex;
+  const workingMatches = useMemo(() => matchesWorkingNode(workingNode, keyword), [workingNode, keyword]);
+  const segments = useMemo(
+    () => buildTrunkSegments(branches, trunkCommits, baseBranch, keyword, treeIndex),
+    [branches, trunkCommits, baseBranch, keyword, treeIndex],
+  );
+  const hasSearchMiss = kw.length > 0 && segments.length === 0 && !workingMatches;
+
+  const labelOf = (ref: string | null) => {
+    if (!ref) return null;
+    const node = branchByRef.get(ref);
+    return node ? node.label : `${baseBranch}@${ref.slice(0, 7)}`;
+  };
+  const canCompare = !!selectedA && !!selectedB && selectedA !== selectedB;
+
+  return (
+    <main className="bl-stage-enter flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
+      <div className="flex-1 overflow-y-auto relative z-0">
+        <div className="max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-32">
+          <TreeToolbar
+            repoName={repoName}
+            branchCount={branches.length}
+            isGlass={isGlass}
+            keyword={keyword}
+            onKeywordChange={setKeyword}
+            showThumbs={showThumbs}
+            onToggleThumbs={toggleThumbs}
+            onRefreshSnapshots={handleRefreshSnapshots}
+            batchSnapshotting={batchSnapshotting}
+            onAnalyzeAll={onAnalyzeAll}
+            batchAnalyzing={batchAnalyzing}
+            aiHasKey={aiHasKey}
+            aiModel={aiModel}
+            autoAnalyze={autoAnalyze}
+            onToggleAutoAnalyze={onToggleAutoAnalyze}
+            onCleanWorktrees={onCleanWorktrees}
+            cleaning={cleaning}
+          />
+
+          {(snapshotProgress || analysisProgress) && (
+            <div className="mb-6 text-center mono text-xs font-medium space-y-1" style={{ color: 'var(--accent)' }}>
+              {analysisProgress && <div>✦ {analysisProgress}</div>}
+              {snapshotProgress && <div>{snapshotProgress}</div>}
+            </div>
+          )}
+
+          {hasSearchMiss ? (
+            <div className="bl-empty-card max-w-md mx-auto text-center my-8">
+              <div className="caps mb-2">NO MATCHING BRANCHES</div>
+              <div className="text-[19px] font-semibold mb-2">未找到匹配的分支</div>
+              <p className="text-[13.5px] mb-5" style={{ color: 'var(--muted)' }}>
+                没有分支名称或提交说明包含「{keyword.trim()}」。
+              </p>
+              <button type="button" onClick={() => setKeyword('')} className="sheet-btn sheet-btn-primary">
+                清空筛选
+              </button>
+            </div>
+          ) : (
+            <TrunkSpine
+              segments={segments}
+              baseBranch={baseBranch}
+              baseNode={baseNode}
+              workingNode={workingNode}
+              workingMatches={workingMatches}
+              isGlass={isGlass}
+              indexMap={indexMap}
+              childrenMap={childrenMap}
+              instances={instances}
+              selectedA={selectedA}
+              selectedB={selectedB}
+              showThumbs={showThumbs}
+              snapshottingRef={snapshottingRef}
+              batchSnapshotting={batchSnapshotting}
+              analyzingRefs={analyzingRefs}
+              expandedAnalysis={expandedAnalysis}
+              aiHasKey={aiHasKey}
+              aiModel={aiModel}
+              onTogglePick={onTogglePick}
+              onToggleExpandAnalysis={handleToggleExpandAnalysis}
+              onCollapseAnalysis={handleCollapseAnalysis}
+              onQuickCompareWithBase={onQuickCompareWithBase}
+              onComparePair={onComparePair}
+              onOpenFileDiff={onOpenFileDiff}
+              onSnapshotSingle={onSnapshotSingle}
+              onAnalyzeBranch={onAnalyzeBranch}
+            />
+          )}
+        </div>
+      </div>
+
+      <TreeDock
+        selectedA={selectedA}
+        selectedB={selectedB}
+        labelA={labelOf(selectedA)}
+        labelB={labelOf(selectedB)}
+        canCompare={canCompare}
+        onSwapSelection={onSwapSelection}
+        onClearSelection={onClearSelection}
+        onEnterCompare={onEnterCompare}
+        onEnterAnnotate={onEnterAnnotate}
+      />
+    </main>
+  );
+};
