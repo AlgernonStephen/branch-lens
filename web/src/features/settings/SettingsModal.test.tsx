@@ -1,0 +1,193 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../api';
+import { useRepoStore, useUiStore } from '../../stores';
+import type { AppConfigResponse } from '../../types';
+import { SettingsModal } from './SettingsModal';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  setter.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
+  return {
+    activeRepoPath: '/tmp/demo',
+    recentRepos: [],
+    repoConfig: {
+      devCommand: 'npm run dev -- --port {port}',
+      baseBranch: 'main',
+      maxConcurrentInstances: 4,
+    },
+    ai: {
+      provider: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      model: 'gemini-2.5-flash',
+      hasApiKey: true,
+      apiKeyMasked: 'AIza****7890',
+      autoAnalyzeNewBranches: true,
+    },
+    chromePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    ...overrides,
+  };
+}
+
+describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    useRepoStore.setState({
+      config: makeConfig(),
+      repo: null,
+      booting: false,
+      instances: {},
+      refreshing: false,
+      cleaning: false,
+    });
+    useUiStore.setState({ settingsOpen: true });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('切换 Tab 不会丢失其他 Tab 中未保存的输入，保存时统一收集 AI 与 Repo 全部字段', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockImplementation(async (body) => ({
+      ...makeConfig(),
+      ai: {
+        ...makeConfig().ai,
+        model: body.ai?.model || 'gemini-2.5-flash',
+      },
+      repoConfig: body.repoConfig || {},
+    }));
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    // 1. 在 AI Tab 修改模型名，不填新 apiKey（保持 undefined）
+    const modelInput = container.querySelector('input[placeholder="gemini-2.5-flash"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(modelInput, 'gemini-2.5-pro');
+    });
+
+    // 2. 切到 Repo Tab 修改启动命令和最大实例数
+    const repoTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '项目启动参数',
+    )!;
+    await act(async () => {
+      repoTabBtn.click();
+    });
+
+    const devCmdInput = container.querySelector(
+      'input[placeholder="npx vite --port {port} --host 127.0.0.1 --strictPort"]',
+    ) as HTMLInputElement;
+    const maxInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(devCmdInput, 'pnpm dev --port {port}');
+      setInputValue(maxInput, '6');
+    });
+
+    // 3. 切到本机环境 Tab，再切回 AI Tab，确认之前在 AI Tab 和 Repo Tab 的输入都未丢失
+    const envTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '本机环境',
+    )!;
+    const aiTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'AI 批注模型',
+    )!;
+    await act(async () => {
+      envTabBtn.click();
+    });
+    await act(async () => {
+      aiTabBtn.click();
+    });
+    expect(modelInput.value).toBe('gemini-2.5-pro');
+
+    // 4. 提交保存，断言同时携带 AI 与 Repo 修改，且未改 Key 时不包含 apiKey 字段
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    const payload = updateSpy.mock.calls[0][0];
+    expect(payload.ai?.model).toBe('gemini-2.5-pro');
+    expect('apiKey' in (payload.ai ?? {})).toBe(false);
+    expect(payload.repoConfig?.devCommand).toBe('pnpm dev --port {port}');
+    expect(payload.repoConfig?.maxConcurrentInstances).toBe(6);
+  });
+
+  it('API Key 清空提交空字符串、输入新 Key 提交新值并在保存后清空输入框，支持连通测试', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    const testAiSpy = vi
+      .spyOn(api, 'testAi')
+      .mockResolvedValue({ ok: true, provider: 'gemini', model: 'gemini-2.5-flash', latencyMs: 120 });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    // 显示脱敏 Key
+    expect(container.textContent).toContain('已存 AIza****7890');
+
+    // 场景 A：点击“清除”后提交 → apiKey: ''
+    const clearBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '清除',
+    )!;
+    await act(async () => {
+      clearBtn.click();
+    });
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        ai: expect.objectContaining({ apiKey: '' }),
+      }),
+    );
+
+    // 场景 B：输入新 Key → 测试连通 → 保存提交新 Key 且保存后清空输入框
+    const keyInput = container.querySelector('input[type="password"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(keyInput, 'AIza-fresh-key-999');
+    });
+
+    const testBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '测试连通',
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    expect(testAiSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'gemini', apiKey: 'AIza-fresh-key-999' }),
+    );
+    expect(container.textContent).toContain('✓ 连通成功 · gemini-2.5-flash (120ms)');
+
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        ai: expect.objectContaining({ apiKey: 'AIza-fresh-key-999' }),
+      }),
+    );
+    expect(keyInput.value).toBe('');
+  });
+});

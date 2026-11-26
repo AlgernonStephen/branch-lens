@@ -2,7 +2,7 @@ import React from 'react';
 import { AmbientBackdrop } from '../components/AmbientBackdrop';
 import { DiffModal } from '../components/DiffModal';
 import { LogDrawer } from '../components/LogDrawer';
-import { SettingsModal } from '../components/SettingsModal';
+import { SettingsModal } from '../features/settings/SettingsModal';
 import { TopBar } from '../components/TopBar';
 import { useServerEvents } from '../hooks/useServerEvents';
 import { useRepoStore, useUiStore } from '../stores';
