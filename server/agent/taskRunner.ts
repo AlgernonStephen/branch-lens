@@ -367,9 +367,15 @@ export class TaskRunner {
     /**
      * 幂等重试清理残留的任务 worktree（遵循原则 B）：
      * - 仅在确认进程已退出（`processExitConfirmed === true`，或重新探测 PID 确认已退出）时才允许删除；
-     * - 进程仍存活或无法确认时返回 409 且绝不删除任何文件。
+     * - 进程仍存活或无法确认（含未记录 PID）时返回 409 并提示确认后使用强制清理，绝不删除任何文件；
+     * - 仅当显式传入 `force: true`（对应 `POST /api/tasks/:id/cleanup?force=1`）时跳过探测执行强制清理。
      */
-    async cleanupTask(repoPath: string, hash: string, rawId: string): Promise<AgentTask> {
+    async cleanupTask(
+        repoPath: string,
+        hash: string,
+        rawId: string,
+        opts: { force?: boolean } = {}
+    ): Promise<AgentTask> {
         await this.ensureRecovered();
         const id = validateTaskId(rawId);
 
@@ -395,9 +401,14 @@ export class TaskRunner {
             }
 
             if (current.processExitConfirmed === false) {
-                const probe = await this.probeProcessFn(current.codexPid);
-                if (probe !== 'exited') {
-                    throw new HttpError(409, 'Codex 进程仍可能在运行，已拒绝清理工作区');
+                if (!opts.force) {
+                    if (!current.codexPid) {
+                        throw new HttpError(409, '无法确认进程状态（未记录 PID），请确认 Codex 进程已经退出后，使用强制清理');
+                    }
+                    const probe = await this.probeProcessFn(current.codexPid);
+                    if (probe !== 'exited') {
+                        throw new HttpError(409, 'Codex 进程仍可能在运行，已拒绝清理工作区；请确认 Codex 进程已经退出后，使用强制清理');
+                    }
                 }
                 const confirmed = await this.taskStore.update(hash, id, { processExitConfirmed: true });
                 this.bus.emit({ type: 'task:update', data: confirmed });

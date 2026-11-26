@@ -73,8 +73,21 @@ export function register(app: Hono, ctx: AppContext): void {
 
     app.post('/api/tasks/:id/cleanup', async (c) => {
         const id = validateTaskId(c.req.param('id'));
+        const forceParam = c.req.query('force');
+        let force = false;
+        if (forceParam !== undefined) {
+            if (forceParam === '1' || forceParam === 'true') {
+                force = true;
+            }
+            else if (forceParam === '0' || forceParam === 'false') {
+                force = false;
+            }
+            else {
+                throw new HttpError(400, '参数 force 仅接受 1/0/true/false');
+            }
+        }
         const { root, hash } = await activeRepoInfo();
-        return c.json(await ctx.taskRunner.cleanupTask(root, hash, id));
+        return c.json(await ctx.taskRunner.cleanupTask(root, hash, id, { force }));
     });
 
     app.get('/api/tasks/:id/events', async (c) => {

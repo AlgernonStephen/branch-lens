@@ -1485,3 +1485,64 @@ test('taskStore 写队列无 unhandledRejection（项7）：持久化失败时�
         await fx.cleanup();
     }
 });
+
+test('重启恢复旧任务（无 PID 但有 worktreePath）：processExitConfirmed 强制置为 false，普通 /cleanup 返回 409，force=1 跳过探测并清理', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupAgentFixture();
+    try {
+        // 真实创建临时 worktree，并写入一条没有 codexPid（且历史数据可能把 processExitConfirmed 标为 true 或缺失）的 running 任务
+        const ws = await createTaskWorktree(fx.repoDir, 'legacy1', 'main', []);
+        assert.equal(await pathExists(ws.worktreePath), true);
+
+        const seedStore = new TaskStore();
+        const now = new Date().toISOString();
+        await seedStore.create({
+            id: 'legacy1',
+            repoHash: fx.hash,
+            kind: 'code-change',
+            title: 'Legacy No PID Task',
+            instruction: '模拟重启前未记录 PID 的任务',
+            sourceRef: 'main',
+            taskBranch: 'bl/task-legacy1-test',
+            worktreePath: ws.worktreePath,
+            context: {},
+            mode: 'direct',
+            agent: 'codex',
+            status: 'running',
+            processExitConfirmed: true,
+            createdAt: now,
+            updatedAt: now
+        });
+
+        // 模拟服务重启创建新实例
+        const { app, store } = createApp({ serverPort: 4950 });
+        await store.select(fx.repoDir);
+
+        const recovered = await (await app.request('/api/tasks/legacy1')).json() as AgentTask;
+        assert.equal(recovered.status, 'interrupted');
+        assert.equal(recovered.worktreePath, ws.worktreePath);
+        assert.equal(recovered.processExitConfirmed, false, '只要存在 worktreePath，重启恢复后必须强制置为 false');
+
+        // 1. 不带 force 调用 /cleanup → 无 PID 无法确认进程退出 → 返回 409 并提示使用强制清理，工作区不被删除
+        const normalCleanup = await app.request('/api/tasks/legacy1/cleanup', { method: 'POST' });
+        assert.equal(normalCleanup.status, 409);
+        assert.match((await normalCleanup.json() as { error: string }).error, /请确认 Codex 进程已经退出后，使用强制清理/);
+        assert.equal(await pathExists(ws.worktreePath), true);
+
+        // 2. 非法 force 参数返回 400
+        const badForce = await app.request('/api/tasks/legacy1/cleanup?force=yes', { method: 'POST' });
+        assert.equal(badForce.status, 400);
+
+        // 3. 显式 ?force=1 → 跳过探测并彻底清理工作区
+        const forceCleanup = await app.request('/api/tasks/legacy1/cleanup?force=1', { method: 'POST' });
+        assert.equal(forceCleanup.status, 200);
+        const cleaned = await forceCleanup.json() as AgentTask;
+        assert.equal(cleaned.worktreePath, null);
+        assert.equal(cleaned.cleanupError, null);
+        assert.equal(cleaned.processExitConfirmed, true);
+        assert.equal(await pathExists(ws.worktreePath), false);
+        assert.doesNotMatch(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), /legacy1/);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
