@@ -1448,7 +1448,7 @@
   padding: 11px 14px 11px 22px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.96);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 255, 0.93) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(248, 250, 255, 0.97) 100%);
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   box-shadow:
@@ -1461,7 +1461,7 @@
 
 [data-style="glass"][data-theme="dark"] .bl-dock {
   border-color: rgba(255, 255, 255, 0.22);
-  background: linear-gradient(180deg, rgba(38, 43, 56, 0.95) 0%, rgba(22, 25, 34, 0.93) 100%);
+  background: linear-gradient(180deg, rgba(36, 40, 52, 0.98) 0%, rgba(22, 25, 34, 0.97) 100%);
   box-shadow:
     0 12px 32px rgba(0, 0, 0, 0.58),
     0 28px 64px -12px rgba(0, 0, 0, 0.78),
