@@ -27,6 +27,10 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'POST', path: '/api/annotate' },
     { method: 'POST', path: '/api/ai/test' },
     { method: 'POST', path: '/api/branches/analyze' },
+    { method: 'GET', path: '/api/branches/stale' },
+    { method: 'GET', path: '/api/branches/:ref/delete-plan' },
+    { method: 'POST', path: '/api/branches/delete' },
+    { method: 'POST', path: '/api/branches/undo-delete' },
     { method: 'POST', path: '/api/snapshots/batch' },
     { method: 'GET', path: '/api/assets/:kind/:hash/:folder/:filename' },
     { method: 'GET', path: '/*' }

@@ -252,3 +252,35 @@ export interface SseEventPayload {
   type: 'instance:update' | 'instance:log' | 'ai:progress' | 'snapshot:update' | 'analysis:update' | 'repo:update';
   data: unknown;
 }
+
+export interface BranchDeletePlan {
+  ref: string;
+  sha: string;
+  isMerged: boolean;
+  hasRemote: boolean;
+  remoteRef?: string;
+  worktrees: string[];
+  cacheDirs: string[];
+  runningInstance: boolean;
+  warnings: string[];
+}
+
+export interface BranchDeleteRequest {
+  ref: string;
+  deleteRemote?: boolean;
+  force?: boolean;
+}
+
+export interface BranchDeleteResult {
+  ref: string;
+  sha: string;
+  deleted: string[];
+  undoToken: string;
+}
+
+export interface StaleBranchItem {
+  ref: string;
+  reason: '已合并' | '长期未更新' | '严重落后主干';
+  detail: string;
+  lastCommitDate: string;
+}
