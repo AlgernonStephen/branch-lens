@@ -1,3 +1,15 @@
+export class ApiError extends Error {
+  readonly status: number;
+  readonly data: Record<string, unknown> | null;
+
+  constructor(message: string, status: number, data: Record<string, unknown> | null = null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.data = data;
+  }
+}
+
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: {
@@ -14,11 +26,13 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
     data = { error: text };
   }
   if (!res.ok) {
+    const obj = data && typeof data === 'object' && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null;
     const msg =
-      (data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string'
-        ? (data as { error: string }).error
-        : null) || `请求失败 (${res.status})`;
-    throw new Error(msg);
+      (obj && typeof obj.error === 'string' && obj.error ? obj.error : null) ||
+      `请求失败 (${res.status})`;
+    throw new ApiError(msg, res.status, obj);
   }
   return data as T;
 }

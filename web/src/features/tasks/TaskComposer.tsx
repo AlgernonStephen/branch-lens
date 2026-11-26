@@ -1,0 +1,270 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Sparkles } from 'lucide-react';
+import { useRepoStore, useTaskStore } from '../../stores';
+import type { AnnotatedRegion, TaskKind } from '../../types';
+import { Modal } from '../../ui/Modal';
+
+const TASK_KIND_OPTIONS: Array<{ id: TaskKind; label: string; hint: string; soon?: boolean }> = [
+  { id: 'visual-fix', label: '视觉修复', hint: '按批注区域精确修改样式、布局或文案' },
+  { id: 'code-change', label: '代码改动', hint: '功能调整或组件改造，保证类型检查通过' },
+  { id: 'review', label: '只读审查', hint: '仅分析视觉一致性、可访问性与性能，不修改文件' },
+  { id: 'cleanup', label: '代码清理', hint: '强制先出方案（M2 即将支持）', soon: true },
+];
+
+const TASK_MODE_OPTIONS: Array<{
+  id: 'direct' | 'plan-first';
+  label: string;
+  hint: string;
+  soon?: boolean;
+}> = [
+  { id: 'direct', label: '直接执行', hint: '在独立 worktree 中执行修改并生成任务分支' },
+  { id: 'plan-first', label: '先出方案', hint: '先分析定位并等待确认再修改（M2 即将支持）', soon: true },
+];
+
+function buildDefaultInstruction(regions: AnnotatedRegion[]): string {
+  if (regions.length === 0) return '';
+  const lines = regions.map((r, idx) => {
+    const parts = [`${idx + 1}. 【区域 ${r.id} · ${r.title}】（${r.category}）${r.description}`];
+    if (r.beforeDesc || r.afterDesc) {
+      parts.push(`   改前：${r.beforeDesc || '—'} → 改后：${r.afterDesc || '—'}`);
+    }
+    return parts.join('\n');
+  });
+  return `请根据批注定位并修复以下视觉问题：\n${lines.join('\n')}`;
+}
+
+export const TaskComposer: React.FC = () => {
+  const draft = useTaskStore((s) => s.composerDraft);
+  const closeComposer = useTaskStore((s) => s.closeComposer);
+  const createTask = useTaskStore((s) => s.createTask);
+  const repo = useRepoStore((s) => s.repo);
+
+  const branchOptions = useMemo(
+    () => (repo?.branches ?? []).filter((b) => !b.isWorkingTree),
+    [repo?.branches],
+  );
+
+  const [kind, setKind] = useState<TaskKind>('visual-fix');
+  const [mode, setMode] = useState<'direct' | 'plan-first'>('direct');
+  const [sourceRef, setSourceRef] = useState('');
+  const [title, setTitle] = useState('');
+  const [instruction, setInstruction] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!draft) return;
+    setKind('visual-fix');
+    setMode('direct');
+    const safeSource =
+      draft.sourceRef && draft.sourceRef !== '__working__'
+        ? draft.sourceRef
+        : repo?.baseBranch || branchOptions[0]?.ref || 'main';
+    setSourceRef(safeSource);
+    setTitle(
+      draft.defaultTitle ||
+        (draft.regions.length === 1
+          ? draft.regions[0].title
+          : draft.regions.length > 1
+            ? `修复 ${draft.regions.length} 处视觉批注`
+            : ''),
+    );
+    setInstruction(draft.defaultInstruction || buildDefaultInstruction(draft.regions));
+    setError(null);
+    setSubmitting(false);
+  }, [draft, repo?.baseBranch, branchOptions]);
+
+  if (!draft) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!instruction.trim()) {
+      setError('请填写任务指令');
+      return;
+    }
+    if (!sourceRef.trim()) {
+      setError('请选择源分支');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await createTask({
+        kind,
+        title: title.trim() || undefined,
+        instruction: instruction.trim(),
+        sourceRef: sourceRef.trim(),
+        mode,
+        annotationCacheKey: draft.annotationCacheKey,
+        context: {
+          route: draft.route,
+          viewport: draft.viewport,
+          regions: draft.regions,
+          compareWith: draft.compareWith && draft.compareWith !== '__working__' ? draft.compareWith : undefined,
+        },
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title="派发任务给 Codex"
+      maxWidthClass="max-w-xl"
+      onClose={closeComposer}
+      footer={
+        <>
+          <button type="button" onClick={closeComposer} disabled={submitting} className="sheet-btn">
+            取消
+          </button>
+          <button
+            type="submit"
+            form="bl-task-composer-form"
+            disabled={submitting || !instruction.trim()}
+            className="sheet-btn sheet-btn-primary disabled:opacity-40"
+          >
+            <Sparkles size={13} />
+            <span>{submitting ? '派发中…' : '交给 Codex 执行'}</span>
+          </button>
+        </>
+      }
+    >
+      <form id="bl-task-composer-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4 text-xs">
+        {draft.regions.length > 0 && (
+          <div
+            className="p-3 rounded-xl space-y-1.5"
+            style={{ background: 'var(--surface)', border: '1px solid var(--hair-strong)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="caps">附带视觉批注上下文</span>
+              <span className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+                {draft.route || '/'} ·{' '}
+                {draft.viewport ? `${draft.viewport.width}×${draft.viewport.height}` : '1280×800'}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {draft.regions.map((r) => (
+                <span
+                  key={r.id}
+                  className="mono text-[11px] px-2 py-0.5 rounded-full"
+                  style={{
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  #{r.id} {r.title}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="caps block mb-1">基准源分支</label>
+            <select
+              value={sourceRef}
+              onChange={(e) => setSourceRef(e.target.value)}
+              aria-label="基准源分支"
+              className="sheet-select w-full h-8 text-xs mono"
+            >
+              {sourceRef && !branchOptions.some((b) => b.ref === sourceRef) && (
+                <option value={sourceRef}>{sourceRef}</option>
+              )}
+              {branchOptions.map((b) => (
+                <option key={b.ref} value={b.ref}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="caps block mb-1">任务标题（可选）</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="用于生成 bl/task-* 分支名"
+              className="sheet-input w-full h-8 text-xs"
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="caps mb-1.5">任务类型</div>
+          <div className="grid grid-cols-2 gap-2">
+            {TASK_KIND_OPTIONS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setKind(item.id)}
+                className="bl-choice-btn flex items-center justify-between gap-2"
+                data-active={kind === item.id ? 'true' : undefined}
+                title={item.hint}
+              >
+                <span>{item.label}</span>
+                {item.soon && (
+                  <span className="mono text-[10px] opacity-75">即将支持</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="caps mb-1.5">执行模式</div>
+          <div className="grid grid-cols-2 gap-2">
+            {TASK_MODE_OPTIONS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setMode(item.id)}
+                className="bl-choice-btn flex items-center justify-between gap-2"
+                data-active={mode === item.id ? 'true' : undefined}
+                title={item.hint}
+              >
+                <span>{item.label}</span>
+                {item.soon && (
+                  <span className="mono text-[10px] opacity-75">即将支持</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="caps block mb-1">任务指令</label>
+          <textarea
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            rows={5}
+            placeholder="描述需要 Codex 修改的视觉细节或代码改动…"
+            className="w-full p-3 text-xs leading-relaxed rounded-xl outline-none resize-y"
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--hair-strong)',
+              color: 'var(--ink)',
+            }}
+          />
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="p-3 rounded-lg"
+            style={{
+              background: 'var(--redline-soft, var(--accent-soft))',
+              color: 'var(--redline, var(--accent))',
+            }}
+          >
+            {error}
+          </div>
+        )}
+      </form>
+    </Modal>
+  );
+};

@@ -1,9 +1,14 @@
 import React from 'react';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
+import { ToastStack } from '../ui/ToastStack';
 import { DiffModal } from '../components/DiffModal';
 import { LogDrawer } from '../components/LogDrawer';
 import { SettingsModal } from '../features/settings/SettingsModal';
 import { TopBar } from '../features/shell/TopBar';
+import { TaskComposer } from '../features/tasks/TaskComposer';
+import { TaskPanel } from '../features/tasks/TaskPanel';
+import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
+import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
 import { useServerEvents } from '../hooks/useServerEvents';
 import { useRepoStore, useUiStore } from '../stores';
 import { useBootstrap } from './useBootstrap';
@@ -22,8 +27,21 @@ export default function App() {
   const mode = useUiStore((s) => s.mode);
   const globalError = useUiStore((s) => s.globalError);
   const setGlobalError = useUiStore((s) => s.setGlobalError);
+  const staleBranchesOpen = useUiStore((s) => s.staleBranchesOpen);
+  const setStaleBranchesOpen = useUiStore((s) => s.setStaleBranchesOpen);
+  const deleteBranchQueue = useUiStore((s) => s.deleteBranchQueue);
+  const startDeleteBranchQueue = useUiStore((s) => s.startDeleteBranchQueue);
+  const advanceDeleteBranchQueue = useUiStore((s) => s.advanceDeleteBranchQueue);
+  const closeDeleteBranchModal = useUiStore((s) => s.closeDeleteBranchModal);
   const booting = useRepoStore((s) => s.booting);
   const repo = useRepoStore((s) => s.repo);
+
+  const activeDeleteRef = deleteBranchQueue
+    ? deleteBranchQueue.refs[deleteBranchQueue.index] ?? null
+    : null;
+  const deleteBatchProgress = deleteBranchQueue
+    ? { current: deleteBranchQueue.index + 1, total: deleteBranchQueue.refs.length }
+    : null;
 
   return (
     <div className="bl-root h-screen w-screen flex flex-col overflow-hidden">
@@ -66,6 +84,20 @@ export default function App() {
 
       <DiffModal />
       <SettingsModal />
+      <StaleBranchesModal
+        open={staleBranchesOpen}
+        onClose={() => setStaleBranchesOpen(false)}
+        onStartDeleteQueue={startDeleteBranchQueue}
+      />
+      <BranchDeleteModal
+        branchRef={activeDeleteRef}
+        batchProgress={deleteBatchProgress}
+        onClose={closeDeleteBranchModal}
+        onDeleted={advanceDeleteBranchQueue}
+      />
+      <TaskComposer />
+      <TaskPanel />
+      <ToastStack />
     </div>
   );
 }

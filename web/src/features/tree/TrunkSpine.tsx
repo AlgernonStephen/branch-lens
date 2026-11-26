@@ -23,6 +23,7 @@ interface TrunkSpineProps {
   expandedAnalysis: Record<string, boolean>;
   aiHasKey: boolean;
   aiModel: string;
+  taskSourceByBranch?: Record<string, string>;
   onTogglePick: (ref: string) => void;
   onToggleExpandAnalysis: (ref: string, hasAnalysis: boolean, isAnalyzing: boolean) => void;
   onCollapseAnalysis: (ref: string) => void;
@@ -31,6 +32,7 @@ interface TrunkSpineProps {
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
   onSnapshotSingle: (ref: string) => void;
   onAnalyzeBranch: (ref: string, forceRefresh?: boolean) => void;
+  onRequestDeleteBranch?: (ref: string) => void;
 }
 
 export const TrunkSpine: React.FC<TrunkSpineProps> = ({
@@ -52,6 +54,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
   expandedAnalysis,
   aiHasKey,
   aiModel,
+  taskSourceByBranch,
   onTogglePick,
   onToggleExpandAnalysis,
   onCollapseAnalysis,
@@ -60,6 +63,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
   onOpenFileDiff,
   onSnapshotSingle,
   onAnalyzeBranch,
+  onRequestDeleteBranch,
 }) => {
   const renderBranchSubtree = (branch: BranchNode) => {
     const idxRaw = indexMap.get(branch.ref) ?? 0;
@@ -83,6 +87,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
           isExpanded={!!expandedAnalysis[branch.ref]}
           aiHasKey={aiHasKey}
           aiModel={aiModel}
+          codexSourceRef={taskSourceByBranch?.[branch.ref]}
           onTogglePick={onTogglePick}
           onToggleExpandAnalysis={onToggleExpandAnalysis}
           onCollapseAnalysis={onCollapseAnalysis}
@@ -91,6 +96,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
           onOpenFileDiff={onOpenFileDiff}
           onSnapshotSingle={onSnapshotSingle}
           onAnalyzeBranch={onAnalyzeBranch}
+          onRequestDeleteBranch={onRequestDeleteBranch}
         />
 
         {/* 若该支线还有子分支，以垂直直线向下延续 */}

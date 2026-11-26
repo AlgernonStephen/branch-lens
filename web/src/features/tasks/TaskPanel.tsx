@@ -1,0 +1,488 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Brain,
+  FileCode2,
+  GitCompare,
+  MessageSquare,
+  RefreshCw,
+  Terminal,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { ApiError } from '../../api';
+import {
+  MAX_TASK_EVENTS,
+  useCompareStore,
+  useTaskStore,
+  useUiStore,
+} from '../../stores';
+import type { AgentEventBrief, AgentTask } from '../../types';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import {
+  getTaskStatusMeta,
+  isModelUnsupportedError,
+  isTaskActive,
+  isTaskTerminal,
+} from './taskStatusMeta';
+
+export const TaskStatusBadge: React.FC<{ status: string }> = ({ status }) => {
+  const meta = getTaskStatusMeta(status);
+  return (
+    <span
+      className="bl-task-badge mono shrink-0"
+      data-tone={meta.tone}
+      data-task-status={status}
+    >
+      {meta.label}
+    </span>
+  );
+};
+
+const EventKindIcon: React.FC<{ kind: AgentEventBrief['kind'] }> = ({ kind }) => {
+  switch (kind) {
+    case 'thinking':
+      return <Brain size={13} className="shrink-0 mt-0.5 opacity-80" aria-label="思考" />;
+    case 'command':
+      return <Terminal size={13} className="shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} aria-label="命令" />;
+    case 'file_change':
+      return <FileCode2 size={13} className="shrink-0 mt-0.5" style={{ color: 'var(--diff-add-ink)' }} aria-label="文件改动" />;
+    case 'message':
+      return <MessageSquare size={13} className="shrink-0 mt-0.5" style={{ color: 'var(--ink)' }} aria-label="消息" />;
+    case 'error':
+      return <AlertTriangle size={13} className="shrink-0 mt-0.5" style={{ color: 'var(--redline, var(--accent))' }} aria-label="错误" />;
+    default:
+      return <Activity size={13} className="shrink-0 mt-0.5 opacity-70" aria-label="状态" />;
+  }
+};
+
+const EVENT_KIND_LABELS: Record<AgentEventBrief['kind'], string> = {
+  thinking: '思考',
+  command: '命令',
+  file_change: '文件改动',
+  message: '消息',
+  error: '错误',
+  status: '状态',
+};
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+export const TaskPanel: React.FC = () => {
+  const open = useUiStore((s) => s.taskPanelOpen);
+  const setTaskPanelOpen = useUiStore((s) => s.setTaskPanelOpen);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+
+  const tasks = useTaskStore((s) => s.tasks);
+  const selectedTaskId = useTaskStore((s) => s.selectedTaskId);
+  const eventsByTaskId = useTaskStore((s) => s.eventsByTaskId);
+  const truncatedByTaskId = useTaskStore((s) => s.truncatedByTaskId);
+  const loadingTasks = useTaskStore((s) => s.loadingTasks);
+  const loadTasks = useTaskStore((s) => s.loadTasks);
+  const selectTask = useTaskStore((s) => s.selectTask);
+  const cancelTask = useTaskStore((s) => s.cancelTask);
+  const cleanupTask = useTaskStore((s) => s.cleanupTask);
+
+  const enterCompare = useCompareStore((s) => s.enterCompare);
+
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [cleaningId, setCleaningId] = useState<string | null>(null);
+  const [cleanupConflict, setCleanupConflict] = useState<{ taskId: string; reason: string } | null>(null);
+  const [forceConfirmTask, setForceConfirmTask] = useState<AgentTask | null>(null);
+  const eventEndRef = useRef<HTMLDivElement>(null);
+
+  const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks[0] ?? null;
+  const selectedEvents = selectedTask ? eventsByTaskId[selectedTask.id] ?? [] : [];
+  const isTruncated = selectedTask ? !!truncatedByTaskId[selectedTask.id] : false;
+
+  useEffect(() => {
+    if (!open) return;
+    if (selectedTask && eventsByTaskId[selectedTask.id] === undefined) {
+      void selectTask(selectedTask.id);
+    }
+  }, [open, selectedTask?.id, eventsByTaskId, selectTask]);
+
+  useEffect(() => {
+    setActionError(null);
+    setCleanupConflict(null);
+  }, [selectedTask?.id]);
+
+  useEffect(() => {
+    if (open && selectedEvents.length > 0 && typeof eventEndRef.current?.scrollIntoView === 'function') {
+      eventEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [open, selectedEvents.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !forceConfirmTask) setTaskPanelOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, forceConfirmTask, setTaskPanelOpen]);
+
+  if (!open) return null;
+
+  const handleCancel = async (task: AgentTask) => {
+    if (task.status === 'committing') return;
+    setCancellingId(task.id);
+    setActionError(null);
+    try {
+      await cancelTask(task.id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  const handleCleanup = async (task: AgentTask, force = false) => {
+    setCleaningId(task.id);
+    setActionError(null);
+    setCleanupConflict(null);
+    try {
+      await cleanupTask(task.id, force);
+      setForceConfirmTask(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && !force) {
+        setCleanupConflict({ taskId: task.id, reason: err.message });
+      } else {
+        setActionError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setCleaningId(null);
+    }
+  };
+
+  const hasResidualWorktree = (task: AgentTask) =>
+    !!task.cleanupError || (isTaskTerminal(task.status) && !!task.worktreePath);
+
+  return (
+    <>
+      <aside
+        role="complementary"
+        aria-label="Codex 任务面板"
+        className="bl-task-drawer fixed right-0 bottom-0 z-40 w-[440px] max-w-[94vw] flex flex-col"
+      >
+        {/* 顶栏 */}
+        <div
+          className="h-13 px-5 flex items-center justify-between gap-3 shrink-0"
+          style={{ borderBottom: '1px solid var(--hair)' }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-sm font-semibold">Codex 任务</span>
+            <span className="bl-count-badge">{tasks.length}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadTasks()}
+              disabled={loadingTasks}
+              aria-label="刷新任务列表"
+              className="opacity-70 hover:opacity-100 p-1"
+              title="刷新任务列表"
+            >
+              <RefreshCw size={14} className={loadingTasks ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setTaskPanelOpen(false)}
+              aria-label="关闭任务面板"
+              className="opacity-70 hover:opacity-100 p-1"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* 上半区：任务列表 */}
+        <div
+          className="max-h-[38%] overflow-y-auto px-3 py-2 space-y-1.5 shrink-0"
+          style={{ borderBottom: '1px solid var(--hair)' }}
+        >
+          {tasks.length === 0 ? (
+            <div className="py-8 text-center text-xs" style={{ color: 'var(--faint)' }}>
+              暂无 Codex 任务。在「AI 批注」模式选中区域后，可点击“交给 Codex”发起任务。
+            </div>
+          ) : (
+            tasks.map((task) => {
+              const selected = selectedTask?.id === task.id;
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => void selectTask(task.id)}
+                  className="bl-task-card w-full text-left p-2.5 space-y-1"
+                  data-selected={selected ? 'true' : undefined}
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <span className="text-xs font-medium truncate">{task.title}</span>
+                    <TaskStatusBadge status={task.status} />
+                  </div>
+                  <div
+                    className="flex items-center justify-between gap-2 text-[11px] mono"
+                    style={{ color: 'var(--faint)' }}
+                  >
+                    <span className="truncate">
+                      {task.sourceRef}
+                      {task.taskBranch ? ` → ${task.taskBranch}` : ''}
+                    </span>
+                    <span className="shrink-0">{formatTime(task.createdAt)}</span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {/* 下半区：选中任务详情与实时事件流 */}
+        {selectedTask ? (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div
+              className="px-4 py-3 space-y-2.5 shrink-0 text-xs"
+              style={{ borderBottom: '1px solid var(--hair)' }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-[13px] break-words">{selectedTask.title}</div>
+                  <div className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+                    #{selectedTask.id} · {selectedTask.sourceRef}
+                    {selectedTask.taskBranch ? ` → ${selectedTask.taskBranch}` : ''}
+                  </div>
+                </div>
+                <TaskStatusBadge status={selectedTask.status} />
+              </div>
+
+              {selectedTask.resultSummary && (
+                <p className="leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+                  {selectedTask.resultSummary}
+                </p>
+              )}
+
+              {selectedTask.error && (
+                <div
+                  className="p-2.5 rounded-lg space-y-1.5"
+                  style={{
+                    background: 'var(--redline-soft, var(--accent-soft))',
+                    color: 'var(--redline, var(--accent))',
+                  }}
+                >
+                  <div className="break-words">{selectedTask.error}</div>
+                  {isModelUnsupportedError(selectedTask.error) && (
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true, 'agent')}
+                      className="underline underline-offset-4 font-medium"
+                    >
+                      前往设置更换 Codex 模型 →
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 残留 worktree / cleanupError 提示与清理入口 */}
+              {hasResidualWorktree(selectedTask) && (
+                <div
+                  className="p-2.5 rounded-lg space-y-2"
+                  style={{
+                    background: 'var(--surface)',
+                    border: '1px solid var(--hair-strong)',
+                  }}
+                >
+                  <div className="flex items-start gap-1.5" style={{ color: '#d97706' }}>
+                    <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+                    <span className="break-words">
+                      {selectedTask.cleanupError ||
+                        `存在残留临时工作区：${selectedTask.worktreePath}`}
+                    </span>
+                  </div>
+
+                  {cleanupConflict && cleanupConflict.taskId === selectedTask.id && (
+                    <div
+                      className="text-[11px] break-words"
+                      style={{ color: 'var(--redline, var(--accent))' }}
+                    >
+                      {cleanupConflict.reason}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={cleaningId === selectedTask.id}
+                      onClick={() => void handleCleanup(selectedTask, false)}
+                      className="sheet-btn"
+                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                    >
+                      <Trash2 size={12} />
+                      <span>{cleaningId === selectedTask.id ? '清理中…' : '清理残留'}</span>
+                    </button>
+
+                    {cleanupConflict && cleanupConflict.taskId === selectedTask.id && (
+                      <button
+                        type="button"
+                        disabled={cleaningId === selectedTask.id}
+                        onClick={() => setForceConfirmTask(selectedTask)}
+                        className="sheet-btn sheet-btn-accent"
+                        style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      >
+                        强制清理…
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {actionError && (
+                <div
+                  role="alert"
+                  className="p-2 rounded-lg text-[11.5px]"
+                  style={{
+                    background: 'var(--redline-soft, var(--accent-soft))',
+                    color: 'var(--redline, var(--accent))',
+                  }}
+                >
+                  {actionError}
+                </div>
+              )}
+
+              {/* 操作按钮区 */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {isTaskActive(selectedTask.status) && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={
+                        selectedTask.status === 'committing' || cancellingId === selectedTask.id
+                      }
+                      onClick={() => void handleCancel(selectedTask)}
+                      title={
+                        selectedTask.status === 'committing'
+                          ? '任务正在提交结果，无法取消'
+                          : '取消当前任务'
+                      }
+                      className="sheet-btn sheet-btn-accent disabled:opacity-40"
+                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                    >
+                      <XCircle size={12} />
+                      <span>
+                        {cancellingId === selectedTask.id ? '取消中…' : '取消任务'}
+                      </span>
+                    </button>
+                    {selectedTask.status === 'committing' && (
+                      <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        任务正在提交结果，无法取消
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {selectedTask.taskBranch && selectedTask.status === 'done' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void enterCompare(selectedTask.sourceRef, selectedTask.taskBranch);
+                    }}
+                    className="sheet-btn sheet-btn-primary"
+                    style={{ height: 28, padding: '0 12px', fontSize: 11.5 }}
+                  >
+                    <GitCompare size={12} />
+                    <span>和源分支对比</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 实时事件流（纯文本渲染，禁止 dangerouslySetInnerHTML，最多保留 500 条） */}
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div
+                className="px-4 py-1.5 flex items-center justify-between text-[11px] shrink-0"
+                style={{ background: 'var(--surface)', borderBottom: '1px solid var(--hair)' }}
+              >
+                <span className="caps">实时事件流</span>
+                <span className="mono" style={{ color: 'var(--faint)' }}>
+                  {isTruncated
+                    ? `仅保留最近 ${MAX_TASK_EVENTS} 条`
+                    : `${selectedEvents.length} 条`}
+                </span>
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-4 py-2.5 space-y-2 text-xs">
+                {selectedEvents.length === 0 ? (
+                  <div className="py-8 text-center" style={{ color: 'var(--faint)' }}>
+                    暂无事件日志
+                  </div>
+                ) : (
+                  selectedEvents.map((ev, idx) => (
+                    <div
+                      key={`${ev.ts}-${idx}`}
+                      className="bl-event-row flex items-start gap-2 leading-relaxed"
+                      data-event-kind={ev.kind}
+                    >
+                      <EventKindIcon kind={ev.kind} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 text-[10.5px] mono" style={{ color: 'var(--faint)' }}>
+                          <span>{EVENT_KIND_LABELS[ev.kind] ?? ev.kind}</span>
+                          <span>·</span>
+                          <span>{formatTime(ev.ts)}</span>
+                        </div>
+                        {/* 严格使用 React 文本节点渲染，防止 Codex 输出触发 XSS */}
+                        <div
+                          className="whitespace-pre-wrap break-words mono text-[11.5px]"
+                          style={{
+                            color:
+                              ev.kind === 'error'
+                                ? 'var(--redline, var(--accent))'
+                                : 'var(--ink)',
+                          }}
+                        >
+                          {ev.text}
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+                <div ref={eventEndRef} />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 flex items-center justify-center p-6 text-xs" style={{ color: 'var(--faint)' }}>
+            选择左侧任务以查看实时事件流与详情
+          </div>
+        )}
+      </aside>
+
+      {/* 强制清理 worktree 二次确认弹窗 */}
+      <ConfirmDialog
+        open={!!forceConfirmTask}
+        title="确认强制清理残留工作区"
+        description={
+          forceConfirmTask
+            ? `后端无法确认任务 #${forceConfirmTask.id} 的 Codex 进程是否已完全退出。请确认本机已无对应 Codex 进程运行后，再继续强制删除临时 worktree：${forceConfirmTask.worktreePath}`
+            : undefined
+        }
+        warnings={[
+          '强制清理将跳过进程存活探测，直接删除临时 worktree 目录。',
+          '若进程仍在写入该目录，可能导致残留锁文件或写入中断。',
+        ]}
+        confirmLabel="我已确认退出，强制清理"
+        danger
+        loading={!!forceConfirmTask && cleaningId === forceConfirmTask.id}
+        onClose={() => setForceConfirmTask(null)}
+        onConfirm={() => {
+          if (forceConfirmTask) {
+            return handleCleanup(forceConfirmTask, true);
+          }
+        }}
+      />
+    </>
+  );
+};

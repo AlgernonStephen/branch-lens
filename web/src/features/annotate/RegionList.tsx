@@ -4,6 +4,8 @@ import type { AnnotationResult } from '../../types';
 interface RegionListProps {
   result: AnnotationResult;
   selectedId: number | null;
+  checkedIds?: number[];
+  onToggleCheck?: (id: number) => void;
   onToggleSelect: (id: number) => void;
   onHoverRegion: (id: number | null) => void;
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
@@ -13,6 +15,8 @@ interface RegionListProps {
 export const RegionList: React.FC<RegionListProps> = ({
   result,
   selectedId,
+  checkedIds = [],
+  onToggleCheck,
   onToggleSelect,
   onHoverRegion,
   onOpenFileDiff,
@@ -30,6 +34,7 @@ export const RegionList: React.FC<RegionListProps> = ({
     <>
       {result.regions.map((region) => {
         const active = selectedId === region.id;
+        const checked = checkedIds.includes(region.id);
         const numLabel = String(region.id).padStart(2, '0');
         return (
           <div
@@ -39,29 +44,41 @@ export const RegionList: React.FC<RegionListProps> = ({
             style={{ borderBottom: '1px solid var(--hair)' }}
             className="py-3"
           >
-            <button
-              type="button"
-              onClick={() => onToggleSelect(region.id)}
-              className="w-full text-left flex items-baseline justify-between gap-2 group"
-            >
-              <div className="flex items-baseline gap-2.5 min-w-0">
-                <span
-                  className="mono text-[11px] shrink-0"
-                  style={{ color: active ? 'var(--accent)' : 'var(--faint)' }}
-                >
-                  {numLabel}
+            <div className="w-full flex items-center justify-between gap-2">
+              {onToggleCheck && (
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => onToggleCheck(region.id)}
+                  aria-label={`选择区域 ${region.id}：${region.title}`}
+                  className="shrink-0 cursor-pointer"
+                  style={{ accentColor: 'var(--accent)' }}
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => onToggleSelect(region.id)}
+                className="flex-1 min-w-0 text-left flex items-baseline justify-between gap-2 group"
+              >
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <span
+                    className="mono text-[11px] shrink-0"
+                    style={{ color: active || checked ? 'var(--accent)' : 'var(--faint)' }}
+                  >
+                    {numLabel}
+                  </span>
+                  <span
+                    className="text-[13px] truncate group-hover:underline underline-offset-4"
+                    style={{ fontWeight: active ? 600 : 400 }}
+                  >
+                    {region.title}
+                  </span>
+                </div>
+                <span className="mono text-[10px] shrink-0" style={{ color: 'var(--faint)' }}>
+                  {region.category}
                 </span>
-                <span
-                  className="text-[13px] truncate group-hover:underline underline-offset-4"
-                  style={{ fontWeight: active ? 600 : 400 }}
-                >
-                  {region.title}
-                </span>
-              </div>
-              <span className="mono text-[10px] shrink-0" style={{ color: 'var(--faint)' }}>
-                {region.category}
-              </span>
-            </button>
+              </button>
+            </div>
 
             {/* 选中时就地展开详情 */}
             {active && (

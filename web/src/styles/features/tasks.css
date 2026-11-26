@@ -1,0 +1,180 @@
+/* ==========================================================================
+   M1-F1：分支卫生通知 Toast、Codex 徽标、右侧任务抽屉与状态徽标（glass / sheet 双风格）
+   ========================================================================== */
+
+/* ---------- 通知 Toast ---------- */
+.bl-toast {
+  background: var(--bg);
+  border: 1.5px solid var(--rule);
+  box-shadow: 0 8px 24px rgba(20, 19, 17, 0.14);
+}
+
+[data-style="glass"] .bl-toast {
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(36px) saturate(200%);
+  -webkit-backdrop-filter: blur(36px) saturate(200%);
+  box-shadow:
+    0 12px 32px -4px rgba(15, 23, 42, 0.16),
+    0 24px 56px -12px rgba(20, 42, 86, 0.2),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.92);
+  animation: bl-modal-in 0.28s var(--spring) both;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-toast {
+  box-shadow:
+    0 16px 44px rgba(0, 0, 0, 0.65),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.22);
+}
+
+/* ---------- Codex 分支徽标 ---------- */
+.bl-codex-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-codex-badge {
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  border-color: rgba(0, 113, 227, 0.34);
+  background: linear-gradient(145deg, rgba(0, 113, 227, 0.14), rgba(41, 151, 255, 0.08));
+}
+
+[data-style="glass"][data-theme="dark"] .bl-codex-badge {
+  border-color: rgba(41, 151, 255, 0.45);
+  background: rgba(41, 151, 255, 0.2);
+}
+
+/* ---------- 右侧任务抽屉 ---------- */
+.bl-task-drawer {
+  top: 52px;
+  background: var(--bg);
+  border-left: 2px solid var(--rule);
+  box-shadow: -8px 0 28px rgba(20, 19, 17, 0.12);
+}
+
+[data-style="glass"] .bl-task-drawer {
+  top: 64px;
+  border-left: 1px solid var(--glass-border);
+  background: rgba(246, 249, 255, 0.92);
+  backdrop-filter: blur(42px) saturate(210%);
+  -webkit-backdrop-filter: blur(42px) saturate(210%);
+  box-shadow:
+    -12px 0 42px -10px rgba(15, 23, 42, 0.18),
+    inset 1px 0 0 rgba(255, 255, 255, 0.85);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-task-drawer {
+  background: rgba(20, 23, 32, 0.92);
+  box-shadow:
+    -14px 0 48px rgba(0, 0, 0, 0.65),
+    inset 1px 0 0 rgba(255, 255, 255, 0.18);
+}
+
+/* ---------- 任务卡片 ---------- */
+.bl-task-card {
+  border: 1px solid var(--hair);
+  background: transparent;
+  transition: all 0.2s var(--spring);
+}
+
+.bl-task-card:hover {
+  border-color: var(--hair-strong);
+  background: var(--surface);
+}
+
+.bl-task-card[data-selected="true"] {
+  border-color: var(--rule);
+  background: var(--surface);
+}
+
+[data-style="glass"] .bl-task-card {
+  border-radius: 14px;
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.36);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-task-card {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+[data-style="glass"] .bl-task-card:hover {
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(255, 255, 255, 0.8);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-task-card:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+[data-style="glass"] .bl-task-card[data-selected="true"] {
+  border-color: rgba(0, 113, 227, 0.38);
+  background: rgba(0, 113, 227, 0.09);
+  box-shadow: 0 4px 12px rgba(0, 113, 227, 0.12);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-task-card[data-selected="true"] {
+  border-color: rgba(41, 151, 255, 0.48);
+  background: rgba(41, 151, 255, 0.16);
+}
+
+/* ---------- 任务状态徽标 ---------- */
+.bl-task-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1.5px 7px;
+  border: 1px solid var(--hair-strong);
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.bl-task-badge[data-tone="info"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bl-task-badge[data-tone="success"] {
+  border-color: var(--diff-add-ink);
+  color: var(--diff-add-ink);
+  background: var(--diff-add-bg);
+}
+
+.bl-task-badge[data-tone="warning"] {
+  border-color: #d97706;
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.12);
+}
+
+[data-theme="dark"] .bl-task-badge[data-tone="warning"] {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+}
+
+.bl-task-badge[data-tone="danger"] {
+  border-color: var(--redline, var(--accent));
+  color: var(--redline, var(--accent));
+  background: var(--redline-soft, var(--accent-soft));
+}
+
+[data-style="glass"] .bl-task-badge {
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+/* ---------- 事件流条目 ---------- */
+.bl-event-row {
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--hair);
+}
+
+.bl-event-row:last-child {
+  border-bottom: 0;
+}

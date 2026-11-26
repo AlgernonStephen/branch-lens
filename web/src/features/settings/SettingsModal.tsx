@@ -1,31 +1,33 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useRepoStore, useUiStore } from '../../stores';
+import { useRepoStore, useUiStore, type SettingsTabId } from '../../stores';
+import { AgentSettingsTab, type AgentSettingsTabHandle } from './AgentSettingsTab';
 import { AiSettingsTab, type AiSettingsTabHandle } from './AiSettingsTab';
 import { EnvTab } from './EnvTab';
 import { RepoSettingsTab, type RepoSettingsTabHandle } from './RepoSettingsTab';
 
-const SETTINGS_TABS = [
+const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> = [
   { id: 'ai', label: 'AI 批注模型' },
   { id: 'repo', label: '项目启动参数' },
+  { id: 'agent', label: 'Agent（Codex）' },
   { id: 'env', label: '本机环境' },
-] as const;
-
-type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
+];
 
 export const SettingsModal: React.FC = () => {
   const open = useUiStore((s) => s.settingsOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const tab = useUiStore((s) => s.settingsTab);
+  const setTab = useUiStore((s) => s.setSettingsTab);
   const config = useRepoStore((s) => s.config);
   const onSave = useRepoStore((s) => s.saveSettings);
   const onCleanWorktrees = useRepoStore((s) => s.cleanWorktrees);
   const onClose = useCallback(() => setSettingsOpen(false), [setSettingsOpen]);
 
-  const [tab, setTab] = useState<SettingsTabId>('ai');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
   const aiTabRef = useRef<AiSettingsTabHandle>(null);
   const repoTabRef = useRef<RepoSettingsTabHandle>(null);
+  const agentTabRef = useRef<AgentSettingsTabHandle>(null);
   const invalidHandledRef = useRef(false);
 
   useEffect(() => {
@@ -73,6 +75,7 @@ export const SettingsModal: React.FC = () => {
       await onSave({
         ai: aiTabRef.current?.getPayload(),
         repoConfig: repoTabRef.current?.getPayload(),
+        agent: agentTabRef.current?.getPayload(),
       });
       setSavedNotice(true);
       aiTabRef.current?.resetAfterSave();
@@ -124,9 +127,10 @@ export const SettingsModal: React.FC = () => {
           onSubmit={(e) => void handleSubmit(e)}
           className="p-5 space-y-4"
         >
-          {/* 三个 Tab 在弹窗打开期间均保持挂载，切换 Tab 不丢失未保存表单输入 */}
+          {/* 全部 Tab 在弹窗打开期间保持挂载，切换 Tab 不丢失未保存表单输入 */}
           <AiSettingsTab ref={aiTabRef} open={open} hidden={tab !== 'ai'} config={config} />
           <RepoSettingsTab ref={repoTabRef} open={open} hidden={tab !== 'repo'} config={config} />
+          <AgentSettingsTab ref={agentTabRef} open={open} hidden={tab !== 'agent'} config={config} />
           <EnvTab hidden={tab !== 'env'} config={config} onCleanWorktrees={onCleanWorktrees} />
 
           <div

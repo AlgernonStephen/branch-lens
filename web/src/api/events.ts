@@ -15,6 +15,8 @@ export function subscribeEvents(onEvent: (event: SseEventPayload) => void): () =
       'snapshot:update',
       'analysis:update',
       'repo:update',
+      'task:update',
+      'task:log',
     ];
     for (const type of types) {
       es.addEventListener(type, (ev) => {

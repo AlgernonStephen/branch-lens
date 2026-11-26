@@ -55,7 +55,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       refreshing: false,
       cleaning: false,
     });
-    useUiStore.setState({ settingsOpen: true });
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'ai' });
   });
 
   afterEach(async () => {
@@ -229,5 +229,49 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(updateSpy).not.toHaveBeenCalled();
     expect(repoTabBtn.getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(maxInput);
+  });
+
+  it('Agent（Codex）区块支持配置 codexModel、maxConcurrentTasks 与 timeoutMinutes 并在保存时一并提交', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    useRepoStore.setState({
+      config: makeConfig({
+        agent: { codexModel: 'gpt-6.1-terra', maxConcurrentTasks: 2, timeoutMinutes: 20 },
+      }),
+    });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Agent（Codex）',
+    )!;
+    await act(async () => {
+      agentTabBtn.click();
+    });
+
+    const modelInput = container.querySelector('#bl-agent-codex-model') as HTMLInputElement;
+    const concInput = container.querySelector('#bl-agent-max-concurrent') as HTMLInputElement;
+    const timeoutInput = container.querySelector('#bl-agent-timeout-min') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(modelInput, 'gpt-6.1-custom');
+      setInputValue(concInput, '4');
+      setInputValue(timeoutInput, '30');
+    });
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent: {
+          codexModel: 'gpt-6.1-custom',
+          maxConcurrentTasks: 4,
+          timeoutMinutes: 30,
+        },
+      }),
+    );
   });
 });

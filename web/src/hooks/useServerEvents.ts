@@ -5,8 +5,11 @@ import {
   useAnnotationStore,
   useRepoStore,
   useSnapshotStore,
+  useTaskStore,
 } from '../stores';
 import type {
+  AgentEventBrief,
+  AgentTask,
   BranchAnalysis,
   PreviewInstance,
   RepoTreeResponse,
@@ -53,6 +56,13 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
       useRepoStore.getState().applyRepoTreeSnapshot(nextTree);
     } else {
       void useRepoStore.getState().loadRepoTree();
+    }
+  } else if (ev.type === 'task:update' && ev.data && typeof ev.data === 'object') {
+    useTaskStore.getState().upsertTask(ev.data as AgentTask);
+  } else if (ev.type === 'task:log' && ev.data && typeof ev.data === 'object') {
+    const { taskId, event } = ev.data as { taskId?: string; event?: AgentEventBrief };
+    if (taskId && event) {
+      useTaskStore.getState().appendTaskEvent(taskId, event);
     }
   }
 }

@@ -201,4 +201,64 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
     });
     expect(onAnalyzeBranch).toHaveBeenCalledWith('feat/alpha', false);
   });
+
+  it('bl/task-* 任务分支展示 Codex 徽标，点击“和源分支对比”调用 onComparePair(sourceRef, taskBranch)', async () => {
+    const onComparePair = vi.fn();
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    const feat = makeBranch({ ref: 'feat/hero', label: 'feat/hero' });
+    const taskBranch = makeBranch({
+      ref: 'bl/task-a1b2-fix-btn',
+      label: 'bl/task-a1b2-fix-btn',
+      subject: 'bl: 修复按钮间距',
+    });
+
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, feat, taskBranch]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={vi.fn()}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={onComparePair}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef={null}
+          batchSnapshotting={false}
+          snapshotProgress=""
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+          taskSourceByBranch={{ 'bl/task-a1b2-fix-btn': 'feat/hero' }}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain('Codex');
+    const compareSourceBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '和源分支对比',
+    ) as HTMLButtonElement;
+    expect(compareSourceBtn).toBeDefined();
+    await act(async () => {
+      compareSourceBtn.click();
+    });
+    expect(onComparePair).toHaveBeenCalledWith('feat/hero', 'bl/task-a1b2-fix-btn');
+  });
 });

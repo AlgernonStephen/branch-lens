@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import type { VisualStyle } from '../../stores';
+import { useUiStore, type VisualStyle } from '../../stores';
 import type { BranchNode, CommitBrief, PreviewInstance } from '../../types';
 import { TreeDock } from './TreeDock';
 import { SHOW_THUMBS_STORAGE_KEY, TreeToolbar } from './TreeToolbar';
@@ -40,6 +40,7 @@ export interface BranchTreeProps {
   onAnalyzeAll: (forceRefresh?: boolean) => void;
   onCleanWorktrees: () => void;
   cleaning: boolean;
+  taskSourceByBranch?: Record<string, string>;
 }
 
 export const BranchTree: React.FC<BranchTreeProps> = (props) => {
@@ -76,10 +77,13 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
     onAnalyzeAll,
     onCleanWorktrees,
     cleaning,
+    taskSourceByBranch,
   } = props;
 
   const [keyword, setKeyword] = useState('');
   const [expandedAnalysis, setExpandedAnalysis] = useState<Record<string, boolean>>({});
+  const setStaleBranchesOpen = useUiStore((s) => s.setStaleBranchesOpen);
+  const requestDeleteBranch = useUiStore((s) => s.requestDeleteBranch);
   const [showThumbs, setShowThumbs] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && localStorage.getItem(SHOW_THUMBS_STORAGE_KEY) === 'false') {
       return false;
@@ -125,6 +129,10 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
     setExpandedAnalysis((prev) => ({ ...prev, [ref]: false }));
   }, []);
 
+  const handleOpenStaleBranches = useCallback(() => {
+    setStaleBranchesOpen(true);
+  }, [setStaleBranchesOpen]);
+
   const isGlass = visualStyle === 'glass';
   const kw = keyword.trim().toLowerCase();
   const treeIndex = useMemo(() => buildTreeIndex(branches, baseBranch), [branches, baseBranch]);
@@ -165,6 +173,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
             onToggleAutoAnalyze={onToggleAutoAnalyze}
             onCleanWorktrees={onCleanWorktrees}
             cleaning={cleaning}
+            onOpenStaleBranches={handleOpenStaleBranches}
           />
 
           {(snapshotProgress || analysisProgress) && (
@@ -205,6 +214,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
               expandedAnalysis={expandedAnalysis}
               aiHasKey={aiHasKey}
               aiModel={aiModel}
+              taskSourceByBranch={taskSourceByBranch}
               onTogglePick={onTogglePick}
               onToggleExpandAnalysis={handleToggleExpandAnalysis}
               onCollapseAnalysis={handleCollapseAnalysis}
@@ -213,6 +223,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
               onOpenFileDiff={onOpenFileDiff}
               onSnapshotSingle={onSnapshotSingle}
               onAnalyzeBranch={onAnalyzeBranch}
+              onRequestDeleteBranch={requestDeleteBranch}
             />
           )}
         </div>

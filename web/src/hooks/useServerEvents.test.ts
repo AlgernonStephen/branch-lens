@@ -5,8 +5,9 @@ import {
   useAnnotationStore,
   useRepoStore,
   useSnapshotStore,
+  useTaskStore,
 } from '../stores';
-import type { BranchNode, PreviewInstance, RepoTreeResponse } from '../types';
+import type { AgentTask, BranchNode, PreviewInstance, RepoTreeResponse } from '../types';
 
 let capturedCleanup: (() => void) | void;
 
@@ -138,6 +139,7 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       analyzingRefs: {},
       analysisProgress: '',
     });
+    useTaskStore.getState().resetTaskState();
   });
 
   afterEach(() => {
@@ -196,6 +198,33 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
     es.emitNamed('analysis:update', { ref: 'feat-1', status: 'analyzing', message: '分析 feat-1 中' });
     expect(useAnalysisStore.getState().analyzingRefs['feat-1']).toBe(true);
     expect(useAnalysisStore.getState().analysisProgress).toBe('分析 feat-1 中');
+
+    // task:update 与 task:log 通过 EventSource 具名事件实时同步到 taskStore
+    const taskObj: AgentTask = {
+      id: 't-sse-1',
+      repoHash: 'abc123',
+      kind: 'visual-fix',
+      title: 'SSE 任务',
+      instruction: '修复样式',
+      sourceRef: 'main',
+      taskBranch: 'bl/task-t-sse-1-fix',
+      worktreePath: null,
+      context: {},
+      mode: 'direct',
+      agent: 'codex',
+      status: 'running',
+      processExitConfirmed: false,
+      createdAt: '2026-11-27T01:00:00Z',
+      updatedAt: '2026-11-27T01:00:00Z',
+    };
+    es.emitNamed('task:update', taskObj);
+    expect(useTaskStore.getState().tasks[0]?.id).toBe('t-sse-1');
+    es.emitNamed('task:log', {
+      taskId: 't-sse-1',
+      event: { ts: '2026-11-27T01:00:02Z', kind: 'command', text: 'npm run typecheck' },
+    });
+    expect(useTaskStore.getState().eventsByTaskId['t-sse-1']).toHaveLength(1);
+    expect(useTaskStore.getState().eventsByTaskId['t-sse-1'][0].text).toBe('npm run typecheck');
 
     // 无效 JSON 与心跳消息应被安全忽略
     es.emitNamed('ai:progress', 'not-valid-json');

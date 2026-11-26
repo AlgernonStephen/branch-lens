@@ -2,6 +2,7 @@ import type { RepoTreeResponse } from '../types';
 
 export type WorkspaceMode = 'tree' | 'compare' | 'annotate';
 export type VisualStyle = 'glass' | 'sheet';
+export type SettingsTabId = 'ai' | 'agent' | 'repo' | 'env';
 
 export interface ViewportPreset {
   id: 'auto' | 'desktop' | 'laptop' | 'tablet' | 'mobile';
@@ -33,6 +34,9 @@ export interface StoreBridge {
   enterAnnotate?: (baseOverride?: string, targetOverride?: string) => Promise<void>;
   resetSnapshotState?: () => void;
   resetAnalysisState?: () => void;
+  loadTasks?: () => Promise<void>;
+  refreshAgentStatus?: () => Promise<void>;
+  resetTaskState?: () => void;
 }
 
 /**

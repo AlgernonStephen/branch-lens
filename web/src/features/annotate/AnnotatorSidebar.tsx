@@ -1,4 +1,5 @@
 import React from 'react';
+import { Sparkles } from 'lucide-react';
 import type { AnnotationResult } from '../../types';
 import { ChangedFilesList } from './ChangedFilesList';
 import { RegionList } from './RegionList';
@@ -7,6 +8,9 @@ interface AnnotatorSidebarProps {
   result: AnnotationResult | null;
   rightTab: 'regions' | 'files';
   selectedId: number | null;
+  checkedIds?: number[];
+  onToggleCheck?: (id: number) => void;
+  onDispatchToCodex?: () => void;
   onRightTabChange: (tab: 'regions' | 'files') => void;
   onToggleSelect: (id: number) => void;
   onHoverRegion: (id: number | null) => void;
@@ -18,12 +22,19 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
   result,
   rightTab,
   selectedId,
+  checkedIds = [],
+  onToggleCheck,
+  onDispatchToCodex,
   onRightTabChange,
   onToggleSelect,
   onHoverRegion,
   onOpenFileDiff,
   onHoldingOriginalChange,
-}) => (
+}) => {
+  const effectiveSelectedCount =
+    checkedIds.length > 0 ? checkedIds.length : selectedId !== null ? 1 : 0;
+
+  return (
   <aside className="bl-side-panel w-[316px] xl:w-[348px] shrink-0 flex flex-col h-full">
     <div className="p-4 space-y-3" style={{ borderBottom: '1px solid var(--hair)' }}>
       {/* 2×2 建筑图签块 */}
@@ -69,6 +80,18 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
         </p>
       )}
 
+      {result && result.regions.length > 0 && onDispatchToCodex && effectiveSelectedCount > 0 && (
+        <button
+          type="button"
+          onClick={onDispatchToCodex}
+          className="sheet-btn sheet-btn-primary w-full"
+          style={{ height: 34, fontSize: 12.5 }}
+        >
+          <Sparkles size={13} />
+          <span>交给 Codex（已选 {effectiveSelectedCount} 处）</span>
+        </button>
+      )}
+
       {/* 子标签 */}
       <div className="flex items-center gap-5 pt-1" style={{ borderTop: '1px solid var(--hair)' }}>
         <button
@@ -102,6 +125,8 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
         <RegionList
           result={result}
           selectedId={selectedId}
+          checkedIds={checkedIds}
+          onToggleCheck={onToggleCheck}
           onToggleSelect={onToggleSelect}
           onHoverRegion={onHoverRegion}
           onOpenFileDiff={onOpenFileDiff}
@@ -117,4 +142,5 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
       )}
     </div>
   </aside>
-);
+  );
+};

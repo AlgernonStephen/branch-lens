@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { MoreHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { TiltGlass } from '../../ui/TiltGlass';
 import type { BranchNode, PreviewInstance } from '../../types';
 import { BranchAnalysisPanel } from './BranchAnalysisPanel';
@@ -18,6 +19,8 @@ export interface BranchNodeCardProps {
   isExpanded: boolean;
   aiHasKey: boolean;
   aiModel: string;
+  /** 若该分支是由 Codex 任务生成（bl/task-*），传入源分支名以提供一键对比 */
+  codexSourceRef?: string;
   onTogglePick: (ref: string) => void;
   onToggleExpandAnalysis: (ref: string, hasAnalysis: boolean, isAnalyzing: boolean) => void;
   onCollapseAnalysis: (ref: string) => void;
@@ -26,6 +29,7 @@ export interface BranchNodeCardProps {
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
   onSnapshotSingle: (ref: string) => void;
   onAnalyzeBranch: (ref: string, forceRefresh?: boolean) => void;
+  onRequestDeleteBranch?: (ref: string) => void;
 }
 
 const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
@@ -43,6 +47,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   isExpanded,
   aiHasKey,
   aiModel,
+  codexSourceRef,
   onTogglePick,
   onToggleExpandAnalysis,
   onCollapseAnalysis,
@@ -51,10 +56,35 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   onOpenFileDiff,
   onSnapshotSingle,
   onAnalyzeBranch,
+  onRequestDeleteBranch,
 }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
   const pickState = isB ? 'b' : isA ? 'a' : undefined;
   const isRunning = instance?.status === 'ready';
   const analysis = branch.aiAnalysis ?? null;
+  const isCodexTaskBranch = branch.ref.startsWith('bl/task-') || !!codexSourceRef;
+  const compareSourceRef = codexSourceRef || branch.parentBranch || baseBranch;
+  const canDelete = !branch.isBase && !branch.isWorkingTree && !branch.isCurrent && !!onRequestDeleteBranch;
 
   return (
     <TiltGlass
@@ -83,6 +113,15 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             >
               {branch.label}
             </span>
+            {isCodexTaskBranch && (
+              <span
+                className="bl-codex-badge mono shrink-0 inline-flex items-center gap-1"
+                title={`由 Codex 任务生成（源分支：${compareSourceRef}）`}
+              >
+                <Sparkles size={10} />
+                Codex
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -226,7 +265,18 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
         </span>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {!branch.isBase && (
+          {isCodexTaskBranch && (
+            <button
+              type="button"
+              onClick={() => onComparePair(compareSourceRef, branch.ref)}
+              className="bl-card-action font-medium"
+              style={{ color: 'var(--accent)' }}
+              title={`对比源分支 ${compareSourceRef} 与任务分支 ${branch.ref}`}
+            >
+              和源分支对比
+            </button>
+          )}
+          {!branch.isBase && !isCodexTaskBranch && (
             <button
               type="button"
               onClick={() => onQuickCompareWithBase(branch, false)}
@@ -256,6 +306,46 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             >
               Diff
             </button>
+          )}
+          {canDelete && (
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                aria-label={`更多操作：${branch.label}`}
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen((v) => !v);
+                }}
+                className="bl-card-action inline-flex items-center justify-center"
+                style={{ color: 'var(--muted)' }}
+                title="更多分支操作"
+              >
+                <MoreHorizontal size={13} />
+              </button>
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="bl-popover absolute right-0 bottom-full mb-1.5 min-w-[128px] py-1 z-30"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRequestDeleteBranch(branch.ref);
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:opacity-100 opacity-90"
+                    style={{ color: 'var(--redline, var(--accent))' }}
+                  >
+                    <Trash2 size={12} />
+                    <span>删除分支…</span>
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

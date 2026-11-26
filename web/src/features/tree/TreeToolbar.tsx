@@ -20,6 +20,7 @@ interface TreeToolbarProps {
   onToggleAutoAnalyze: () => void;
   onCleanWorktrees: () => void;
   cleaning: boolean;
+  onOpenStaleBranches?: () => void;
 }
 
 export const TreeToolbar: React.FC<TreeToolbarProps> = ({
@@ -40,6 +41,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   onToggleAutoAnalyze,
   onCleanWorktrees,
   cleaning,
+  onOpenStaleBranches,
 }) => (
   <div className="bl-tree-header pb-5 mb-10 flex items-end justify-between gap-6 flex-wrap">
     <div>
@@ -102,6 +104,16 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
       >
         新分支自动分析：{autoAnalyze ? '开' : '关'}
       </button>
+      {onOpenStaleBranches && (
+        <button
+          type="button"
+          onClick={onOpenStaleBranches}
+          className="bl-pill-action"
+          title="扫描已合并、长期未更新或严重落后主干的分支"
+        >
+          分支清理建议
+        </button>
+      )}
       <button
         type="button"
         onClick={onCleanWorktrees}

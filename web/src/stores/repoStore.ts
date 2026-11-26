@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { api } from '../api';
 import type {
+  AgentConfig,
   AiConfigInput,
   AnnotationResult,
   AppConfigResponse,
@@ -35,7 +36,11 @@ export interface RepoState {
   stopBranch: (ref: string) => Promise<void>;
   stopAll: () => Promise<void>;
   cleanWorktrees: () => Promise<void>;
-  saveSettings: (payload: { ai?: AiConfigInput; repoConfig?: RepoOverrideConfig }) => Promise<void>;
+  saveSettings: (payload: {
+    ai?: AiConfigInput;
+    repoConfig?: RepoOverrideConfig;
+    agent?: Partial<AgentConfig>;
+  }) => Promise<void>;
   clearSession: () => Promise<void>;
 }
 
@@ -145,7 +150,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       }
       if (cfg.activeRepoPath) {
         await get().loadRepoTree();
+        void storeBridge.loadTasks?.();
       }
+      void storeBridge.refreshAgentStatus?.();
     } catch (err) {
       useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -157,6 +164,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     useUiStore.getState().setGlobalError(null);
     storeBridge.resetSnapshotState?.();
     storeBridge.resetAnalysisState?.();
+    storeBridge.resetTaskState?.();
     const tree = await api.selectRepo(repoPath);
     set({
       repo: tree,
@@ -167,6 +175,8 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     useUiStore.getState().setMode('tree');
     const cfg = await api.getConfig();
     set({ config: cfg });
+    void storeBridge.loadTasks?.();
+    void storeBridge.refreshAgentStatus?.();
   },
 
   ensureStart: async (ref, shaOverride, labelOverride) => {
@@ -219,6 +229,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const hasRepo = !!get().repo;
     const updated = await api.updateConfig(payload);
     set({ config: updated });
+    void storeBridge.refreshAgentStatus?.();
     if (hasRepo) await get().loadRepoTree();
   },
 

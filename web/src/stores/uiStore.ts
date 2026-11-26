@@ -1,8 +1,22 @@
 import { create } from 'zustand';
-import type { VisualStyle, WorkspaceMode } from './shared';
+import type { SettingsTabId, VisualStyle, WorkspaceMode } from './shared';
 
 export const THEME_STORAGE_KEY = 'branch-lens-theme';
 export const STYLE_STORAGE_KEY = 'branch-lens-style';
+
+export interface ToastItem {
+  id: string;
+  tone?: 'info' | 'success' | 'warning' | 'error';
+  title: string;
+  detail?: string;
+  /** 可选命令文本（如远程分支恢复命令），提供一键复制 */
+  copyCommand?: string;
+  /** 可选撤销动作（如 10 秒内撤销分支删除） */
+  actionLabel?: string;
+  onAction?: () => void | Promise<void>;
+  /** 过期时间戳（ms），为空则不自动关闭 */
+  expiresAt?: number;
+}
 
 function readInitialTheme(): 'light' | 'dark' {
   if (typeof window !== 'undefined' && window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark') {
@@ -24,9 +38,14 @@ export interface UiState {
   visualStyle: VisualStyle;
   mode: WorkspaceMode;
   logOpen: boolean;
+  taskPanelOpen: boolean;
+  staleBranchesOpen: boolean;
+  deleteBranchQueue: { refs: string[]; index: number } | null;
   settingsOpen: boolean;
+  settingsTab: SettingsTabId;
   globalError: string | null;
   initRepoInput: string;
+  toasts: ToastItem[];
   setTheme: (theme: 'light' | 'dark') => void;
   toggleTheme: () => void;
   setVisualStyle: (visualStyle: VisualStyle) => void;
@@ -34,10 +53,22 @@ export interface UiState {
   setMode: (mode: WorkspaceMode) => void;
   setLogOpen: (open: boolean) => void;
   toggleLogs: () => void;
-  setSettingsOpen: (open: boolean) => void;
+  setTaskPanelOpen: (open: boolean) => void;
+  toggleTaskPanel: () => void;
+  setStaleBranchesOpen: (open: boolean) => void;
+  requestDeleteBranch: (ref: string) => void;
+  startDeleteBranchQueue: (refs: string[]) => void;
+  advanceDeleteBranchQueue: () => void;
+  closeDeleteBranchModal: () => void;
+  setSettingsOpen: (open: boolean, tab?: SettingsTabId) => void;
+  setSettingsTab: (tab: SettingsTabId) => void;
   setGlobalError: (error: string | null) => void;
   setInitRepoInput: (value: string) => void;
+  pushToast: (toast: Omit<ToastItem, 'id'> & { durationMs?: number }) => string;
+  dismissToast: (id: string) => void;
 }
+
+let toastSeq = 0;
 
 export const useUiStore = create<UiState>((set) => ({
   theme: readInitialTheme(),
@@ -45,9 +76,14 @@ export const useUiStore = create<UiState>((set) => ({
   // 默认主界面就是全屏居中分支树
   mode: 'tree',
   logOpen: false,
+  taskPanelOpen: false,
+  staleBranchesOpen: false,
+  deleteBranchQueue: null,
   settingsOpen: false,
+  settingsTab: 'ai',
   globalError: null,
   initRepoInput: '',
+  toasts: [],
 
   setTheme: (theme) => {
     if (typeof window !== 'undefined') {
@@ -84,7 +120,42 @@ export const useUiStore = create<UiState>((set) => ({
   setMode: (mode) => set({ mode }),
   setLogOpen: (logOpen) => set({ logOpen }),
   toggleLogs: () => set((state) => ({ logOpen: !state.logOpen })),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setTaskPanelOpen: (taskPanelOpen) => set({ taskPanelOpen }),
+  toggleTaskPanel: () => set((state) => ({ taskPanelOpen: !state.taskPanelOpen })),
+  setStaleBranchesOpen: (staleBranchesOpen) => set({ staleBranchesOpen }),
+  requestDeleteBranch: (ref) => set({ deleteBranchQueue: { refs: [ref], index: 0 } }),
+  startDeleteBranchQueue: (refs) => {
+    if (refs.length === 0) return;
+    set({ deleteBranchQueue: { refs, index: 0 } });
+  },
+  advanceDeleteBranchQueue: () =>
+    set((state) => {
+      const prev = state.deleteBranchQueue;
+      if (!prev) return { deleteBranchQueue: null };
+      const nextIndex = prev.index + 1;
+      if (nextIndex >= prev.refs.length) return { deleteBranchQueue: null };
+      return { deleteBranchQueue: { refs: prev.refs, index: nextIndex } };
+    }),
+  closeDeleteBranchModal: () => set({ deleteBranchQueue: null }),
+  setSettingsOpen: (settingsOpen, tab) =>
+    set((state) => ({
+      settingsOpen,
+      settingsTab: tab ?? state.settingsTab,
+    })),
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
   setGlobalError: (globalError) => set({ globalError }),
   setInitRepoInput: (initRepoInput) => set({ initRepoInput }),
+  pushToast: ({ durationMs, ...rest }) => {
+    const id = `toast-${++toastSeq}-${Date.now()}`;
+    const expiresAt = durationMs && durationMs > 0 ? Date.now() + durationMs : rest.expiresAt;
+    const item: ToastItem = { ...rest, id, expiresAt };
+    set((state) => ({
+      toasts: [...state.toasts.slice(-4), item],
+    }));
+    return id;
+  },
+  dismissToast: (id) =>
+    set((state) => ({
+      toasts: state.toasts.filter((t) => t.id !== id),
+    })),
 }));

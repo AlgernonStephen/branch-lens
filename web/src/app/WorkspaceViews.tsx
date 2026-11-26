@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { BranchTree } from '../features/tree/BranchTree';
 import { CompareStage } from '../features/compare/CompareStage';
 import { AiAnnotator } from '../features/annotate/AiAnnotator';
@@ -9,6 +9,7 @@ import {
   useDiffStore,
   useRepoStore,
   useSnapshotStore,
+  useTaskStore,
   useUiStore,
 } from '../stores';
 
@@ -120,6 +121,17 @@ export const BranchTreeContainer: React.FC = () => {
   const analyzeBranch = useAnalysisStore((s) => s.analyzeBranch);
   const analyzeAllBranches = useAnalysisStore((s) => s.analyzeAllBranches);
   const toggleAutoAnalyze = useAnalysisStore((s) => s.toggleAutoAnalyze);
+  const tasks = useTaskStore((s) => s.tasks);
+
+  const taskSourceByBranch = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const t of tasks) {
+      if (t.taskBranch && !map[t.taskBranch]) {
+        map[t.taskBranch] = t.sourceRef;
+      }
+    }
+    return map;
+  }, [tasks]);
 
   const handleEnterCompare = useCallback(() => {
     void enterCompare();
@@ -209,6 +221,7 @@ export const BranchTreeContainer: React.FC = () => {
       onAnalyzeAll={handleAnalyzeAll}
       onCleanWorktrees={handleCleanWorktrees}
       cleaning={cleaning}
+      taskSourceByBranch={taskSourceByBranch}
     />
   );
 };
@@ -290,6 +303,7 @@ export const AiAnnotatorContainer: React.FC = () => {
   const selectAnnotateTarget = useAnnotationStore((s) => s.selectAnnotateTarget);
 
   const openFileDiff = useDiffStore((s) => s.openFileDiff);
+  const openComposer = useTaskStore((s) => s.openComposer);
 
   if (!repo) return null;
 
@@ -322,6 +336,20 @@ export const AiAnnotatorContainer: React.FC = () => {
         }
       }}
       onBackToTree={() => setMode('tree')}
+      onDispatchToCodex={(regions, ann) => {
+        const target =
+          ann.targetRef && ann.targetRef !== '__working__'
+            ? ann.targetRef
+            : repo.baseBranch;
+        openComposer({
+          sourceRef: target,
+          annotationCacheKey: ann.cacheKey,
+          regions,
+          route: ann.route,
+          viewport: ann.viewport,
+          compareWith: ann.baseRef !== target ? ann.baseRef : undefined,
+        });
+      }}
     />
   );
 };

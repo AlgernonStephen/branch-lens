@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AnnotationResult, BranchNode, CompareTarget } from '../../types';
+import type { AnnotatedRegion, AnnotationResult, BranchNode, CompareTarget } from '../../types';
 import { AnnotatorCanvas } from './AnnotatorCanvas';
 import { AnnotatorSidebar } from './AnnotatorSidebar';
 import { SubModeSwitch, type CanvasSubMode } from './SubModeSwitch';
@@ -22,6 +22,7 @@ export interface AiAnnotatorProps {
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
   onBackToLiveCompare: () => void;
   onBackToTree: () => void;
+  onDispatchToCodex?: (regions: AnnotatedRegion[], annotation: AnnotationResult) => void;
 }
 
 export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
@@ -41,9 +42,11 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   onOpenFileDiff,
   onBackToLiveCompare,
   onBackToTree,
+  onDispatchToCodex,
 }) => {
   const [subMode, setSubMode] = useState<CanvasSubMode>('annotated');
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [checkedIds, setCheckedIds] = useState<number[]>([]);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [holdingOriginal, setHoldingOriginal] = useState(false);
   const [showBoxes, setShowBoxes] = useState(true);
@@ -55,10 +58,28 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   useEffect(() => {
     if (result && result.regions.length > 0) {
       setSelectedId(result.regions[0].id);
+      setCheckedIds([]);
     } else {
       setSelectedId(null);
+      setCheckedIds([]);
     }
   }, [result?.cacheKey]);
+
+  const handleToggleCheck = (id: number) => {
+    setCheckedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  };
+
+  const handleDispatch = () => {
+    if (!result || !onDispatchToCodex) return;
+    const picked =
+      checkedIds.length > 0
+        ? result.regions.filter((r) => checkedIds.includes(r.id))
+        : selectedId !== null
+          ? result.regions.filter((r) => r.id === selectedId)
+          : [];
+    if (picked.length === 0) return;
+    onDispatchToCodex(picked, result);
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -263,6 +284,9 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           result={result}
           rightTab={rightTab}
           selectedId={selectedId}
+          checkedIds={checkedIds}
+          onToggleCheck={handleToggleCheck}
+          onDispatchToCodex={onDispatchToCodex ? handleDispatch : undefined}
           onRightTabChange={setRightTab}
           onToggleSelect={(id) => setSelectedId(selectedId === id ? null : id)}
           onHoverRegion={setHoveredId}

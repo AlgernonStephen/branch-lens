@@ -1,0 +1,35 @@
+import type {
+  AgentEventBrief,
+  AgentStatusResponse,
+  AgentTask,
+  CreateTaskRequest,
+} from '../types';
+import { request } from './client';
+
+export const tasksApi = {
+  getAgentStatus: () => request<AgentStatusResponse>('/api/agent/status'),
+
+  listTasks: () => request<AgentTask[]>('/api/tasks'),
+
+  getTask: (id: string) => request<AgentTask>(`/api/tasks/${encodeURIComponent(id)}`),
+
+  createTask: (body: CreateTaskRequest) =>
+    request<AgentTask>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  cancelTask: (id: string) =>
+    request<AgentTask>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+    }),
+
+  cleanupTask: (id: string, opts?: { force?: boolean }) =>
+    request<AgentTask>(
+      `/api/tasks/${encodeURIComponent(id)}/cleanup${opts?.force ? '?force=1' : ''}`,
+      { method: 'POST' },
+    ),
+
+  getTaskEvents: (id: string) =>
+    request<AgentEventBrief[]>(`/api/tasks/${encodeURIComponent(id)}/events`),
+};
