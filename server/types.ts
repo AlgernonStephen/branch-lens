@@ -213,6 +213,8 @@ export interface AgentConfig {
   timeoutMinutes?: number;
   /** 单个任务允许的最大追问轮数（默认 5） */
   maxFollowUps?: number;
+  /** 启动 Codex 时是否自动注入 BranchLens MCP 配置（默认 true） */
+  enableMcp?: boolean;
   verify?: AgentVerifyConfig;
 }
 
@@ -467,6 +469,12 @@ export interface TaskTimelineEntry {
   message?: string;
 }
 
+export interface TaskCompletionIntent {
+  summary: string;
+  needsHuman?: string | null;
+  reportedAt: string;
+}
+
 export interface AgentTask {
   id: string;
   repoHash: string;
@@ -506,6 +514,8 @@ export interface AgentTask {
   cleanupError?: string | null;
   notes?: string | null;
   needsHuman?: string | null;
+  /** 运行中由 MCP complete_task 记录的完成意图，待 Codex 进程退出后由执行链路合并进最终结果 */
+  completionIntent?: TaskCompletionIntent | null;
   timeline?: TaskTimelineEntry[];
   /** 单调递增持久化版本号，每次落盘 +1（向后兼容旧数据） */
   version?: number;

@@ -15,6 +15,7 @@ import type { SquashAcceptOptions } from './agent/taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './agent/verify.js';
 import type { HygieneTestHooks } from './git/hygiene.js';
 import { generateMcpToken } from './mcp/runtime.js';
+import type { TerminateProcessTreeOptions } from './core/processTree.js';
 import type { capturePage } from './ai/capture.js';
 import type { BranchAnalysis, RepoTreeResponse } from './types.js';
 
@@ -83,6 +84,8 @@ export interface AppContextOptions {
     mcpToken?: string;
     /** 测试注入钩子：替代真实 Playwright 截图 */
     mcpCapturePageFn?: typeof capturePage;
+    /** 测试注入钩子：覆盖 InstancePool 进程树终止实现（如注入预览进程终止失败） */
+    poolTerminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
 }
 
 export interface AppContext {
@@ -122,7 +125,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
     });
     const store = new ConfigStore();
     const sessionStore = new RepoSessionStore();
-    const pool = new InstancePool(sessionStore, allowedParentOrigins);
+    const pool = new InstancePool(sessionStore, allowedParentOrigins, options.poolTerminateOptions);
     const bus = createEventBus();
     const taskStore = new TaskStore();
     const codexAdapter = options.codexAdapter ?? new CodexAdapter();

@@ -33,13 +33,46 @@ BranchLens 提供基于 stdio 的官方 MCP Server 子命令 `branch-lens mcp`�
 
 ### 1. 注册到 Codex CLI
 
-将 BranchLens 添加为 Codex 的 MCP Server（请先构建或全局链接 `branch-lens` 可执行命令）：
+#### 方式 A：由 BranchLens 自动注入（推荐，默认开启）
+
+在 BranchLens 界面中创建并执行 Codex 任务时，BranchLens 会自动通过 `-c` 参数向本次 `codex exec` / `codex exec resume` 进程注入 `branch-lens` MCP Server，并**仅对 BranchLens 自身的 7 个工具逐项放行**（`approval_mode="approve"`），不会修改全局 `approval_policy`，也不会放宽其他 MCP Server 的审批策略。
+
+如需关闭自动注入，可在配置中将 `agent.enableMcp` 设为 `false`。
+
+#### 方式 B：手动注册到 Codex CLI
+
+如果希望在你手动运行的 Codex CLI 会话中使用 BranchLens MCP，请先构建或全局链接 `branch-lens` 可执行命令，再执行：
 
 ```bash
 codex mcp add branch-lens -- branch-lens mcp
 ```
 
 > 如在本地源码仓库开发，可先运行 `npm run build && npm link`，或使用 `codex mcp add branch-lens -- node /path/to/branch-lens/dist/cli.js mcp`。
+
+非交互模式（如 `codex exec`）默认要求审批 MCP 工具调用，因此手动接入时还需在 `~/.codex/config.toml` 中为这 7 个工具逐个设置 `approval_mode = "approve"`（请勿放宽全局 `approval_policy` 或使用 `default_tools_approval_mode` 影响其他服务器）：
+
+```toml
+[mcp_servers.branch-lens.tools.list_tasks]
+approval_mode = "approve"
+
+[mcp_servers.branch-lens.tools.get_task]
+approval_mode = "approve"
+
+[mcp_servers.branch-lens.tools.get_annotation]
+approval_mode = "approve"
+
+[mcp_servers.branch-lens.tools.capture_preview]
+approval_mode = "approve"
+
+[mcp_servers.branch-lens.tools.compare_visual]
+approval_mode = "approve"
+
+[mcp_servers.branch-lens.tools.report_progress]
+approval_mode = "approve"
+
+[mcp_servers.branch-lens.tools.complete_task]
+approval_mode = "approve"
+```
 
 ### 2. 启动 BranchLens 主服务
 

@@ -341,12 +341,11 @@ export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/mcp/tasks/:id/complete', async (c) => {
         const id = validateTaskId(c.req.param('id'));
         const body = await readJsonObjectBody(c.req);
-        const { root, hash } = await activeRepoInfo();
+        const { hash } = await activeRepoInfo();
         const needsHuman = body.needsHuman === undefined || body.needsHuman === null
             ? null
             : String(body.needsHuman);
         const task = await ctx.taskRunner.completeMcpTask(
-            root,
             hash,
             id,
             String(body.summary ?? ''),

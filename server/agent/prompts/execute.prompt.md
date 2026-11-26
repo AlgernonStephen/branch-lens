@@ -14,5 +14,9 @@
 {{#if kindAddon}}
 {{kindAddon}}
 {{/if}}
+{{#if mcpAddon}}
+
+{{mcpAddon}}
+{{/if}}
 
 最终回复必须符合给定的 JSON Schema。

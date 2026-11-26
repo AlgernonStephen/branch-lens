@@ -9,7 +9,7 @@ import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
 import { git, repoHash, resolveRefToSha } from '../git/tree.js';
 import { prepareWorktreeUnlocked } from '../git/worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
-import { terminateProcessTree } from '../core/processTree.js';
+import { terminateProcessTree, type TerminateProcessTreeOptions } from '../core/processTree.js';
 import { dataHome } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
 import { installDeps } from './deps.js';
@@ -127,10 +127,16 @@ export class InstancePool extends EventEmitter {
     private reserved = new Set<number>();
     private sessionStore?: RepoSessionStore;
     private readonly allowedParentOrigins: readonly string[];
-    constructor(sessionStore?: RepoSessionStore, allowedParentOrigins: readonly string[] = []) {
+    private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
+    constructor(
+        sessionStore?: RepoSessionStore,
+        allowedParentOrigins: readonly string[] = [],
+        terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>
+    ) {
         super();
         this.sessionStore = sessionStore;
         this.allowedParentOrigins = Object.freeze([...allowedParentOrigins]);
+        this.terminateOptions = terminateOptions;
         const cleanup = () => {
             for (const ac of this.installControllers.values())
                 ac.abort();
@@ -724,9 +730,6 @@ export class InstancePool extends EventEmitter {
                 i.error = cancelReason;
                 this.update(i, 'error', cancelReason);
             }
-            else {
-                this.update(i, 'stopped', '预览已停止');
-            }
         }
 
         // 1. 若有进行中的依赖安装，立即 abort 并等待安装子进程彻底退出
@@ -739,11 +742,26 @@ export class InstancePool extends EventEmitter {
             await installTask;
         }
 
-        // 2. 若有运行中的预览子进程，可靠终止整个进程树并等待退出
+        // 2. 若有运行中的预览子进程，可靠终止整个进程树并等待退出（终止失败时直接抛出，阻止上层删除 worktree）
         const child = this.children.get(ref);
         const childExit = this.childExits.get(ref);
         if (child?.pid) {
-            await terminateProcessTree(child.pid, { graceMs: 2500, initialSignal: 'SIGTERM' });
+            try {
+                await terminateProcessTree(child.pid, {
+                    ...this.terminateOptions,
+                    graceMs: 2500,
+                    initialSignal: 'SIGTERM'
+                });
+            }
+            catch (err) {
+                if (i && !cancelReason) {
+                    this.abortedIds.delete(i.id);
+                    const detail = err instanceof Error ? err.message : String(err);
+                    i.error = detail;
+                    this.update(i, 'error', `停止预览进程失败：${detail}`);
+                }
+                throw err;
+            }
         }
         if (childExit) {
             await childExit;
@@ -756,6 +774,12 @@ export class InstancePool extends EventEmitter {
         }
         if (i?.upstreamPort)
             this.reserved.delete(i.upstreamPort);
+        if (i && !cancelReason) {
+            this.update(i, 'stopped', '预览已停止');
+        }
+        if (i && ref.startsWith('dir:')) {
+            this.instances.delete(ref);
+        }
     }
     async stop(ref: string) {
         return this.stopUnlocked(ref);

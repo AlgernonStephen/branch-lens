@@ -2,6 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { promisify } from 'node:util';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../../core/processTree.js';
+import { buildCodexMcpConfigArgs } from '../../mcp/codexArgs.js';
 import type { AgentEventBrief, TaskPlan } from '../../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -43,6 +44,10 @@ export interface CodexRunOptions {
     fallbackPrompt?: string;
     /** resume 退回新开会话时使用的附图列表（默认沿用 options.images） */
     fallbackImages?: string[];
+    /** 是否向 Codex CLI 注入 BranchLens MCP Server 及 7 个工具逐项放行配置（默认 true） */
+    enableMcp?: boolean;
+    /** 可选覆盖 MCP `-c` 参数（用于测试或自定义入口） */
+    mcpConfigArgs?: string[];
     timeoutMs?: number;
     cancelGraceMs?: number;
     onPid?: (pid: number) => void | Promise<void>;
@@ -370,18 +375,27 @@ export class CodexAdapter implements AgentAdapter {
         return true;
     }
 
+    private resolveMcpArgs(options: CodexRunOptions): string[] {
+        if (options.enableMcp === false) {
+            return [];
+        }
+        return options.mcpConfigArgs ?? buildCodexMcpConfigArgs();
+    }
+
     private buildFreshArgs(
         model: string,
         options: CodexRunOptions,
         prompt: string,
         images: string[]
     ): string[] {
+        const mcpArgs = this.resolveMcpArgs(options);
         return [
             'exec',
             '--json',
             '-m', model,
             '-C', options.worktreePath,
             '-s', options.sandbox,
+            ...mcpArgs,
             ...images.flatMap(img => ['-i', img]),
             '--output-schema', options.schemaPath,
             '-o', options.resultPath,
@@ -396,12 +410,14 @@ export class CodexAdapter implements AgentAdapter {
     ): string[] {
         // 注意：codex exec resume 不支持 -s 与 -C；工作目录通过 spawn 的 cwd 传入，沙箱通过 -c sandbox_mode="..." 传入；
         // 将 --output-schema 与 -o 放在 -i 之后，避免 CLI 解析多值参数时误吞位置参数 sessionId。
+        const mcpArgs = this.resolveMcpArgs(options);
         return [
             'exec',
             'resume',
             '--json',
             '-m', model,
             '-c', `sandbox_mode="${options.sandbox}"`,
+            ...mcpArgs,
             ...options.images.flatMap(img => ['-i', img]),
             '--output-schema', options.schemaPath,
             '-o', options.resultPath,

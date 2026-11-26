@@ -7,6 +7,7 @@ export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(
 export const DEFAULT_CODEX_MODEL = 'gpt-6.1-terra';
 export const DEFAULT_VERIFY_SIDE_EFFECT_RATIO = 0.005;
 export const DEFAULT_MAX_FOLLOW_UPS = 5;
+export const DEFAULT_ENABLE_MCP = true;
 type Config = {
     activeRepoPath: string | null;
     recentRepos: RecentRepoItem[];
@@ -27,6 +28,7 @@ const defaults = (): Config => ({
     agent: {
         codexModel: DEFAULT_CODEX_MODEL,
         maxFollowUps: DEFAULT_MAX_FOLLOW_UPS,
+        enableMcp: DEFAULT_ENABLE_MCP,
         verify: {
             sideEffectRatio: DEFAULT_VERIFY_SIDE_EFFECT_RATIO
         }
@@ -117,6 +119,12 @@ export class ConfigStore {
                     throw new Error('追问次数上限必须为 1~20 的整数');
                 nextAgent.maxFollowUps = f;
             }
+            if (input.agent.enableMcp !== undefined) {
+                if (typeof input.agent.enableMcp !== 'boolean') {
+                    throw new Error('agent.enableMcp 必须为布尔值');
+                }
+                nextAgent.enableMcp = input.agent.enableMcp;
+            }
             if (input.agent.verify !== undefined) {
                 if (!input.agent.verify || typeof input.agent.verify !== 'object' || Array.isArray(input.agent.verify)) {
                     throw new Error('验收配置（agent.verify）必须为对象');
@@ -174,6 +182,7 @@ export class ConfigStore {
                 ...(c.agent?.maxConcurrentTasks !== undefined ? { maxConcurrentTasks: c.agent.maxConcurrentTasks } : {}),
                 ...(c.agent?.timeoutMinutes !== undefined ? { timeoutMinutes: c.agent.timeoutMinutes } : {}),
                 maxFollowUps: c.agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
+                enableMcp: c.agent?.enableMcp !== false,
                 verify: {
                     sideEffectRatio: c.agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO
                 }
@@ -187,6 +196,7 @@ export class ConfigStore {
             maxConcurrentTasks: c.agent?.maxConcurrentTasks,
             timeoutMinutes: c.agent?.timeoutMinutes,
             maxFollowUps: c.agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
+            enableMcp: c.agent?.enableMcp !== false,
             verify: {
                 sideEffectRatio: c.agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO
             }
