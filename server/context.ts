@@ -14,6 +14,8 @@ import { TaskRunner, type TaskCommitHooks, type TaskRunnerOptions } from './agen
 import type { SquashAcceptOptions } from './agent/taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './agent/verify.js';
 import type { HygieneTestHooks } from './git/hygiene.js';
+import { generateMcpToken } from './mcp/runtime.js';
+import type { capturePage } from './ai/capture.js';
 import type { BranchAnalysis, RepoTreeResponse } from './types.js';
 
 export function snapshotFolder(ref: string, sha: string): string {
@@ -77,6 +79,10 @@ export interface AppContextOptions {
     taskCommitHooks?: TaskCommitHooks;
     taskSquashAcceptOptions?: SquashAcceptOptions;
     taskHygieneHooks?: HygieneTestHooks;
+    /** `/api/mcp/*` 鉴权令牌，未传入时自动使用 crypto.randomBytes(32) 生成 */
+    mcpToken?: string;
+    /** 测试注入钩子：替代真实 Playwright 截图 */
+    mcpCapturePageFn?: typeof capturePage;
 }
 
 export interface AppContext {
@@ -87,6 +93,8 @@ export interface AppContext {
     taskStore: TaskStore;
     codexAdapter: AgentAdapter;
     taskRunner: TaskRunner;
+    mcpToken: string;
+    mcpCapturePageFn?: typeof capturePage;
     webRootDir?: string;
     emit: (type: BusEvent['type'], data: unknown) => void;
     repo: () => Promise<string>;
@@ -118,6 +126,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
     const bus = createEventBus();
     const taskStore = new TaskStore();
     const codexAdapter = options.codexAdapter ?? new CodexAdapter();
+    const mcpToken = options.mcpToken || generateMcpToken();
     let repoGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
     const treeCache = new Map<string, { data: RepoTreeResponse; workingSha?: string; ts: number }>();
@@ -343,6 +352,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
         taskStore,
         codexAdapter,
         taskRunner,
+        mcpToken,
+        mcpCapturePageFn: options.mcpCapturePageFn,
         webRootDir: options?.webRootDir,
         emit,
         repo,

@@ -12,6 +12,7 @@ import { register as registerBranches } from './http/routes/branches.js';
 import { register as registerTasks } from './http/routes/tasks.js';
 import { register as registerSnapshots } from './http/routes/snapshots.js';
 import { register as registerAssets } from './http/routes/assets.js';
+import { register as registerMcp } from './http/routes/mcp.js';
 import { register as registerStatic } from './http/routes/static.js';
 
 export function createApp(options: AppContextOptions) {
@@ -36,6 +37,7 @@ export function createApp(options: AppContextOptions) {
     registerTasks(app, ctx);
     registerSnapshots(app, ctx);
     registerAssets(app, ctx);
+    registerMcp(app, ctx);
     registerStatic(app, ctx);
 
     return {
@@ -44,6 +46,7 @@ export function createApp(options: AppContextOptions) {
         store: ctx.store,
         bus: ctx.bus,
         taskStore: ctx.taskStore,
-        taskRunner: ctx.taskRunner
+        taskRunner: ctx.taskRunner,
+        mcpToken: ctx.mcpToken
     };
 }

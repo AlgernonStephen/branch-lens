@@ -51,6 +51,7 @@ import {
     normalizeVerification,
     type AcceptTaskRequest,
     type AcceptTaskResult,
+    type AgentEventBrief,
     type AgentTask,
     type ApproveTaskPlanRequest,
     type CreateTaskRequest,
@@ -1145,6 +1146,9 @@ export class TaskRunner {
         wtPath: string
     ): Promise<{ worktreePath: string | null; cleanupError: string | null }> {
         try {
+            if (this.pool) {
+                await this.pool.stopByWorktreePath(wtPath).catch(() => {});
+            }
             await this.removeWorktreeFn(repoPath, wtPath);
             return { worktreePath: null, cleanupError: null };
         }
@@ -1154,6 +1158,225 @@ export class TaskRunner {
                 worktreePath: wtPath,
                 cleanupError: `清理临时 worktree 失败：${detail}`
             };
+        }
+    }
+
+    /**
+     * MCP `report_progress`：仅允许作用于 `running` 状态任务，写入事件流并分配单调递增 seq。
+     */
+    async reportMcpProgress(
+        hash: string,
+        rawId: string,
+        text: string
+    ): Promise<{ taskId: string; event: AgentEventBrief }> {
+        await this.ensureRecovered();
+        const id = validateTaskId(rawId);
+        const cleanText = typeof text === 'string' ? text.trim().slice(0, 500) : '';
+        if (!cleanText) {
+            throw new HttpError(400, '请提供非空的进度文本（text）');
+        }
+
+        return this.withTaskLock(`task:${id}`, async () => {
+            const current = await this.taskStore.get(hash, id);
+            if (!current) {
+                throw new HttpError(404, `任务「${id}」不存在`);
+            }
+            if (current.status !== 'running') {
+                throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅运行中（running）的任务可汇报进度`);
+            }
+            const ts = new Date().toISOString();
+            const event = await this.taskStore.appendEvent(
+                hash,
+                id,
+                JSON.stringify({ type: 'mcp.progress', ts, text: cleanText }),
+                { ts, kind: 'status', text: cleanText }
+            );
+            this.bus.emit({ type: 'task:log', data: { taskId: id, event } });
+            return { taskId: id, event };
+        });
+    }
+
+    /**
+     * MCP `complete_task`：仅允许作用于 `running` 状态任务，遵守状态迁移表（running → committing → verifying → done），
+     * 写入事件时分配 seq，提交工作区改动并触发自动视觉验收。
+     */
+    async completeMcpTask(
+        repoPath: string,
+        hash: string,
+        rawId: string,
+        summary: string,
+        needsHuman?: string | null
+    ): Promise<AgentTask> {
+        await this.ensureRecovered();
+        const id = validateTaskId(rawId);
+        const cleanSummary = typeof summary === 'string' ? summary.trim() : '';
+        if (!cleanSummary) {
+            throw new HttpError(400, '请提供中文完成总结（summary）');
+        }
+        const cleanNeedsHuman = typeof needsHuman === 'string' && needsHuman.trim()
+            ? needsHuman.trim()
+            : null;
+        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
+
+        const committingTask = await this.withTaskLock(`task:${id}`, async () => {
+            const current = await this.taskStore.get(hash, id);
+            if (!current) {
+                throw new HttpError(404, `任务「${id}」不存在`);
+            }
+            if (current.status !== 'running') {
+                throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅运行中（running）的任务可标记完成`);
+            }
+            const ts = new Date().toISOString();
+            const event = await this.taskStore.appendEvent(
+                hash,
+                id,
+                JSON.stringify({
+                    type: 'mcp.complete_task',
+                    ts,
+                    summary: cleanSummary,
+                    needsHuman: cleanNeedsHuman
+                }),
+                {
+                    ts,
+                    kind: 'message',
+                    text: cleanNeedsHuman
+                        ? `任务完成：${cleanSummary}（需人工决定：${cleanNeedsHuman}）`
+                        : `任务完成：${cleanSummary}`
+                }
+            );
+            this.bus.emit({ type: 'task:log', data: { taskId: id, event } });
+
+            return this.updateAndEmitUnlocked(
+                hash,
+                id,
+                {
+                    status: 'committing',
+                    resultSummary: cleanSummary,
+                    needsHuman: cleanNeedsHuman
+                },
+                '通过 MCP 标记完成，开始提交与视觉验收'
+            );
+        });
+
+        try {
+            let finalTaskBranch = committingTask.taskBranch;
+            let finalTaskBranchSha = committingTask.taskBranchSha || null;
+            let finalChangedFiles = committingTask.changedFiles;
+            let worktreePath = committingTask.worktreePath;
+            let hasWorktreeOnDisk = false;
+            if (worktreePath) {
+                try {
+                    await fs.access(worktreePath);
+                    hasWorktreeOnDisk = true;
+                }
+                catch {
+                    hasWorktreeOnDisk = false;
+                }
+            }
+
+            if (hasWorktreeOnDisk && worktreePath) {
+                const excludeFiles = committingTask.untrackedCopiedFiles || [];
+                const branchExists = finalTaskBranch
+                    ? await this.localBranchExists(root, finalTaskBranch)
+                    : false;
+
+                const commitRes = branchExists && finalTaskBranch && finalTaskBranchSha
+                    ? await commitFollowUpWorkspace(
+                        root,
+                        worktreePath,
+                        finalTaskBranch,
+                        finalTaskBranchSha,
+                        committingTask.sourceRef,
+                        committingTask.title,
+                        excludeFiles
+                    )
+                    : await commitTaskWorkspace(
+                        root,
+                        worktreePath,
+                        finalTaskBranch || buildTaskBranchName(id, committingTask.title),
+                        committingTask.title,
+                        excludeFiles
+                    );
+
+                if (!commitRes.hasChanges && !branchExists) {
+                    const cleanup = await this.tryRemoveWorktree(root, worktreePath);
+                    const skipReason = '未产生代码改动，已跳过视觉验收';
+                    return this.lockedUpdate(
+                        hash,
+                        id,
+                        {
+                            status: 'done',
+                            worktreePath: cleanup.worktreePath,
+                            cleanupError: cleanup.cleanupError,
+                            taskBranch: '',
+                            taskBranchSha: null,
+                            changedFiles: [],
+                            resultSummary: cleanSummary,
+                            needsHuman: cleanNeedsHuman,
+                            verification: {
+                                skipped: true,
+                                reason: skipReason,
+                                passed: true,
+                                hitRegions: [],
+                                sideEffects: [],
+                                note: skipReason,
+                                verifiedAt: new Date().toISOString()
+                            }
+                        },
+                        '通过 MCP 完成（未产生代码改动）'
+                    );
+                }
+
+                finalTaskBranch = commitRes.taskBranch || finalTaskBranch;
+                finalTaskBranchSha = commitRes.commitSha || finalTaskBranchSha;
+                finalChangedFiles = commitRes.changedFiles;
+            }
+
+            const verifyingTask = await this.lockedUpdate(
+                hash,
+                id,
+                {
+                    status: 'verifying',
+                    taskBranch: finalTaskBranch,
+                    taskBranchSha: finalTaskBranchSha,
+                    ...(finalChangedFiles ? { changedFiles: finalChangedFiles } : {}),
+                    resultSummary: cleanSummary,
+                    needsHuman: cleanNeedsHuman
+                },
+                '开始自动视觉验收'
+            );
+
+            const verification = await this.runAutoVerification(root, hash, id, verifyingTask);
+
+            const doneTask = await this.lockedUpdate(
+                hash,
+                id,
+                {
+                    status: 'done',
+                    verification,
+                    resultSummary: cleanSummary,
+                    needsHuman: cleanNeedsHuman
+                },
+                verification.skipped ? '已完成（已跳过视觉验收）' : verification.passed ? '视觉验收通过' : '视觉验收发现待改进项'
+            );
+
+            if (finalTaskBranch) {
+                await this.onRepoMutated?.().catch(() => {});
+            }
+            return doneTask;
+        }
+        catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            await this.lockedUpdate(
+                hash,
+                id,
+                {
+                    status: 'failed',
+                    error: msg
+                },
+                `MCP 完成流程失败：${msg}`
+            ).catch(() => {});
+            throw err;
         }
     }
 
@@ -1802,6 +2025,17 @@ export class TaskRunner {
                         needsHuman: structured?.needsHuman ?? null
                     }, '只读审查完成');
                 });
+                return;
+            }
+
+            // 若运行中的任务已由 MCP complete_task 提前收尾（committing/verifying/done），直接结束不重复提交
+            const postExecSnapshot = await this.taskStore.get(hash, taskId);
+            if (
+                postExecSnapshot
+                && (postExecSnapshot.status === 'committing'
+                    || postExecSnapshot.status === 'verifying'
+                    || postExecSnapshot.status === 'done')
+            ) {
                 return;
             }
 

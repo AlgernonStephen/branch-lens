@@ -45,6 +45,14 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/tasks/:id/events' },
     { method: 'POST', path: '/api/snapshots/batch' },
     { method: 'GET', path: '/api/assets/:kind/:hash/:folder/:filename' },
+    { method: 'ALL', path: '/api/mcp/*' },
+    { method: 'GET', path: '/api/mcp/tasks' },
+    { method: 'GET', path: '/api/mcp/tasks/:id' },
+    { method: 'GET', path: '/api/mcp/annotations/:cacheKey' },
+    { method: 'POST', path: '/api/mcp/capture-preview' },
+    { method: 'POST', path: '/api/mcp/compare-visual' },
+    { method: 'POST', path: '/api/mcp/tasks/:id/progress' },
+    { method: 'POST', path: '/api/mcp/tasks/:id/complete' },
     { method: 'GET', path: '/*' }
 ];
 
