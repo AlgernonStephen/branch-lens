@@ -237,8 +237,26 @@ const BRIDGE_SCRIPT = `(() => {
     }
   });
 
+  let mutationTimer = 0;
+  let moStarted = false;
+  const startMutationWatch = () => {
+    if (moStarted || !document.body || typeof MutationObserver === 'undefined') return;
+    moStarted = true;
+    const mo = new MutationObserver((muts) => {
+      for (const m of muts) {
+        const target = m.target;
+        if (target && target.nodeType === 1 && target.closest && target.closest('#' + OVERLAY_ID)) continue;
+        clearTimeout(mutationTimer);
+        mutationTimer = setTimeout(scanDom, 500);
+        break;
+      }
+    });
+    mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+  };
+
   window.addEventListener('load', () => {
     emitRoute();
+    startMutationWatch();
     setTimeout(() => {
       scheduleStoragePush();
       scanDom();
@@ -246,6 +264,7 @@ const BRIDGE_SCRIPT = `(() => {
   });
   setTimeout(() => {
     emitRoute();
+    startMutationWatch();
     scanDom();
   }, 1500);
 })();`;
