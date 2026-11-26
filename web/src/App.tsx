@@ -23,6 +23,7 @@ import { AiAnnotator } from './components/AiAnnotator';
 import { DiffModal } from './components/DiffModal';
 import { LogDrawer } from './components/LogDrawer';
 import { SettingsModal } from './components/SettingsModal';
+import { AmbientBackdrop } from './components/AmbientBackdrop';
 
 export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -382,6 +383,7 @@ export default function App() {
 
   return (
     <div className="bl-root h-screen w-screen flex flex-col overflow-hidden">
+      <AmbientBackdrop active={visualStyle === 'glass'} />
       <TopBar
         repo={repo}
         config={config}
@@ -487,10 +489,11 @@ export default function App() {
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
           {mode === 'tree' && (
             <BranchTree
               repoName={repo.repoName}
+              visualStyle={visualStyle}
               branches={repo.branches}
               trunkCommits={repo.trunkCommits}
               baseBranch={repo.baseBranch}

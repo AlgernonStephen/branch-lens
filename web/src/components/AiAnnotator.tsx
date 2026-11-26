@@ -162,7 +162,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 h-full">
+    <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
       {/* 次级批注工具栏 */}
       <div className="bl-subbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
         <div className="flex items-center gap-2.5 text-[13.5px]">

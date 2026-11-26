@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import type { BranchNode, CommitBrief, PreviewInstance } from '../types';
+import type { VisualStyle } from './TopBar';
+import { TiltGlass } from './TiltGlass';
 
 interface BranchTreeProps {
   repoName: string;
+  visualStyle: VisualStyle;
   branches: BranchNode[];
   trunkCommits?: CommitBrief[];
   baseBranch: string;
@@ -34,6 +37,7 @@ interface TrunkSegment {
 
 export const BranchTree: React.FC<BranchTreeProps> = ({
   repoName,
+  visualStyle,
   branches,
   trunkCommits,
   baseBranch,
@@ -56,6 +60,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
   const [keyword, setKeyword] = useState('');
   const [showThumbs, setShowThumbs] = useState(false);
 
+  const isGlass = visualStyle === 'glass';
   const kw = keyword.trim().toLowerCase();
 
   const indexMap = useMemo(() => {
@@ -205,14 +210,19 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
 
     return (
       <div className="flex flex-col items-stretch w-full min-w-0">
-        <div className="bl-branch-node w-full min-w-0 group" data-pick={pickState}>
+        <TiltGlass
+          enabled={isGlass}
+          maxTilt={4.2}
+          className="bl-branch-node w-full min-w-0 group"
+          data-pick={pickState}
+        >
           <button
             type="button"
             onClick={() => onTogglePick(branch.ref)}
             className="w-full text-left block min-w-0 relative z-10"
           >
-            <div className="flex items-baseline justify-between gap-2 min-w-0">
-              <div className="flex items-baseline gap-2 min-w-0">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   className="mono bl-node-index shrink-0"
                   style={{ color: isB ? 'var(--accent)' : isA ? 'var(--ink)' : 'var(--faint)' }}
@@ -229,7 +239,11 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
 
               <div className="flex items-center gap-2 shrink-0">
                 {isRunning && (
-                  <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+                  <span className="mono text-[11px] flex items-center gap-1" style={{ color: 'var(--faint)' }}>
+                    <span
+                      className="inline-block w-1.5 h-1.5 rounded-full"
+                      style={{ background: '#30d158', boxShadow: '0 0 6px rgba(48, 209, 88, 0.7)' }}
+                    />
                     :{inst.proxyPort}
                   </span>
                 )}
@@ -238,7 +252,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               </div>
             </div>
 
-            <p className="bl-node-subject mt-1.5 truncate">
+            <p className="bl-node-subject mt-2 truncate">
               {branch.aiSummary || branch.subject || '无提交说明'}
             </p>
 
@@ -248,20 +262,20 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                 style={{
                   border: '1px solid var(--hair-strong)',
                   background: 'var(--surface)',
-                  borderRadius: '10px',
+                  borderRadius: isGlass ? '12px' : '0px',
                 }}
               >
                 <img
                   src={branch.thumbnailUrl}
                   alt={branch.label}
-                  className="w-full h-full object-cover object-top block"
+                  className="w-full h-full object-cover object-top block transition-transform duration-500 group-hover:scale-[1.03]"
                 />
               </div>
             )}
           </button>
 
           <div
-            className="mt-3 pt-2.5 flex items-center justify-between gap-2 bl-node-meta relative z-10"
+            className="mt-3.5 pt-2.5 flex items-center justify-between gap-2 bl-node-meta relative z-10"
             style={{ borderTop: '1px solid var(--hair)' }}
           >
             <span className="mono truncate">
@@ -269,12 +283,12 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               {branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''}
             </span>
 
-            <div className="flex items-center gap-3 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity">
+            <div className="flex items-center gap-1.5 shrink-0">
               {!branch.isBase && (
                 <button
                   type="button"
                   onClick={() => onQuickCompareWithBase(branch, false)}
-                  className="hover:underline underline-offset-4 font-medium"
+                  className="bl-card-action font-medium"
                   style={{ color: 'var(--ink)' }}
                   title={`直接对比 ${baseBranch} 与 ${branch.label}`}
                 >
@@ -285,7 +299,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                 <button
                   type="button"
                   onClick={() => onQuickCompareWithBase(branch, true)}
-                  className="hover:underline underline-offset-4 font-medium"
+                  className="bl-card-action font-medium"
                   style={{ color: 'var(--accent)' }}
                 >
                   批注
@@ -295,7 +309,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenFileDiff(baseBranch, branch.ref)}
-                  className="hover:underline underline-offset-4 font-medium"
+                  className="bl-card-action font-medium"
                   style={{ color: 'var(--muted)' }}
                 >
                   Diff
@@ -303,7 +317,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               )}
             </div>
           </div>
-        </div>
+        </TiltGlass>
 
         {/* 若该支线还有子分支，以垂直直线向下延续 */}
         {subChildren.length > 0 && (
@@ -324,35 +338,35 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
   };
 
   return (
-    <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <main className="bl-stage-enter flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
       {/* 居中滚动主画布 */}
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-[1000px] mx-auto px-6 sm:px-10 pt-8 pb-10">
+        <div className="max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-20">
           {/* 顶部标题区 */}
           <div className="bl-tree-header pb-5 mb-10 flex items-end justify-between gap-6 flex-wrap">
             <div>
               <div className="caps mb-1.5">
-                {repoName} · BRANCH TREE · {String(branches.length).padStart(2, '0')}
+                {repoName} · SPATIAL BRANCH GRAPH · {String(branches.length).padStart(2, '0')}
               </div>
-              <h1 className="bl-tree-title leading-tight">分支树</h1>
+              <h1 className="bl-tree-title leading-tight">分支拓扑视图</h1>
               <p className="bl-tree-subtitle mt-1.5">
                 点选任意两个分支开启全屏对比，或直接点击节点右下角快速对比原版。
               </p>
             </div>
 
-            <div className="flex items-center gap-4 flex-wrap text-[13px] font-medium">
+            <div className="flex items-center gap-2.5 flex-wrap text-[13px] font-medium">
               <input
                 type="text"
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder="筛选分支或提交…"
-                className="sheet-input w-44 h-8 text-[13px]"
+                className="sheet-input w-44 h-8.5 text-[13px]"
               />
               <button
                 type="button"
                 onClick={() => setShowThumbs((v) => !v)}
-                className="hover:underline underline-offset-4"
-                style={{ color: showThumbs ? 'var(--ink)' : 'var(--muted)' }}
+                className="bl-pill-action"
+                style={{ fontWeight: showThumbs ? 600 : 500 }}
               >
                 缩略图：{showThumbs ? '开' : '关'}
               </button>
@@ -363,8 +377,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                   onBatchSnapshot();
                 }}
                 disabled={batchSnapshotting}
-                className="hover:underline underline-offset-4 disabled:opacity-40"
-                style={{ color: 'var(--muted)' }}
+                className="bl-pill-action disabled:opacity-40"
               >
                 {batchSnapshotting ? '抓图中…' : '刷新快照'}
               </button>
@@ -372,8 +385,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                 type="button"
                 onClick={onCleanWorktrees}
                 disabled={cleaning}
-                className="hover:underline underline-offset-4 disabled:opacity-40"
-                style={{ color: 'var(--muted)' }}
+                className="bl-pill-action disabled:opacity-40"
               >
                 {cleaning ? '清理中…' : '清理缓存'}
               </button>
@@ -386,7 +398,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
             </div>
           )}
 
-          {/* 正中央竖直主线 + 左右对称直线分叉 */}
+          {/* 正中央立体流光主线 + 左右对称直线分叉 */}
           <div className="relative flex flex-col items-stretch">
             <div className="bl-spine-line pointer-events-none absolute top-5 bottom-5 left-1/2 -translate-x-1/2" />
 
@@ -397,46 +409,57 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               const segPick = isSegB ? 'b' : isSegA ? 'a' : undefined;
 
               return (
-                <div key={seg.id} className="relative flex flex-col items-stretch">
+                <div
+                  key={seg.id}
+                  className="bl-stagger-item relative flex flex-col items-stretch"
+                  style={{ animationDelay: isGlass ? `${segIdx * 70}ms` : undefined }}
+                >
                   {/* 居中主干节点 */}
                   <div className="relative z-10 flex justify-center mb-8">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (segRef) onTogglePick(segRef);
-                      }}
-                      className="bl-trunk-node px-5 py-2.5 text-center min-w-[260px] max-w-[380px] group"
+                    <TiltGlass
+                      enabled={isGlass}
+                      maxTilt={3.2}
+                      className="bl-trunk-node text-center min-w-[270px] max-w-[390px] group"
                       data-head={seg.isHead ? 'true' : undefined}
                       data-pick={segPick}
                     >
-                      <div className="flex items-center justify-center gap-2">
-                        <span
-                          className="inline-block w-2.5 h-2.5 shrink-0"
-                          style={{
-                            borderRadius: '999px',
-                            background: seg.isHead ? 'var(--accent)' : 'var(--bg)',
-                            border: `1.5px solid ${seg.isHead ? 'var(--accent)' : 'var(--ink)'}`,
-                          }}
-                        />
-                        <span className="mono text-[14.5px] font-semibold">{baseBranch}</span>
-                        <span className="mono text-[12px]" style={{ color: 'var(--faint)' }}>
-                          {seg.shortSha}
-                        </span>
-                        {isSegA && <span className="mono bl-badge-a">A 原版</span>}
-                        {isSegB && <span className="mono bl-badge-b">B 对比</span>}
-                        {seg.isHead && !isSegA && !isSegB && (
-                          <span className="mono text-[11.5px] font-medium" style={{ color: 'var(--accent)' }}>
-                            主线最新
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="text-[13px] font-normal truncate mt-1 group-hover:underline underline-offset-4"
-                        style={{ color: 'var(--muted)' }}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (segRef) onTogglePick(segRef);
+                        }}
+                        className="w-full px-5 py-2.5 sm:px-0 sm:py-0 relative z-10"
                       >
-                        {seg.subject}
-                      </div>
-                    </button>
+                        <div className="flex items-center justify-center gap-2">
+                          <span
+                            className="inline-block w-2.5 h-2.5 shrink-0"
+                            style={{
+                              borderRadius: '999px',
+                              background: seg.isHead ? 'var(--accent)' : 'var(--bg)',
+                              border: `1.5px solid ${seg.isHead ? 'var(--accent)' : 'var(--ink)'}`,
+                              boxShadow: seg.isHead && isGlass ? '0 0 8px rgba(0, 113, 227, 0.45)' : undefined,
+                            }}
+                          />
+                          <span className="mono text-[15px] font-semibold">{baseBranch}</span>
+                          <span className="mono text-[12px]" style={{ color: 'var(--faint)' }}>
+                            {seg.shortSha}
+                          </span>
+                          {isSegA && <span className="mono bl-badge-a">A 原版</span>}
+                          {isSegB && <span className="mono bl-badge-b">B 对比</span>}
+                          {seg.isHead && !isSegA && !isSegB && (
+                            <span className="mono text-[11.5px] font-medium" style={{ color: 'var(--accent)' }}>
+                              主线最新
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          className="text-[13.5px] font-normal truncate mt-1 group-hover:underline underline-offset-4"
+                          style={{ color: 'var(--muted)' }}
+                        >
+                          {seg.subject}
+                        </div>
+                      </button>
+                    </TiltGlass>
                   </div>
 
                   {/* 左右对称直线分叉行 */}
@@ -450,24 +473,24 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                       <div
                         key={`${seg.id}-${pairIdx}`}
                         className="relative grid items-start mb-8"
-                        style={{ gridTemplateColumns: 'minmax(0, 1fr) 88px minmax(0, 1fr)' }}
+                        style={{ gridTemplateColumns: 'minmax(0, 1fr) 92px minmax(0, 1fr)' }}
                       >
                         <div className="min-w-0">
                           {pair.left ? renderBranchNode(pair.left, 'left') : <div />}
                         </div>
 
-                        {/* 中央主线交点 + 向左/向右水平直线 */}
-                        <div className="relative h-[60px]">
+                        {/* 中央主线交点珠 + 向左/向右水平直线 */}
+                        <div className="relative h-[64px]">
                           {pair.left && (
                             <div
-                              className="bl-arm-line absolute left-0 right-1/2 top-[30px]"
+                              className="bl-arm-line absolute left-0 right-1/2 top-[31px]"
                               data-picked={leftPicked ? 'true' : undefined}
                               data-accent={leftIsB ? 'true' : undefined}
                             />
                           )}
                           {pair.right && (
                             <div
-                              className="bl-arm-line absolute left-1/2 right-0 top-[30px]"
+                              className="bl-arm-line absolute left-1/2 right-0 top-[31px]"
                               data-picked={rightPicked ? 'true' : undefined}
                               data-accent={rightIsB ? 'true' : undefined}
                             />
@@ -492,8 +515,11 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
 
             {/* 末端居中：当前工作区 */}
             {workingNode && (!kw || workingNode.label.toLowerCase().includes(kw)) && (
-              <div className="relative z-10 flex justify-center mt-4">
-                <div className="w-[380px] max-w-full">
+              <div
+                className="bl-stagger-item relative z-10 flex justify-center mt-5"
+                style={{ animationDelay: isGlass ? `${segments.length * 70}ms` : undefined }}
+              >
+                <div className="w-[400px] max-w-full">
                   {renderBranchNode(workingNode, 'center')}
                 </div>
               </div>
@@ -502,9 +528,12 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
         </div>
       </div>
 
-      {/* 底部对比启动栏（液态玻璃风自动浮起为 3D 液态玻璃 Dock） */}
+      {/* 底部对比启动栏（液态玻璃风自动呈现高奢悬浮 3D 液态玻璃胶囊 Dock） */}
       <div className="bl-dock-wrap select-none">
-        <div className="bl-dock flex items-center justify-between gap-4 flex-wrap">
+        <div
+          className="bl-dock flex items-center justify-between gap-4 flex-wrap"
+          data-ready={canCompare ? 'true' : undefined}
+        >
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="caps">已选对比</span>
 
@@ -523,7 +552,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               onClick={onSwapSelection}
               disabled={!selectedA && !selectedB}
               title="互换 A 与 B"
-              className="mono px-1.5 text-sm opacity-65 hover:opacity-100 disabled:opacity-25"
+              className="mono px-1.5 text-sm opacity-65 hover:opacity-100 disabled:opacity-25 transition-transform active:scale-90"
             >
               ⇄
             </button>

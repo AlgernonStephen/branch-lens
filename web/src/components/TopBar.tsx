@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AppConfigResponse, PreviewInstance, RepoTreeResponse } from '../types';
 
 export type WorkspaceMode = 'tree' | 'compare' | 'annotate';
@@ -66,9 +66,32 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [switchingRepo, setSwitchingRepo] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const navRef = useRef<HTMLElement>(null);
+  const tabRefs = useRef<Record<WorkspaceMode, HTMLButtonElement | null>>({
+    tree: null,
+    compare: null,
+    annotate: null,
+  });
+  const [glider, setGlider] = useState<{ left: number; width: number }>({ left: 4, width: 88 });
+
   useEffect(() => {
     setRouteInput(route);
   }, [route]);
+
+  const branchTotal = repo?.branches.length ?? 0;
+
+  // 精确测量激活标签位置，驱动苹果阻尼弹簧胶囊滑块
+  useLayoutEffect(() => {
+    const updateGlider = () => {
+      const btn = tabRefs.current[mode];
+      if (btn) {
+        setGlider({ left: btn.offsetLeft, width: btn.offsetWidth });
+      }
+    };
+    updateGlider();
+    window.addEventListener('resize', updateGlider);
+    return () => window.removeEventListener('resize', updateGlider);
+  }, [mode, branchTotal, annotationCount, visualStyle]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -104,16 +127,14 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
   };
 
-  const branchTotal = repo?.branches.length ?? 0;
-
   return (
-    <header className="bl-topbar shrink-0 px-6 flex items-center justify-between gap-5 select-none z-30">
+    <header className="bl-topbar shrink-0 px-6 flex items-center justify-between gap-4 select-none z-30">
       {/* 左：品牌 + 仓库选择 */}
-      <div className="flex items-center gap-3.5 shrink-0" ref={menuRef}>
+      <div className="flex items-center gap-3 shrink-0" ref={menuRef}>
         <button
           type="button"
           onClick={() => onModeChange('tree')}
-          className="flex items-baseline gap-2 text-left"
+          className="flex items-baseline gap-2 text-left transition-opacity hover:opacity-80"
           title="返回分支树首页"
         >
           <span className="bl-brand-title">枝镜</span>
@@ -126,15 +147,15 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => setRepoMenuOpen((v) => !v)}
-            className="text-[14px] font-medium hover:underline underline-offset-4 flex items-center gap-1.5 max-w-[200px]"
+            className="bl-pill-action text-[13.5px] font-medium flex items-center gap-1.5 max-w-[190px]"
             title={repo?.repoPath || '切换项目'}
           >
             <span className="truncate">{repo ? repo.repoName : '选择仓库'}</span>
-            <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>▾</span>
+            <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>▾</span>
           </button>
 
           {repoMenuOpen && (
-            <div className="bl-popover absolute left-0 top-9 w-96 p-4 z-50">
+            <div className="bl-popover absolute left-0 top-10 w-96 p-4 z-50">
               <div className="flex items-baseline justify-between mb-3">
                 <span className="caps">切换本地仓库</span>
                 {repo && (
@@ -213,16 +234,24 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={onRefreshRepo}
             disabled={refreshing}
             title="刷新 Git 分支状态"
-            className="mono text-[13px] hover:opacity-100 opacity-65 transition-opacity"
+            className="mono text-[13px] hover:opacity-100 opacity-65 transition-transform active:scale-90"
           >
             {refreshing ? '…' : '↻'}
           </button>
         )}
       </div>
 
-      {/* 中：3 个主视图 Tab（液态玻璃下自动呈现 3D 磨砂胶囊分段器） */}
-      <nav className="bl-nav-tabs" role="tablist" aria-label="工作模式">
+      {/* 中：带苹果阻尼弹簧滑动玻璃块的分段控制器 */}
+      <nav ref={navRef} className="bl-nav-tabs" role="tablist" aria-label="工作模式">
+        <div
+          aria-hidden="true"
+          className="bl-nav-glider"
+          style={{ left: `${glider.left}px`, width: `${glider.width}px` }}
+        />
         <button
+          ref={(el) => {
+            tabRefs.current.tree = el;
+          }}
           type="button"
           role="tab"
           aria-selected={mode === 'tree'}
@@ -237,6 +266,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current.compare = el;
+          }}
           type="button"
           role="tab"
           aria-selected={mode === 'compare'}
@@ -246,6 +278,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           实时对比
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current.annotate = el;
+          }}
           type="button"
           role="tab"
           aria-selected={mode === 'annotate'}
@@ -262,8 +297,8 @@ export const TopBar: React.FC<TopBarProps> = ({
       </nav>
 
       {/* 右：路由 + 日志 + 设置 + 风格切换 + 明暗 */}
-      <div className="flex items-center gap-3.5 shrink-0">
-        <form onSubmit={submitRoute} className="hidden lg:flex items-center gap-1.5">
+      <div className="flex items-center gap-2.5 shrink-0">
+        <form onSubmit={submitRoute} className="hidden xl:flex items-center gap-1.5 mr-1">
           <span className="caps">路由</span>
           <input
             type="text"
@@ -271,15 +306,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             onChange={(e) => setRouteInput(e.target.value)}
             placeholder="/"
             aria-label="同步路由路径"
-            className="sheet-input w-28 xl:w-32 h-8 text-xs mono"
+            className="sheet-input w-28 h-8 text-xs mono"
           />
         </form>
 
         <button
           type="button"
           onClick={onToggleLogs}
-          className="text-[13px] font-medium hover:underline underline-offset-4 whitespace-nowrap"
-          style={{ color: logOpen ? 'var(--accent)' : 'var(--muted)' }}
+          className="bl-pill-action text-[13px] font-medium whitespace-nowrap"
+          style={{ color: logOpen ? 'var(--accent)' : undefined }}
         >
           日志
           {runningCount > 0 && (
@@ -292,8 +327,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="text-[13px] font-medium hover:underline underline-offset-4 whitespace-nowrap"
-          style={{ color: 'var(--muted)' }}
+          className="bl-pill-action text-[13px] font-medium whitespace-nowrap"
         >
           设置
           {config?.ai.hasApiKey && (
@@ -304,7 +338,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleStyle}
-          className="bl-style-pill whitespace-nowrap hover:underline underline-offset-4"
+          className="bl-style-pill whitespace-nowrap"
           title="在「苹果液态玻璃 3D」与「图纸纸墨」两套保留版本之间一键切换"
         >
           {visualStyle === 'glass' ? '切换图纸风' : '切换液态玻璃'}
@@ -313,8 +347,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleTheme}
-          className="text-[13px] font-medium hover:underline underline-offset-4 whitespace-nowrap"
-          style={{ color: 'var(--muted)' }}
+          className="bl-pill-action text-[13px] font-medium whitespace-nowrap"
           title="切换浅色 / 深色"
         >
           {theme === 'light' ? '深色' : '浅色'}
