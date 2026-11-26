@@ -226,6 +226,8 @@ export class TaskStore {
                         await writeJsonAtomic(this.taskFilePath(hash, task.id), {
                             ...latest,
                             status: 'interrupted',
+                            // 若崩溃前已启动 Codex 子进程，恢复为 interrupted 时尚未确认进程退出，留给 /cleanup 重新探测
+                            processExitConfirmed: latest.codexPid ? false : (latest.processExitConfirmed ?? true),
                             error: '服务重启，任务已中断',
                             updatedAt: now
                         } satisfies AgentTask);

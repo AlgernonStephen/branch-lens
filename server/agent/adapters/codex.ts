@@ -33,6 +33,7 @@ export interface CodexRunOptions {
     resultPath: string;
     timeoutMs?: number;
     cancelGraceMs?: number;
+    onPid?: (pid: number) => void | Promise<void>;
     onEvent?: (rawLine: string, brief: AgentEventBrief) => void | Promise<void>;
     onSessionId?: (sessionId: string) => void | Promise<void>;
 }
@@ -41,6 +42,9 @@ export interface CodexRunOutcome {
     status: 'succeeded' | 'failed' | 'cancelled';
     exitCode: number | null;
     codexSessionId?: string;
+    codexPid?: number;
+    /** 是否已确认子进程树彻底退出；仅在为 true 时调用方才允许清理 worktree */
+    processExitConfirmed: boolean;
     error?: string;
     /** 若终止进程树本身发生错误（如 EPERM / taskkill 失败），设为 true，调用方严禁继续清理 worktree */
     terminationFailed?: boolean;
@@ -339,13 +343,16 @@ export class CodexAdapter implements AgentAdapter {
         };
         this.active.set(options.taskId, record);
 
+        const codexPid = typeof child.pid === 'number' && child.pid > 0 ? child.pid : undefined;
         let codexSessionId: string | undefined;
         let turnFailedMessage: string | undefined;
         let topLevelErrorMessage: string | undefined;
         let timedOut = false;
         let stdoutBuffer = '';
         let stderrText = '';
-        let eventQueue: Promise<void> = Promise.resolve();
+        let eventQueue: Promise<void> = codexPid !== undefined
+            ? Promise.resolve().then(() => options.onPid?.(codexPid)).catch(() => {})
+            : Promise.resolve();
 
         const handleLine = (line: string) => {
             const trimmed = line.trim();
@@ -448,6 +455,8 @@ export class CodexAdapter implements AgentAdapter {
                 status: record.cancelled ? 'cancelled' : 'failed',
                 exitCode: exitResult.code,
                 codexSessionId,
+                codexPid,
+                processExitConfirmed: false,
                 terminationFailed: true,
                 error: `终止 Codex 进程树失败，已保留临时工作区：${terminationErr.message}`
             };
@@ -457,7 +466,9 @@ export class CodexAdapter implements AgentAdapter {
             return {
                 status: 'cancelled',
                 exitCode: exitResult.code,
-                codexSessionId
+                codexSessionId,
+                codexPid,
+                processExitConfirmed: true
             };
         }
 
@@ -467,6 +478,8 @@ export class CodexAdapter implements AgentAdapter {
                 status: 'failed',
                 exitCode: exitResult.code,
                 codexSessionId,
+                codexPid,
+                processExitConfirmed: true,
                 error: `Codex 任务执行超时（超过 ${minutes} 分钟）`
             };
         }
@@ -477,6 +490,8 @@ export class CodexAdapter implements AgentAdapter {
                 status: 'failed',
                 exitCode: null,
                 codexSessionId,
+                codexPid,
+                processExitConfirmed: true,
                 error: code === 'ENOENT'
                     ? '未检测到 codex 命令，请先安装 Codex CLI'
                     : `启动 Codex 失败：${exitResult.spawnErr.message}`
@@ -493,6 +508,8 @@ export class CodexAdapter implements AgentAdapter {
                 status: 'failed',
                 exitCode: exitResult.code,
                 codexSessionId,
+                codexPid,
+                processExitConfirmed: true,
                 error: reason
             };
         }
@@ -516,6 +533,8 @@ export class CodexAdapter implements AgentAdapter {
             status: 'succeeded',
             exitCode: 0,
             codexSessionId,
+            codexPid,
+            processExitConfirmed: true,
             structured
         };
     }

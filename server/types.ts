@@ -367,6 +367,8 @@ export interface AgentTask {
   agent: 'codex';
   status: TaskStatus;
   codexSessionId?: string;
+  codexPid?: number | null;
+  processExitConfirmed?: boolean;
   plan?: string;
   resultSummary?: string;
   changedFiles?: ChangedFileStat[];

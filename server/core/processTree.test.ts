@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { terminateProcessTree } from './processTree.js';
+import { terminateProcessTree, probeProcessAlive } from './processTree.js';
 import { installDeps } from '../runner/deps.js';
 
 function isPidAlive(pid: number): boolean {
@@ -56,16 +56,19 @@ test('terminateProcessTree（Unix 分支）：直接子进程退出后若进程�
     assert.ok(sent.some(s => s.pid === -4321 && s.signal === 'SIGKILL'));
 });
 
-test('terminateProcessTree（Windows 错误传播）：128 或 tasklist 确认已退出视为成功，其他失败一律抛出', { timeout: 15000 }, async () => {
-    // 1. 退出码 128（进程不存在）→ 成功返回
+test('terminateProcessTree（Windows 原则 D）：仅接受退出码 128 或 tasklist 不含 PID，绝不匹配 not found 文案', { timeout: 15000 }, async () => {
+    // 1. 退出码 128 → 确定证据，成功返回（无需再调用 tasklist）
+    const calls128: Array<{ file: string; args: string[] }> = [];
     await terminateProcessTree(22222, {
         platform: 'win32',
-        execFileFn: async () => {
-            throw Object.assign(new Error('ERROR: The process "22222" not found.'), { code: 128 });
+        execFileFn: async (file, args) => {
+            calls128.push({ file, args });
+            throw Object.assign(new Error('exit 128'), { code: 128 });
         }
     });
+    assert.equal(calls128.length, 1);
 
-    // 2. 非 128 错误但 tasklist 确认 PID 已不存在 → 成功返回
+    // 2. 非 128 错误但 tasklist /FI "PID eq 33333" /NH 输出不含该 PID → 确定证据，成功返回
     const callsMissing: Array<{ file: string; args: string[] }> = [];
     await terminateProcessTree(33333, {
         platform: 'win32',
@@ -77,21 +80,71 @@ test('terminateProcessTree（Windows 错误传播）：128 或 tasklist 确认�
             return { stdout: 'INFO: No tasks are running which match the specified criteria.\r\n' };
         }
     });
-    assert.equal(callsMissing.length, 2);
-    assert.equal(callsMissing[1].file, 'tasklist');
+    assert.deepEqual(callsMissing[1], {
+        file: 'tasklist',
+        args: ['/FI', 'PID eq 33333', '/NH']
+    });
 
-    // 3. taskkill 失败且 tasklist 显示进程仍存活 → 必须向上抛出错误
+    // 3. 原则 D 关键用例：taskkill 抛出一般性的 "not found" 错误（退出码非 128），同时 tasklist 显示 PID 仍存在 → 必须抛出错误
     await assert.rejects(
         () => terminateProcessTree(44444, {
             platform: 'win32',
             execFileFn: async (file) => {
                 if (file === 'taskkill') {
-                    throw Object.assign(new Error('ERROR: Access is denied.'), { code: 1 });
+                    throw Object.assign(new Error('ERROR: The process "44444" not found.'), { code: 1 });
                 }
-                return { stdout: '"node.exe","44444","Console","1","20,000 K"\r\n' };
+                return { stdout: 'node.exe                     44444 Console                    1     20,000 K\r\n' };
             }
         }),
-        /终止 Windows 进程树失败.*Access is denied/
+        /终止 Windows 进程树失败.*not found/
+    );
+
+    // 4. taskkill 失败且 tasklist 自身也失败（无法确认）→ 必须抛出错误
+    await assert.rejects(
+        () => terminateProcessTree(44445, {
+            platform: 'win32',
+            execFileFn: async (file) => {
+                if (file === 'taskkill') {
+                    throw Object.assign(new Error('ERROR: not found'), { code: 1 });
+                }
+                throw new Error('tasklist unavailable');
+            }
+        }),
+        /终止 Windows 进程树失败/
+    );
+
+    // 5. probeProcessAlive 在 Windows/Unix 下的边界判定
+    assert.equal(
+        await probeProcessAlive(44444, {
+            platform: 'win32',
+            execFileFn: async () => ({ stdout: 'node.exe 44444 Console 1 10 K\r\n' })
+        }),
+        'alive'
+    );
+    assert.equal(
+        await probeProcessAlive(44444, {
+            platform: 'win32',
+            execFileFn: async () => ({ stdout: 'INFO: No tasks are running.\r\n' })
+        }),
+        'exited'
+    );
+    assert.equal(
+        await probeProcessAlive(44444, {
+            platform: 'darwin',
+            killFn: () => {
+                throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+            }
+        }),
+        'unknown'
+    );
+    assert.equal(
+        await probeProcessAlive(44444, {
+            platform: 'darwin',
+            killFn: () => {
+                throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+            }
+        }),
+        'exited'
     );
 });
 

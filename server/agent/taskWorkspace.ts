@@ -5,11 +5,35 @@ import { git, repoHash } from '../git/tree.js';
 import { validateBranchRef } from '../git/hygiene.js';
 import { removeWorktreeUnlocked } from '../git/worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
-import { HttpError } from '../http/errors.js';
+import { HttpError, type HttpErrorStatus } from '../http/errors.js';
 import { validateTaskId } from './taskStore.js';
 import type { ChangedFileStat } from '../types.js';
 
 const FRONTEND_EXT = /\.(tsx?|jsx?|vue|svelte|css|scss|less|html|svg)$/i;
+
+/**
+ * 任务工作区创建或回滚失败时抛出的结构化错误：
+ * 当磁盘上已产生临时 worktree 且回滚清理也失败时，必须携带 `worktreePath` 与 `cleanupError`，
+ * 由调用方持久化到任务记录中，确保后续 `/cleanup` 可找回并重试清理。
+ */
+export class TaskWorkspaceError extends HttpError {
+    readonly worktreePath: string | null;
+    readonly cleanupError: string | null;
+
+    constructor(
+        status: HttpErrorStatus,
+        message: string,
+        opts: { worktreePath?: string | null; cleanupError?: string | null; cause?: unknown } = {}
+    ) {
+        super(status, message);
+        this.name = 'TaskWorkspaceError';
+        this.worktreePath = opts.worktreePath ?? null;
+        this.cleanupError = opts.cleanupError ?? null;
+        if (opts.cause !== undefined) {
+            this.cause = opts.cause;
+        }
+    }
+}
 
 export function buildTaskBranchName(taskId: string, title: string): string {
     const safeId = validateTaskId(taskId).toLowerCase();
@@ -126,10 +150,14 @@ export async function createTaskWorktree(
             catch (cleanupError) {
                 const origMsg = originalError instanceof Error ? originalError.message : String(originalError);
                 const cleanMsg = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
-                const status = originalError instanceof HttpError ? originalError.status : 500;
-                const combined = new HttpError(status, `${origMsg}；且回滚清理临时 worktree 失败：${cleanMsg}`);
-                combined.cause = new AggregateError([originalError, cleanupError], combined.message);
-                throw combined;
+                const cleanupMessage = `回滚清理临时 worktree 失败：${cleanMsg}`;
+                const status: HttpErrorStatus = originalError instanceof HttpError ? originalError.status : 500;
+                const combinedMessage = `${origMsg}；且${cleanupMessage}`;
+                throw new TaskWorkspaceError(status, combinedMessage, {
+                    worktreePath: dest,
+                    cleanupError: cleanupMessage,
+                    cause: new AggregateError([originalError, cleanupError], combinedMessage)
+                });
             }
             throw originalError;
         }
@@ -137,10 +165,11 @@ export async function createTaskWorktree(
 }
 
 export interface CommitTaskWorkspaceOptions {
-    /** 锁内、进入提交前检查是否已请求取消；返回 true 时中止提交且不建分支 */
-    checkCancelled?: () => boolean;
-    /** 同步确认未取消后立即调用，标记任务进入 committing 状态 */
-    onBeginCommit?: () => Promise<void>;
+    /**
+     * 在 `repoLock` 内尝试进入提交阶段（实现应在每任务锁 `task:<id>` 内检查取消并持久化 `committing`）：
+     * 返回 true 允许继续提交；返回 false 表示已取消，立即中止且不建分支。
+     */
+    tryBeginCommit?: () => Promise<boolean>;
     /** 测试用屏障：进入锁后、取消检查前触发 */
     beforeLockCheck?: () => Promise<void>;
     /** 测试用屏障：进入 committing 后、执行 git 提交前触发 */
@@ -157,8 +186,7 @@ export interface CommitTaskWorkspaceResult {
 
 /**
  * Codex 执行完毕后，在 `withRepoLock` 内提交改动并创建任务分支 `bl/task-<id>-<slug>`（不 checkout 分支名）。
- * - 锁内开始提交前先检查取消标记，已取消则直接中止且不建分支；
- * - 确认未取消后立即进入 committing 边界，随后执行暂存、提交与建分支；
+ * - 锁内开始提交前经由 `tryBeginCommit` 在任务互斥锁内检查取消并持久化 `committing` 状态；
  * - 无改动时不提交、不建分支；由 BranchLens 复制的未跟踪 `.env*` / `copyFiles` 永不提交；
  * - 绝不删除用户仓库中任何文件（包括用户可能自行跟踪的 `.branch-lens-task`）。
  */
@@ -175,15 +203,16 @@ export async function commitTaskWorkspace(
 
     return withRepoLock(root, async () => {
         await options.beforeLockCheck?.();
-        if (options.checkCancelled?.()) {
-            return {
-                cancelledBeforeCommit: true,
-                hasChanges: false,
-                changedFiles: []
-            };
+        if (options.tryBeginCommit) {
+            const allowed = await options.tryBeginCommit();
+            if (!allowed) {
+                return {
+                    cancelledBeforeCommit: true,
+                    hasChanges: false,
+                    changedFiles: []
+                };
+            }
         }
-        // checkCancelled 与 onBeginCommit 之间无 await，确保与 cancelTask 的状态边界严格互斥
-        await options.onBeginCommit?.();
         await options.duringCommit?.();
 
         const pathspecs = excludeFiles.length > 0

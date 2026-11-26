@@ -9,9 +9,10 @@ import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
 import { TaskStore } from './taskStore.js';
 import { generateContextBundle } from './contextBundle.js';
-import { createTaskWorktree } from './taskWorkspace.js';
+import { TaskWorkspaceError, createTaskWorktree, removeTaskWorktree } from './taskWorkspace.js';
 import { CodexAdapter } from './adapters/codex.js';
 import type { TaskRunner } from './taskRunner.js';
+import type { ProcessProbeState } from '../core/processTree.js';
 import type { BusEvent } from '../events/bus.js';
 import type { AgentEventBrief, AgentStatusResponse, AgentTask, AnnotatedRegion } from '../types.js';
 
@@ -916,13 +917,52 @@ test('提交阶段取消边界（项2）：提交前到达则取消且不建分�
         assert.ok(finalB.taskBranch.startsWith('bl/task-'));
         const branchesAfterB = gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n');
         assert.ok(branchesAfterB.includes(finalB.taskBranch));
+
+        // --- 场景 C（原则 A）：状态已持久化为 done、但 repo:update 还没完成时发起取消 → 返回 409 且状态仍为 done ---
+        const enteredBeforeRepoUpdate = deferred();
+        const releaseBeforeRepoUpdate = deferred();
+        const appC = createApp({
+            serverPort: 4950,
+            taskCommitHooks: {
+                beforeRepoMutated: async () => {
+                    enteredBeforeRepoUpdate.resolve();
+                    await releaseBeforeRepoUpdate.promise;
+                }
+            }
+        });
+        activeRunners.add(appC.taskRunner);
+        await appC.store.select(fx.repoDir);
+
+        const taskC = await (await appC.app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Cancel After Done Before RepoUpdate',
+                instruction: '修改 App',
+                sourceRef: 'main'
+            })
+        })).json() as AgentTask;
+
+        await enteredBeforeRepoUpdate.promise;
+        // 此时 runningPromise 仍在活跃 Map 中，但持久化状态已经是 done
+        const cancelResC = await appC.app.request(`/api/tasks/${taskC.id}/cancel`, { method: 'POST' });
+        assert.equal(cancelResC.status, 409);
+        assert.match((await cancelResC.json() as { error: string }).error, /任务已结束（done）/);
+
+        releaseBeforeRepoUpdate.resolve();
+        await appC.taskRunner.waitForIdle();
+
+        const finalC = await (await appC.app.request(`/api/tasks/${taskC.id}`)).json() as AgentTask;
+        assert.equal(finalC.status, 'done');
+        assert.ok(finalC.taskBranch.startsWith('bl/task-'));
     }
     finally {
         await fx.cleanup();
     }
 });
 
-test('创建 worktree 失败回滚（项3）：非法 copyFiles 路径、复制失败无残留；回滚本身失败时合并错误抛出', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('创建 worktree 失败回滚与产物追踪（项3 + 原则 C）：非法路径/复制失败无残留；回滚也失败时持久化 worktreePath 与 cleanupError 且 /cleanup 可重试删除', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {
         // 1. 非法 copyFiles 路径（路径穿越）→ 回滚删除，git worktree list 无残留
@@ -945,9 +985,12 @@ test('创建 worktree 失败回滚（项3）：非法 copyFiles 路径、复制�
         assert.doesNotMatch(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), /rollback2/);
         assert.equal(await pathExists(path.join(fx.tempHome, 'projects', fx.hash, 'task-worktrees', 'rollback2')), false);
 
-        // 3. 复制失败且回滚清理也失败 → 合并两个错误一并抛出
-        await assert.rejects(
-            () => createTaskWorktree(fx.repoDir, 'rollback3', 'main', [], {
+        // 3. 原则 C 端到端测试：创建失败并且回滚也失败 → 抛出 TaskWorkspaceError，任务持久化 worktreePath 与 cleanupError；
+        //    随后让清理变为成功，调用 POST /api/tasks/:id/cleanup 后 worktree 被彻底删除
+        let blockCleanup = true;
+        const { app, store, taskRunner } = createApp({
+            serverPort: 4950,
+            taskCreateWorktreeFn: (repo, taskId, sourceRef, copyFiles) => createTaskWorktree(repo, taskId, sourceRef, copyFiles, {
                 cp: async () => {
                     throw new Error('原始复制故障');
                 },
@@ -955,15 +998,61 @@ test('创建 worktree 失败回滚（项3）：非法 copyFiles 路径、复制�
                     throw new Error('回滚删除受阻');
                 }
             }),
+            taskRemoveWorktreeFn: async (repo, wt) => {
+                if (blockCleanup) {
+                    throw new Error('暂时仍被占用');
+                }
+                await removeTaskWorktree(repo, wt);
+            }
+        });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Create Rollback Fail',
+                instruction: '测试创建+回滚双失败',
+                sourceRef: 'main'
+            })
+        })).json() as AgentTask;
+
+        await taskRunner.waitForIdle();
+
+        const failedTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(failedTask.status, 'failed');
+        assert.ok(failedTask.worktreePath && await pathExists(failedTask.worktreePath), '必须持久化磁盘上残留的 worktreePath');
+        assert.match(failedTask.error || '', /原始复制故障/);
+        assert.match(failedTask.error || '', /回滚删除受阻/);
+        assert.match(failedTask.cleanupError || '', /回滚删除受阻/);
+        assert.equal(failedTask.processExitConfirmed, true);
+
+        // 验证 TaskWorkspaceError 结构本身
+        await assert.rejects(
+            () => createTaskWorktree(fx.repoDir, 'rollback3', 'main', [], {
+                cp: async () => { throw new Error('cp err'); },
+                removeWorktree: async () => { throw new Error('rm err'); }
+            }),
             (err: unknown) => {
-                assert.ok(err instanceof Error);
-                assert.match(err.message, /原始复制故障/);
-                assert.match(err.message, /回滚删除受阻/);
+                assert.ok(err instanceof TaskWorkspaceError);
+                assert.ok(err.worktreePath && err.worktreePath.endsWith('rollback3'));
+                assert.match(err.cleanupError || '', /rm err/);
                 return true;
             }
         );
-        // 清理测试 3 故意残留的 worktree，保持临时仓库整洁
         gitSync(fx.repoDir, ['worktree', 'remove', '--force', path.join(fx.tempHome, 'projects', fx.hash, 'task-worktrees', 'rollback3')]);
+
+        // 放行清理后调用 /cleanup，残留 worktree 被彻底删除
+        blockCleanup = false;
+        const cleanupRes = await app.request(`/api/tasks/${created.id}/cleanup`, { method: 'POST' });
+        assert.equal(cleanupRes.status, 200);
+        const cleaned = await cleanupRes.json() as AgentTask;
+        assert.equal(cleaned.worktreePath, null);
+        assert.equal(cleaned.cleanupError, null);
+        assert.equal(await pathExists(failedTask.worktreePath!), false);
+        assert.doesNotMatch(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), new RegExp(created.id));
     }
     finally {
         await fx.cleanup();
@@ -1092,7 +1181,7 @@ test('清理失败不吞错与重试接口（项4）：失败/无改动路径保
     }
 });
 
-test('进程树终止失败（项5）：取消时遇到 EPERM 严禁清理 worktree，并将错误记录到任务中', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('进程树终止失败与清理防护（项5 + 原则 B）：EPERM 终止失败时 processExitConfirmed=false，/cleanup 在进程存活时返回 409 不删文件，确认退出后 /cleanup 成功', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     let codexPid = 0;
     try {
@@ -1114,10 +1203,16 @@ test('进程树终止失败（项5）：取消时遇到 EPERM 严禁清理 workt
             }
         });
 
+        let simulatedProbeState: ProcessProbeState = 'alive';
+        const probedPids: Array<number | undefined | null> = [];
         const { app, store, taskRunner } = createApp({
             serverPort: 4950,
             codexAdapter: epermAdapter,
-            taskCancelGraceMs: 100
+            taskCancelGraceMs: 100,
+            taskProbeProcessFn: async (pid) => {
+                probedPids.push(pid);
+                return simulatedProbeState;
+            }
         });
         await store.select(fx.repoDir);
 
@@ -1155,9 +1250,43 @@ test('进程树终止失败（项5）：取消时遇到 EPERM 严禁清理 workt
         await taskRunner.waitForIdle();
         const task = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
         assert.equal(task.status, 'failed');
+        assert.equal(task.processExitConfirmed, false);
+        assert.equal(task.codexPid, codexPid);
         assert.ok(task.worktreePath && await pathExists(task.worktreePath), '进程终止失败后绝不能删除 worktree');
         assert.match(task.error || '', /EPERM/);
         assert.match(task.cleanupError || '', /EPERM/);
+
+        // 1. 进程仍在运行（或探测返回 unknown）时调用 /cleanup → 返回 409，绝不删除 worktree
+        const cleanupWhileAlive = await app.request(`/api/tasks/${created.id}/cleanup`, { method: 'POST' });
+        assert.equal(cleanupWhileAlive.status, 409);
+        assert.match((await cleanupWhileAlive.json() as { error: string }).error, /Codex 进程仍可能在运行，已拒绝清理工作区/);
+        assert.equal(await pathExists(task.worktreePath!), true);
+        assert.equal(probedPids[0], codexPid);
+
+        simulatedProbeState = 'unknown';
+        const cleanupWhileUnknown = await app.request(`/api/tasks/${created.id}/cleanup`, { method: 'POST' });
+        assert.equal(cleanupWhileUnknown.status, 409);
+        assert.equal(await pathExists(task.worktreePath!), true);
+
+        // 2. 实际结束进程并确认已退出后，再次调用 /cleanup → processExitConfirmed 置为 true 并成功删除 worktree
+        try {
+            process.kill(-codexPid, 'SIGKILL');
+        }
+        catch {
+            try {
+                process.kill(codexPid, 'SIGKILL');
+            }
+            catch {
+            }
+        }
+        simulatedProbeState = 'exited';
+        const cleanupAfterExit = await app.request(`/api/tasks/${created.id}/cleanup`, { method: 'POST' });
+        assert.equal(cleanupAfterExit.status, 200);
+        const cleaned = await cleanupAfterExit.json() as AgentTask;
+        assert.equal(cleaned.processExitConfirmed, true);
+        assert.equal(cleaned.worktreePath, null);
+        assert.equal(cleaned.cleanupError, null);
+        assert.equal(await pathExists(task.worktreePath!), false);
     }
     finally {
         if (codexPid > 0 && isPidAlive(codexPid)) {
