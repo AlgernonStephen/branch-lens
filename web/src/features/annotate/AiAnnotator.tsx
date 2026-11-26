@@ -1,0 +1,275 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { AnnotationResult, BranchNode, CompareTarget } from '../../types';
+import { AnnotatorCanvas } from './AnnotatorCanvas';
+import { AnnotatorSidebar } from './AnnotatorSidebar';
+import { SubModeSwitch, type CanvasSubMode } from './SubModeSwitch';
+
+export interface AiAnnotatorProps {
+  branches: BranchNode[];
+  baseRef: string | null;
+  targetRef: string | null;
+  route: string;
+  onRouteChange: (route: string) => void;
+  compareTargets: CompareTarget[];
+  result: AnnotationResult | null;
+  loading: boolean;
+  progressText: string;
+  error: string | null;
+  onBaseChange: (ref: string) => void;
+  onTargetChange: (ref: string) => void;
+  onRunAnnotate: (forceRefresh?: boolean) => void;
+  onOpenSettings: () => void;
+  onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
+  onBackToLiveCompare: () => void;
+  onBackToTree: () => void;
+}
+
+export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
+  branches,
+  baseRef,
+  targetRef,
+  route,
+  onRouteChange,
+  compareTargets,
+  result,
+  loading,
+  progressText,
+  error,
+  onBaseChange,
+  onTargetChange,
+  onRunAnnotate,
+  onOpenFileDiff,
+  onBackToLiveCompare,
+  onBackToTree,
+}) => {
+  const [subMode, setSubMode] = useState<CanvasSubMode>('annotated');
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const [holdingOriginal, setHoldingOriginal] = useState(false);
+  const [showBoxes, setShowBoxes] = useState(true);
+  const [sliderPos, setSliderPos] = useState(50);
+  const [draggingSlider, setDraggingSlider] = useState(false);
+  const [rightTab, setRightTab] = useState<'regions' | 'files'>('regions');
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (result && result.regions.length > 0) {
+      setSelectedId(result.regions[0].id);
+    } else {
+      setSelectedId(null);
+    }
+  }, [result?.cacheKey]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.repeat) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        setHoldingOriginal(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setHoldingOriginal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draggingSlider) return;
+    const onMove = (e: MouseEvent) => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = Math.max(1, Math.min(99, ((e.clientX - rect.left) / rect.width) * 100));
+      setSliderPos(pct);
+    };
+    const onUp = () => setDraggingSlider(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingSlider]);
+
+  const effectiveMode: CanvasSubMode = holdingOriginal ? 'original' : subMode;
+
+  return (
+    <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
+      {/* 次级批注工具栏 */}
+      <div className="bl-subbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
+        <div className="flex items-center gap-2.5 text-[13.5px]">
+          <button
+            type="button"
+            onClick={onBackToTree}
+            className="hover:underline underline-offset-4 mr-1.5 font-medium"
+            style={{ color: 'var(--ink)' }}
+          >
+            ← 分支树
+          </button>
+          <span style={{ color: 'var(--hair-strong)' }}>|</span>
+          <select
+            value={baseRef || ''}
+            onChange={(e) => onBaseChange(e.target.value)}
+            aria-label="原版分支"
+            className="sheet-select text-[13px] font-medium py-0.5 max-w-[160px]"
+          >
+            <option value="" disabled>
+              原版
+            </option>
+            {baseRef && !branches.some((b) => b.ref === baseRef) && (
+              <option value={baseRef}>历史提交 {baseRef.slice(0, 7)}</option>
+            )}
+            {branches.map((b) => (
+              <option key={b.ref} value={b.ref}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+          <span className="mono" style={{ color: 'var(--faint)' }}>
+            →
+          </span>
+          <select
+            value={targetRef || ''}
+            onChange={(e) => onTargetChange(e.target.value)}
+            aria-label="目标分支"
+            className="sheet-select text-[13px] font-medium py-0.5 max-w-[160px]"
+          >
+            <option value="" disabled>
+              目标版
+            </option>
+            {targetRef && !branches.some((b) => b.ref === targetRef) && (
+              <option value={targetRef}>历史提交 {targetRef.slice(0, 7)}</option>
+            )}
+            {branches.map((b) => (
+              <option key={b.ref} value={b.ref}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => onRunAnnotate(false)}
+            disabled={loading || !baseRef || !targetRef}
+            className="sheet-link ml-1 disabled:opacity-35"
+            style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}
+          >
+            {loading ? '分析中…' : result ? '运行批注' : '开始批注 →'}
+          </button>
+
+          {result && (
+            <button
+              type="button"
+              onClick={() => onRunAnnotate(true)}
+              disabled={loading}
+              title="忽略缓存重新截图分析"
+              className="mono opacity-65 hover:opacity-100"
+            >
+              ↻
+            </button>
+          )}
+        </div>
+
+        {result && (
+          <SubModeSwitch
+            effectiveMode={effectiveMode}
+            showBoxes={showBoxes}
+            holdingOriginal={holdingOriginal}
+            onSubModeChange={setSubMode}
+            onToggleBoxes={() => setShowBoxes((v) => !v)}
+            onHoldingOriginalChange={setHoldingOriginal}
+          />
+        )}
+      </div>
+
+      {/* 改动页面直达切换条 */}
+      {compareTargets.length > 0 && (
+        <div
+          className="px-6 py-2 shrink-0 flex items-center gap-2 flex-wrap text-xs z-10"
+          style={{
+            borderBottom: '1px solid var(--hair)',
+            background: 'var(--surface)',
+          }}
+        >
+          <span className="caps shrink-0">改动页面</span>
+          {compareTargets.slice(0, 6).map((t) => {
+            const active = route === t.route;
+            return (
+              <button
+                key={t.route}
+                type="button"
+                onClick={() => onRouteChange(t.route)}
+                title={`${t.route} · ${t.reason}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors text-[12px]"
+                style={{
+                  background: active ? 'var(--accent-soft)' : 'transparent',
+                  color: active ? 'var(--accent)' : 'var(--ink)',
+                  border: `1px solid ${active ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                  fontWeight: active ? 600 : 480,
+                }}
+              >
+                <span>{t.label}</span>
+                <span className="mono text-[10.5px] opacity-70">{t.route}</span>
+                {t.noLogin && /\/design-review\//i.test(t.route) && (
+                  <span
+                    className="text-[10px] px-1 rounded"
+                    style={{ background: 'var(--accent)', color: '#fff' }}
+                  >
+                    免登录
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 主体：左校图画布 + 右编号索引栏 */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <AnnotatorCanvas
+          branches={branches}
+          baseRef={baseRef}
+          targetRef={targetRef}
+          route={route}
+          result={result}
+          loading={loading}
+          progressText={progressText}
+          error={error}
+          effectiveMode={effectiveMode}
+          showBoxes={showBoxes}
+          sliderPos={sliderPos}
+          selectedId={selectedId}
+          hoveredId={hoveredId}
+          stageRef={stageRef}
+          onDragSliderStart={() => setDraggingSlider(true)}
+          onSelectRegion={(id) => {
+            setSelectedId(id);
+            setRightTab('regions');
+          }}
+          onHoverRegion={setHoveredId}
+          onTargetChange={onTargetChange}
+          onRunAnnotate={onRunAnnotate}
+          onBackToLiveCompare={onBackToLiveCompare}
+          onBackToTree={onBackToTree}
+        />
+
+        <AnnotatorSidebar
+          result={result}
+          rightTab={rightTab}
+          selectedId={selectedId}
+          onRightTabChange={setRightTab}
+          onToggleSelect={(id) => setSelectedId(selectedId === id ? null : id)}
+          onHoverRegion={setHoveredId}
+          onOpenFileDiff={onOpenFileDiff}
+          onHoldingOriginalChange={setHoldingOriginal}
+        />
+      </div>
+    </div>
+  );
+};

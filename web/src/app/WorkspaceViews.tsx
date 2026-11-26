@@ -1,7 +1,7 @@
 import React, { useCallback } from 'react';
 import { BranchTree } from '../features/tree/BranchTree';
 import { CompareStage } from '../features/compare/CompareStage';
-import { AiAnnotator } from '../components/AiAnnotator';
+import { AiAnnotator } from '../features/annotate/AiAnnotator';
 import {
   useAnalysisStore,
   useAnnotationStore,
