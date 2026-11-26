@@ -74,7 +74,7 @@ async function webRoot(): Promise<string> {
 export function createApp() {
     const app = new Hono(), store = new ConfigStore(), pool = new InstancePool(), events = new EventEmitter();
     let repoGeneration = 0;
-    const inFlightAnalysis = new Set<string>();
+    const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
     for (const type of ['instance:update', 'instance:log'])
         pool.on(type, data => events.emit('event', type, data));
     const emit = (type: string, data: unknown) => events.emit('event', type, data);
@@ -92,18 +92,24 @@ export function createApp() {
         gen: number
     ): Promise<BranchAnalysis[]> => {
         const results: BranchAnalysis[] = [];
-        const queue = targetRefs.filter(ref => {
+        const queue: string[] = [];
+        const awaitedPromises: Promise<BranchAnalysis | null>[] = [];
+        for (const ref of targetRefs) {
             const b = t.branches.find(x => x.ref === ref);
-            if (!b) return false;
+            if (!b) continue;
             const k = `${t.repoHash}:${b.ref}:${b.sha}`;
-            if (!forceRefresh && inFlightAnalysis.has(k)) return false;
-            return true;
-        });
+            const existing = inFlightAnalysis.get(k);
+            if (!forceRefresh && existing) {
+                awaitedPromises.push(existing);
+            }
+            else {
+                queue.push(ref);
+            }
+        }
         const total = queue.length;
-        if (total === 0) return results;
         let done = 0;
         let cursor = 0;
-        const concurrency = Math.min(4, total);
+        const concurrency = Math.min(4, Math.max(1, total));
         const worker = async () => {
             while (cursor < total) {
                 if (gen !== repoGeneration) return;
@@ -111,38 +117,51 @@ export function createApp() {
                 const branch = t.branches.find(b => b.ref === ref);
                 if (!branch) continue;
                 const key = `${t.repoHash}:${branch.ref}:${branch.sha}`;
-                inFlightAnalysis.add(key);
                 emit('analysis:update', {
                     ref,
                     status: 'analyzing',
                     message: `AI 正在分析 (${Math.min(done + 1, total)}/${total})：${branch.label}`
                 });
-                try {
-                    const analysis = await analyzeBranchEvolution(repoPath, branch, t.branches, t.baseBranch, store, forceRefresh);
-                    done++;
-                    results.push(analysis);
-                    emit('analysis:update', {
-                        ref,
-                        status: 'ok',
-                        analysis,
-                        message: done >= total ? '' : `已完成 AI 分析 (${done}/${total})：${branch.label}`
-                    });
-                }
-                catch (e) {
-                    done++;
-                    emit('analysis:update', {
-                        ref,
-                        status: 'error',
-                        error: e instanceof Error ? e.message : '分析失败',
-                        message: done >= total ? '' : `分析失败 (${done}/${total})：${branch.label}`
-                    });
-                }
-                finally {
-                    inFlightAnalysis.delete(key);
-                }
+                const task = (async (): Promise<BranchAnalysis | null> => {
+                    try {
+                        const analysis = await analyzeBranchEvolution(repoPath, branch, t.branches, t.baseBranch, store, forceRefresh);
+                        done++;
+                        emit('analysis:update', {
+                            ref,
+                            status: 'ok',
+                            analysis,
+                            message: done >= total ? '' : `已完成 AI 分析 (${done}/${total})：${branch.label}`
+                        });
+                        return analysis;
+                    }
+                    catch (e) {
+                        done++;
+                        emit('analysis:update', {
+                            ref,
+                            status: 'error',
+                            error: e instanceof Error ? e.message : '分析失败',
+                            message: done >= total ? '' : `分析失败 (${done}/${total})：${branch.label}`
+                        });
+                        return null;
+                    }
+                    finally {
+                        inFlightAnalysis.delete(key);
+                    }
+                })();
+                inFlightAnalysis.set(key, task);
+                const analysis = await task;
+                if (analysis) results.push(analysis);
             }
         };
-        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        if (total > 0) {
+            await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        }
+        if (awaitedPromises.length > 0) {
+            const awaited = await Promise.all(awaitedPromises);
+            for (const item of awaited) {
+                if (item) results.push(item);
+            }
+        }
         return results;
     };
     const scheduleAutoAnalyze = async (repoPath: string, t: Awaited<ReturnType<typeof inspectRepo>>, gen: number) => {
