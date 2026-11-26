@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { createAppContext } from './context.js';
+import { createAppContext, type AppContextOptions } from './context.js';
 import { register as registerConfig } from './http/routes/config.js';
 import { register as registerEvents } from './http/routes/events.js';
 import { register as registerRepo } from './http/routes/repo.js';
@@ -11,9 +11,9 @@ import { register as registerSnapshots } from './http/routes/snapshots.js';
 import { register as registerAssets } from './http/routes/assets.js';
 import { register as registerStatic } from './http/routes/static.js';
 
-export function createApp() {
+export function createApp(options?: AppContextOptions) {
     const app = new Hono();
-    const ctx = createAppContext();
+    const ctx = createAppContext(options);
 
     app.onError((e, c) => c.json({ error: e.message || '服务器发生错误' }, 400));
 

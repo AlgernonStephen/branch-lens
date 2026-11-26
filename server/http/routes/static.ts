@@ -4,7 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppContext } from '../../context.js';
 
-async function webRoot(): Promise<string> {
+async function webRoot(overrideDir?: string): Promise<string> {
+    if (overrideDir)
+        return path.resolve(overrideDir);
     const moduleDir = path.dirname(fileURLToPath(import.meta.url));
     const bundled = path.resolve(moduleDir, 'web');
     try {
@@ -18,11 +20,11 @@ async function webRoot(): Promise<string> {
     }
 }
 
-export function register(app: Hono, _ctx: AppContext): void {
+export function register(app: Hono, ctx: AppContext): void {
     app.get('*', async (c) => {
         if (c.req.path.startsWith('/api/'))
             return c.notFound();
-        const root = await webRoot(), relative = c.req.path === '/' ? 'index.html' : c.req.path.slice(1), candidate = path.resolve(root, relative);
+        const root = await webRoot(ctx.webRootDir), relative = c.req.path === '/' ? 'index.html' : c.req.path.slice(1), candidate = path.resolve(root, relative);
         if (!candidate.startsWith(root + path.sep))
             return c.notFound();
         try {

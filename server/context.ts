@@ -52,11 +52,16 @@ async function latestSummaries(hash: string): Promise<Map<string, string>> {
     return new Map([...latest].map(([key, value]) => [key, value.summary]));
 }
 
+export interface AppContextOptions {
+    webRootDir?: string;
+}
+
 export interface AppContext {
     store: ConfigStore;
     sessionStore: RepoSessionStore;
     pool: InstancePool;
     bus: EventBus;
+    webRootDir?: string;
     emit: (type: BusEvent['type'], data: unknown) => void;
     repo: () => Promise<string>;
     tree: (triggerAutoAnalyze?: boolean, forceRefresh?: boolean) => Promise<RepoTreeResponse>;
@@ -72,7 +77,7 @@ export interface AppContext {
     setCachedBranchThumbnail: (repoPath: string, ref: string, thumbnailUrl: string) => void;
 }
 
-export function createAppContext(): AppContext {
+export function createAppContext(options?: AppContextOptions): AppContext {
     const store = new ConfigStore();
     const sessionStore = new RepoSessionStore();
     const pool = new InstancePool(sessionStore);
@@ -267,6 +272,7 @@ export function createAppContext(): AppContext {
         sessionStore,
         pool,
         bus,
+        webRootDir: options?.webRootDir,
         emit,
         repo,
         tree,

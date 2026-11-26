@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, symlink, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { withRepoLock } from './repoLock.js';
+import { createRepoLock, withRepoLock } from './repoLock.js';
 
 function deferred<T = void>() {
     let resolve!: (value: T | PromiseLike<T>) => void;
@@ -196,4 +196,55 @@ test('withRepoLock：软链接与尾部斜杠按 realpath 归一化为同一把�
     finally {
         await rm(root, { recursive: true, force: true });
     }
+});
+
+test('createRepoLock：当 key 解析速度不同（先调用者更慢）时仍严格按调用顺序 FIFO 执行', async () => {
+    const slowGate = deferred();
+    const fastResolved: string[] = [];
+
+    const withControlledLock = createRepoLock(async (input) => {
+        if (input === 'slow-1') {
+            await slowGate.promise;
+            return '/canonical/repo';
+        }
+        if (input === 'fail-key') {
+            throw new Error('解析路径失败');
+        }
+        fastResolved.push(input);
+        return '/canonical/repo';
+    });
+
+    const order: string[] = [];
+    const p1 = withControlledLock('slow-1', async () => {
+        order.push('1-start');
+        await new Promise(r => setTimeout(r, 10));
+        order.push('1-end');
+        return 1;
+    });
+    const p2 = withControlledLock('fast-2', async () => {
+        order.push('2-start');
+        order.push('2-end');
+        return 2;
+    });
+    const p3 = withControlledLock('fast-3', async () => {
+        order.push('3-start');
+        order.push('3-end');
+        return 3;
+    });
+
+    // 等 fast-2 和 fast-3 的 key 解析先完成，此时 slow-1 尚未解析完成
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(fastResolved, ['fast-2', 'fast-3']);
+    assert.deepEqual(order, []);
+
+    // 放行 slow-1 的 key 解析，三者必须严格按调用顺序 1 -> 2 -> 3 执行
+    slowGate.resolve();
+    assert.deepEqual(await Promise.all([p1, p2, p3]), [1, 2, 3]);
+    assert.deepEqual(order, ['1-start', '1-end', '2-start', '2-end', '3-start', '3-end']);
+
+    // 解析失败不阻塞后续调用
+    const pBad = withControlledLock('fail-key', async () => 'never');
+    const pAfterBad = withControlledLock('fast-4', async () => 'recovered');
+    await assert.rejects(pBad, /解析路径失败/);
+    assert.equal(await pAfterBad, 'recovered');
 });

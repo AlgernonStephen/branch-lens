@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, realpath, readdir, access } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -294,5 +294,73 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
         else
             process.env.BRANCH_LENS_HOME = previousHome;
         await rm(root, { recursive: true, force: true });
+    }
+});
+
+test('静态资源兜底路由：支持 SPA 入口、静态资源 Content-Type、未知 /api/* 404 及默认构建目录解析', async () => {
+    // 1. 注入临时静态目录（不依赖 dist/ 是否存在）
+    const tempWeb = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-static-'));
+    try {
+        await mkdir(path.join(tempWeb, 'assets'), { recursive: true });
+        await writeFile(path.join(tempWeb, 'index.html'), '<!doctype html><html><body>枝镜测试页</body></html>');
+        await writeFile(path.join(tempWeb, 'assets', 'main.js'), 'console.log("ok");');
+        await writeFile(path.join(tempWeb, 'assets', 'app.css'), 'body { color: #111; }');
+
+        const { app } = createApp({ webRootDir: tempWeb });
+
+        const rootRes = await app.request('/');
+        assert.equal(rootRes.status, 200);
+        assert.match(rootRes.headers.get('content-type') || '', /^text\/html/);
+        assert.match(await rootRes.text(), /枝镜测试页/);
+
+        const jsRes = await app.request('/assets/main.js');
+        assert.equal(jsRes.status, 200);
+        assert.equal(jsRes.headers.get('content-type'), 'text/javascript');
+        assert.equal(await jsRes.text(), 'console.log("ok");');
+
+        const cssRes = await app.request('/assets/app.css');
+        assert.equal(cssRes.status, 200);
+        assert.equal(cssRes.headers.get('content-type'), 'text/css');
+        assert.equal(await cssRes.text(), 'body { color: #111; }');
+
+        // SPA 前端路由回退到 index.html
+        const spaRes = await app.request('/compare/view');
+        assert.equal(spaRes.status, 200);
+        assert.match(spaRes.headers.get('content-type') || '', /^text\/html/);
+
+        // 未知 /api/* 必须继续返回 404
+        const apiMissing = await app.request('/api/does-not-exist');
+        assert.equal(apiMissing.status, 404);
+    }
+    finally {
+        await rm(tempWeb, { recursive: true, force: true });
+    }
+
+    // 2. 若当前仓库存在构建产物 dist/web，同时验证默认 webRoot() 相对路径解析
+    const distWebDir = path.resolve(process.cwd(), 'dist', 'web');
+    const hasDistWeb = await access(path.join(distWebDir, 'index.html')).then(() => true, () => false);
+    if (hasDistWeb) {
+        const { app } = createApp();
+        const rootRes = await app.request('/');
+        assert.equal(rootRes.status, 200);
+        assert.match(rootRes.headers.get('content-type') || '', /^text\/html/);
+
+        const assetsDir = path.join(distWebDir, 'assets');
+        const assetFiles = await readdir(assetsDir).catch(() => [] as string[]);
+        const jsFile = assetFiles.find(name => name.endsWith('.js'));
+        const cssFile = assetFiles.find(name => name.endsWith('.css'));
+        if (jsFile) {
+            const res = await app.request(`/assets/${jsFile}`);
+            assert.equal(res.status, 200);
+            assert.equal(res.headers.get('content-type'), 'text/javascript');
+        }
+        if (cssFile) {
+            const res = await app.request(`/assets/${cssFile}`);
+            assert.equal(res.status, 200);
+            assert.equal(res.headers.get('content-type'), 'text/css');
+        }
+
+        const apiMissing = await app.request('/api/unknown-after-dist');
+        assert.equal(apiMissing.status, 404);
     }
 });
