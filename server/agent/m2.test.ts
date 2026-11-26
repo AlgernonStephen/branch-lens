@@ -4,12 +4,13 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, chmod, access, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { PNG } from 'pngjs';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
 import { TaskStore } from './taskStore.js';
 import { assertValidTaskTransition, InvalidTaskTransitionError } from './stateMachine.js';
 import { removeTaskWorktree } from './taskWorkspace.js';
-import { evaluateVerificationRegions, unionArea } from './verify.js';
+import { PIXELMATCH_DIFF_COLOR, evaluateVerificationFromDiffPng } from './verify.js';
 import type { TaskRunner } from './taskRunner.js';
 import {
     normalizeVerification,
@@ -148,12 +149,40 @@ function makeSampleRegion(id: number, x: number, y: number, w: number, h: number
     };
 }
 
+function makeSyntheticDiffPng(
+    width: number,
+    height: number,
+    changedRects: Array<{ x: number; y: number; width: number; height: number }>
+): Buffer {
+    const png = new PNG({ width, height });
+    png.data.fill(0);
+    for (const rect of changedRects) {
+        const x0 = Math.max(0, rect.x);
+        const y0 = Math.max(0, rect.y);
+        const x1 = Math.min(width, rect.x + rect.width);
+        const y1 = Math.min(height, rect.y + rect.height);
+        for (let y = y0; y < y1; y++) {
+            for (let x = x0; x < x1; x++) {
+                const offset = (y * width + x) * 4;
+                png.data[offset] = PIXELMATCH_DIFF_COLOR.r;
+                png.data[offset + 1] = PIXELMATCH_DIFF_COLOR.g;
+                png.data[offset + 2] = PIXELMATCH_DIFF_COLOR.b;
+                png.data[offset + 3] = PIXELMATCH_DIFF_COLOR.a;
+            }
+        }
+    }
+    return PNG.sync.write(png);
+}
+
 function makeMockAnnotation(
     baseRef: string,
     targetRef: string,
     regions: AnnotatedRegion[],
     cacheKey = '1234567890abcdef',
-    route = '/'
+    route = '/',
+    width = 1280,
+    height = 800,
+    hash = '000000000000'
 ): AnnotationResult {
     return {
         cacheKey,
@@ -164,12 +193,12 @@ function makeMockAnnotation(
         targetRef,
         targetSha: 'bbbbbbb',
         route,
-        viewport: { width: 1280, height: 800 },
-        imageSize: { width: 1280, height: 800 },
-        baseImageUrl: `/api/assets/cache/x/${cacheKey}/base.png`,
-        targetImageUrl: `/api/assets/cache/x/${cacheKey}/target.png`,
-        diffImageUrl: `/api/assets/cache/x/${cacheKey}/diff.png`,
-        annotatedImageUrl: `/api/assets/cache/x/${cacheKey}/annotated.png`,
+        viewport: { width, height },
+        imageSize: { width, height },
+        baseImageUrl: `/api/assets/cache/${hash}/${cacheKey}/base.png`,
+        targetImageUrl: `/api/assets/cache/${hash}/${cacheKey}/target.png`,
+        diffImageUrl: `/api/assets/cache/${hash}/${cacheKey}/diff.png`,
+        annotatedImageUrl: `/api/assets/cache/${hash}/${cacheKey}/annotated.png`,
         totalDiffRatio: regions.reduce((s, r) => s + r.diffRatio, 0),
         summary: `共 ${regions.length} 处变化`,
         highlights: [],
@@ -566,13 +595,28 @@ test('M2 方案阶段只读约束违规检测：修改 worktree 文件即判为 
 test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref 移动分支 → 验收通过）与追问上限/乐观锁冲突', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupM2Fixture();
     try {
-        // 准备假验收缓存图片，验证 follow-up attachVerification 会附带改前/改后/差异图
+        // 准备两轮真实合成 diff.png 缓存（第 1 轮在区域外绘制超 0.5% 变化像素，第 2 轮仅目标区域内有变化像素）
         const verifyCacheKey1 = 'aabbccdd11223344';
-        const verifyCacheDir = path.join(fx.tempHome, 'cache', fx.hash, verifyCacheKey1);
-        await mkdir(verifyCacheDir, { recursive: true });
-        await writeFile(path.join(verifyCacheDir, 'base.png'), 'png-base');
-        await writeFile(path.join(verifyCacheDir, 'target.png'), 'png-target');
-        await writeFile(path.join(verifyCacheDir, 'diff.png'), 'png-diff');
+        const verifyCacheDir1 = path.join(fx.tempHome, 'cache', fx.hash, verifyCacheKey1);
+        await mkdir(verifyCacheDir1, { recursive: true });
+        await writeFile(path.join(verifyCacheDir1, 'base.png'), 'png-base');
+        await writeFile(path.join(verifyCacheDir1, 'target.png'), 'png-target');
+        // 200x200 = 40000 px；mask 内 [10..60, 10..40] (1500 px) 变化，mask 外 [100..150, 100..150] (2500 px = 6.25% > 0.5%) 变化
+        await writeFile(
+            path.join(verifyCacheDir1, 'diff.png'),
+            makeSyntheticDiffPng(200, 200, [
+                { x: 15, y: 15, width: 30, height: 20 },
+                { x: 100, y: 100, width: 50, height: 50 }
+            ])
+        );
+        const verifyCacheKey2 = 'ffeeddcc44332211';
+        const verifyCacheDir2 = path.join(fx.tempHome, 'cache', fx.hash, verifyCacheKey2);
+        await mkdir(verifyCacheDir2, { recursive: true });
+        // 第 2 轮：仅目标区域内 [15..45, 15..35] 有变化像素，mask 外 0 像素
+        await writeFile(
+            path.join(verifyCacheDir2, 'diff.png'),
+            makeSyntheticDiffPng(200, 200, [{ x: 15, y: 15, width: 30, height: 20 }])
+        );
 
         const callLog = path.join(fx.root, 'followup-calls.jsonl');
         const scriptFile = path.join(fx.root, 'followup-script.json');
@@ -616,23 +660,29 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
             taskVerifyAnnotateFn: async (_repo, _pool, _store, input) => {
                 verifyRound++;
                 if (verifyRound === 1) {
-                    // 第 1 次验收：命中目标区域 1 (10,10,100x50)，但区域外 (400,400,120x60) 出现 diffRatio=0.02 (>0.005) 副作用
                     return makeMockAnnotation(
                         input.baseRef,
                         input.targetRef,
                         [
-                            makeSampleRegion(10, 15, 15, 90, 45, 0.015),
-                            makeSampleRegion(11, 400, 400, 120, 60, 0.02)
+                            makeSampleRegion(10, 15, 15, 30, 20, 1),
+                            makeSampleRegion(11, 100, 100, 50, 50, 1)
                         ],
-                        verifyCacheKey1
+                        verifyCacheKey1,
+                        '/',
+                        200,
+                        200,
+                        fx.hash
                     );
                 }
-                // 第 2 次验收（追问后）：仅目标区域 1 发生变化，无区域外副作用
                 return makeMockAnnotation(
                     input.baseRef,
                     input.targetRef,
-                    [makeSampleRegion(10, 15, 15, 90, 45, 0.015)],
-                    'ffeeddcc44332211'
+                    [makeSampleRegion(10, 15, 15, 30, 20, 1)],
+                    verifyCacheKey2,
+                    '/',
+                    200,
+                    200,
+                    fx.hash
                 );
             }
         });
@@ -641,7 +691,7 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
         // 设置追问上限为 1，同时覆盖测试追问上限拦截
         await store.update({ agent: { maxFollowUps: 1, verify: { sideEffectRatio: 0.005 } } });
 
-        const targetRegion = makeSampleRegion(1, 10, 10, 100, 50, 0.02);
+        const targetRegion = makeSampleRegion(1, 10, 10, 50, 30, 0.02);
         const created = await (await app.request('/api/tasks', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -996,6 +1046,27 @@ test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响�
         ]));
         process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
 
+        // 为主路由和 /pricing 路由准备真实合成 diff.png（200x200 = 40000 px）
+        // 主路由：mask [10..60, 10..40] 内有 600 px 变化，mask 外 [100..120, 100..130] 有 600 px 变化（600/40000 = 0.015 < 自定义阈值 0.02）
+        const mainVerifyKey = '5555666677778888';
+        const mainVerifyDir = path.join(fx.tempHome, 'cache', fx.hash, mainVerifyKey);
+        await mkdir(mainVerifyDir, { recursive: true });
+        await writeFile(
+            path.join(mainVerifyDir, 'diff.png'),
+            makeSyntheticDiffPng(200, 200, [
+                { x: 15, y: 15, width: 30, height: 20 },
+                { x: 100, y: 100, width: 20, height: 30 }
+            ])
+        );
+        // /pricing 路由：1200 px 变化（1200/40000 = 0.03 > 0.02）
+        const pricingVerifyKey = '1111222233334444';
+        const pricingVerifyDir = path.join(fx.tempHome, 'cache', fx.hash, pricingVerifyKey);
+        await mkdir(pricingVerifyDir, { recursive: true });
+        await writeFile(
+            path.join(pricingVerifyDir, 'diff.png'),
+            makeSyntheticDiffPng(200, 200, [{ x: 20, y: 20, width: 40, height: 30 }])
+        );
+
         const { app, store, taskRunner } = createApp({
             serverPort: 4950,
             taskVerifyCheckOtherRoutes: true,
@@ -1008,31 +1079,35 @@ test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响�
             }),
             taskVerifyAnnotateFn: async (_repo, _pool, _store, input) => {
                 if (input.route === '/pricing') {
-                    // 其他路由出现 0.03（> 0.02）的副作用
                     return makeMockAnnotation(
                         input.baseRef,
                         input.targetRef,
-                        [makeSampleRegion(9, 20, 20, 200, 100, 0.03)],
-                        '1111222233334444',
-                        '/pricing'
+                        [makeSampleRegion(9, 20, 20, 40, 30, 0.03)],
+                        pricingVerifyKey,
+                        '/pricing',
+                        200,
+                        200,
+                        fx.hash
                     );
                 }
-                // 主路由：目标区域 1 命中，区域外 0.015（小于自定义阈值 0.02，不算主路由副作用）
                 return makeMockAnnotation(
                     input.baseRef,
                     input.targetRef,
                     [
-                        makeSampleRegion(1, 10, 10, 100, 50, 0.02),
-                        makeSampleRegion(2, 500, 500, 80, 40, 0.015)
+                        makeSampleRegion(1, 15, 15, 30, 20, 1),
+                        makeSampleRegion(2, 100, 100, 20, 30, 1)
                     ],
-                    '5555666677778888',
-                    '/'
+                    mainVerifyKey,
+                    '/',
+                    200,
+                    200,
+                    fx.hash
                 );
             }
         });
         activeRunners.add(taskRunner);
         await store.select(fx.repoDir);
-        // 调高阈值到 0.02：主路由 0.015 不再判为副作用，但 /pricing 0.03 仍会被记入 otherRouteEffects 与 sideEffects
+        // 调高阈值到 0.02：主路由 mask 外 0.015 < 0.02 不判为副作用，但 /pricing 0.03 > 0.02 仍会被记入 otherRouteEffects 与 sideEffects
         await store.update({ agent: { verify: { sideEffectRatio: 0.02 } } });
 
         const created = await (await app.request('/api/tasks', {
@@ -1046,8 +1121,8 @@ test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响�
                 mode: 'direct',
                 context: {
                     route: '/',
-                    viewport: { width: 1280, height: 800 },
-                    regions: [makeSampleRegion(1, 10, 10, 100, 50, 0.02)]
+                    viewport: { width: 200, height: 200 },
+                    regions: [makeSampleRegion(1, 10, 10, 50, 30, 0.02)]
                 }
             })
         })).json() as AgentTask;
@@ -1215,6 +1290,10 @@ test('M2 Round 2（项1）：accepting/rejecting 状态机互斥屏障——采�
         const rolledBack = await (await app.request(`/api/tasks/${task2.id}`)).json() as AgentTask;
         assert.equal(rolledBack.status, 'done', '拒绝清理失败后必须回退至 done 以便重试');
         assert.match(rolledBack.error || '', /清理目录被占用/);
+        assert.ok(
+            gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n').includes(rolledBack.taskBranch),
+            '拒绝清理失败回退 done 时任务分支必须完好保留，不得误删'
+        );
 
         // 重试拒绝 → 成功迁移至 rejected
         const retryReject = await app.request(`/api/tasks/${task2.id}/reject`, { method: 'POST' });
@@ -1223,54 +1302,174 @@ test('M2 Round 2（项1）：accepting/rejecting 状态机互斥屏障——采�
         assert.equal(rejectedFinal.status, 'rejected');
         assert.equal(rejectedFinal.worktreePath, null);
         assert.equal(rejectedFinal.error, null);
+        assert.ok(
+            !gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n').includes(rolledBack.taskBranch),
+            '重试拒绝成功后任务分支应已被删除'
+        );
     }
     finally {
         await fx.cleanup();
     }
 });
 
-test('M2 Round 2（项2）：验收精确并集 mask 判定——跨边界大差异框必须报副作用，重叠批注区域绝不重复计面积', () => {
-    // 1. 跨越边界的大差异框（仅 20x20=400px 一小角落在 100x100 mask 内，89600px 在外面）
-    const targetSingle = [makeSampleRegion(1, 10, 10, 100, 100, 0.05)];
-    const boundaryDiff = makeSampleRegion(10, 90, 90, 300, 300, 0.05);
-    const annBoundary = makeMockAnnotation('main', 'bl/task-1-x', [boundaryDiff]);
+test('M2 Round 3（项1）：基于真实 diff PNG 逐像素验收——(a) 跨界框变化全在 mask 外、(b) 变化全在 mask 内、(c) 重叠批注不重复计数', () => {
+    const W = 200;
+    const H = 200;
+    const totalPixels = W * H; // 40000 px，sideEffectRatio=0.005 对应 200 px
 
-    const resBoundary = evaluateVerificationRegions(targetSingle, annBoundary, 0.005);
-    assert.deepEqual(resBoundary.hitRegions, [1]);
-    assert.equal(resBoundary.hitRate, 400 / 10000, '命中率应等于 mask 内有差异面积 / mask 总面积（0.04）');
-    assert.equal(resBoundary.sideEffects.length, 1, '跨边界大差异框落在 mask 外的面积超出阈值，必须报告副作用');
-    assert.equal(resBoundary.passed, false);
+    // 跨界差异框 [40..160, 40..160] 同时跨过目标 mask [10..60, 10..60] 的右下角 [40..60, 40..60]
+    const targetSingle = [makeSampleRegion(1, 10, 10, 50, 50, 0.05)]; // mask 面积 = 2500 px
+    const crossBoxRegion = makeSampleRegion(10, 40, 40, 120, 120, 0.05);
+    const annCross = makeMockAnnotation('main', 'bl/task-px-1', [crossBoxRegion], '1111111111111111', '/', W, H);
 
-    // 2. 多个互相重叠的批注区域：
-    // 区域 1: [0, 100] x [0, 100] (10000)，区域 2: [50, 150] x [0, 100] (10000)，重叠 5000 → 精确并集面积为 15000
+    // (a) 跨界框中变化像素全部集中在 mask 外：[80..120, 80..120] = 1600 px（4% > 0.5%）
+    const diffOutsideOnly = makeSyntheticDiffPng(W, H, [{ x: 80, y: 80, width: 40, height: 40 }]);
+    const resA = evaluateVerificationFromDiffPng(targetSingle, annCross, diffOutsideOnly, 0.005);
+    assert.equal(resA.insideChanged, 0, 'mask 内真实变化像素必须为 0');
+    assert.equal(resA.outsideChanged, 1600, 'mask 外真实变化像素必须精确等于 1600');
+    assert.equal(resA.outsideRatio, 1600 / totalPixels);
+    assert.deepEqual(resA.hitRegions, [], '跨界框虽然几何相交但 mask 内无变化像素，必须判为未命中');
+    assert.equal(resA.hitRate, 0);
+    assert.equal(resA.sideEffects.length, 1, 'mask 外变化像素超阈值，必须报告副作用');
+    assert.equal(resA.passed, false);
+
+    // (b) 同一跨界框中变化像素全部集中在 mask 内：[40..60, 40..60] = 400 px，mask 外 0 px
+    const diffInsideOnly = makeSyntheticDiffPng(W, H, [{ x: 40, y: 40, width: 20, height: 20 }]);
+    const resB = evaluateVerificationFromDiffPng(targetSingle, annCross, diffInsideOnly, 0.005);
+    assert.equal(resB.insideChanged, 400);
+    assert.equal(resB.outsideChanged, 0);
+    assert.deepEqual(resB.hitRegions, [1], 'mask 内有真实变化像素，必须判定命中');
+    assert.equal(resB.hitRate, Number((400 / 2500).toFixed(4)));
+    assert.equal(resB.sideEffects.length, 0, 'mask 外 0 变化像素，不得误报副作用');
+    assert.equal(resB.passed, true);
+
+    // (c) 多个批注区域互相重叠：
+    // 区域 1 [0..100, 0..100] (10000 px) 与区域 2 [50..150, 0..100] (10000 px) 重叠 5000 px → 并集 maskArea = 15000 px
     const overlappingTargets = [
         makeSampleRegion(1, 0, 0, 100, 100, 0.05),
         makeSampleRegion(2, 50, 0, 100, 100, 0.05)
     ];
-    assert.equal(unionArea(overlappingTargets.map(t => t.box)), 15000);
+    // 变化像素落在两个区域的重叠部分 [50..100, 0..100] = 5000 px
+    const diffInOverlap = makeSyntheticDiffPng(W, H, [{ x: 50, y: 0, width: 50, height: 100 }]);
+    const annOverlap = makeMockAnnotation('main', 'bl/task-px-2', [makeSampleRegion(20, 50, 0, 50, 100, 1)], '2222222222222222', '/', W, H);
+    const resC = evaluateVerificationFromDiffPng(overlappingTargets, annOverlap, diffInOverlap, 0.005);
+    assert.equal(resC.insideChanged, 5000, '重叠区域的变化像素必须只计数一次（5000，不得重复计为 10000）');
+    assert.equal(resC.outsideChanged, 0);
+    assert.deepEqual(resC.hitRegions, [1, 2]);
+    assert.equal(resC.hitRate, Number((5000 / 15000).toFixed(4)), '命中率应按去重并集 maskArea=15000 计算');
+    assert.equal(resC.sideEffects.length, 0);
+    assert.equal(resC.passed, true);
+});
 
-    // 差异框恰好位于两个目标的重叠区 [50, 100] x [0, 100]（面积 5000，完全在 mask 内）
-    const overlapDiff = makeSampleRegion(20, 50, 0, 50, 100, 0.05);
-    const resOverlap = evaluateVerificationRegions(
-        overlappingTargets,
-        makeMockAnnotation('main', 'bl/task-2-x', [overlapDiff]),
-        0.005
-    );
-    assert.deepEqual(resOverlap.hitRegions, [1, 2]);
-    assert.equal(resOverlap.hitRate, Number((5000 / 15000).toFixed(4)), '重叠批注绝不能重复计算 mask 或交集面积');
-    assert.equal(resOverlap.sideEffects.length, 0);
-    assert.equal(resOverlap.passed, true);
+test('M2 Round 3（项2）：采纳后清理失败保持 accepted 且带 cleanupError，调用 /cleanup 重试删除残留分支和 worktree 且不重复 squash', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        process.env.FAKE_CODEX_EDIT_FILE = 'src/Banner.tsx';
+        process.env.FAKE_CODEX_EDIT_CONTENT = 'export const Banner = () => <div>采纳清理重试</div>;\n';
+        process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
+            summary: '修改横幅用于采纳清理重试测试',
+            changedFiles: ['src/Banner.tsx'],
+            deviations: [],
+            checks: [],
+            needsHuman: null,
+            notes: null
+        });
 
-    // 差异框覆盖整个并集 [0, 150] x [0, 100] → hitRate 严格等于 1 且无副作用
-    const fullUnionDiff = makeSampleRegion(21, 0, 0, 150, 100, 0.05);
-    const resFull = evaluateVerificationRegions(
-        overlappingTargets,
-        makeMockAnnotation('main', 'bl/task-3-x', [fullUnionDiff]),
-        0.005
-    );
-    assert.equal(resFull.hitRate, 1);
-    assert.equal(resFull.sideEffects.length, 0);
-    assert.equal(resFull.passed, true);
+        let failRemoveWorktree = true;
+        let failDeleteBranch = true;
+        let deleteBranchAttempts = 0;
+
+        const { app, store, taskRunner } = createApp({
+            serverPort: 4950,
+            taskRemoveWorktreeFn: async (repo, wtPath) => {
+                if (failRemoveWorktree) {
+                    throw new Error('模拟 worktree 清理失败（EBUSY）');
+                }
+                await removeTaskWorktree(repo, wtPath);
+            },
+            taskHygieneHooks: {
+                deleteLocalBranch: async (root, ref, flag) => {
+                    deleteBranchAttempts++;
+                    if (failDeleteBranch) {
+                        throw new Error('模拟删除任务分支失败（EIO）');
+                    }
+                    gitSync(root, ['branch', flag, '--', ref]);
+                }
+            }
+        });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const oldSourceSha = gitSync(fx.repoDir, ['rev-parse', 'refs/heads/feat/source']);
+
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Accept Cleanup Retry',
+                instruction: '更新 Banner 文案',
+                sourceRef: 'feat/source',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        const doneTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        const taskBranch = doneTask.taskBranch;
+        const wtPath = doneTask.worktreePath!;
+        assert.ok(taskBranch.startsWith('bl/task-'));
+        assert.equal(await pathExists(wtPath), true);
+
+        // 1. 采纳时 squash 与 update-ref 成功，但清理 worktree 与删除任务分支均注入失败
+        const acceptRes = await app.request(`/api/tasks/${created.id}/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'squash' })
+        });
+        assert.equal(acceptRes.status, 200);
+        const acceptBody = await acceptRes.json() as AcceptTaskResult;
+        assert.equal(acceptBody.task.status, 'accepted', 'squash 成功后状态必须为 accepted，绝不能回退到 done');
+        assert.match(acceptBody.task.cleanupError || '', /EBUSY/);
+        assert.match(acceptBody.task.cleanupError || '', /EIO/);
+        assert.equal(acceptBody.task.worktreePath, wtPath, '残留 worktreePath 应保留以便 /cleanup 重试');
+        assert.equal(acceptBody.task.taskBranch, taskBranch, '残留任务分支名应保留以便 /cleanup 重试');
+        assert.ok(gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n').includes(taskBranch));
+        assert.equal(await pathExists(wtPath), true);
+        assert.equal(gitSync(fx.repoDir, ['rev-list', '--count', `${oldSourceSha}..refs/heads/feat/source`]), '1');
+
+        // 再次尝试 /accept 必须返回 409（防止重复 squash）
+        const dupAccept = await app.request(`/api/tasks/${created.id}/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'squash' })
+        });
+        assert.equal(dupAccept.status, 409);
+
+        // 2. 解除故障，调用 POST /api/tasks/:id/cleanup 重试清理残留 worktree 与 bl/task-* 分支（不重新合并）
+        failRemoveWorktree = false;
+        failDeleteBranch = false;
+        const cleanupRes = await app.request(`/api/tasks/${created.id}/cleanup`, { method: 'POST' });
+        assert.equal(cleanupRes.status, 200);
+        const cleaned = await cleanupRes.json() as AgentTask;
+        assert.equal(cleaned.status, 'accepted');
+        assert.equal(cleaned.worktreePath, null);
+        assert.equal(cleaned.cleanupError, null);
+        assert.equal(await pathExists(wtPath), false, '重试清理后 worktree 应已不存在');
+        assert.ok(
+            !gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n').includes(taskBranch),
+            '重试清理后任务分支应已不存在'
+        );
+        assert.equal(deleteBranchAttempts, 2, '应经由 hygiene 流程重试删除任务分支');
+        assert.equal(
+            gitSync(fx.repoDir, ['rev-list', '--count', `${oldSourceSha}..refs/heads/feat/source`]),
+            '1',
+            '源分支上必须仅有一个 squash 提交，绝不能重复合并'
+        );
+    }
+    finally {
+        await fx.cleanup();
+    }
 });
 
 test('M2 Round 2（项3）：旧格式持久化任务（verification 为 AnnotationResult）经 normalizeVerification 正常加载与列出', { timeout: TEST_TIMEOUT_MS }, async () => {

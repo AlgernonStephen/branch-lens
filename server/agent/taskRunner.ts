@@ -22,7 +22,7 @@ import type { RepoSessionStore } from '../runner/sessionStore.js';
 import { createRepoLock } from '../core/repoLock.js';
 import { probeProcessAlive, type ProcessProbeState } from '../core/processTree.js';
 import { git, inspectRepo, repoHash } from '../git/tree.js';
-import { deleteBranch, parseOptionalBoolean, validateBranchRef } from '../git/hygiene.js';
+import { deleteBranch, parseOptionalBoolean, validateBranchRef, type HygieneTestHooks } from '../git/hygiene.js';
 import { HttpError } from '../http/errors.js';
 import { CANCELLABLE_TASK_STATUSES, TERMINAL_TASK_STATUSES } from './stateMachine.js';
 import { TaskStore, validateTaskId } from './taskStore.js';
@@ -115,6 +115,7 @@ export interface TaskRunnerOptions {
     verifyCheckOtherRoutes?: boolean;
     commitHooks?: TaskCommitHooks;
     squashAcceptOptions?: SquashAcceptOptions;
+    hygieneHooks?: HygieneTestHooks;
 }
 
 function generateTaskId(): string {
@@ -219,12 +220,14 @@ export class TaskRunner {
     private readonly verifyCheckOtherRoutes?: boolean;
     private readonly commitHooks?: TaskCommitHooks;
     private readonly squashAcceptOptions?: SquashAcceptOptions;
+    private readonly hygieneHooks?: HygieneTestHooks;
     /** 每任务独立 FIFO 互斥锁（key 为 `task:<id>`），始终作为叶子锁不嵌套获取 repoLock */
     private readonly withTaskLock = createRepoLock(key => key);
 
     private queue: QueuedTaskEntry[] = [];
     private running = new Map<string, Promise<void>>();
     private cancelling = new Set<string>();
+    private cleaning = new Set<string>();
     private drainPromise: Promise<void> | null = null;
     private drainRequested = false;
     private startupRecovery: Promise<number> | null = null;
@@ -248,6 +251,7 @@ export class TaskRunner {
         this.verifyCheckOtherRoutes = options.verifyCheckOtherRoutes;
         this.commitHooks = options.commitHooks;
         this.squashAcceptOptions = options.squashAcceptOptions;
+        this.hygieneHooks = options.hygieneHooks;
     }
 
     get activeCount(): number {
@@ -657,15 +661,22 @@ export class TaskRunner {
         let remainingWorktreePath: string | null = snapshot.worktreePath;
         let cleanupError: string | null = null;
 
-        if (snapshot.worktreePath && snapshot.processExitConfirmed !== false) {
-            try {
-                await this.removeWorktreeFn(root, snapshot.worktreePath);
-                remainingWorktreePath = null;
-            }
-            catch (err) {
-                const msg = `清理任务临时工作区失败：${err instanceof Error ? err.message : String(err)}`;
+        if (snapshot.worktreePath) {
+            if (snapshot.processExitConfirmed === false) {
+                const msg = '任务进程退出状态尚未确认，已跳过清理临时工作区，请确认进程退出后通过清理接口重试';
                 cleanupError = msg;
                 warnings.push(msg);
+            }
+            else {
+                try {
+                    await this.removeWorktreeFn(root, snapshot.worktreePath);
+                    remainingWorktreePath = null;
+                }
+                catch (err) {
+                    const msg = `清理任务临时工作区失败：${err instanceof Error ? err.message : String(err)}`;
+                    cleanupError = msg;
+                    warnings.push(msg);
+                }
             }
         }
 
@@ -681,7 +692,8 @@ export class TaskRunner {
                         {
                             pool: this.pool,
                             baseBranchOverride: pub.repoConfig.baseBranch,
-                            onRepoMutated: this.onRepoMutated
+                            onRepoMutated: this.onRepoMutated,
+                            hooks: this.hygieneHooks
                         }
                     );
                 }
@@ -699,6 +711,8 @@ export class TaskRunner {
             const msg = `清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`;
             cleanupError = cleanupError ? `${cleanupError}；${msg}` : msg;
             warnings.push(msg);
+            // squash 已实际推进源分支，即使后续删除任务分支失败也要刷新仓库树状态
+            await this.onRepoMutated?.().catch(() => {});
         }
 
         const acceptedTask = await this.lockedUpdate(
@@ -776,7 +790,8 @@ export class TaskRunner {
             }
         }
 
-        if (snapshot.taskBranch) {
+        // 仅在临时工作区清理未报错时才删除任务分支，确保任意失败回退到 done/failed 时绝不丢失任务分支
+        if (errors.length === 0 && snapshot.taskBranch) {
             const branchExists = await this.localBranchExists(root, snapshot.taskBranch);
             if (branchExists) {
                 try {
@@ -788,7 +803,8 @@ export class TaskRunner {
                             {
                                 pool: this.pool,
                                 baseBranchOverride: pub.repoConfig.baseBranch,
-                                onRepoMutated: this.onRepoMutated
+                                onRepoMutated: this.onRepoMutated,
+                                hooks: this.hygieneHooks
                             }
                         );
                     }
@@ -989,10 +1005,12 @@ export class TaskRunner {
     }
 
     /**
-     * 幂等重试清理残留的任务 worktree（遵循原则 B）：
-     * - 仅在确认进程已退出（`processExitConfirmed === true`，或重新探测 PID 确认已退出）时才允许删除；
+     * 幂等重试清理残留的任务 worktree（以及 accepted / rejected 任务残留的 `bl/task-*` 分支）：
+     * - 仅在确认进程已退出（`processExitConfirmed === true`，或重新探测 PID 确认已退出）时才允许删除 worktree；
      * - 仅当 PID 探测真实返回 `'exited'` 时才持久化 `processExitConfirmed = true`；
-     * - `force=1` 仅对当次请求跳过探测，绝不持久化 `processExitConfirmed = true`。
+     * - `force=1` 仅对当次请求跳过探测，绝不持久化 `processExitConfirmed = true`；
+     * - 对 `accepted` / `rejected` 状态任务，若存在残留的 `bl/task-*` 分支，校验前缀后复用 hygiene 删除流程清理，
+     *   绝不重新执行 squash 合并。
      */
     async cleanupTask(
         repoPath: string,
@@ -1002,6 +1020,7 @@ export class TaskRunner {
     ): Promise<AgentTask> {
         await this.ensureRecovered();
         const id = validateTaskId(rawId);
+        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
         const prep = await this.withTaskLock(`task:${id}`, async () => {
             const current = await this.taskStore.get(hash, id);
@@ -1015,18 +1034,26 @@ export class TaskRunner {
                 || current.status === 'verifying'
                 || current.status === 'accepting'
                 || current.status === 'rejecting'
+                || this.cleaning.has(id)
             ) {
                 throw new HttpError(409, '任务仍在执行或清理中，无法清理临时工作区');
             }
-            if (!current.worktreePath) {
-                if (current.cleanupError) {
-                    const cleared = await this.updateAndEmitUnlocked(hash, id, { cleanupError: null });
-                    return { doneTask: cleared, wtPath: null as string | null };
-                }
-                return { doneTask: current, wtPath: null as string | null };
+
+            const shouldCleanBranch = (current.status === 'accepted' || current.status === 'rejected') && !!current.taskBranch;
+            if (shouldCleanBranch) {
+                // 严守安全红线：仅允许删除 bl/task-* 前缀的任务分支
+                assertTaskBranchPrefix(current.taskBranch);
             }
 
-            if (current.processExitConfirmed === false) {
+            if (!current.worktreePath && !shouldCleanBranch) {
+                if (current.cleanupError) {
+                    const cleared = await this.updateAndEmitUnlocked(hash, id, { cleanupError: null });
+                    return { doneTask: cleared, wtPath: null as string | null, branchToDelete: null as string | null };
+                }
+                return { doneTask: current, wtPath: null as string | null, branchToDelete: null as string | null };
+            }
+
+            if (current.worktreePath && current.processExitConfirmed === false) {
                 if (!opts.force) {
                     if (!current.codexPid) {
                         throw new HttpError(409, '无法确认进程状态（未记录 PID），请确认 Codex 进程已经退出后，使用强制清理');
@@ -1039,27 +1066,78 @@ export class TaskRunner {
                 }
             }
 
-            return { doneTask: null as AgentTask | null, wtPath: current.worktreePath };
+            this.cleaning.add(id);
+            return {
+                doneTask: null as AgentTask | null,
+                wtPath: current.worktreePath,
+                branchToDelete: shouldCleanBranch ? current.taskBranch : null
+            };
         });
 
-        if (prep.doneTask || !prep.wtPath) {
+        if (prep.doneTask || (!prep.wtPath && !prep.branchToDelete)) {
             return prep.doneTask!;
         }
 
-        try {
-            await this.removeWorktreeFn(repoPath, prep.wtPath);
-        }
-        catch (error) {
-            const detail = error instanceof Error ? error.message : String(error);
-            const msg = `清理临时 worktree 失败：${detail}`;
-            await this.lockedUpdate(hash, id, { cleanupError: msg });
-            throw new HttpError(500, msg);
-        }
+        let remainingWtPath = prep.wtPath;
 
-        return this.lockedUpdate(hash, id, {
-            worktreePath: null,
-            cleanupError: null
-        });
+        try {
+            // 1. 先清理残留临时 worktree
+            if (prep.wtPath) {
+                try {
+                    await this.removeWorktreeFn(root, prep.wtPath);
+                    remainingWtPath = null;
+                }
+                catch (error) {
+                    const detail = error instanceof Error ? error.message : String(error);
+                    const msg = `清理临时 worktree 失败：${detail}`;
+                    await this.lockedUpdate(hash, id, { cleanupError: msg });
+                    throw new HttpError(500, msg);
+                }
+            }
+
+            // 2. 对于 accepted / rejected 任务，再复用 hygiene 清理残留的 bl/task-* 分支（绝不重复合并）
+            if (prep.branchToDelete) {
+                try {
+                    const branchExists = await this.localBranchExists(root, prep.branchToDelete);
+                    if (branchExists) {
+                        const pub = await this.store.public();
+                        if (this.pool) {
+                            await deleteBranch(
+                                root,
+                                { ref: prep.branchToDelete, force: true, deleteRemote: false },
+                                {
+                                    pool: this.pool,
+                                    baseBranchOverride: pub.repoConfig.baseBranch,
+                                    onRepoMutated: this.onRepoMutated,
+                                    hooks: this.hygieneHooks
+                                }
+                            );
+                        }
+                        else {
+                            await git(root, 'branch', '-D', '--', prep.branchToDelete);
+                            await this.onRepoMutated?.();
+                        }
+                    }
+                }
+                catch (error) {
+                    const detail = error instanceof Error ? error.message : String(error);
+                    const msg = `清理任务分支「${prep.branchToDelete}」失败：${detail}`;
+                    await this.lockedUpdate(hash, id, {
+                        worktreePath: remainingWtPath,
+                        cleanupError: msg
+                    });
+                    throw new HttpError(500, msg);
+                }
+            }
+
+            return this.lockedUpdate(hash, id, {
+                worktreePath: null,
+                cleanupError: null
+            });
+        }
+        finally {
+            this.cleaning.delete(id);
+        }
     }
 
     private async tryRemoveWorktree(

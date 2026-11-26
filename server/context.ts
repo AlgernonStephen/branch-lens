@@ -13,6 +13,7 @@ import { CodexAdapter, type AgentAdapter } from './agent/adapters/codex.js';
 import { TaskRunner, type TaskCommitHooks, type TaskRunnerOptions } from './agent/taskRunner.js';
 import type { SquashAcceptOptions } from './agent/taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './agent/verify.js';
+import type { HygieneTestHooks } from './git/hygiene.js';
 import type { BranchAnalysis, RepoTreeResponse } from './types.js';
 
 export function snapshotFolder(ref: string, sha: string): string {
@@ -75,6 +76,7 @@ export interface AppContextOptions {
     taskVerifyCheckOtherRoutes?: boolean;
     taskCommitHooks?: TaskCommitHooks;
     taskSquashAcceptOptions?: SquashAcceptOptions;
+    taskHygieneHooks?: HygieneTestHooks;
 }
 
 export interface AppContext {
@@ -324,6 +326,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         verifyCheckOtherRoutes: options.taskVerifyCheckOtherRoutes,
         commitHooks: options.taskCommitHooks,
         squashAcceptOptions: options.taskSquashAcceptOptions,
+        hygieneHooks: options.taskHygieneHooks,
         onRepoMutated: async () => {
             const fresh = await tree(false, true);
             emit('repo:update', fresh);

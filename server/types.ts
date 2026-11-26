@@ -401,8 +401,14 @@ export interface TaskVerification {
   legacy?: boolean;
   /** 是否通过视觉验收；旧格式历史数据无法回溯判定时为 null */
   passed: boolean | null;
-  /** mask 内有差异的面积 / mask 总面积（0~1） */
+  /** mask 内有差异的像素数 / mask 总像素面积（0~1） */
   hitRate?: number;
+  /** 落在批注区域并集 mask 内的真实变化像素数 */
+  insideChanged?: number;
+  /** 落在批注区域并集 mask 外的真实变化像素数 */
+  outsideChanged?: number;
+  /** mask 外真实变化像素占整图总像素比例（outsideChanged / 整图面积） */
+  outsideRatio?: number;
   hitRegions: number[];
   sideEffects: AnnotatedRegion[];
   otherRouteEffects?: RouteSideEffect[];

@@ -319,11 +319,26 @@ test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=er
             notes: '完成'
         });
 
+        const verifyKey = 'fedcba9876543210';
+        const verifyDir = path.join(fx.tempHome, 'cache', fx.hash, verifyKey);
+        await mkdir(verifyDir, { recursive: true });
+        const verifyDiffPng = new PNG({ width: 200, height: 120 });
+        verifyDiffPng.data.fill(0);
+        // 在目标区域 [10,90) x [10,50) 内绘制真实 pixelmatch 差异像素 (255,0,0,255)
+        for (let y = 12; y < 48; y++) {
+            for (let x = 12; x < 88; x++) {
+                const p = (y * 200 + x) * 4;
+                verifyDiffPng.data[p] = 255;
+                verifyDiffPng.data[p + 3] = 255;
+            }
+        }
+        await writeFile(path.join(verifyDir, 'diff.png'), PNG.sync.write(verifyDiffPng));
+
         const { app, store, bus, taskRunner, taskStore } = createApp({
             serverPort: 4950,
             taskVerifyCheckOtherRoutes: false,
             taskVerifyAnnotateFn: async (_repo, _pool, _store, input) => ({
-                cacheKey: 'fedcba9876543210',
+                cacheKey: verifyKey,
                 cached: false,
                 aiPowered: false,
                 baseRef: input.baseRef,
@@ -333,10 +348,10 @@ test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=er
                 route: input.route || '/dashboard',
                 viewport: { width: input.width || 1280, height: input.height || 800 },
                 imageSize: { width: 200, height: 120 },
-                baseImageUrl: '/base.png',
-                targetImageUrl: '/target.png',
-                diffImageUrl: '/diff.png',
-                annotatedImageUrl: '/annotated.png',
+                baseImageUrl: `/api/assets/cache/${fx.hash}/${verifyKey}/base.png`,
+                targetImageUrl: `/api/assets/cache/${fx.hash}/${verifyKey}/target.png`,
+                diffImageUrl: `/api/assets/cache/${fx.hash}/${verifyKey}/diff.png`,
+                annotatedImageUrl: `/api/assets/cache/${fx.hash}/${verifyKey}/annotated.png`,
                 totalDiffRatio: 0.03,
                 summary: '命中顶部标题区域',
                 highlights: [],
