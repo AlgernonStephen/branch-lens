@@ -64,6 +64,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [repoMenuOpen, setRepoMenuOpen] = useState(false);
   const [customRepoPath, setCustomRepoPath] = useState('');
   const [switchingRepo, setSwitchingRepo] = useState(false);
+  const [switchingPath, setSwitchingPath] = useState<string | null>(null);
   const [repoSwitchError, setRepoSwitchError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -149,17 +150,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   const handleSwitchRepo = async (targetPath: string) => {
-    if (!targetPath.trim()) return;
+    const trimmed = targetPath.trim();
+    if (!trimmed || switchingRepo) return;
     setSwitchingRepo(true);
+    setSwitchingPath(trimmed);
     setRepoSwitchError(null);
     try {
-      await onSelectRepo(targetPath.trim());
+      await onSelectRepo(trimmed);
       setCustomRepoPath('');
       setRepoMenuOpen(false);
     } catch (err) {
       setRepoSwitchError(err instanceof Error ? err.message : String(err));
     } finally {
       setSwitchingRepo(false);
+      setSwitchingPath(null);
     }
   };
 
@@ -242,19 +246,21 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <div style={{ borderTop: '1px solid var(--hair)' }}>
                     {config.recentRepos.map((item) => {
                       const active = repo?.repoPath === item.path;
+                      const isSwitchingThis = switchingPath === item.path;
                       return (
                         <button
                           key={item.path}
                           type="button"
+                          disabled={switchingRepo}
                           onClick={() => void handleSwitchRepo(item.path)}
-                          className="w-full text-left py-2.5 flex items-baseline justify-between gap-3 hover:underline underline-offset-4"
+                          className="w-full text-left py-2.5 flex items-baseline justify-between gap-3 hover:underline underline-offset-4 disabled:opacity-60"
                           style={{ borderBottom: '1px solid var(--hair)' }}
                           title={item.path}
                         >
                           <div className="min-w-0">
                             <div
                               className="text-[13.5px] truncate"
-                              style={{ fontWeight: active ? 600 : 450 }}
+                              style={{ fontWeight: active || isSwitchingThis ? 600 : 450 }}
                             >
                               {item.name}
                             </div>
@@ -262,11 +268,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                               {item.path}
                             </div>
                           </div>
-                          {active && (
+                          {isSwitchingThis ? (
+                            <span className="mono text-[11px] shrink-0" style={{ color: 'var(--accent)' }}>
+                              切换中…
+                            </span>
+                          ) : active ? (
                             <span className="mono text-[11px] shrink-0" style={{ color: 'var(--accent)' }}>
                               当前
                             </span>
-                          )}
+                          ) : null}
                         </button>
                       );
                     })}

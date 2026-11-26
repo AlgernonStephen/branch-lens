@@ -171,13 +171,21 @@ export default function App() {
           });
         }
       } else if (ev.type === 'repo:update') {
-        void loadRepoTree();
+        if (ev.data && typeof ev.data === 'object' && 'branches' in ev.data) {
+          const nextTree = ev.data as RepoTreeResponse;
+          setRepo(nextTree);
+          setInstances(nextTree.instances || {});
+        } else {
+          void loadRepoTree();
+        }
       }
     });
   }, [loadRepoTree]);
 
   const handleSelectRepo = async (repoPath: string) => {
     setGlobalError(null);
+    setBatchSnapshotting(false);
+    setSnapshotProgress('');
     const tree = await api.selectRepo(repoPath);
     setRepo(tree);
     setInstances(tree.instances || {});

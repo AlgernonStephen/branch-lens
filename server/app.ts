@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ConfigStore, dataHome } from './store/configStore.js';
-import { inspectRepo, getBranchDiff, resolveRefToSha, repoHash } from './git/tree.js';
+import { inspectRepo, getBranchDiff, resolveRefToSha, repoHash, git } from './git/tree.js';
 import { cleanRepoWorktrees } from './git/worktree.js';
 import { InstancePool } from './runner/pool.js';
 import { capturePage } from './ai/capture.js';
@@ -71,6 +71,7 @@ async function webRoot(): Promise<string> {
 
 export function createApp() {
     const app = new Hono(), store = new ConfigStore(), pool = new InstancePool(), events = new EventEmitter();
+    let repoGeneration = 0;
     for (const type of ['instance:update', 'instance:log'])
         pool.on(type, data => events.emit('event', type, data));
     const emit = (type: string, data: unknown) => events.emit('event', type, data);
@@ -132,10 +133,11 @@ export function createApp() {
         const { repoPath } = await c.req.json();
         if (typeof repoPath !== 'string' || !repoPath)
             throw new Error('请输入仓库路径');
-        const resolved = await inspectRepo(path.resolve(repoPath));
+        const root = await git(path.resolve(repoPath), 'rev-parse', '--show-toplevel');
+        repoGeneration++;
         await pool.stopAll();
         pool.instances.clear();
-        await store.select(resolved.repoPath);
+        await store.select(root);
         const full = await tree();
         emit('repo:update', full);
         return c.json(full);
@@ -164,10 +166,12 @@ export function createApp() {
         return c.json(await annotate(await repo(), pool, store, input, message => emit('ai:progress', { message })));
     });
     app.post('/api/snapshots/batch', async (c) => {
+        const gen = repoGeneration;
         const input = await c.req.json(), r = await repo(), t = await tree(), cfg = (await store.public()).repoConfig;
         const refs: string[] = input.refs || t.branches.filter(b => !b.isWorkingTree).map(b => b.ref);
         const result: BatchSnapshotItem[] = [];
         for (const [index, ref] of refs.entries()) {
+            if (gen !== repoGeneration) break;
             emit('snapshot:update', { ref, message: `正在抓取 (${index + 1}/${refs.length})：${ref}` });
             let sha = '';
             try {

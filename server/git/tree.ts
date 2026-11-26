@@ -161,29 +161,37 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
             ...meta
         };
     }));
-    // Select the closest ancestor branch, with a deterministic tie-break to avoid cycles on equal tips.
-    for (const n of nodes.filter(n => !n.isBase)) {
-        let best = nodes.find(x => x.isBase)!;
-        let bestDistance = Number(await git(root, 'rev-list', '--count', `${best.sha}..${n.sha}`));
-        for (const c of nodes) {
-            if (c === n || c.isBase || c.sha === n.sha)
-                continue;
-            try {
-                await git(root, 'merge-base', '--is-ancestor', c.sha, n.sha);
-                const distance = Number(await git(root, 'rev-list', '--count', `${c.sha}..${n.sha}`));
+    // Parallel ancestor detection using `for-each-ref --merged` (O(N) parallel vs O(N^2) sequential).
+    const baseNode = nodes.find(x => x.isBase)!;
+    const nodeByRef = new Map(nodes.map(x => [x.ref, x]));
+    await Promise.all(nodes.filter(n => !n.isBase).map(async (n) => {
+        const mergedRaw = await git(root, 'for-each-ref', `--merged=${n.sha}`, '--format=%(refname:short)', 'refs/heads');
+        const candidates = mergedRaw
+            .split('\n')
+            .filter(Boolean)
+            .map(ref => nodeByRef.get(ref))
+            .filter((c): c is BranchNode => !!c && c !== n && !c.isBase && c.sha !== n.sha);
+        let best = baseNode;
+        let bestDistance = n.ahead;
+        if (candidates.length > 0) {
+            const distances = await Promise.all(candidates.map(async (c) => ({
+                c,
+                distance: Number(await git(root, 'rev-list', '--count', `${c.sha}..${n.sha}`))
+            })));
+            for (const { c, distance } of distances) {
                 if (distance < bestDistance) {
                     best = c;
                     bestDistance = distance;
                 }
             }
-            catch {
-            }
         }
         n.parentBranch = best.ref;
         n.aheadOfParent = bestDistance;
-        n.mergeBaseSha = await git(root, 'merge-base', best.ref, n.ref);
-        n.mergeBaseShortSha = n.mergeBaseSha.slice(0, 7);
-    }
+        if (best !== baseNode) {
+            n.mergeBaseSha = best.sha;
+            n.mergeBaseShortSha = best.sha.slice(0, 7);
+        }
+    }));
     const sorted: BranchNode[] = [];
     let lane = 0;
     function visit(n: BranchNode) {
