@@ -77,8 +77,6 @@ export function createApp() {
     const app = new Hono(), store = new ConfigStore(), sessionStore = new RepoSessionStore(), pool = new InstancePool(sessionStore), events = new EventEmitter();
     let repoGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
-    const treeCache = new Map<string, { data: Awaited<ReturnType<typeof inspectRepo>>; ts: number }>();
-    const treeInFlight = new Map<string, Promise<Awaited<ReturnType<typeof inspectRepo>>>>();
     for (const type of ['instance:update', 'instance:log'])
         pool.on(type, data => events.emit('event', type, data));
     const emit = (type: string, data: unknown) => events.emit('event', type, data);
@@ -179,14 +177,17 @@ export function createApp() {
         if (pending.length === 0) return;
         void runAnalysisBatch(repoPath, t, pending, false, gen).catch(() => {});
     };
-    const hydrateTreeMeta = async (r: string, t: Awaited<ReturnType<typeof inspectRepo>>) => {
+    const hydrateTreeMeta = async (r: string, t: Awaited<ReturnType<typeof inspectRepo>>, workingShaOverride?: string) => {
         t.instances = Object.fromEntries(pool.instances);
         const [summaries, analyses] = await Promise.all([
             latestSummaries(t.repoHash),
             loadCachedBranchAnalyses(t.repoHash)
         ]);
+        let computedWorkingSha = workingShaOverride;
         await Promise.all(t.branches.map(async (b) => {
-            const sha = b.isWorkingTree ? await resolveRefToSha(r, b.ref) : b.sha;
+            const sha = b.isWorkingTree
+                ? (computedWorkingSha ?? (computedWorkingSha = await resolveRefToSha(r, b.ref)))
+                : b.sha;
             const folder = snapshotFolder(b.ref, sha);
             const key = JSON.stringify([b.ref, sha]);
             b.aiAnalysis = analyses.get(key) || null;
@@ -201,19 +202,23 @@ export function createApp() {
                 b.thumbnailUrl = null;
             }
         }));
-        return t;
+        return { tree: t, workingSha: computedWorkingSha };
     };
+    const treeCache = new Map<string, { data: Awaited<ReturnType<typeof inspectRepo>>; workingSha?: string; ts: number }>();
+    const treeInFlight = new Map<string, Promise<Awaited<ReturnType<typeof inspectRepo>>>>();
     const buildTreeFresh = async (r: string, triggerAutoAnalyze = true) => {
         const existing = treeInFlight.get(r);
         if (existing) {
-            return hydrateTreeMeta(r, await existing);
+            const data = await existing;
+            data.instances = Object.fromEntries(pool.instances);
+            return data;
         }
         const task = (async () => {
             const c = await store.public(), t = await inspectRepo(r, c.repoConfig.baseBranch);
             const recent = c.recentRepos.find(item => item.path === t.repoPath);
             if (recent?.name) t.repoName = recent.name;
-            await hydrateTreeMeta(r, t);
-            treeCache.set(r, { data: t, ts: Date.now() });
+            const { workingSha } = await hydrateTreeMeta(r, t);
+            treeCache.set(r, { data: t, workingSha, ts: Date.now() });
             if (triggerAutoAnalyze)
                 void scheduleAutoAnalyze(r, t, repoGeneration);
             return t;
@@ -225,9 +230,9 @@ export function createApp() {
         const r = await repo();
         const cached = treeCache.get(r);
         if (!forceRefresh && cached && Date.now() - cached.ts < 5 * 60 * 1000) {
-            await hydrateTreeMeta(r, cached.data);
-            if (Date.now() - cached.ts > 15000) {
-                // 后台静默更新 Git 分支拓扑，首屏毫秒级响应绝不卡转圈
+            await hydrateTreeMeta(r, cached.data, cached.workingSha);
+            if (Date.now() - cached.ts > 60000) {
+                // 超过 60s 时后台静默更新 Git 拓扑，前台 0 阻塞毫秒秒出
                 void buildTreeFresh(r, triggerAutoAnalyze)
                     .then(fresh => emit('repo:update', fresh))
                     .catch(() => {});
