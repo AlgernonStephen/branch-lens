@@ -120,20 +120,20 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             top: `${region.normBox.y * 100}%`,
             width: `${region.normBox.width * 100}%`,
             height: `${region.normBox.height * 100}%`,
-            border: `${isSelected ? 2 : 1.5}px solid var(--accent)`,
-            background: isSelected || isHovered ? 'var(--accent-soft)' : 'transparent',
+            border: `${isSelected ? 2 : 1.5}px solid var(--redline, var(--accent))`,
+            background: isSelected || isHovered ? 'var(--redline-soft, var(--accent-soft))' : 'transparent',
           }}
-          className={`absolute cursor-pointer text-left transition-colors ${
+          className={`bl-redbox absolute cursor-pointer text-left transition-colors ${
             isSelected || isHovered ? 'z-20' : 'z-10'
           }`}
           aria-label={`批注 ${numLabel}：${region.title}`}
         >
-          {/* 建筑校图直角编号标 */}
+          {/* 编号标 */}
           <span
-            className="absolute mono text-[10px] font-semibold px-1 leading-[16px] text-white"
+            className="bl-redbox-tag absolute mono text-[10.5px] font-semibold px-1.5 leading-[18px] text-white"
             style={{
-              background: 'var(--accent)',
-              top: nearTop ? 0 : -17,
+              background: 'var(--redline, var(--accent))',
+              top: nearTop ? 1 : -19,
               left: -1,
             }}
           >
@@ -142,14 +142,14 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
 
           {(isSelected || isHovered) && (
             <div
-              className="absolute whitespace-nowrap max-w-[230px] truncate px-2 py-0.5 text-[11px] pointer-events-none"
+              className="bl-redbox-tag absolute whitespace-nowrap max-w-[250px] truncate px-2.5 py-1 text-xs font-medium pointer-events-none"
               style={{
                 background: 'var(--ink)',
                 color: 'var(--bg)',
                 right: nearRight ? 0 : undefined,
                 left: nearRight ? undefined : 0,
-                top: nearBottom ? -24 : undefined,
-                bottom: nearBottom ? undefined : -24,
+                top: nearBottom ? -28 : undefined,
+                bottom: nearBottom ? undefined : -28,
               }}
             >
               <span className="mono mr-1.5 opacity-75">{numLabel}</span>
@@ -163,16 +163,13 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full">
-      {/* 极简单行图纸工具条 */}
-      <div
-        className="min-h-11 py-2 px-5 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10"
-        style={{ borderBottom: '1px solid var(--hair)', background: 'var(--bg)' }}
-      >
-        <div className="flex items-baseline gap-2.5 text-xs">
+      {/* 次级批注工具栏 */}
+      <div className="bl-subbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
+        <div className="flex items-center gap-2.5 text-[13.5px]">
           <button
             type="button"
             onClick={onBackToTree}
-            className="hover:underline underline-offset-4 mr-2 font-medium"
+            className="hover:underline underline-offset-4 mr-1.5 font-medium"
             style={{ color: 'var(--ink)' }}
           >
             ← 分支树
@@ -182,7 +179,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             value={baseRef || ''}
             onChange={(e) => onBaseChange(e.target.value)}
             aria-label="原版分支"
-            className="sheet-select text-xs font-medium py-0.5 max-w-[150px]"
+            className="sheet-select text-[13px] font-medium py-0.5 max-w-[160px]"
           >
             <option value="" disabled>原版</option>
             {baseRef && !branches.some((b) => b.ref === baseRef) && (
@@ -197,7 +194,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             value={targetRef || ''}
             onChange={(e) => onTargetChange(e.target.value)}
             aria-label="目标分支"
-            className="sheet-select text-xs font-medium py-0.5 max-w-[140px]"
+            className="sheet-select text-[13px] font-medium py-0.5 max-w-[160px]"
           >
             <option value="" disabled>目标版</option>
             {branches.map((b) => (
@@ -221,7 +218,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
               onClick={() => onRunAnnotate(true)}
               disabled={loading}
               title="忽略缓存重新截图分析"
-              className="mono opacity-60 hover:opacity-100"
+              className="mono opacity-65 hover:opacity-100"
             >
               ↻
             </button>
@@ -229,7 +226,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         </div>
 
         {result && (
-          <div className="flex items-center gap-5 text-xs">
+          <div className="flex items-center gap-5 text-[13px] font-medium">
             <div className="flex items-center gap-4">
               {(
                 [
@@ -251,11 +248,11 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
                           ? 'var(--accent)'
                           : 'var(--ink)'
                         : 'var(--muted)',
-                    fontWeight: effectiveMode === item.id ? 600 : 400,
+                    fontWeight: effectiveMode === item.id ? 600 : 480,
                     borderBottom:
                       effectiveMode === item.id
-                        ? `1.5px solid ${item.id === 'original' ? 'var(--accent)' : 'var(--ink)'}`
-                        : '1.5px solid transparent',
+                        ? `2px solid ${item.id === 'original' ? 'var(--accent)' : 'var(--ink)'}`
+                        : '2px solid transparent',
                   }}
                 >
                   {item.label}
@@ -266,7 +263,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             <button
               type="button"
               onClick={() => setShowBoxes((v) => !v)}
-              className="text-xs hover:underline underline-offset-4"
+              className="hover:underline underline-offset-4"
               style={{ color: 'var(--muted)' }}
             >
               {showBoxes ? '隐藏红框' : '显示红框'}
@@ -277,7 +274,6 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
               onMouseDown={() => setHoldingOriginal(true)}
               onMouseUp={() => setHoldingOriginal(false)}
               onMouseLeave={() => setHoldingOriginal(false)}
-              className="text-xs"
               style={{ color: holdingOriginal ? 'var(--accent)' : 'var(--ink)' }}
             >
               {holdingOriginal ? '■ 正在看原版' : '按住看原版 (Space)'}
@@ -353,13 +349,13 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
                 </span>
               </div>
 
-              {/* 图版框（零圆角、1px 锐利黑框） */}
+              {/* 图版框 */}
               <div
                 ref={stageRef}
-                className="relative w-full overflow-hidden bg-white select-none"
+                className="bl-frame bl-frame-primary relative w-full overflow-hidden bg-white select-none"
                 style={{
                   aspectRatio: `${result.imageSize.width} / ${result.imageSize.height}`,
-                  border: `1px solid ${effectiveMode === 'original' ? 'var(--accent)' : 'var(--rule)'}`,
+                  borderColor: effectiveMode === 'original' ? 'var(--accent)' : undefined,
                 }}
               >
                 {effectiveMode === 'slider' ? (
@@ -414,11 +410,8 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           )}
         </div>
 
-        {/* 右侧：建筑图纸图签块 + 编号索引列表（点击才展开详情） */}
-        <aside
-          className="w-[296px] xl:w-[324px] shrink-0 flex flex-col h-full"
-          style={{ borderLeft: '1px solid var(--hair)', background: 'var(--bg)' }}
-        >
+        {/* 右侧：图签块 + 编号索引列表 */}
+        <aside className="bl-side-panel w-[316px] xl:w-[348px] shrink-0 flex flex-col h-full">
           <div className="p-4 space-y-3" style={{ borderBottom: '1px solid var(--hair)' }}>
             {/* 2×2 建筑图签块 */}
             <div className="title-block">
@@ -468,27 +461,27 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
               </p>
             )}
 
-            {/* 纯文字子标签 */}
+            {/* 子标签 */}
             <div className="flex items-center gap-5 pt-1" style={{ borderTop: '1px solid var(--hair)' }}>
               <button
                 type="button"
                 onClick={() => setRightTab('regions')}
-                className="sheet-tab text-xs"
+                className="sheet-tab bl-subtab text-[13px]"
                 aria-selected={rightTab === 'regions'}
               >
                 批注索引
-                <sup className="mono text-[10px] ml-1" style={{ color: 'var(--faint)' }}>
+                <sup className="mono text-[10.5px] ml-1" style={{ color: 'var(--faint)' }}>
                   {String(result?.regions.length ?? 0).padStart(2, '0')}
                 </sup>
               </button>
               <button
                 type="button"
                 onClick={() => setRightTab('files')}
-                className="sheet-tab text-xs"
+                className="sheet-tab bl-subtab text-[13px]"
                 aria-selected={rightTab === 'files'}
               >
                 源码改动
-                <sup className="mono text-[10px] ml-1" style={{ color: 'var(--faint)' }}>
+                <sup className="mono text-[10.5px] ml-1" style={{ color: 'var(--faint)' }}>
                   {String(result?.changedFiles.length ?? 0).padStart(2, '0')}
                 </sup>
               </button>

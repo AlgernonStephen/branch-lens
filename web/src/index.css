@@ -1,8 +1,14 @@
 @import "tailwindcss";
 
+/* ==========================================================================
+   BranchLens 枝镜 — 双视觉体系引擎
+   1) [data-style="sheet"] : 「图纸 · Drawing Sheet」极简建筑纸墨风（完整保留）
+   2) [data-style="glass"] : 「苹果官网风 · 液态玻璃与 3D 质感」
+   ========================================================================== */
+
 :root {
   --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-  --sans: "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --sans: "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --bg: #f3f1ec;
   --surface: #ece9e1;
   --ink: #141311;
@@ -19,7 +25,7 @@
   --diff-del-ink: #991b1b;
 }
 
-[data-theme="dark"] {
+[data-style="sheet"][data-theme="dark"] {
   --bg: #121211;
   --surface: #1a1917;
   --ink: #ecebe6;
@@ -36,6 +42,84 @@
   --diff-del-ink: #fca5a5;
 }
 
+/* ---------- Apple Liquid Glass · 浅色银白铝与晶透液态玻璃 ---------- */
+[data-style="glass"] {
+  --bg: #eef0f5;
+  --surface: rgba(255, 255, 255, 0.62);
+  --ink: #1d1d1f;
+  --muted: #4b4b50;
+  --faint: #6e6e73;
+  --rule: rgba(29, 29, 31, 0.14);
+  --hair: rgba(29, 29, 31, 0.09);
+  --hair-strong: rgba(29, 29, 31, 0.16);
+  --accent: #0071e3;
+  --accent-soft: rgba(0, 113, 227, 0.09);
+  --redline: #d70015;
+  --redline-soft: rgba(215, 0, 21, 0.09);
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.52) 100%);
+  --glass-bg-strong: linear-gradient(155deg, rgba(255, 255, 255, 0.90) 0%, rgba(250, 252, 255, 0.72) 100%);
+  --glass-border: rgba(255, 255, 255, 0.85);
+  --glass-outer-ring: rgba(15, 23, 42, 0.08);
+  --glass-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 28px -8px rgba(15, 23, 42, 0.09),
+    0 24px 48px -18px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.04);
+  --glass-shadow-hover:
+    0 2px 4px rgba(15, 23, 42, 0.05),
+    0 18px 40px -10px rgba(15, 23, 42, 0.14),
+    0 32px 64px -20px rgba(0, 113, 227, 0.10),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.05);
+  --glass-shadow-active:
+    0 4px 12px rgba(0, 113, 227, 0.14),
+    0 20px 44px -12px rgba(0, 113, 227, 0.22),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
+  --diff-add-bg: rgba(22, 163, 74, 0.10);
+  --diff-add-ink: #15803d;
+  --diff-del-bg: rgba(215, 0, 21, 0.09);
+  --diff-del-ink: #b91c1c;
+}
+
+/* ---------- Apple Liquid Glass · 深空黑曜液态玻璃 ---------- */
+[data-style="glass"][data-theme="dark"] {
+  --bg: #0c0d11;
+  --surface: rgba(34, 37, 45, 0.56);
+  --ink: #f5f5f7;
+  --muted: #b8b8c0;
+  --faint: #8e8e96;
+  --rule: rgba(255, 255, 255, 0.15);
+  --hair: rgba(255, 255, 255, 0.09);
+  --hair-strong: rgba(255, 255, 255, 0.18);
+  --accent: #2997ff;
+  --accent-soft: rgba(41, 151, 255, 0.14);
+  --redline: #ff453a;
+  --redline-soft: rgba(255, 69, 58, 0.14);
+  --glass-bg: linear-gradient(155deg, rgba(48, 52, 63, 0.58) 0%, rgba(24, 26, 33, 0.52) 100%);
+  --glass-bg-strong: linear-gradient(155deg, rgba(56, 61, 74, 0.78) 0%, rgba(28, 30, 38, 0.74) 100%);
+  --glass-border: rgba(255, 255, 255, 0.18);
+  --glass-outer-ring: rgba(0, 0, 0, 0.45);
+  --glass-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    0 14px 36px -8px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  --glass-shadow-hover:
+    0 4px 10px rgba(0, 0, 0, 0.45),
+    0 22px 48px -10px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(255, 255, 255, 0.16),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.30);
+  --glass-shadow-active:
+    0 4px 14px rgba(41, 151, 255, 0.24),
+    0 22px 48px -12px rgba(41, 151, 255, 0.32),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.32);
+  --diff-add-bg: rgba(52, 211, 153, 0.12);
+  --diff-add-ink: #6ee7b7;
+  --diff-del-bg: rgba(255, 69, 58, 0.15);
+  --diff-del-ink: #fca5a5;
+}
+
 @layer base {
   html,
   body,
@@ -47,6 +131,7 @@
     color: var(--ink);
     font-family: var(--sans);
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   button,
@@ -56,22 +141,51 @@
   }
 
   :focus-visible {
-    outline: 1.5px solid var(--accent);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
   ::-webkit-scrollbar {
-    width: 5px;
-    height: 5px;
+    width: 6px;
+    height: 6px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
     background: var(--hair-strong);
+    border-radius: 999px;
   }
 }
 
+/* ==========================================================================
+   柔光钛银/黑曜环境画布（仅液态玻璃风激活，零霓虹，苹果官网柔光质感）
+   ========================================================================== */
+.bl-root {
+  background: var(--bg);
+  color: var(--ink);
+  position: relative;
+}
+
+[data-style="glass"] .bl-root {
+  background:
+    radial-gradient(960px 560px at 14% -6%, rgba(191, 215, 255, 0.42), transparent 62%),
+    radial-gradient(880px 540px at 88% 8%, rgba(219, 226, 244, 0.48), transparent 60%),
+    radial-gradient(760px 520px at 50% 98%, rgba(210, 224, 248, 0.34), transparent 65%),
+    linear-gradient(180deg, #f6f7fa 0%, #eceff5 52%, #e8ecf4 100%);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-root {
+  background:
+    radial-gradient(920px 520px at 18% -10%, rgba(72, 128, 215, 0.16), transparent 60%),
+    radial-gradient(840px 520px at 86% 6%, rgba(152, 168, 200, 0.10), transparent 58%),
+    radial-gradient(700px 460px at 50% 100%, rgba(41, 151, 255, 0.10), transparent 64%),
+    linear-gradient(180deg, #0d0e13 0%, #090a0e 100%);
+}
+
+/* ==========================================================================
+   基础排版工具类
+   ========================================================================== */
 .mono {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
@@ -85,6 +199,73 @@
   color: var(--faint);
 }
 
+[data-style="glass"] .caps {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+/* ==========================================================================
+   顶栏与导航标签
+   ========================================================================== */
+.bl-topbar {
+  height: 52px;
+  border-bottom: 2px solid var(--rule);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-topbar {
+  height: 62px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border-bottom: 1px solid var(--hair);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.65) inset,
+    0 6px 24px -10px rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-topbar {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.10) inset,
+    0 8px 28px -8px rgba(0, 0, 0, 0.50);
+}
+
+.bl-brand-title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+[data-style="glass"] .bl-brand-title {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.bl-nav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+[data-style="glass"] .bl-nav-tabs {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.055);
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.07),
+    0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-nav-tabs {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.45),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
 .sheet-tab {
   position: relative;
   padding: 6px 0;
@@ -92,7 +273,7 @@
   color: var(--muted);
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 0.12s ease;
+  transition: color 0.16s ease, background-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .sheet-tab:hover {
@@ -104,7 +285,7 @@
   font-weight: 600;
 }
 
-.sheet-tab[aria-selected="true"]::after {
+[data-style="sheet"] .sheet-tab[aria-selected="true"]::after {
   content: "";
   position: absolute;
   left: 0;
@@ -114,17 +295,73 @@
   background: var(--ink);
 }
 
+[data-style="glass"] .bl-nav-tabs .sheet-tab {
+  padding: 6px 18px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+[data-style="glass"] .bl-nav-tabs .sheet-tab[aria-selected="true"] {
+  background: var(--glass-bg-strong);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.10),
+    0 1px 2px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-nav-tabs .sheet-tab[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* 子区 Tab（批注索引/源码改动、设置 Tab） */
+[data-style="glass"] .bl-subtab {
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 8px 0;
+}
+
+[data-style="glass"] .bl-subtab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* ==========================================================================
+   按钮、链接、输入框
+   ========================================================================== */
 .sheet-link {
   font-weight: 500;
   color: var(--ink);
   border-bottom: 1px solid var(--ink);
   padding-bottom: 1px;
-  transition: color 0.12s ease, border-color 0.12s ease;
+  transition: color 0.14s ease, border-color 0.14s ease;
 }
 
 .sheet-link:hover {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+[data-style="glass"] .sheet-link {
+  font-weight: 550;
+  border-bottom: 0;
+  color: var(--accent);
+}
+
+[data-style="glass"] .sheet-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .sheet-btn {
@@ -139,7 +376,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  white-space: nowrap;
+  transition: transform 0.16s ease, background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
 .sheet-btn:hover:not(:disabled) {
@@ -174,17 +412,108 @@
   color: #ffffff;
 }
 
+/* 苹果液态玻璃 3D 按钮 */
+[data-style="glass"] .sheet-btn {
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 550;
+  background: var(--glass-bg);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  color: var(--ink);
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.07),
+    0 6px 16px -4px rgba(15, 23, 42, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-btn {
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+[data-style="glass"] .sheet-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: var(--glass-bg-strong);
+  color: var(--ink);
+  box-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.12),
+    0 10px 24px -6px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+[data-style="glass"] .sheet-btn-primary {
+  background: linear-gradient(180deg, #1a86f5 0%, #0071e3 100%);
+  border: 1px solid rgba(0, 92, 188, 0.55);
+  color: #ffffff;
+  box-shadow:
+    0 2px 6px rgba(0, 113, 227, 0.26),
+    0 10px 24px -6px rgba(0, 113, 227, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+[data-style="glass"] .sheet-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: linear-gradient(180deg, #2790ff 0%, #0077ed 100%);
+  color: #ffffff;
+  box-shadow:
+    0 4px 10px rgba(0, 113, 227, 0.34),
+    0 14px 30px -6px rgba(0, 113, 227, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.52);
+}
+
+[data-style="glass"] .sheet-btn-accent {
+  background: linear-gradient(155deg, rgba(0, 113, 227, 0.13) 0%, rgba(255, 255, 255, 0.62) 100%);
+  border: 1px solid rgba(0, 113, 227, 0.32);
+  color: var(--accent);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-btn-accent {
+  background: linear-gradient(155deg, rgba(41, 151, 255, 0.22) 0%, rgba(36, 40, 50, 0.66) 100%);
+  border: 1px solid rgba(41, 151, 255, 0.42);
+}
+
+[data-style="glass"] .sheet-btn-accent:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: linear-gradient(180deg, #1a86f5 0%, #0071e3 100%);
+  border-color: transparent;
+  color: #ffffff;
+}
+
 .sheet-input {
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--hair-strong);
   color: var(--ink);
   outline: none;
-  transition: border-color 0.12s ease;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
 }
 
 .sheet-input:focus {
   border-bottom-color: var(--ink);
+}
+
+[data-style="glass"] .sheet-input {
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  padding: 0 11px;
+  font-size: 13px;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-input {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+[data-style="glass"] .sheet-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .sheet-select {
@@ -200,7 +529,499 @@
   border-bottom-color: var(--ink);
 }
 
-/* 2×2 建筑图签块 */
+[data-style="glass"] .sheet-select {
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-select {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ==========================================================================
+   分支树节点、3D 金属主线、液态玻璃浮岛 Dock
+   ========================================================================== */
+.bl-tree-header {
+  border-bottom: 2px solid var(--rule);
+}
+
+[data-style="glass"] .bl-tree-header {
+  border-bottom: 1px solid var(--hair);
+}
+
+.bl-tree-title {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+[data-style="glass"] .bl-tree-title {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.bl-tree-subtitle {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+[data-style="glass"] .bl-tree-subtitle {
+  font-size: 14px;
+  font-weight: 450;
+}
+
+/* 中央竖直主线 */
+.bl-spine-line {
+  width: 1.5px;
+  background: var(--ink);
+  opacity: 0.3;
+}
+
+[data-style="glass"] .bl-spine-line {
+  width: 3px;
+  opacity: 1;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(130, 142, 165, 0.35) 0%,
+    rgba(255, 255, 255, 0.92) 45%,
+    rgba(110, 122, 145, 0.35) 100%
+  );
+  box-shadow: 0 0 10px rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-spine-line {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    rgba(255, 255, 255, 0.14) 100%
+  );
+}
+
+/* 左右水平直线连接臂 */
+.bl-arm-line {
+  height: 1.5px;
+  background: var(--ink);
+  opacity: 0.42;
+  transition: background-color 0.18s ease, opacity 0.18s ease, box-shadow 0.18s ease;
+}
+
+.bl-arm-line[data-picked="true"] {
+  opacity: 0.95;
+}
+
+.bl-arm-line[data-accent="true"] {
+  background: var(--accent);
+  opacity: 1;
+}
+
+[data-style="glass"] .bl-arm-line {
+  height: 2px;
+  opacity: 0.72;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(130, 142, 165, 0.55) 100%);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-arm-line {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.14) 100%);
+}
+
+[data-style="glass"] .bl-arm-line[data-accent="true"] {
+  height: 2.5px;
+  opacity: 1;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(0, 113, 227, 0.35);
+}
+
+/* 中央交点节点 */
+.bl-junction {
+  width: 10px;
+  height: 10px;
+  background: var(--bg);
+  border: 1.5px solid var(--ink);
+  transition: transform 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.bl-junction[data-accent="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+[data-style="glass"] .bl-junction {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #dce3ef 65%, #b8c2d4 100%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.18),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-junction {
+  background: radial-gradient(circle at 35% 30%, #a1a9ba 0%, #4e5566 65%, #2b303c 100%);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+[data-style="glass"] .bl-junction[data-accent="true"] {
+  transform: scale(1.18);
+  background: radial-gradient(circle at 35% 30%, #7ec2ff 0%, #0071e3 70%, #0053a8 100%);
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 10px rgba(0, 113, 227, 0.45);
+}
+
+/* 子分支竖向直线 */
+.bl-child-line {
+  width: 1.5px;
+  background: var(--ink);
+  opacity: 0.35;
+}
+
+.bl-child-line[data-accent="true"] {
+  background: var(--accent);
+  opacity: 0.95;
+}
+
+[data-style="glass"] .bl-child-line {
+  width: 2px;
+  opacity: 0.72;
+  background: linear-gradient(90deg, rgba(130, 142, 165, 0.45), rgba(255, 255, 255, 0.9), rgba(130, 142, 165, 0.45));
+}
+
+[data-style="glass"] .bl-child-line[data-accent="true"] {
+  opacity: 1;
+  background: var(--accent);
+}
+
+/* 主干里程碑节点 */
+.bl-trunk-node {
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.bl-trunk-node[data-head="true"],
+.bl-trunk-node[data-pick="a"] {
+  border: 1.5px solid var(--rule);
+}
+
+.bl-trunk-node[data-pick="a"] {
+  background: var(--surface);
+}
+
+.bl-trunk-node[data-pick="b"] {
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-trunk-node {
+  border-radius: 18px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  padding: 12px 22px;
+}
+
+[data-style="glass"] .bl-trunk-node:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+[data-style="glass"] .bl-trunk-node[data-pick="a"] {
+  border: 1.5px solid rgba(29, 29, 31, 0.42);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-trunk-node[data-pick="a"] {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+[data-style="glass"] .bl-trunk-node[data-pick="b"] {
+  border: 1.5px solid var(--accent);
+  background: linear-gradient(155deg, rgba(0, 113, 227, 0.12) 0%, rgba(255, 255, 255, 0.78) 100%);
+  box-shadow: var(--glass-shadow-active);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-trunk-node[data-pick="b"] {
+  background: linear-gradient(155deg, rgba(41, 151, 255, 0.20) 0%, rgba(30, 34, 44, 0.72) 100%);
+}
+
+/* 左右支线卡片（图纸=锐利细框；液态玻璃=3D 晶透玻璃面板） */
+.bl-branch-node {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  padding: 12px 16px;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.bl-branch-node[data-pick="a"] {
+  border: 1.5px solid var(--rule);
+  background: var(--surface);
+}
+
+.bl-branch-node[data-pick="b"] {
+  border: 1.5px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-branch-node {
+  border-radius: 20px;
+  padding: 16px 20px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+/* 顶部液态玻璃镜面高光反射层 */
+[data-style="glass"] .bl-branch-node::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(255, 255, 255, 0.10) 34%,
+    transparent 60%
+  );
+}
+
+[data-style="glass"][data-theme="dark"] .bl-branch-node::before {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.02) 38%,
+    transparent 62%
+  );
+}
+
+[data-style="glass"] .bl-branch-node:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+[data-style="glass"] .bl-branch-node[data-pick="a"] {
+  border: 1.5px solid rgba(29, 29, 31, 0.42);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-branch-node[data-pick="a"] {
+  border-color: rgba(255, 255, 255, 0.52);
+}
+
+[data-style="glass"] .bl-branch-node[data-pick="b"] {
+  border: 1.5px solid var(--accent);
+  background: linear-gradient(155deg, rgba(0, 113, 227, 0.11) 0%, rgba(255, 255, 255, 0.78) 100%);
+  box-shadow: var(--glass-shadow-active);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-branch-node[data-pick="b"] {
+  background: linear-gradient(155deg, rgba(41, 151, 255, 0.22) 0%, rgba(30, 34, 44, 0.72) 100%);
+}
+
+/* 分支节点内部排版（液态玻璃版微放大、微加粗，阅读零负担） */
+.bl-node-index {
+  font-size: 11px;
+}
+
+.bl-node-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.bl-node-subject {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.bl-node-meta {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+[data-style="glass"] .bl-node-index {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+[data-style="glass"] .bl-node-name {
+  font-size: 15.5px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+
+[data-style="glass"] .bl-node-subject {
+  font-size: 13.5px;
+  font-weight: 450;
+  line-height: 1.45;
+}
+
+[data-style="glass"] .bl-node-meta {
+  font-size: 12px;
+  font-weight: 480;
+}
+
+/* A / B 选中标签 */
+.bl-badge-a {
+  background: var(--ink);
+  color: var(--bg);
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.bl-badge-b {
+  background: var(--accent);
+  color: #ffffff;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+[data-style="glass"] .bl-badge-a,
+[data-style="glass"] .bl-badge-b {
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  font-weight: 560;
+}
+
+[data-style="glass"] .bl-badge-b {
+  background: linear-gradient(180deg, #1a86f5 0%, #0071e3 100%);
+  box-shadow: 0 2px 8px rgba(0, 113, 227, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+}
+
+/* 底部对比启动栏（图纸=平铺墨黑顶线；液态玻璃=悬浮 3D 液态玻璃 Dock！） */
+.bl-dock-wrap {
+  flex-shrink: 0;
+}
+
+.bl-dock {
+  padding: 12px 24px;
+  border-top: 2px solid var(--rule);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-dock-wrap {
+  padding: 0 24px 18px;
+  background: transparent;
+}
+
+[data-style="glass"] .bl-dock {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 12px 18px 12px 22px;
+  border-radius: 24px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(32px) saturate(200%);
+  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  box-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.08),
+    0 20px 44px -12px rgba(15, 23, 42, 0.16),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-dock {
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.45),
+    0 24px 52px -12px rgba(0, 0, 0, 0.65),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.24);
+}
+
+.bl-dock-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--hair-strong);
+  font-size: 12px;
+}
+
+[data-style="glass"] .bl-dock-chip {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 520;
+  background: rgba(255, 255, 255, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-dock-chip {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* ==========================================================================
+   次级工具栏、预览窗口、批注面板、弹窗、抽屉
+   ========================================================================== */
+.bl-subbar {
+  border-bottom: 1px solid var(--hair);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-subbar {
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+}
+
+.bl-frame {
+  border: 1px solid var(--hair-strong);
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.bl-frame-primary {
+  border: 1px solid var(--rule);
+}
+
+[data-style="glass"] .bl-frame {
+  border-radius: 18px;
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.bl-frame-head {
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+[data-style="glass"] .bl-frame-head {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 500;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(20px);
+}
+
+.bl-side-panel {
+  border-left: 1px solid var(--hair);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-side-panel {
+  background: var(--glass-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+}
+
+/* 2×2 建筑图签块 → 液态玻璃 3D 数据格 */
 .title-block {
   border: 1px solid var(--rule);
   display: grid;
@@ -219,4 +1040,115 @@
 
 .title-block > div:nth-last-child(-n + 2) {
   border-bottom: 0;
+}
+
+[data-style="glass"] .title-block {
+  border: 0;
+  gap: 8px;
+}
+
+[data-style="glass"] .title-block > div {
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: var(--glass-bg-strong);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+[data-style="glass"][data-theme="dark"] .title-block > div {
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* 弹窗与抽屉 */
+.bl-modal {
+  background: var(--bg);
+  border: 1.5px solid var(--rule);
+}
+
+[data-style="glass"] .bl-modal {
+  border-radius: 24px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(36px) saturate(200%);
+  -webkit-backdrop-filter: blur(36px) saturate(200%);
+  box-shadow:
+    0 12px 36px rgba(15, 23, 42, 0.18),
+    0 36px 80px -16px rgba(15, 23, 42, 0.24),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-modal {
+  box-shadow:
+    0 16px 48px rgba(0, 0, 0, 0.65),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.22);
+}
+
+.bl-popover {
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
+
+[data-style="glass"] .bl-popover {
+  border-radius: 18px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(32px) saturate(200%);
+  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  box-shadow: var(--glass-shadow-hover);
+}
+
+.bl-drawer {
+  border-top: 2px solid var(--rule);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-drawer {
+  border-top: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  box-shadow: 0 -10px 32px -12px rgba(15, 23, 42, 0.12);
+}
+
+/* 风格切换微胶囊（顶栏内，低调精致） */
+.bl-style-pill {
+  font-size: 12px;
+  color: var(--muted);
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+[data-style="glass"] .bl-style-pill {
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.05);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-style-pill {
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* 批注红框在液态玻璃下微圆角、保留精准红线 */
+.bl-redbox {
+  border-radius: 0;
+}
+
+[data-style="glass"] .bl-redbox {
+  border-radius: 10px;
+}
+
+.bl-redbox-tag {
+  border-radius: 0;
+}
+
+[data-style="glass"] .bl-redbox-tag {
+  border-radius: 6px;
 }

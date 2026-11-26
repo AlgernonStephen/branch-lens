@@ -176,17 +176,14 @@ export const CompareStage: React.FC<CompareStageProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full">
-      {/* 极简图纸控制标尺条（单行，无冗余盒子） */}
-      <div
-        className="min-h-11 py-2 px-5 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10"
-        style={{ borderBottom: '1px solid var(--hair)', background: 'var(--bg)' }}
-      >
+      {/* 次级控制栏 */}
+      <div className="bl-subbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
         {/* 返回分支树 + A ⇄ B */}
-        <div className="flex items-baseline gap-2.5 text-xs">
+        <div className="flex items-center gap-2.5 text-[13.5px]">
           <button
             type="button"
             onClick={onBackToTree}
-            className="hover:underline underline-offset-4 mr-2 font-medium"
+            className="hover:underline underline-offset-4 mr-1.5 font-medium"
             style={{ color: 'var(--ink)' }}
           >
             ← 分支树
@@ -197,7 +194,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             value={baseRef || ''}
             onChange={(e) => onBaseChange(e.target.value)}
             aria-label="选择原版分支"
-            className="sheet-select text-xs font-medium py-0.5 max-w-[160px]"
+            className="sheet-select text-[13px] font-medium py-0.5 max-w-[170px]"
           >
             <option value="" disabled>选择原版</option>
             {baseRef && !branches.some((b) => b.ref === baseRef) && (
@@ -212,7 +209,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             type="button"
             onClick={onSwap}
             title="互换原版与对比版"
-            className="mono px-1 hover:opacity-100 opacity-60"
+            className="mono px-1 hover:opacity-100 opacity-65"
           >
             ⇄
           </button>
@@ -222,7 +219,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             value={targetRef || ''}
             onChange={(e) => onTargetChange(e.target.value)}
             aria-label="选择对比分支"
-            className="sheet-select text-xs font-medium py-0.5 max-w-[150px]"
+            className="sheet-select text-[13px] font-medium py-0.5 max-w-[170px]"
           >
             <option value="" disabled>选择分支</option>
             {branches.map((b) => (
@@ -231,7 +228,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
           </select>
         </div>
 
-        {/* 对比模式纯文字 Tab */}
+        {/* 对比模式切换 */}
         <div className="flex items-center gap-4">
           {(
             [
@@ -246,11 +243,11 @@ export const CompareStage: React.FC<CompareStageProps> = ({
               key={item.id}
               type="button"
               onClick={() => setViewMode(item.id)}
-              className="text-xs pb-0.5 transition-colors"
+              className="text-[13.5px] pb-0.5 transition-colors"
               style={{
                 color: viewMode === item.id ? 'var(--ink)' : 'var(--muted)',
-                fontWeight: viewMode === item.id ? 600 : 400,
-                borderBottom: viewMode === item.id ? '1.5px solid var(--ink)' : '1.5px solid transparent',
+                fontWeight: viewMode === item.id ? 600 : 480,
+                borderBottom: viewMode === item.id ? '2px solid var(--accent)' : '2px solid transparent',
               }}
             >
               {item.label}
@@ -258,10 +255,10 @@ export const CompareStage: React.FC<CompareStageProps> = ({
           ))}
         </div>
 
-        {/* 右侧极简操作 */}
-        <div className="flex items-center gap-4 text-xs">
+        {/* 右侧操作 */}
+        <div className="flex items-center gap-4 text-[13px] font-medium">
           {viewMode === 'onion' && (
-            <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
+            <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
               <span>透叠</span>
               <input
                 type="range"
@@ -272,7 +269,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                 className="w-16"
                 style={{ accentColor: 'var(--accent)' }}
               />
-              <span className="mono w-7 text-right">{opacity}%</span>
+              <span className="mono w-8 text-right">{opacity}%</span>
             </label>
           )}
 
@@ -281,7 +278,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             onMouseDown={() => setHoldingOriginal(true)}
             onMouseUp={() => setHoldingOriginal(false)}
             onMouseLeave={() => setHoldingOriginal(false)}
-            className="text-xs transition-colors"
+            className="text-[13px] transition-colors"
             style={{ color: holdingOriginal ? 'var(--accent)' : 'var(--muted)' }}
             title="按住鼠标或空格键，瞬间闪看原版"
           >
@@ -292,7 +289,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             type="button"
             onClick={() => setReloadNonce((n) => n + 1)}
             title="刷新预览画面"
-            className="mono opacity-60 hover:opacity-100"
+            className="mono opacity-65 hover:opacity-100"
           >
             ↻
           </button>
@@ -309,30 +306,27 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         </div>
       </div>
 
-      {/* 主画布：留白充沛，1px 墨黑细框承托真实页面 */}
-      <div className="flex-1 min-h-0 relative overflow-auto p-5 flex flex-col">
+      {/* 主画布 */}
+      <div className="flex-1 min-h-0 relative overflow-auto p-6 flex flex-col">
         {holdingOriginal && baseUrl ? (
           <div className="flex-1 flex flex-col items-center justify-center">
-            <div className="w-full mb-2 flex items-baseline justify-between text-xs">
+            <div className="w-full mb-2.5 flex items-baseline justify-between text-[13px]">
               <span className="mono font-medium" style={{ color: 'var(--accent)' }}>
                 ■ 正在闪看原版 · {baseBranchNode?.label || baseRef}
               </span>
               <span className="caps">松开 SPACE 恢复</span>
             </div>
             <div className="flex-1 w-full flex items-center justify-center min-h-0">
-              <div style={{ ...frameBoxStyle, border: '1.5px solid var(--accent)' }} className="bg-white">
+              <div style={{ ...frameBoxStyle, border: '2px solid var(--accent)' }} className="bl-frame bg-white">
                 <iframe src={baseUrl} title="原版快览" className="w-full h-full border-0 bg-white" />
               </div>
             </div>
           </div>
         ) : viewMode === 'split' ? (
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-5 min-h-0">
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-0">
             {/* 左 A */}
-            <div className="flex flex-col min-h-[360px]" style={{ border: '1px solid var(--hair-strong)' }}>
-              <div
-                className="h-8 px-3 flex items-center justify-between text-[11.5px] shrink-0"
-                style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}
-              >
+            <div className="bl-frame flex flex-col min-h-[360px]">
+              <div className="bl-frame-head flex items-center justify-between shrink-0">
                 <span className="truncate">
                   <span className="caps mr-2">A</span>
                   <span className="font-medium">{baseBranchNode?.label || baseRef || '未选择'}</span>
@@ -342,7 +336,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                     href={baseUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="mono text-[10.5px] hover:underline"
+                    className="mono text-[11.5px] hover:underline"
                     style={{ color: 'var(--muted)' }}
                   >
                     独立打开 ↗
@@ -361,11 +355,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             </div>
 
             {/* 右 B */}
-            <div className="flex flex-col min-h-[360px]" style={{ border: '1px solid var(--rule)' }}>
-              <div
-                className="h-8 px-3 flex items-center justify-between text-[11.5px] shrink-0"
-                style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}
-              >
+            <div className="bl-frame bl-frame-primary flex flex-col min-h-[360px]">
+              <div className="bl-frame-head flex items-center justify-between shrink-0">
                 <span className="truncate">
                   <span className="caps mr-2" style={{ color: 'var(--accent)' }}>B</span>
                   <span className="font-medium">{targetBranchNode?.label || targetRef || '未选择'}</span>
@@ -375,7 +366,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                     href={targetUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="mono text-[10.5px] hover:underline"
+                    className="mono text-[11.5px] hover:underline"
                     style={{ color: 'var(--muted)' }}
                   >
                     独立打开 ↗
@@ -394,11 +385,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             </div>
           </div>
         ) : viewMode === 'single' ? (
-          <div className="flex-1 flex flex-col min-h-0" style={{ border: '1px solid var(--rule)' }}>
-            <div
-              className="h-8 px-3 flex items-center justify-between text-[11.5px] shrink-0"
-              style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}
-            >
+          <div className="bl-frame bl-frame-primary flex-1 flex flex-col min-h-0">
+            <div className="bl-frame-head flex items-center justify-between shrink-0">
               <span>
                 <span className="caps mr-2" style={{ color: 'var(--accent)' }}>B</span>
                 <span className="font-medium">{targetBranchNode?.label || targetRef || '未选择'}</span>
@@ -408,7 +396,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                   href={targetUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="mono text-[10.5px] hover:underline"
+                  className="mono text-[11.5px] hover:underline"
                   style={{ color: 'var(--muted)' }}
                 >
                   独立打开 ↗
@@ -430,8 +418,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             {baseUrl && targetUrl ? (
               <div
                 ref={sliderContainerRef}
-                style={{ ...frameBoxStyle, border: '1px solid var(--rule)' }}
-                className="relative overflow-hidden bg-white select-none"
+                style={frameBoxStyle}
+                className="bl-frame bl-frame-primary relative overflow-hidden bg-white select-none"
               >
                 <iframe
                   src={baseUrl}
@@ -458,21 +446,20 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                       className="absolute top-0 bottom-0 w-[2px] -ml-[1px] cursor-ew-resize z-20"
                     >
                       <div
-                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 w-6 h-10 flex items-center justify-center mono text-[11px] text-white"
-                        style={{ background: 'var(--accent)' }}
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 w-7 h-11 flex items-center justify-center mono text-xs text-white"
+                        style={{ background: 'var(--accent)', borderRadius: '999px' }}
                       >
                         ⇄
                       </div>
                     </div>
                     <div
-                      className="absolute top-2 left-2 z-10 px-2 py-0.5 mono text-[10.5px] pointer-events-none"
-                      style={{ background: 'var(--bg)', border: '1px solid var(--rule)', color: 'var(--ink)' }}
+                      className="bl-dock-chip absolute top-3 left-3 z-10 mono pointer-events-none"
+                      style={{ color: 'var(--ink)' }}
                     >
                       A · {baseBranchNode?.label || baseRef}
                     </div>
                     <div
-                      className="absolute top-2 right-2 z-10 px-2 py-0.5 mono text-[10.5px] pointer-events-none text-white"
-                      style={{ background: 'var(--accent)' }}
+                      className="bl-badge-b absolute top-3 right-3 z-10 mono pointer-events-none"
                     >
                       B · {targetBranchNode?.label || targetRef}
                     </div>
@@ -480,19 +467,19 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                 )}
               </div>
             ) : (
-              <div className="w-full h-full grid grid-cols-2 gap-5">
-                <div className="flex" style={{ border: '1px solid var(--hair-strong)' }}>
+              <div className="w-full h-full grid grid-cols-2 gap-6">
+                <div className="bl-frame flex">
                   {baseUrl ? (
-                    <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--muted)' }}>
+                    <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--muted)' }}>
                       原版 A 已就绪
                     </div>
                   ) : (
                     renderPlaceholder('原版分支 A', baseRef, baseInst)
                   )}
                 </div>
-                <div className="flex" style={{ border: '1px solid var(--rule)' }}>
+                <div className="bl-frame bl-frame-primary flex">
                   {targetUrl ? (
-                    <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--muted)' }}>
+                    <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--muted)' }}>
                       对比版 B 已就绪
                     </div>
                   ) : (
@@ -504,25 +491,25 @@ export const CompareStage: React.FC<CompareStageProps> = ({
           </div>
         )}
 
-        {/* 底部极简视口标尺 */}
+        {/* 底部视口标尺 */}
         <div
-          className="pt-2.5 mt-3 flex items-center justify-between text-[11px] shrink-0"
+          className="pt-3 mt-4 flex items-center justify-between text-xs shrink-0"
           style={{ borderTop: '1px solid var(--hair)', color: 'var(--faint)' }}
         >
           <span className="mono">
             路由 {route} · {viewport.id === 'auto' ? '自适应宽度' : `${viewport.width}×${viewport.height}`}
           </span>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3.5">
             <span className="caps">视口</span>
             {VIEWPORT_PRESETS.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => onViewportChange(p)}
-                className="mono text-[11px] transition-colors"
+                className="mono text-xs transition-colors"
                 style={{
                   color: viewport.id === p.id ? 'var(--ink)' : 'var(--faint)',
-                  fontWeight: viewport.id === p.id ? 600 : 400,
+                  fontWeight: viewport.id === p.id ? 600 : 480,
                   textDecoration: viewport.id === p.id ? 'underline' : 'none',
                   textUnderlineOffset: '3px',
                 }}

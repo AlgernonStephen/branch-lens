@@ -39,10 +39,7 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <div
-      className="h-52 shrink-0 flex flex-col"
-      style={{ borderTop: '2px solid var(--rule)', background: 'var(--bg)' }}
-    >
+    <div className="bl-drawer h-52 shrink-0 flex flex-col">
       <div
         className="h-9 px-4 flex items-center justify-between gap-4 shrink-0"
         style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}

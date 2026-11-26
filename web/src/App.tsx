@@ -10,7 +10,13 @@ import type {
   RepoOverrideConfig,
   RepoTreeResponse,
 } from './types';
-import { TopBar, VIEWPORT_PRESETS, type ViewportPreset, type WorkspaceMode } from './components/TopBar';
+import {
+  TopBar,
+  VIEWPORT_PRESETS,
+  type ViewportPreset,
+  type VisualStyle,
+  type WorkspaceMode,
+} from './components/TopBar';
 import { BranchTree } from './components/BranchTree';
 import { CompareStage } from './components/CompareStage';
 import { AiAnnotator } from './components/AiAnnotator';
@@ -24,6 +30,14 @@ export default function App() {
       return 'dark';
     }
     return 'light';
+  });
+
+  // 默认展示全新「苹果液态玻璃 3D」版本，随时可一键切回保留的「图纸」版本
+  const [visualStyle, setVisualStyle] = useState<VisualStyle>(() => {
+    if (typeof window !== 'undefined' && localStorage.getItem('branch-lens-style') === 'sheet') {
+      return 'sheet';
+    }
+    return 'glass';
   });
 
   const [config, setConfig] = useState<AppConfigResponse | null>(null);
@@ -62,6 +76,11 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('branch-lens-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-style', visualStyle);
+    localStorage.setItem('branch-lens-style', visualStyle);
+  }, [visualStyle]);
 
   const loadRepoTree = useCallback(async () => {
     setRefreshing(true);
@@ -362,10 +381,7 @@ export default function App() {
   };
 
   return (
-    <div
-      className="h-screen w-screen flex flex-col overflow-hidden"
-      style={{ background: 'var(--bg)', color: 'var(--ink)' }}
-    >
+    <div className="bl-root h-screen w-screen flex flex-col overflow-hidden">
       <TopBar
         repo={repo}
         config={config}
@@ -382,6 +398,8 @@ export default function App() {
         refreshing={refreshing}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        visualStyle={visualStyle}
+        onToggleStyle={() => setVisualStyle((s) => (s === 'glass' ? 'sheet' : 'glass'))}
         annotationCount={annotation?.regions.length ?? 0}
       />
 

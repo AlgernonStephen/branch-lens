@@ -29,8 +29,7 @@ export const DiffModal: React.FC<DiffModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden"
-        style={{ background: 'var(--bg)', border: '1.5px solid var(--rule)' }}
+        className="bl-modal w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div

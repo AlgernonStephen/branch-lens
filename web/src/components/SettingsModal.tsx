@@ -121,8 +121,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg flex flex-col overflow-hidden"
-        style={{ background: 'var(--bg)', border: '1.5px solid var(--rule)' }}
+        className="bl-modal w-full max-w-lg flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
@@ -154,7 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className="sheet-tab text-xs py-2.5"
+              className="sheet-tab bl-subtab text-[13px] py-2.5"
               aria-selected={tab === item.id}
             >
               {item.label}
