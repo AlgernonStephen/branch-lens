@@ -1,0 +1,87 @@
+/* ---------- Apple Liquid Glass · 浅色银白晶透液态玻璃 ---------- */
+[data-style="glass"] {
+  --bg: #edf1f8;
+  --surface: rgba(255, 255, 255, 0.48);
+  --ink: #1d1d1f;
+  --muted: #494950;
+  --faint: #6e6e77;
+  --rule: rgba(29, 29, 31, 0.14);
+  --hair: rgba(29, 29, 31, 0.08);
+  --hair-strong: rgba(29, 29, 31, 0.15);
+  --accent: #0071e3;
+  --accent-soft: rgba(0, 113, 227, 0.10);
+  --redline: #d70015;
+  --redline-soft: rgba(215, 0, 21, 0.10);
+  /* 降低不透明度至 0.50–0.66，让背后游走的柔光云团真实折射进毛玻璃！ */
+  --glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.66) 0%, rgba(255, 255, 255, 0.38) 55%, rgba(246, 250, 255, 0.52) 100%);
+  --glass-bg-strong: linear-gradient(145deg, rgba(255, 255, 255, 0.80) 0%, rgba(250, 252, 255, 0.58) 100%);
+  --glass-border: rgba(255, 255, 255, 0.88);
+  /* 苹果多层立体光学阴影 + 顶部 1.5px 镜面高光边 + 底部冰蓝折射内边 + 极细外轮廓环 */
+  --glass-shadow:
+    0 0 0 0.5px rgba(15, 23, 42, 0.07),
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    0 14px 34px -8px rgba(22, 38, 72, 0.10),
+    0 30px 60px -20px rgba(22, 38, 72, 0.09),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.98),
+    inset 1px 0 0.5px rgba(255, 255, 255, 0.72),
+    inset 0 -1.5px 2px rgba(120, 155, 220, 0.12);
+  --glass-shadow-hover:
+    0 0 0 0.5px rgba(0, 113, 227, 0.16),
+    0 6px 14px rgba(15, 23, 42, 0.06),
+    0 24px 48px -10px rgba(20, 42, 86, 0.15),
+    0 40px 76px -20px rgba(0, 113, 227, 0.14),
+    inset 0 1.5px 1px rgba(255, 255, 255, 1),
+    inset 1px 0 1px rgba(255, 255, 255, 0.85),
+    inset 0 -2px 3px rgba(0, 113, 227, 0.12);
+  --glass-shadow-active:
+    0 0 0 1px rgba(0, 113, 227, 0.35),
+    0 8px 20px rgba(0, 113, 227, 0.16),
+    0 26px 56px -12px rgba(0, 113, 227, 0.26),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -2px 4px rgba(0, 113, 227, 0.16);
+  --diff-add-bg: rgba(22, 163, 74, 0.10);
+  --diff-add-ink: #15803d;
+  --diff-del-bg: rgba(215, 0, 21, 0.09);
+  --diff-del-ink: #b91c1c;
+}
+
+/* ---------- Apple Liquid Glass · 深空黑曜晶透液态玻璃 ---------- */
+[data-style="glass"][data-theme="dark"] {
+  --bg: #08090d;
+  --surface: rgba(34, 38, 48, 0.44);
+  --ink: #f5f5f7;
+  --muted: #c8c8d4;
+  --faint: #9e9eab;
+  --rule: rgba(255, 255, 255, 0.16);
+  --hair: rgba(255, 255, 255, 0.09);
+  --hair-strong: rgba(255, 255, 255, 0.18);
+  --accent: #2997ff;
+  --accent-soft: rgba(41, 151, 255, 0.16);
+  --redline: #ff453a;
+  --redline-soft: rgba(255, 69, 58, 0.16);
+  --glass-bg: linear-gradient(145deg, rgba(52, 58, 74, 0.50) 0%, rgba(22, 25, 34, 0.38) 58%, rgba(36, 42, 58, 0.46) 100%);
+  --glass-bg-strong: linear-gradient(145deg, rgba(54, 60, 76, 0.72) 0%, rgba(24, 27, 36, 0.64) 100%);
+  --glass-border: rgba(255, 255, 255, 0.20);
+  --glass-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.6),
+    0 4px 12px rgba(0, 0, 0, 0.38),
+    0 20px 44px -10px rgba(0, 0, 0, 0.62),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.26),
+    inset 1px 0 0.5px rgba(255, 255, 255, 0.12),
+    inset 0 -1.5px 2px rgba(80, 140, 255, 0.10);
+  --glass-shadow-hover:
+    0 0 0 0.5px rgba(41, 151, 255, 0.35),
+    0 8px 20px rgba(0, 0, 0, 0.5),
+    0 28px 56px -10px rgba(0, 0, 0, 0.72),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.36),
+    inset 0 -2px 4px rgba(41, 151, 255, 0.18);
+  --glass-shadow-active:
+    0 0 0 1px rgba(41, 151, 255, 0.50),
+    0 8px 24px rgba(41, 151, 255, 0.25),
+    0 28px 60px -12px rgba(41, 151, 255, 0.34),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.38);
+  --diff-add-bg: rgba(52, 211, 153, 0.12);
+  --diff-add-ink: #6ee7b7;
+  --diff-del-bg: rgba(255, 69, 58, 0.15);
+  --diff-del-ink: #fca5a5;
+}

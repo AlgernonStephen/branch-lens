@@ -1,0 +1,53 @@
+/* ==========================================================================
+   次级工具栏、预览窗口、批注面板、弹窗、抽屉
+   ========================================================================== */
+.bl-subbar {
+  border-bottom: 1px solid var(--hair);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-subbar {
+  background: rgba(255, 255, 255, 0.54);
+  backdrop-filter: blur(28px) saturate(200%);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.68);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-subbar {
+  background: rgba(26, 29, 38, 0.56);
+  border-bottom-color: rgba(255, 255, 255, 0.10);
+}
+
+.bl-frame {
+  border: 1px solid var(--hair-strong);
+  background: #ffffff;
+  overflow: hidden;
+  transition: box-shadow 0.32s var(--spring), transform 0.32s var(--spring);
+}
+
+.bl-frame-primary {
+  border: 1px solid var(--rule);
+}
+
+[data-style="glass"] .bl-frame {
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.bl-frame-head {
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+[data-style="glass"] .bl-frame-head {
+  height: 42px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 520;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(24px);
+}

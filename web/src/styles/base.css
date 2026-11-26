@@ -1,0 +1,336 @@
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  input,
+  select {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--hair-strong);
+    border-radius: 999px;
+  }
+}
+
+/* ==========================================================================
+   苹果式慢速呼吸流体背景动效（柔和、温润、高透光，绝不刺眼）
+   ========================================================================== */
+@keyframes bl-float-1 {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0) scale(1) rotate(0deg);
+  }
+  33% {
+    transform: translate3d(7%, 5%, 0) scale(1.09) rotate(6deg);
+  }
+  66% {
+    transform: translate3d(-3%, 8%, 0) scale(0.95) rotate(-4deg);
+  }
+}
+
+@keyframes bl-float-2 {
+  0%, 100% {
+    transform: translate3d(4%, -2%, 0) scale(1.03);
+  }
+  40% {
+    transform: translate3d(-8%, 6%, 0) scale(0.94);
+  }
+  75% {
+    transform: translate3d(3%, -6%, 0) scale(1.10);
+  }
+}
+
+@keyframes bl-float-3 {
+  0%, 100% {
+    transform: translate3d(0%, 4%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(8%, -7%, 0) scale(1.12);
+  }
+}
+
+@keyframes bl-sheen-drift {
+  0%, 100% {
+    transform: translate3d(-6%, -2%, 0) rotate(-8deg);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(6%, 3%, 0) rotate(-4deg);
+    opacity: 0.85;
+  }
+}
+
+/* 苹果式空间浮现与级联入场（结束帧严格置为 transform: none 以免形成独立 backdrop-root 阻断毛玻璃折射） */
+@keyframes bl-stage-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bl-modal-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bl-spine-flow {
+  0% {
+    background-position: 0 -220px;
+  }
+  100% {
+    background-position: 0 640px;
+  }
+}
+
+@keyframes bl-arm-pulse {
+  0%, 100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.22);
+  }
+}
+
+.bl-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  will-change: transform;
+}
+
+/* 浅色银白环境下的四团苹果壁纸级低饱和柔光色彩（冰川蓝、珠光鸢尾、柔雾青、香槟暖银） */
+.bl-orb-1 {
+  width: 56vw;
+  height: 56vw;
+  max-width: 780px;
+  max-height: 780px;
+  left: -8%;
+  top: -12%;
+  background: radial-gradient(circle, rgba(125, 182, 255, 0.44) 0%, rgba(168, 205, 255, 0.16) 52%, transparent 74%);
+  animation: bl-float-1 22s ease-in-out infinite;
+}
+
+.bl-orb-2 {
+  width: 52vw;
+  height: 52vw;
+  max-width: 720px;
+  max-height: 720px;
+  right: -10%;
+  top: 4%;
+  background: radial-gradient(circle, rgba(186, 172, 252, 0.36) 0%, rgba(210, 198, 255, 0.14) 55%, transparent 75%);
+  animation: bl-float-2 26s ease-in-out infinite;
+}
+
+.bl-orb-3 {
+  width: 48vw;
+  height: 48vw;
+  max-width: 680px;
+  max-height: 680px;
+  left: 22%;
+  bottom: -16%;
+  background: radial-gradient(circle, rgba(132, 214, 246, 0.34) 0%, rgba(180, 230, 250, 0.12) 55%, transparent 74%);
+  animation: bl-float-3 24s ease-in-out infinite;
+}
+
+.bl-orb-4 {
+  width: 38vw;
+  height: 38vw;
+  max-width: 540px;
+  max-height: 540px;
+  left: 42%;
+  top: 26%;
+  background: radial-gradient(circle, rgba(255, 232, 214, 0.42) 0%, rgba(255, 245, 235, 0.12) 58%, transparent 76%);
+  animation: bl-float-2 19s ease-in-out infinite reverse;
+}
+
+[data-theme="dark"] .bl-orb-1 {
+  background: radial-gradient(circle, rgba(36, 112, 235, 0.26) 0%, rgba(36, 112, 235, 0.08) 55%, transparent 75%);
+}
+[data-theme="dark"] .bl-orb-2 {
+  background: radial-gradient(circle, rgba(108, 92, 220, 0.20) 0%, rgba(108, 92, 220, 0.06) 55%, transparent 75%);
+}
+[data-theme="dark"] .bl-orb-3 {
+  background: radial-gradient(circle, rgba(32, 164, 212, 0.18) 0%, rgba(32, 164, 212, 0.05) 55%, transparent 75%);
+}
+[data-theme="dark"] .bl-orb-4 {
+  background: radial-gradient(circle, rgba(160, 178, 215, 0.12) 0%, transparent 70%);
+}
+
+.bl-light-sheen {
+  position: absolute;
+  inset: -20%;
+  background: conic-gradient(
+    from 200deg at 50% 42%,
+    transparent 0deg,
+    rgba(255, 255, 255, 0.52) 45deg,
+    transparent 105deg,
+    rgba(255, 255, 255, 0.36) 215deg,
+    transparent 285deg
+  );
+  filter: blur(54px);
+  animation: bl-sheen-drift 20s ease-in-out infinite;
+}
+
+[data-theme="dark"] .bl-light-sheen {
+  background: conic-gradient(
+    from 200deg at 50% 42%,
+    transparent 0deg,
+    rgba(120, 165, 255, 0.08) 45deg,
+    transparent 110deg,
+    rgba(255, 255, 255, 0.05) 220deg,
+    transparent 290deg
+  );
+}
+
+.bl-spatial-dots {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.075) 1px, transparent 1px);
+  background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse 72% 68% at 50% 48%, #000 25%, transparent 92%);
+  -webkit-mask-image: radial-gradient(ellipse 72% 68% at 50% 48%, #000 25%, transparent 92%);
+}
+
+[data-theme="dark"] .bl-spatial-dots {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+}
+
+.bl-root {
+  background: var(--bg);
+  color: var(--ink);
+  position: relative;
+}
+
+[data-style="glass"] .bl-root {
+  background: linear-gradient(180deg, #f5f7fb 0%, #eaeff7 52%, #e5ebf5 100%);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-root {
+  background: linear-gradient(180deg, #0b0d13 0%, #07080c 100%);
+}
+
+/* 苹果级联入场动画（仅液态玻璃风开启） */
+[data-style="glass"] .bl-stage-enter {
+  animation: bl-stage-in 0.52s var(--spring) both;
+}
+
+[data-style="glass"] .bl-stagger-item {
+  animation: bl-stage-in 0.56s var(--spring) both;
+}
+
+/* ==========================================================================
+   3D 追光液态玻璃表面（Tilt + Specular Glare + Press Squish）
+   ========================================================================== */
+.bl-tilt-surface {
+  --rx: 0deg;
+  --ry: 0deg;
+  --gx: 50%;
+  --gy: 0%;
+  transform: perspective(1050px) rotateX(var(--rx)) rotateY(var(--ry)) translate3d(0, 0, 0);
+  transform-style: preserve-3d;
+  transition:
+    transform 0.42s var(--spring-out),
+    box-shadow 0.36s var(--spring-out),
+    border-color 0.22s ease,
+    background 0.25s ease;
+  will-change: transform, box-shadow;
+}
+
+.bl-tilt-surface[data-hovered="true"] {
+  transform: perspective(1050px) rotateX(var(--rx)) rotateY(var(--ry)) translate3d(0, -4px, 8px);
+  transition:
+    transform 0.14s ease-out,
+    box-shadow 0.32s var(--spring-out),
+    border-color 0.2s ease;
+}
+
+.bl-tilt-surface:active {
+  transform: perspective(1050px) rotateX(0deg) rotateY(0deg) scale(0.984) !important;
+  transition: transform 0.1s ease-out;
+}
+
+.bl-specular-glare {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    320px circle at var(--gx) var(--gy),
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(255, 255, 255, 0.18) 36%,
+    transparent 70%
+  );
+  mix-blend-mode: overlay;
+  transition: opacity 0.32s ease;
+  z-index: 2;
+}
+
+[data-theme="dark"] .bl-specular-glare {
+  background: radial-gradient(
+    320px circle at var(--gx) var(--gy),
+    rgba(255, 255, 255, 0.26) 0%,
+    rgba(160, 205, 255, 0.08) 38%,
+    transparent 70%
+  );
+  mix-blend-mode: screen;
+}
+
+.bl-tilt-surface[data-hovered="true"] .bl-specular-glare {
+  opacity: 1;
+}
+
+/* ==========================================================================
+   基础排版工具类
+   ========================================================================== */
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.caps {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+[data-style="glass"] .caps {
+  font-size: 11.5px;
+  font-weight: 520;
+  letter-spacing: 0.08em;
+}

@@ -1,0 +1,26 @@
+/* ==========================================================================
+   BranchLens 枝镜 — 双视觉体系引擎
+   1) [data-style="sheet"] : 「图纸 · Drawing Sheet」极简建筑纸墨风（完整保留）
+   2) [data-style="glass"] : 「苹果官网风 · 高奢液态玻璃 3D 空间与阻尼动效」
+   ========================================================================== */
+
+:root {
+  --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --sans: "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --spring-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --bg: #f3f1ec;
+  --surface: #ece9e1;
+  --ink: #141311;
+  --muted: #5c5750;
+  --faint: #8f8980;
+  --rule: #141311;
+  --hair: rgba(20, 19, 17, 0.14);
+  --hair-strong: rgba(20, 19, 17, 0.28);
+  --accent: #c43d27;
+  --accent-soft: rgba(196, 61, 39, 0.08);
+  --diff-add-bg: rgba(22, 101, 52, 0.08);
+  --diff-add-ink: #166534;
+  --diff-del-bg: rgba(196, 61, 39, 0.09);
+  --diff-del-ink: #991b1b;
+}
