@@ -1,14 +1,16 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import type { AiConfigInput, AppConfigResponse, RecentRepoItem, RepoOverrideConfig } from '../types.js';
+import type { AgentConfig, AiConfigInput, AppConfigResponse, RecentRepoItem, RepoOverrideConfig } from '../types.js';
 import { findChrome } from '../ai/capture.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
+export const DEFAULT_CODEX_MODEL = 'gpt-6.1-terra';
 type Config = {
     activeRepoPath: string | null;
     recentRepos: RecentRepoItem[];
     repoConfigs: Record<string, RepoOverrideConfig>;
     ai: AiConfigInput;
+    agent: AgentConfig;
 };
 const defaults = (): Config => ({
     activeRepoPath: null,
@@ -19,16 +21,34 @@ const defaults = (): Config => ({
         baseUrl: 'https://generativelanguage.googleapis.com',
         model: 'gemini-2.5-flash',
         autoAnalyzeNewBranches: true
+    },
+    agent: {
+        codexModel: DEFAULT_CODEX_MODEL
     }
 });
+function validateModelName(model: unknown): string {
+    if (typeof model !== 'string')
+        throw new Error('Codex 模型名称必须为字符串');
+    const trimmed = model.trim();
+    if (!trimmed || trimmed.startsWith('-') || /[\x00-\x20\x7f]/.test(trimmed))
+        throw new Error('Codex 模型名称格式无效');
+    return trimmed;
+}
 export class ConfigStore {
     async read(): Promise<Config> {
+        const base = defaults();
         try {
-            return { ...defaults(), ...JSON.parse(await fs.readFile(path.join(dataHome(), 'config.json'), 'utf8')) };
+            const parsed = JSON.parse(await fs.readFile(path.join(dataHome(), 'config.json'), 'utf8')) as Partial<Config>;
+            return {
+                ...base,
+                ...parsed,
+                ai: { ...base.ai, ...(parsed.ai || {}) },
+                agent: { ...base.agent, ...(parsed.agent || {}) }
+            };
         }
         catch (e) {
             if ((e as NodeJS.ErrnoException).code === 'ENOENT')
-                return defaults();
+                return base;
             throw e;
         }
     }
@@ -50,6 +70,7 @@ export class ConfigStore {
     async update(input: {
         ai?: Partial<AiConfigInput>;
         repoConfig?: RepoOverrideConfig;
+        agent?: Partial<AgentConfig>;
     }) {
         const c = await this.read();
         if (input.ai) {
@@ -60,6 +81,25 @@ export class ConfigStore {
         }
         if (input.repoConfig && c.activeRepoPath)
             c.repoConfigs[c.activeRepoPath] = { ...c.repoConfigs[c.activeRepoPath], ...input.repoConfig };
+        if (input.agent) {
+            const nextAgent: AgentConfig = { ...c.agent };
+            if (input.agent.codexModel !== undefined) {
+                nextAgent.codexModel = validateModelName(input.agent.codexModel);
+            }
+            if (input.agent.maxConcurrentTasks !== undefined) {
+                const n = Number(input.agent.maxConcurrentTasks);
+                if (!Number.isInteger(n) || n < 1 || n > 8)
+                    throw new Error('任务并发上限必须为 1~8 的整数');
+                nextAgent.maxConcurrentTasks = n;
+            }
+            if (input.agent.timeoutMinutes !== undefined) {
+                const m = Number(input.agent.timeoutMinutes);
+                if (!Number.isFinite(m) || m < 1 || m > 120)
+                    throw new Error('任务超时时间必须为 1~120 分钟');
+                nextAgent.timeoutMinutes = m;
+            }
+            c.agent = nextAgent;
+        }
         await this.save(c);
         return this.public();
     }
@@ -95,7 +135,20 @@ export class ConfigStore {
                 apiKeyMasked: key ? `${key.slice(0, 3)}****${key.slice(-4)}` : '',
                 autoAnalyzeNewBranches: ai.autoAnalyzeNewBranches !== false
             },
-            chromePath: await findChrome()
+            chromePath: await findChrome(),
+            agent: {
+                codexModel: c.agent?.codexModel || DEFAULT_CODEX_MODEL,
+                ...(c.agent?.maxConcurrentTasks !== undefined ? { maxConcurrentTasks: c.agent.maxConcurrentTasks } : {}),
+                ...(c.agent?.timeoutMinutes !== undefined ? { timeoutMinutes: c.agent.timeoutMinutes } : {})
+            }
+        };
+    }
+    async effectiveAgent(): Promise<AgentConfig> {
+        const c = await this.read();
+        return {
+            codexModel: c.agent?.codexModel || DEFAULT_CODEX_MODEL,
+            maxConcurrentTasks: c.agent?.maxConcurrentTasks,
+            timeoutMinutes: c.agent?.timeoutMinutes
         };
     }
 }

@@ -9,6 +9,7 @@ import { register as registerInstances } from './http/routes/instances.js';
 import { register as registerAnnotate } from './http/routes/annotate.js';
 import { register as registerAnalysis } from './http/routes/analysis.js';
 import { register as registerBranches } from './http/routes/branches.js';
+import { register as registerTasks } from './http/routes/tasks.js';
 import { register as registerSnapshots } from './http/routes/snapshots.js';
 import { register as registerAssets } from './http/routes/assets.js';
 import { register as registerStatic } from './http/routes/static.js';
@@ -32,6 +33,7 @@ export function createApp(options: AppContextOptions) {
     registerAnnotate(app, ctx);
     registerAnalysis(app, ctx);
     registerBranches(app, ctx);
+    registerTasks(app, ctx);
     registerSnapshots(app, ctx);
     registerAssets(app, ctx);
     registerStatic(app, ctx);
@@ -40,6 +42,8 @@ export function createApp(options: AppContextOptions) {
         app,
         pool: ctx.pool,
         store: ctx.store,
-        bus: ctx.bus
+        bus: ctx.bus,
+        taskStore: ctx.taskStore,
+        taskRunner: ctx.taskRunner
     };
 }

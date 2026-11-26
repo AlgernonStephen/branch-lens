@@ -200,12 +200,19 @@ export interface RecentRepoItem {
   lastOpenedAt: string;
 }
 
+export interface AgentConfig {
+  codexModel: string;
+  maxConcurrentTasks?: number;
+  timeoutMinutes?: number;
+}
+
 export interface AppConfigResponse {
   activeRepoPath: string | null;
   recentRepos: RecentRepoItem[];
   repoConfig: RepoOverrideConfig;
   ai: AiConfigPublic;
   chromePath: string | null;
+  agent?: AgentConfig;
 }
 
 export interface BranchDiffResponse {
@@ -249,7 +256,15 @@ export interface BatchSnapshotItem {
 }
 
 export interface SseEventPayload {
-  type: 'instance:update' | 'instance:log' | 'ai:progress' | 'snapshot:update' | 'analysis:update' | 'repo:update';
+  type:
+    | 'instance:update'
+    | 'instance:log'
+    | 'ai:progress'
+    | 'snapshot:update'
+    | 'analysis:update'
+    | 'repo:update'
+    | 'task:update'
+    | 'task:log';
   data: unknown;
 }
 
@@ -294,4 +309,94 @@ export interface StaleBranchItem {
   reason: '已合并' | '长期未更新' | '严重落后主干';
   detail: string;
   lastCommitDate: string;
+}
+
+export type TaskKind = 'visual-fix' | 'code-change' | 'cleanup' | 'review';
+
+export type TaskStatus =
+  | 'draft'
+  | 'planning'
+  | 'awaiting'
+  | 'running'
+  | 'verifying'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'accepted'
+  | 'rejected';
+
+export interface PickedElement {
+  selector: string;
+  domPath: string;
+  tag: string;
+  text: string;
+  rect: BoundingBox;
+  styles: Record<string, string>;
+  source?: {
+    file: string;
+    line: number;
+    column?: number;
+    component?: string;
+  };
+}
+
+export interface TaskContext {
+  route?: string;
+  viewport?: { width: number; height: number };
+  regions?: AnnotatedRegion[];
+  screenshots?: string[];
+  pickedElements?: PickedElement[];
+  relatedFiles?: string[];
+  compareWith?: string;
+}
+
+export interface AgentTask {
+  id: string;
+  repoHash: string;
+  kind: TaskKind;
+  title: string;
+  instruction: string;
+  sourceRef: string;
+  sourceSha?: string;
+  taskBranch: string;
+  worktreePath: string | null;
+  context: TaskContext;
+  mode: 'plan-first' | 'direct';
+  agent: 'codex';
+  status: TaskStatus;
+  codexSessionId?: string;
+  plan?: string;
+  resultSummary?: string;
+  changedFiles?: ChangedFileStat[];
+  verification?: AnnotationResult;
+  error?: string | null;
+  notes?: string | null;
+  needsHuman?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentEventBrief {
+  ts: string;
+  kind: 'thinking' | 'command' | 'file_change' | 'message' | 'error' | 'status';
+  text: string;
+}
+
+export interface CreateTaskRequest {
+  kind: TaskKind;
+  title?: string;
+  instruction: string;
+  sourceRef: string;
+  mode?: 'plan-first' | 'direct';
+  context?: Partial<TaskContext>;
+  annotationCacheKey?: string;
+}
+
+export interface AgentStatusResponse {
+  codex: {
+    installed: boolean;
+    version?: string;
+    model: string;
+  };
 }

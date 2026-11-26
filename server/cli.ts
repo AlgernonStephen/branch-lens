@@ -33,7 +33,8 @@ while (port <= 65535) {
 if (port > 65535)
     throw new Error('没有可用端口');
 const devMode = resolveDevMode(import.meta.url, process.env);
-const { app, store, pool } = createApp({ serverPort: port, devMode });
+const { app, store, pool, taskRunner } = createApp({ serverPort: port, devMode });
+await taskRunner.ensureRecovered();
 try {
     const t = await inspectRepo(path.resolve(repo || process.cwd()));
     await store.select(t.repoPath);
@@ -61,7 +62,7 @@ async function shutdown(signal: NodeJS.Signals) {
     if ('closeAllConnections' in server)
         server.closeAllConnections();
     try {
-        await Promise.all([pool.stopAll(), closeBrowser()]);
+        await Promise.all([pool.stopAll(), taskRunner.cancelAll(), closeBrowser()]);
     }
     catch (error) {
         console.error('关闭服务失败：', error);

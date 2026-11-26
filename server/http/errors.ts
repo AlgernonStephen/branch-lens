@@ -1,4 +1,4 @@
-export type HttpErrorStatus = 400 | 404 | 409 | 500;
+export type HttpErrorStatus = 400 | 404 | 409 | 500 | 501;
 
 export class HttpError extends Error {
     readonly status: HttpErrorStatus;

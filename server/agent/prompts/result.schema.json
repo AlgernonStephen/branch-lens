@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "changedFiles", "deviations", "checks", "needsHuman", "notes"],
+  "properties": {
+    "summary": { "type": "string", "description": "中文，说明做了什么" },
+    "changedFiles": { "type": "array", "items": { "type": "string" } },
+    "deviations": { "type": "array", "items": { "type": "string" }, "description": "与方案不一致的地方及原因" },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "passed", "output"],
+        "properties": {
+          "command": { "type": "string" },
+          "passed": { "type": "boolean" },
+          "output": { "type": ["string", "null"], "description": "失败时的关键输出，截断到 500 字" }
+        }
+      }
+    },
+    "needsHuman": { "type": ["string", "null"], "description": "需要人工决定的事项；没有则为 null" },
+    "notes": { "type": ["string", "null"] }
+  }
+}

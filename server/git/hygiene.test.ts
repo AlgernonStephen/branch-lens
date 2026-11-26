@@ -632,11 +632,11 @@ test('8 步删除流程故障注入（②、④、⑤、⑥、⑦、⑧ 失败�
     }
 });
 
-test('确定性并发测试：安装依赖过程中删除分支（中止子进程并等退出）+ 锁内排队启动均无死锁、无残留 worktree', async () => {
+test('确定性并发测试：安装依赖过程中删除分支（中止子进程并等退出）+ 锁内排队启动均无死锁、无残留 worktree', { timeout: 30000 }, async () => {
     const fx = await setupFixtureRepo();
+    let installPid = 0;
+    const { pool } = createApp({ serverPort: 4950 });
     try {
-        const { pool } = createApp({ serverPort: 4950 });
-
         // --- 场景 1：确定性屏障保证删除发生在慢速安装依赖执行中 ---
         gitSync(fx.repoDir, ['branch', 'feat/race-install', 'main']);
         const slot1 = createHash('sha256').update('feat/race-install').digest('hex').slice(0, 16);
@@ -664,7 +664,7 @@ test('确定性并发测试：安装依赖过程中删除分支（中止子进�
         });
 
         // 确定性等待：假安装子进程已真正启动并输出 PID
-        const installPid = await installSpawned.promise;
+        installPid = await installSpawned.promise;
         pool.off('instance:log', onLog);
         assert.equal(isProcessAlive(installPid), true);
         assert.equal(await pathExists(wt1Path), true);
@@ -729,6 +729,19 @@ test('确定性并发测试：安装依赖过程中删除分支（中止子进�
         await pool.stopAll();
     }
     finally {
+        await pool.stopAll().catch(() => {});
+        if (installPid > 0 && isProcessAlive(installPid)) {
+            try {
+                process.kill(-installPid, 'SIGKILL');
+            }
+            catch {
+                try {
+                    process.kill(installPid, 'SIGKILL');
+                }
+                catch {
+                }
+            }
+        }
         await fx.cleanup();
     }
 });

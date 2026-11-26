@@ -8,6 +8,9 @@ import { buildAllowedParentOrigins } from './runner/proxy.js';
 import { RepoSessionStore } from './runner/sessionStore.js';
 import { analyzeBranchEvolution, loadCachedBranchAnalyses } from './ai/branchAnalysis.js';
 import { createEventBus, type BusEvent, type EventBus } from './events/bus.js';
+import { TaskStore } from './agent/taskStore.js';
+import { CodexAdapter, type AgentAdapter } from './agent/adapters/codex.js';
+import { TaskRunner } from './agent/taskRunner.js';
 import type { BranchAnalysis, RepoTreeResponse } from './types.js';
 
 export function snapshotFolder(ref: string, sha: string): string {
@@ -58,6 +61,10 @@ export interface AppContextOptions {
     devMode?: boolean;
     extraOrigins?: string;
     webRootDir?: string;
+    codexAdapter?: AgentAdapter;
+    taskMaxConcurrent?: number;
+    taskTimeoutMs?: number;
+    taskCancelGraceMs?: number;
 }
 
 export interface AppContext {
@@ -65,6 +72,9 @@ export interface AppContext {
     sessionStore: RepoSessionStore;
     pool: InstancePool;
     bus: EventBus;
+    taskStore: TaskStore;
+    codexAdapter: AgentAdapter;
+    taskRunner: TaskRunner;
     webRootDir?: string;
     emit: (type: BusEvent['type'], data: unknown) => void;
     repo: () => Promise<string>;
@@ -94,6 +104,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
     const sessionStore = new RepoSessionStore();
     const pool = new InstancePool(sessionStore, allowedParentOrigins);
     const bus = createEventBus();
+    const taskStore = new TaskStore();
+    const codexAdapter = options.codexAdapter ?? new CodexAdapter();
     let repoGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
     const treeCache = new Map<string, { data: RepoTreeResponse; workingSha?: string; ts: number }>();
@@ -279,11 +291,30 @@ export function createAppContext(options: AppContextOptions): AppContext {
         return buildTreeFresh(r, triggerAutoAnalyze);
     };
 
+    const taskRunner = new TaskRunner({
+        store,
+        taskStore,
+        bus,
+        adapter: codexAdapter,
+        maxConcurrent: options.taskMaxConcurrent,
+        timeoutMs: options.taskTimeoutMs,
+        cancelGraceMs: options.taskCancelGraceMs,
+        onRepoMutated: async () => {
+            const fresh = await tree(false, true);
+            emit('repo:update', fresh);
+        }
+    });
+    // 服务启动时恢复遗留的 running/planning 任务为 interrupted（由 TaskRunner 单次去重，且在新任务创建前保证完成）
+    void taskRunner.ensureRecovered();
+
     return {
         store,
         sessionStore,
         pool,
         bus,
+        taskStore,
+        codexAdapter,
+        taskRunner,
         webRootDir: options?.webRootDir,
         emit,
         repo,

@@ -16,7 +16,7 @@ function isPidAlive(pid: number): boolean {
     }
 }
 
-test('terminateProcessTree（Windows 分支）：通过 execFile 参数数组调用 taskkill /pid <pid> /T /F', async () => {
+test('terminateProcessTree（Windows 分支）：通过 execFile 参数数组调用 taskkill /pid <pid> /T /F', { timeout: 15000 }, async () => {
     const calls: Array<{ file: string; args: string[] }> = [];
     await terminateProcessTree(12345, {
         platform: 'win32',
@@ -30,7 +30,7 @@ test('terminateProcessTree（Windows 分支）：通过 execFile 参数数组调
     }]);
 });
 
-test('terminateProcessTree（Unix 分支）：直接子进程退出后若进程组仍有存活进程，宽限期满后仍发送 SIGKILL', async () => {
+test('terminateProcessTree（Unix 分支）：直接子进程退出后若进程组仍有存活进程，宽限期满后仍发送 SIGKILL', { timeout: 15000 }, async () => {
     const sent: Array<{ pid: number; signal: NodeJS.Signals | 0 }> = [];
     let killed = false;
     await terminateProcessTree(4321, {
@@ -56,7 +56,7 @@ test('terminateProcessTree（Unix 分支）：直接子进程退出后若进程�
     assert.ok(sent.some(s => s.pid === -4321 && s.signal === 'SIGKILL'));
 });
 
-test('installDeps 取消（Unix）：孙进程忽略 SIGTERM 且关闭继承输出流时，宽限期后经 SIGKILL 彻底退出', { skip: process.platform === 'win32' }, async () => {
+test('installDeps 取消（Unix）：孙进程忽略 SIGTERM 且关闭继承输出流时，宽限期后经 SIGKILL 彻底退出', { skip: process.platform === 'win32', timeout: 15000 }, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-proctree-'));
     const pidFile = path.join(root, 'grandchild.pid');
     let grandchildPid = 0;

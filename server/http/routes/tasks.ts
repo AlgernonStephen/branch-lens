@@ -1,0 +1,84 @@
+import type { Hono } from 'hono';
+import type { AppContext } from '../../context.js';
+import { git, repoHash } from '../../git/tree.js';
+import { validateTaskId } from '../../agent/taskStore.js';
+import { HttpError } from '../errors.js';
+import type { AgentStatusResponse, CreateTaskRequest } from '../../types.js';
+
+async function readJsonObjectBody(req: { json: () => Promise<unknown> }): Promise<Record<string, unknown>> {
+    let parsed: unknown;
+    try {
+        parsed = await req.json();
+    }
+    catch {
+        throw new HttpError(400, '请求体必须为合法的 JSON 对象');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new HttpError(400, '请求体必须为 JSON 对象');
+    }
+    return parsed as Record<string, unknown>;
+}
+
+export function register(app: Hono, ctx: AppContext): void {
+    const activeRepoInfo = async () => {
+        const r = await ctx.repo();
+        const root = await git(r, 'rev-parse', '--show-toplevel');
+        return { root, hash: repoHash(root) };
+    };
+
+    app.get('/api/agent/status', async (c) => {
+        const [detected, agentCfg] = await Promise.all([
+            ctx.codexAdapter.detect(),
+            ctx.store.effectiveAgent()
+        ]);
+        const body: AgentStatusResponse = {
+            codex: {
+                installed: detected.installed,
+                ...(detected.version ? { version: detected.version } : {}),
+                model: agentCfg.codexModel
+            }
+        };
+        return c.json(body);
+    });
+
+    app.get('/api/tasks', async (c) => {
+        await ctx.taskRunner.ensureRecovered();
+        const { hash } = await activeRepoInfo();
+        return c.json(await ctx.taskStore.list(hash));
+    });
+
+    app.post('/api/tasks', async (c) => {
+        const body = await readJsonObjectBody(c.req);
+        const { root } = await activeRepoInfo();
+        const task = await ctx.taskRunner.createTask(root, body as unknown as CreateTaskRequest);
+        return c.json(task, 201);
+    });
+
+    app.get('/api/tasks/:id', async (c) => {
+        await ctx.taskRunner.ensureRecovered();
+        const id = validateTaskId(c.req.param('id'));
+        const { hash } = await activeRepoInfo();
+        const task = await ctx.taskStore.get(hash, id);
+        if (!task) {
+            throw new HttpError(404, `任务「${id}」不存在`);
+        }
+        return c.json(task);
+    });
+
+    app.post('/api/tasks/:id/cancel', async (c) => {
+        const id = validateTaskId(c.req.param('id'));
+        const { hash } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.cancelTask(hash, id));
+    });
+
+    app.get('/api/tasks/:id/events', async (c) => {
+        await ctx.taskRunner.ensureRecovered();
+        const id = validateTaskId(c.req.param('id'));
+        const { hash } = await activeRepoInfo();
+        const task = await ctx.taskStore.get(hash, id);
+        if (!task) {
+            throw new HttpError(404, `任务「${id}」不存在`);
+        }
+        return c.json(await ctx.taskStore.readEvents(hash, id));
+    });
+}
