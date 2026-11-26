@@ -564,8 +564,8 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
     expect(norm?.legacy).toBe(true);
     expect(norm?.annotation?.cacheKey).toBe('abcdef0123456789');
 
-    // TaskPanel 正常渲染旧版批注记录与 accepting 徽标
-    expect(container.textContent).toContain('历史视觉批注记录');
+    // TaskPanel 正常渲染旧版批注记录（历史数据，无法判定）与 accepting 徽标
+    expect(container.textContent).toContain('历史数据，无法判定');
     expect(container.textContent).toContain('旧版批注摘要：修复卡片阴影层次');
     expect(container.querySelector('[data-task-status="accepting"]')?.textContent?.trim()).toBe('采纳中');
 

@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { useUiStore, type VisualStyle } from '../../stores';
-import type { BranchNode, CommitBrief, PreviewInstance } from '../../types';
+import type { AgentTask, BranchNode, CommitBrief, PreviewInstance } from '../../types';
 import { TreeDock } from './TreeDock';
 import { SHOW_THUMBS_STORAGE_KEY, TreeToolbar } from './TreeToolbar';
 import { TrunkSpine } from './TrunkSpine';
@@ -41,6 +41,8 @@ export interface BranchTreeProps {
   onCleanWorktrees: () => void;
   cleaning: boolean;
   taskSourceByBranch?: Record<string, string>;
+  tasksByBranch?: Record<string, AgentTask[]>;
+  onOpenTask?: (taskId: string) => void;
 }
 
 export const BranchTree: React.FC<BranchTreeProps> = (props) => {
@@ -78,6 +80,8 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
     onCleanWorktrees,
     cleaning,
     taskSourceByBranch,
+    tasksByBranch,
+    onOpenTask,
   } = props;
 
   const [keyword, setKeyword] = useState('');
@@ -215,6 +219,8 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
               aiHasKey={aiHasKey}
               aiModel={aiModel}
               taskSourceByBranch={taskSourceByBranch}
+              tasksByBranch={tasksByBranch}
+              onOpenTask={onOpenTask}
               onTogglePick={onTogglePick}
               onToggleExpandAnalysis={handleToggleExpandAnalysis}
               onCollapseAnalysis={handleCollapseAnalysis}

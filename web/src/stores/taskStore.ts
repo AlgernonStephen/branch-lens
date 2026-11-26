@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { api } from '../api';
 import {
   normalizeVerification,
+  type AcceptTaskResult,
   type AgentEventBrief,
   type AgentStatusResponse,
   type AgentTask,
@@ -37,17 +38,26 @@ export interface TaskState {
   loadingEvents: Record<string, boolean>;
   agentStatus: AgentStatusResponse | null;
   composerDraft: TaskComposerDraft | null;
+  /** 当前在验收视图弹窗中查看的任务 ID */
+  verificationTaskId: string | null;
 
   loadAgentStatus: () => Promise<void>;
   loadTasks: () => Promise<void>;
   selectTask: (id: string | null) => Promise<void>;
   createTask: (req: CreateTaskRequest) => Promise<AgentTask>;
+  approveTask: (id: string, editedPlan?: string) => Promise<AgentTask>;
+  rejectTaskPlan: (id: string, feedback: string) => Promise<AgentTask>;
+  followUpTask: (id: string, message: string, attachVerification?: boolean) => Promise<AgentTask>;
+  acceptTask: (id: string) => Promise<AcceptTaskResult>;
+  rejectTask: (id: string) => Promise<AgentTask>;
   cancelTask: (id: string) => Promise<AgentTask>;
   cleanupTask: (id: string, force?: boolean) => Promise<AgentTask>;
   upsertTask: (task: AgentTask) => void;
   appendTaskEvent: (taskId: string, event: AgentEventBrief) => void;
   openComposer: (draft: TaskComposerDraft) => void;
   closeComposer: () => void;
+  openVerificationView: (taskId: string) => void;
+  closeVerificationView: () => void;
   resetTaskState: () => void;
 }
 
@@ -170,6 +180,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   loadingEvents: {},
   agentStatus: null,
   composerDraft: null,
+  verificationTaskId: null,
 
   loadAgentStatus: async () => {
     try {
@@ -314,6 +325,42 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     return created;
   },
 
+  approveTask: async (id, editedPlan) => {
+    const updated = await api.approveTask(
+      id,
+      editedPlan !== undefined ? { editedPlan } : {},
+    );
+    get().upsertTask(updated);
+    return updated;
+  },
+
+  rejectTaskPlan: async (id, feedback) => {
+    const updated = await api.rejectTaskPlan(id, { feedback });
+    get().upsertTask(updated);
+    return updated;
+  },
+
+  followUpTask: async (id, message, attachVerification) => {
+    const updated = await api.followUpTask(id, {
+      message,
+      ...(attachVerification !== undefined ? { attachVerification } : {}),
+    });
+    get().upsertTask(updated);
+    return updated;
+  },
+
+  acceptTask: async (id) => {
+    const result = await api.acceptTask(id, { strategy: 'squash' });
+    get().upsertTask(result.task);
+    return result;
+  },
+
+  rejectTask: async (id) => {
+    const updated = await api.rejectTask(id);
+    get().upsertTask(updated);
+    return updated;
+  },
+
   cancelTask: async (id) => {
     const updated = await api.cancelTask(id);
     get().upsertTask(updated);
@@ -368,6 +415,8 @@ export const useTaskStore = create<TaskState>((set, get) => ({
 
   openComposer: (draft) => set({ composerDraft: draft }),
   closeComposer: () => set({ composerDraft: null }),
+  openVerificationView: (taskId) => set({ verificationTaskId: taskId }),
+  closeVerificationView: () => set({ verificationTaskId: null }),
 
   resetTaskState: () => {
     resetEpoch++;
@@ -382,6 +431,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       loadingTasks: false,
       loadingEvents: {},
       composerDraft: null,
+      verificationTaskId: null,
     });
   },
 }));

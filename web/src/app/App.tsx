@@ -7,6 +7,7 @@ import { SettingsModal } from '../features/settings/SettingsModal';
 import { TopBar } from '../features/shell/TopBar';
 import { TaskComposer } from '../features/tasks/TaskComposer';
 import { TaskPanel } from '../features/tasks/TaskPanel';
+import { VerificationModal } from '../features/tasks/VerificationView';
 import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
 import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
 import { useServerEvents } from '../hooks/useServerEvents';
@@ -97,6 +98,7 @@ export default function App() {
       />
       <TaskComposer />
       <TaskPanel />
+      <VerificationModal />
       <ToastStack />
     </div>
   );

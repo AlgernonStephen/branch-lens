@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Clock } from 'lucide-react';
 import { TiltGlass } from '../../ui/TiltGlass';
-import type { BranchNode, PreviewInstance } from '../../types';
+import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
 import { BranchNodeCard } from './BranchNodeCard';
+import { BranchTaskTimeline } from './BranchTaskTimeline';
 import type { TrunkSegment } from './lib/trunkSegments';
 
 interface TrunkSpineProps {
@@ -24,6 +26,8 @@ interface TrunkSpineProps {
   aiHasKey: boolean;
   aiModel: string;
   taskSourceByBranch?: Record<string, string>;
+  tasksByBranch?: Record<string, AgentTask[]>;
+  onOpenTask?: (taskId: string) => void;
   onTogglePick: (ref: string) => void;
   onToggleExpandAnalysis: (ref: string, hasAnalysis: boolean, isAnalyzing: boolean) => void;
   onCollapseAnalysis: (ref: string) => void;
@@ -55,6 +59,8 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
   aiHasKey,
   aiModel,
   taskSourceByBranch,
+  tasksByBranch,
+  onOpenTask,
   onTogglePick,
   onToggleExpandAnalysis,
   onCollapseAnalysis,
@@ -65,6 +71,8 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
   onAnalyzeBranch,
   onRequestDeleteBranch,
 }) => {
+  const [trunkTimelineOpen, setTrunkTimelineOpen] = useState(false);
+
   const renderBranchSubtree = (branch: BranchNode) => {
     const idxRaw = indexMap.get(branch.ref) ?? 0;
     const idxNum = isGlass ? String(idxRaw) : String(idxRaw).padStart(2, '0');
@@ -88,6 +96,8 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
           aiHasKey={aiHasKey}
           aiModel={aiModel}
           codexSourceRef={taskSourceByBranch?.[branch.ref]}
+          branchTasks={tasksByBranch?.[branch.ref]}
+          onOpenTask={onOpenTask}
           onTogglePick={onTogglePick}
           onToggleExpandAnalysis={onToggleExpandAnalysis}
           onCollapseAnalysis={onCollapseAnalysis}
@@ -188,6 +198,35 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
                     {seg.subject}
                   </div>
                 </button>
+                {seg.isHead && tasksByBranch?.[baseBranch] && tasksByBranch[baseBranch].length > 0 && (
+                  <div
+                    className="mt-2 pt-2 flex flex-col items-center relative z-10"
+                    style={{ borderTop: '1px solid var(--hair)' }}
+                  >
+                    <button
+                      type="button"
+                      data-branch-tasks-toggle={baseBranch}
+                      aria-expanded={trunkTimelineOpen}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setTrunkTimelineOpen((v) => !v);
+                      }}
+                      className="bl-card-action inline-flex items-center gap-1 font-medium text-[11.5px]"
+                      style={{ color: trunkTimelineOpen ? 'var(--accent)' : 'var(--muted)' }}
+                    >
+                      <Clock size={11} />
+                      <span>任务 {tasksByBranch[baseBranch].length}</span>
+                    </button>
+                    {trunkTimelineOpen && (
+                      <div className="w-full">
+                        <BranchTaskTimeline
+                          tasks={tasksByBranch[baseBranch]}
+                          onOpenTask={onOpenTask}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </TiltGlass>
             </div>
 

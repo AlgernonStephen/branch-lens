@@ -3,9 +3,11 @@ import { Sparkles } from 'lucide-react';
 import type { AnnotationResult } from '../../types';
 import { ChangedFilesList } from './ChangedFilesList';
 import { RegionList } from './RegionList';
+import type { VerificationOverlayConfig } from './RegionOverlay';
 
 interface AnnotatorSidebarProps {
   result: AnnotationResult | null;
+  verificationOverlay?: VerificationOverlayConfig;
   rightTab: 'regions' | 'files';
   selectedId: number | null;
   checkedIds?: number[];
@@ -20,6 +22,7 @@ interface AnnotatorSidebarProps {
 
 export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
   result,
+  verificationOverlay,
   rightTab,
   selectedId,
   checkedIds = [],
@@ -37,6 +40,126 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
   return (
   <aside className="bl-side-panel w-[316px] xl:w-[348px] shrink-0 flex flex-col h-full">
     <div className="p-4 space-y-3" style={{ borderBottom: '1px solid var(--hair)' }}>
+      {/* 验收模式像素统计与受影响其他路由面板 */}
+      {verificationOverlay && (
+        <div
+          data-verify-sidebar-summary="true"
+          className="p-3 rounded-xl space-y-2 text-xs"
+          style={{ background: 'var(--surface)', border: '1px solid var(--hair-strong)' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="caps">自动视觉验收</span>
+            <span
+              className="mono text-[11px] font-semibold"
+              style={{
+                color: verificationOverlay.legacy
+                  ? 'var(--muted)'
+                  : verificationOverlay.skipped
+                    ? '#d97706'
+                    : verificationOverlay.passed
+                      ? '#16a34a'
+                      : '#dc2626',
+              }}
+            >
+              {verificationOverlay.legacy
+                ? '历史数据，无法判定'
+                : verificationOverlay.skipped
+                  ? '已跳过'
+                  : verificationOverlay.passed
+                    ? '验收通过'
+                    : '验收未通过'}
+            </span>
+          </div>
+
+          {!verificationOverlay.legacy && !verificationOverlay.skipped && (
+            <div className="grid grid-cols-2 gap-2 text-[11px] mono">
+              <div
+                className="p-2 rounded-lg"
+                style={{ background: 'var(--bg)', border: '1px solid var(--hair)' }}
+              >
+                <div className="text-[10px]" style={{ color: 'var(--faint)' }}>
+                  目标区内变化 (inside)
+                </div>
+                <div className="font-semibold mt-0.5" style={{ color: '#16a34a' }}>
+                  {verificationOverlay.insideChanged !== undefined
+                    ? `${verificationOverlay.insideChanged} px`
+                    : '—'}
+                </div>
+                {typeof verificationOverlay.hitRate === 'number' && (
+                  <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                    命中率 {(verificationOverlay.hitRate * 100).toFixed(1)}%
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="p-2 rounded-lg"
+                style={{ background: 'var(--bg)', border: '1px solid var(--hair)' }}
+              >
+                <div className="text-[10px]" style={{ color: 'var(--faint)' }}>
+                  目标区外变化 (outside)
+                </div>
+                <div
+                  className="font-semibold mt-0.5"
+                  style={{
+                    color:
+                      (verificationOverlay.outsideChanged ?? 0) > 0 && !verificationOverlay.passed
+                        ? '#dc2626'
+                        : 'var(--ink)',
+                  }}
+                >
+                  {verificationOverlay.outsideChanged !== undefined
+                    ? `${verificationOverlay.outsideChanged} px`
+                    : '—'}
+                </div>
+                {typeof verificationOverlay.outsideRatio === 'number' && (
+                  <div className="text-[10px]" style={{ color: 'var(--muted)' }}>
+                    占比 {(verificationOverlay.outsideRatio * 100).toFixed(2)}%
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {verificationOverlay.note && (
+            <p className="text-[11.5px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+              {verificationOverlay.note}
+            </p>
+          )}
+
+          {verificationOverlay.otherRouteEffects && verificationOverlay.otherRouteEffects.length > 0 && (
+            <div
+              className="pt-2 space-y-1"
+              style={{ borderTop: '1px dashed var(--hair)' }}
+              data-other-route-effects="true"
+            >
+              <div className="caps text-[10px]" style={{ color: '#dc2626' }}>
+                受影响的其他路由（{verificationOverlay.otherRouteEffects.length}）
+              </div>
+              <ul className="space-y-1">
+                {verificationOverlay.otherRouteEffects.map((item) => (
+                  <li
+                    key={item.route}
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded text-[11px] mono"
+                    style={{
+                      background: 'rgba(220, 38, 38, 0.08)',
+                      border: '1px dashed rgba(220, 38, 38, 0.45)',
+                    }}
+                  >
+                    <span className="truncate" title={item.label || item.route}>
+                      {item.route}
+                      {item.label ? ` · ${item.label}` : ''}
+                    </span>
+                    <span className="shrink-0 font-semibold" style={{ color: '#dc2626' }}>
+                      {(item.totalDiffRatio * 100).toFixed(2)}%
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
       {/* 2×2 建筑图签块 */}
       <div className="title-block">
         <div>

@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BranchNode } from '../../types';
+import type { AgentTask, BranchNode } from '../../types';
 
 const tiltRenderCounts = new Map<string, number>();
 
@@ -260,5 +260,111 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
       compareSourceBtn.click();
     });
     expect(onComparePair).toHaveBeenCalledWith('feat/hero', 'bl/task-a1b2-fix-btn');
+  });
+
+  it('分支卡片显示关联任务数，点击展开任务时间线（创建→方案→执行→验收→已采纳）且不误触分支选点', async () => {
+    const onTogglePick = vi.fn();
+    const onOpenTask = vi.fn();
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    const feat = makeBranch({ ref: 'feat/hero', label: 'feat/hero', subject: '首屏优化' });
+
+    const completedTask: AgentTask = {
+      id: 'tm2-1',
+      repoHash: 'aabbccddeeff',
+      kind: 'visual-fix',
+      title: '优化首屏按钮间距',
+      instruction: '加大按钮内边距',
+      sourceRef: 'feat/hero',
+      taskBranch: 'bl/task-tm2-1-hero',
+      worktreePath: null,
+      context: {},
+      mode: 'plan-first',
+      agent: 'codex',
+      status: 'accepted',
+      timeline: [
+        { ts: '2026-11-27T02:00:00.000Z', status: 'draft', message: '任务已创建' },
+        { ts: '2026-11-27T02:00:05.000Z', status: 'planning', message: '只读规划方案' },
+        { ts: '2026-11-27T02:00:30.000Z', status: 'awaiting', message: '等待确认方案' },
+        { ts: '2026-11-27T02:01:00.000Z', status: 'running', message: '按方案执行修改' },
+        { ts: '2026-11-27T02:01:40.000Z', status: 'verifying', message: '执行自动视觉验收' },
+        { ts: '2026-11-27T02:02:00.000Z', status: 'done', message: '视觉验收通过' },
+        { ts: '2026-11-27T02:02:20.000Z', status: 'accepting', message: '开始 squash 采纳' },
+        { ts: '2026-11-27T02:02:25.000Z', status: 'accepted', message: '已合入 feat/hero' },
+      ],
+      version: 8,
+      createdAt: '2026-11-27T02:00:00.000Z',
+      updatedAt: '2026-11-27T02:02:25.000Z',
+    };
+
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, feat]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={onTogglePick}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef={null}
+          batchSnapshotting={false}
+          snapshotProgress=""
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+          tasksByBranch={{ 'feat/hero': [completedTask] }}
+          onOpenTask={onOpenTask}
+        />,
+      );
+    });
+
+    const toggleBtn = container.querySelector(
+      '[data-branch-tasks-toggle="feat/hero"]',
+    ) as HTMLButtonElement;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.textContent).toContain('任务 1');
+
+    // 点击展开时间线：不触发分支卡片选点
+    await act(async () => {
+      toggleBtn.click();
+    });
+    expect(onTogglePick).not.toHaveBeenCalled();
+
+    const timelineEl = container.querySelector('[data-branch-task-timeline="true"]');
+    expect(timelineEl).not.toBeNull();
+    expect(timelineEl?.textContent).toContain('优化首屏按钮间距');
+    expect(timelineEl?.textContent).toContain('创建');
+    expect(timelineEl?.textContent).toContain('方案');
+    expect(timelineEl?.textContent).toContain('执行');
+    expect(timelineEl?.textContent).toContain('验收');
+    expect(timelineEl?.textContent).toContain('已采纳');
+    expect(timelineEl?.textContent).toContain('已合入 feat/hero');
+
+    const openBtn = Array.from(timelineEl!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('查看任务'),
+    ) as HTMLButtonElement;
+    expect(openBtn).toBeDefined();
+    await act(async () => {
+      openBtn.click();
+    });
+    expect(onOpenTask).toHaveBeenCalledWith('tm2-1');
   });
 });

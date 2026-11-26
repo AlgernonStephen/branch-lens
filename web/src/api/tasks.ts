@@ -1,8 +1,13 @@
 import type {
+  AcceptTaskRequest,
+  AcceptTaskResult,
   AgentEventBrief,
   AgentStatusResponse,
   AgentTask,
+  ApproveTaskPlanRequest,
   CreateTaskRequest,
+  FollowUpTaskRequest,
+  RejectTaskPlanRequest,
 } from '../types';
 import { request } from './client';
 
@@ -17,6 +22,35 @@ export const tasksApi = {
     request<AgentTask>('/api/tasks', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  approveTask: (id: string, body: ApproveTaskPlanRequest = {}) =>
+    request<AgentTask>(`/api/tasks/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  rejectTaskPlan: (id: string, body: RejectTaskPlanRequest) =>
+    request<AgentTask>(`/api/tasks/${encodeURIComponent(id)}/reject-plan`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  followUpTask: (id: string, body: FollowUpTaskRequest) =>
+    request<AgentTask>(`/api/tasks/${encodeURIComponent(id)}/follow-up`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  acceptTask: (id: string, body: AcceptTaskRequest = { strategy: 'squash' }) =>
+    request<AcceptTaskResult>(`/api/tasks/${encodeURIComponent(id)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  rejectTask: (id: string) =>
+    request<AgentTask>(`/api/tasks/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
     }),
 
   cancelTask: (id: string) =>

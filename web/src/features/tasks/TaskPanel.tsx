@@ -16,11 +16,15 @@ import { ApiError } from '../../api';
 import {
   MAX_TASK_EVENTS,
   useCompareStore,
+  useRepoStore,
   useTaskStore,
   useUiStore,
 } from '../../stores';
 import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../../types';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import { PlanCard } from './PlanCard';
+import { TaskActionBar } from './TaskActionBar';
+import { VerificationSummaryCard } from './VerificationView';
 import {
   getTaskStatusMeta,
   isModelUnsupportedError,
@@ -77,7 +81,9 @@ export const TaskPanel: React.FC = () => {
   const open = useUiStore((s) => s.taskPanelOpen);
   const setTaskPanelOpen = useUiStore((s) => s.setTaskPanelOpen);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const pushToast = useUiStore((s) => s.pushToast);
 
+  const config = useRepoStore((s) => s.config);
   const tasks = useTaskStore((s) => s.tasks);
   const selectedTaskId = useTaskStore((s) => s.selectedTaskId);
   const eventsByTaskId = useTaskStore((s) => s.eventsByTaskId);
@@ -85,8 +91,14 @@ export const TaskPanel: React.FC = () => {
   const loadingTasks = useTaskStore((s) => s.loadingTasks);
   const loadTasks = useTaskStore((s) => s.loadTasks);
   const selectTask = useTaskStore((s) => s.selectTask);
+  const approveTask = useTaskStore((s) => s.approveTask);
+  const rejectTaskPlan = useTaskStore((s) => s.rejectTaskPlan);
+  const followUpTask = useTaskStore((s) => s.followUpTask);
+  const acceptTask = useTaskStore((s) => s.acceptTask);
+  const rejectTask = useTaskStore((s) => s.rejectTask);
   const cancelTask = useTaskStore((s) => s.cancelTask);
   const cleanupTask = useTaskStore((s) => s.cleanupTask);
+  const openVerificationView = useTaskStore((s) => s.openVerificationView);
 
   const enterCompare = useCompareStore((s) => s.enterCompare);
 
@@ -95,12 +107,14 @@ export const TaskPanel: React.FC = () => {
   const [cleaningId, setCleaningId] = useState<string | null>(null);
   const [cleanupConflict, setCleanupConflict] = useState<{ taskId: string; reason: string } | null>(null);
   const [forceConfirmTask, setForceConfirmTask] = useState<AgentTask | null>(null);
-  const eventEndRef = useRef<HTMLDivElement>(null);
+  const eventListRef = useRef<HTMLDivElement>(null);
+  const detailScrollRef = useRef<HTMLDivElement>(null);
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks[0] ?? null;
   const selectedVerification = selectedTask ? normalizeVerification(selectedTask.verification) : undefined;
   const selectedEvents = selectedTask ? eventsByTaskId[selectedTask.id] ?? [] : [];
   const isTruncated = selectedTask ? !!truncatedByTaskId[selectedTask.id] : false;
+  const maxFollowUps = config?.agent?.maxFollowUps ?? 5;
 
   useEffect(() => {
     if (!open || !selectedTask) return;
@@ -113,11 +127,15 @@ export const TaskPanel: React.FC = () => {
   useEffect(() => {
     setActionError(null);
     setCleanupConflict(null);
+    if (detailScrollRef.current) {
+      detailScrollRef.current.scrollTop = 0;
+    }
   }, [selectedTask?.id]);
 
   useEffect(() => {
-    if (open && selectedEvents.length > 0 && typeof eventEndRef.current?.scrollIntoView === 'function') {
-      eventEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    // 仅滚动事件流内部容器，绝不把外层详情区（方案卡片/疑问提示/验收摘要）挤出视口顶部
+    if (open && selectedEvents.length > 0 && eventListRef.current) {
+      eventListRef.current.scrollTop = eventListRef.current.scrollHeight;
     }
   }, [open, selectedEvents.length]);
 
@@ -133,7 +151,7 @@ export const TaskPanel: React.FC = () => {
   if (!open) return null;
 
   const handleCancel = async (task: AgentTask) => {
-    if (task.status === 'committing') return;
+    if (task.status === 'committing' || task.status === 'accepting' || task.status === 'rejecting') return;
     setCancellingId(task.id);
     setActionError(null);
     try {
@@ -152,6 +170,12 @@ export const TaskPanel: React.FC = () => {
     try {
       await cleanupTask(task.id, force);
       setForceConfirmTask(null);
+      pushToast({
+        tone: 'success',
+        title: '残留清理完成',
+        detail: `任务 #${task.id} 的残留资源已清理`,
+        durationMs: 4000,
+      });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && !force) {
         setCleanupConflict({ taskId: task.id, reason: err.message });
@@ -163,15 +187,43 @@ export const TaskPanel: React.FC = () => {
     }
   };
 
+  const handleAccept = async (taskId: string) => {
+    const res = await acceptTask(taskId);
+    pushToast({
+      tone: res.warnings && res.warnings.length > 0 ? 'warning' : 'success',
+      title: `已采纳并合入 ${res.sourceRef}`,
+      detail:
+        res.warnings && res.warnings.length > 0
+          ? `提交 ${res.commitSha.slice(0, 7)} 已生效，但清理存在告警，可点击“重试清理”。`
+          : `源分支已前移一个 squash 提交（${res.commitSha.slice(0, 7)}）。`,
+      durationMs: 6000,
+    });
+    return res;
+  };
+
+  const handleReject = async (taskId: string) => {
+    const updated = await rejectTask(taskId);
+    pushToast({
+      tone: 'info',
+      title: '已拒绝任务',
+      detail: `任务 #${taskId} 对应的任务分支与临时工作区已清理。`,
+      durationMs: 4000,
+    });
+    return updated;
+  };
+
   const hasResidualWorktree = (task: AgentTask) =>
     !!task.cleanupError || (isTaskTerminal(task.status) && !!task.worktreePath);
+
+  const isAcceptedOrRejectedCleanup = (task: AgentTask) =>
+    (task.status === 'accepted' || task.status === 'rejected') && !!task.cleanupError;
 
   return (
     <>
       <aside
         role="complementary"
         aria-label="Codex 任务面板"
-        className="bl-task-drawer fixed right-0 bottom-0 z-40 w-[440px] max-w-[94vw] flex flex-col"
+        className="bl-task-drawer fixed right-0 bottom-0 z-40 w-[480px] max-w-[94vw] flex flex-col"
       >
         {/* 顶栏 */}
         <div
@@ -206,11 +258,11 @@ export const TaskPanel: React.FC = () => {
 
         {/* 上半区：任务列表 */}
         <div
-          className="max-h-[38%] overflow-y-auto px-3 py-2 space-y-1.5 shrink-0"
+          className="max-h-[22%] overflow-y-auto px-3 py-1.5 space-y-1 shrink-0"
           style={{ borderBottom: '1px solid var(--hair)' }}
         >
           {tasks.length === 0 ? (
-            <div className="py-8 text-center text-xs" style={{ color: 'var(--faint)' }}>
+            <div className="py-6 text-center text-xs" style={{ color: 'var(--faint)' }}>
               暂无 Codex 任务。在「AI 批注」模式选中区域后，可点击“交给 Codex”发起任务。
             </div>
           ) : (
@@ -221,7 +273,7 @@ export const TaskPanel: React.FC = () => {
                   key={task.id}
                   type="button"
                   onClick={() => void selectTask(task.id)}
-                  className="bl-task-card w-full text-left p-2.5 space-y-1"
+                  className="bl-task-card w-full text-left px-2.5 py-2 space-y-0.5"
                   data-selected={selected ? 'true' : undefined}
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0">
@@ -244,13 +296,10 @@ export const TaskPanel: React.FC = () => {
           )}
         </div>
 
-        {/* 下半区：选中任务详情与实时事件流 */}
+        {/* 下半区：选中任务详情、方案卡片、验收卡片、结果操作栏与实时事件流 */}
         {selectedTask ? (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div
-              className="px-4 py-3 space-y-2.5 shrink-0 text-xs"
-              style={{ borderBottom: '1px solid var(--hair)' }}
-            >
+          <div ref={detailScrollRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+            <div className="px-4 py-2.5 space-y-2.5 text-xs">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
                   <div className="font-semibold text-[13px] break-words">{selectedTask.title}</div>
@@ -268,36 +317,23 @@ export const TaskPanel: React.FC = () => {
                 </p>
               )}
 
+              {/* 方案确认卡片（Markdown 消毒 + 结构化步骤/文件/风险/疑问 + 仅 awaiting 可点三按钮） */}
+              <PlanCard
+                task={selectedTask}
+                onApprove={async (id, editedPlan) => {
+                  await approveTask(id, editedPlan);
+                }}
+                onRejectPlan={async (id, feedback) => {
+                  await rejectTaskPlan(id, feedback);
+                }}
+              />
+
+              {/* 自动视觉验收卡片（复用 AiAnnotator 完整验收视图入口） */}
               {selectedVerification && (
-                <div
-                  className="p-2 rounded-lg text-[11.5px] space-y-1"
-                  style={{
-                    background: 'var(--surface)',
-                    border: '1px solid var(--hair-strong)',
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">
-                      {selectedVerification.legacy
-                        ? '历史视觉批注记录'
-                        : selectedVerification.skipped
-                          ? '视觉验收已跳过'
-                          : selectedVerification.passed
-                            ? '视觉验收通过'
-                            : '视觉验收未通过'}
-                    </span>
-                    {typeof selectedVerification.hitRate === 'number' && !selectedVerification.skipped && (
-                      <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
-                        覆盖率 {Math.round(selectedVerification.hitRate * 100)}%
-                      </span>
-                    )}
-                  </div>
-                  {selectedVerification.note && (
-                    <div className="break-words" style={{ color: 'var(--muted)' }}>
-                      {selectedVerification.note}
-                    </div>
-                  )}
-                </div>
+                <VerificationSummaryCard
+                  task={selectedTask}
+                  onOpenFullView={openVerificationView}
+                />
               )}
 
               {selectedTask.error && (
@@ -356,7 +392,13 @@ export const TaskPanel: React.FC = () => {
                       style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
                     >
                       <Trash2 size={12} />
-                      <span>{cleaningId === selectedTask.id ? '清理中…' : '清理残留'}</span>
+                      <span>
+                        {cleaningId === selectedTask.id
+                          ? '清理中…'
+                          : isAcceptedOrRejectedCleanup(selectedTask)
+                            ? '重试清理'
+                            : '清理残留'}
+                      </span>
                     </button>
 
                     {cleanupConflict && cleanupConflict.taskId === selectedTask.id && (
@@ -387,72 +429,89 @@ export const TaskPanel: React.FC = () => {
                 </div>
               )}
 
-              {/* 操作按钮区 */}
-              <div className="flex items-center gap-2 flex-wrap">
-                {isTaskActive(selectedTask.status) && (
-                  <div className="flex items-center gap-2 flex-wrap">
+              {/* 结果操作栏：采纳(squash) / 拒绝 / 追问 / 409 冲突展示 */}
+              <TaskActionBar
+                task={selectedTask}
+                maxFollowUps={maxFollowUps}
+                onAccept={handleAccept}
+                onReject={handleReject}
+                onFollowUp={followUpTask}
+                onRetryCleanup={(t) => handleCleanup(t, false)}
+                cleaning={cleaningId === selectedTask.id}
+              />
+
+              {/* 快捷操作按钮区（取消 / 实时对比） */}
+              {(isTaskActive(selectedTask.status) ||
+                (selectedTask.taskBranch && selectedTask.status === 'done')) && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {isTaskActive(selectedTask.status) && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={
+                          selectedTask.status === 'committing' ||
+                          selectedTask.status === 'accepting' ||
+                          selectedTask.status === 'rejecting' ||
+                          cancellingId === selectedTask.id
+                        }
+                        onClick={() => void handleCancel(selectedTask)}
+                        title={
+                          selectedTask.status === 'committing'
+                            ? '任务正在提交结果，无法取消'
+                            : selectedTask.status === 'accepting'
+                              ? '任务正在采纳合入，无法取消'
+                              : selectedTask.status === 'rejecting'
+                                ? '任务正在拒绝清理，无法取消'
+                                : '取消当前任务'
+                        }
+                        className="sheet-btn sheet-btn-accent disabled:opacity-40"
+                        style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      >
+                        <XCircle size={12} />
+                        <span>
+                          {cancellingId === selectedTask.id ? '取消中…' : '取消任务'}
+                        </span>
+                      </button>
+                      {selectedTask.status === 'committing' && (
+                        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                          任务正在提交结果，无法取消
+                        </span>
+                      )}
+                      {selectedTask.status === 'accepting' && (
+                        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                          任务正在采纳合入，无法取消
+                        </span>
+                      )}
+                      {selectedTask.status === 'rejecting' && (
+                        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                          任务正在拒绝清理，无法取消
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {selectedTask.taskBranch && selectedTask.status === 'done' && (
                     <button
                       type="button"
-                      disabled={
-                        selectedTask.status === 'committing' ||
-                        selectedTask.status === 'accepting' ||
-                        selectedTask.status === 'rejecting' ||
-                        cancellingId === selectedTask.id
-                      }
-                      onClick={() => void handleCancel(selectedTask)}
-                      title={
-                        selectedTask.status === 'committing'
-                          ? '任务正在提交结果，无法取消'
-                          : selectedTask.status === 'accepting'
-                            ? '任务正在采纳合入，无法取消'
-                            : selectedTask.status === 'rejecting'
-                              ? '任务正在拒绝清理，无法取消'
-                              : '取消当前任务'
-                      }
-                      className="sheet-btn sheet-btn-accent disabled:opacity-40"
-                      style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+                      onClick={() => {
+                        void enterCompare(selectedTask.sourceRef, selectedTask.taskBranch);
+                      }}
+                      className="sheet-btn"
+                      style={{ height: 28, padding: '0 12px', fontSize: 11.5 }}
                     >
-                      <XCircle size={12} />
-                      <span>
-                        {cancellingId === selectedTask.id ? '取消中…' : '取消任务'}
-                      </span>
+                      <GitCompare size={12} />
+                      <span>和源分支对比</span>
                     </button>
-                    {selectedTask.status === 'committing' && (
-                      <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                        任务正在提交结果，无法取消
-                      </span>
-                    )}
-                    {selectedTask.status === 'accepting' && (
-                      <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                        任务正在采纳合入，无法取消
-                      </span>
-                    )}
-                    {selectedTask.status === 'rejecting' && (
-                      <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                        任务正在拒绝清理，无法取消
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {selectedTask.taskBranch && selectedTask.status === 'done' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void enterCompare(selectedTask.sourceRef, selectedTask.taskBranch);
-                    }}
-                    className="sheet-btn sheet-btn-primary"
-                    style={{ height: 28, padding: '0 12px', fontSize: 11.5 }}
-                  >
-                    <GitCompare size={12} />
-                    <span>和源分支对比</span>
-                  </button>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 实时事件流（纯文本渲染，禁止 dangerouslySetInnerHTML，最多保留 500 条） */}
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div
+              className="flex flex-col shrink-0"
+              style={{ borderTop: '1px solid var(--hair)' }}
+            >
               <div
                 className="px-4 py-1.5 flex items-center justify-between text-[11px] shrink-0"
                 style={{ background: 'var(--surface)', borderBottom: '1px solid var(--hair)' }}
@@ -465,9 +524,9 @@ export const TaskPanel: React.FC = () => {
                 </span>
               </div>
 
-              <div className="flex-1 overflow-y-auto px-4 py-2.5 space-y-2 text-xs">
+              <div ref={eventListRef} className="max-h-[260px] overflow-y-auto px-4 py-2.5 space-y-2 text-xs">
                 {selectedEvents.length === 0 ? (
-                  <div className="py-8 text-center" style={{ color: 'var(--faint)' }}>
+                  <div className="py-6 text-center" style={{ color: 'var(--faint)' }}>
                     暂无事件日志
                   </div>
                 ) : (
@@ -500,13 +559,12 @@ export const TaskPanel: React.FC = () => {
                     </div>
                   ))
                 )}
-                <div ref={eventEndRef} />
               </div>
             </div>
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center p-6 text-xs" style={{ color: 'var(--faint)' }}>
-            选择左侧任务以查看实时事件流与详情
+            选择上方任务以查看方案、验收视图、结果操作与实时事件流
           </div>
         )}
       </aside>

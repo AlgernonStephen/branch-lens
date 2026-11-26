@@ -4,21 +4,20 @@ import { useRepoStore, useTaskStore } from '../../stores';
 import type { AnnotatedRegion, TaskKind } from '../../types';
 import { Modal } from '../../ui/Modal';
 
-const TASK_KIND_OPTIONS: Array<{ id: TaskKind; label: string; hint: string; soon?: boolean }> = [
+const TASK_KIND_OPTIONS: Array<{ id: TaskKind; label: string; hint: string }> = [
   { id: 'visual-fix', label: '视觉修复', hint: '按批注区域精确修改样式、布局或文案' },
   { id: 'code-change', label: '代码改动', hint: '功能调整或组件改造，保证类型检查通过' },
   { id: 'review', label: '只读审查', hint: '仅分析视觉一致性、可访问性与性能，不修改文件' },
-  { id: 'cleanup', label: '代码清理', hint: '强制先出方案（M2 即将支持）', soon: true },
+  { id: 'cleanup', label: '代码清理', hint: '清理冗余代码（强制先出方案，确认后再修改）' },
 ];
 
 const TASK_MODE_OPTIONS: Array<{
   id: 'direct' | 'plan-first';
   label: string;
   hint: string;
-  soon?: boolean;
 }> = [
   { id: 'direct', label: '直接执行', hint: '在独立 worktree 中执行修改并生成任务分支' },
-  { id: 'plan-first', label: '先出方案', hint: '先分析定位并等待确认再修改（M2 即将支持）', soon: true },
+  { id: 'plan-first', label: '先出方案', hint: '先只读分析定位并输出方案，经确认后再执行修改' },
 ];
 
 function buildDefaultInstruction(regions: AnnotatedRegion[]): string {
@@ -201,14 +200,17 @@ export const TaskComposer: React.FC = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setKind(item.id)}
+                onClick={() => {
+                  setKind(item.id);
+                  if (item.id === 'cleanup') setMode('plan-first');
+                }}
                 className="bl-choice-btn flex items-center justify-between gap-2"
                 data-active={kind === item.id ? 'true' : undefined}
                 title={item.hint}
               >
                 <span>{item.label}</span>
-                {item.soon && (
-                  <span className="mono text-[10px] opacity-75">即将支持</span>
+                {item.id === 'cleanup' && (
+                  <span className="mono text-[10px] opacity-75">先出方案</span>
                 )}
               </button>
             ))}
@@ -218,21 +220,22 @@ export const TaskComposer: React.FC = () => {
         <div>
           <div className="caps mb-1.5">执行模式</div>
           <div className="grid grid-cols-2 gap-2">
-            {TASK_MODE_OPTIONS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setMode(item.id)}
-                className="bl-choice-btn flex items-center justify-between gap-2"
-                data-active={mode === item.id ? 'true' : undefined}
-                title={item.hint}
-              >
-                <span>{item.label}</span>
-                {item.soon && (
-                  <span className="mono text-[10px] opacity-75">即将支持</span>
-                )}
-              </button>
-            ))}
+            {TASK_MODE_OPTIONS.map((item) => {
+              const disabled = kind === 'cleanup' && item.id === 'direct';
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setMode(item.id)}
+                  className="bl-choice-btn flex items-center justify-between gap-2 disabled:opacity-40"
+                  data-active={mode === item.id ? 'true' : undefined}
+                  title={disabled ? '代码清理任务强制采用「先出方案」模式' : item.hint}
+                >
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

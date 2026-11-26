@@ -181,3 +181,91 @@
 .bl-event-row:last-child {
   border-bottom: 0;
 }
+
+/* ==========================================================================
+   M2-F1：方案确认卡片、验收摘要卡片、结果操作栏、分支任务时间线（glass / sheet 双风格）
+   ========================================================================== */
+
+.bl-plan-card,
+.bl-verify-card,
+.bl-action-bar,
+.bl-task-timeline {
+  background: var(--surface);
+  border: 1px solid var(--hair-strong);
+}
+
+[data-style="glass"] .bl-plan-card,
+[data-style="glass"] .bl-verify-card,
+[data-style="glass"] .bl-action-bar,
+[data-style="glass"] .bl-task-timeline {
+  border-radius: 14px;
+  border-color: rgba(15, 23, 42, 0.09);
+  background: rgba(15, 23, 42, 0.03);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-plan-card,
+[data-style="glass"][data-theme="dark"] .bl-verify-card,
+[data-style="glass"][data-theme="dark"] .bl-action-bar,
+[data-style="glass"][data-theme="dark"] .bl-task-timeline {
+  border-color: rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+/* Codex 疑问醒目提示条 */
+.bl-plan-questions {
+  border: 1.5px solid #d97706;
+  background: rgba(217, 119, 6, 0.1);
+}
+
+.bl-plan-questions-title {
+  color: #b45309;
+}
+
+[data-style="glass"] .bl-plan-questions {
+  border-radius: 12px;
+}
+
+[data-theme="dark"] .bl-plan-questions {
+  border-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+[data-theme="dark"] .bl-plan-questions-title {
+  color: #fbbf24;
+}
+
+/* 分支任务时间线节点 */
+.bl-timeline-pill {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border: 1px solid var(--hair-strong);
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.bl-timeline-pill[data-stage-state="done"] {
+  border-color: #16a34a;
+  color: #16a34a;
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.bl-timeline-pill[data-stage-state="active"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bl-timeline-pill[data-stage-state="danger"] {
+  border-color: var(--redline, var(--accent));
+  color: var(--redline, var(--accent));
+  background: var(--redline-soft, var(--accent-soft));
+}
+
+.bl-timeline-pill[data-stage-state="skipped"] {
+  border-style: dashed;
+  opacity: 0.55;
+}
+
+[data-style="glass"] .bl-timeline-pill {
+  border-radius: 999px;
+}

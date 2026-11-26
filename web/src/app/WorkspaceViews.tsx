@@ -122,6 +122,8 @@ export const BranchTreeContainer: React.FC = () => {
   const analyzeAllBranches = useAnalysisStore((s) => s.analyzeAllBranches);
   const toggleAutoAnalyze = useAnalysisStore((s) => s.toggleAutoAnalyze);
   const tasks = useTaskStore((s) => s.tasks);
+  const selectTask = useTaskStore((s) => s.selectTask);
+  const setTaskPanelOpen = useUiStore((s) => s.setTaskPanelOpen);
 
   const taskSourceByBranch = useMemo(() => {
     const map: Record<string, string> = {};
@@ -132,6 +134,30 @@ export const BranchTreeContainer: React.FC = () => {
     }
     return map;
   }, [tasks]);
+
+  const tasksByBranch = useMemo(() => {
+    const map: Record<string, typeof tasks> = {};
+    const add = (ref: string | undefined, task: (typeof tasks)[number]) => {
+      if (!ref) return;
+      const list = map[ref] ?? [];
+      if (!list.some((item) => item.id === task.id)) {
+        map[ref] = [...list, task];
+      }
+    };
+    for (const t of tasks) {
+      add(t.sourceRef, t);
+      add(t.taskBranch, t);
+    }
+    return map;
+  }, [tasks]);
+
+  const handleOpenTask = useCallback(
+    (taskId: string) => {
+      setTaskPanelOpen(true);
+      void selectTask(taskId);
+    },
+    [selectTask, setTaskPanelOpen],
+  );
 
   const handleEnterCompare = useCallback(() => {
     void enterCompare();
@@ -222,6 +248,8 @@ export const BranchTreeContainer: React.FC = () => {
       onCleanWorktrees={handleCleanWorktrees}
       cleaning={cleaning}
       taskSourceByBranch={taskSourceByBranch}
+      tasksByBranch={tasksByBranch}
+      onOpenTask={handleOpenTask}
     />
   );
 };

@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MoreHorizontal, Sparkles, Trash2 } from 'lucide-react';
+import { Clock, MoreHorizontal, Sparkles, Trash2 } from 'lucide-react';
 import { TiltGlass } from '../../ui/TiltGlass';
-import type { BranchNode, PreviewInstance } from '../../types';
+import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
 import { BranchAnalysisPanel } from './BranchAnalysisPanel';
+import { BranchTaskTimeline } from './BranchTaskTimeline';
 
 export interface BranchNodeCardProps {
   branch: BranchNode;
@@ -21,6 +22,9 @@ export interface BranchNodeCardProps {
   aiModel: string;
   /** 若该分支是由 Codex 任务生成（bl/task-*），传入源分支名以提供一键对比 */
   codexSourceRef?: string;
+  /** 与该分支关联的任务列表（按创建时间由新到旧），用于展示数量与展开时间线 */
+  branchTasks?: AgentTask[];
+  onOpenTask?: (taskId: string) => void;
   onTogglePick: (ref: string) => void;
   onToggleExpandAnalysis: (ref: string, hasAnalysis: boolean, isAnalyzing: boolean) => void;
   onCollapseAnalysis: (ref: string) => void;
@@ -48,6 +52,8 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   aiHasKey,
   aiModel,
   codexSourceRef,
+  branchTasks,
+  onOpenTask,
   onTogglePick,
   onToggleExpandAnalysis,
   onCollapseAnalysis,
@@ -59,6 +65,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   onRequestDeleteBranch,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -265,6 +272,23 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
         </span>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {branchTasks && branchTasks.length > 0 && (
+            <button
+              type="button"
+              data-branch-tasks-toggle={branch.ref}
+              aria-expanded={timelineOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                setTimelineOpen((v) => !v);
+              }}
+              className="bl-card-action inline-flex items-center gap-1 font-medium"
+              style={{ color: timelineOpen ? 'var(--accent)' : 'var(--muted)' }}
+              title={`查看该分支关联的 ${branchTasks.length} 个 Codex 任务时间线`}
+            >
+              <Clock size={11} />
+              <span>任务 {branchTasks.length}</span>
+            </button>
+          )}
           {isCodexTaskBranch && (
             <button
               type="button"
@@ -349,6 +373,10 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
           )}
         </div>
       </div>
+
+      {timelineOpen && branchTasks && branchTasks.length > 0 && (
+        <BranchTaskTimeline tasks={branchTasks} onOpenTask={onOpenTask} />
+      )}
     </TiltGlass>
   );
 };

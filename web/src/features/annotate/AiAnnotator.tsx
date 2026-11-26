@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { AnnotatedRegion, AnnotationResult, BranchNode, CompareTarget } from '../../types';
 import { AnnotatorCanvas } from './AnnotatorCanvas';
 import { AnnotatorSidebar } from './AnnotatorSidebar';
+import type { VerificationOverlayConfig } from './RegionOverlay';
 import { SubModeSwitch, type CanvasSubMode } from './SubModeSwitch';
 
 export interface AiAnnotatorProps {
@@ -12,6 +13,8 @@ export interface AiAnnotatorProps {
   onRouteChange: (route: string) => void;
   compareTargets: CompareTarget[];
   result: AnnotationResult | null;
+  verificationOverlay?: VerificationOverlayConfig;
+  verificationHeader?: React.ReactNode;
   loading: boolean;
   progressText: string;
   error: string | null;
@@ -33,6 +36,8 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   onRouteChange,
   compareTargets,
   result,
+  verificationOverlay,
+  verificationHeader,
   loading,
   progressText,
   error,
@@ -124,6 +129,11 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
     <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
       {/* 次级批注工具栏 */}
       <div className="bl-subbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
+        {verificationHeader ? (
+          <div className="flex items-center gap-2.5 text-[13px] min-w-0 flex-1">
+            {verificationHeader}
+          </div>
+        ) : (
         <div className="flex items-center gap-2.5 text-[13.5px]">
           <button
             type="button"
@@ -196,6 +206,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             </button>
           )}
         </div>
+        )}
 
         {result && (
           <SubModeSwitch
@@ -259,6 +270,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           targetRef={targetRef}
           route={route}
           result={result}
+          verificationOverlay={verificationOverlay}
           loading={loading}
           progressText={progressText}
           error={error}
@@ -282,10 +294,11 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
 
         <AnnotatorSidebar
           result={result}
+          verificationOverlay={verificationOverlay}
           rightTab={rightTab}
           selectedId={selectedId}
           checkedIds={checkedIds}
-          onToggleCheck={handleToggleCheck}
+          onToggleCheck={onDispatchToCodex ? handleToggleCheck : undefined}
           onDispatchToCodex={onDispatchToCodex ? handleDispatch : undefined}
           onRightTabChange={setRightTab}
           onToggleSelect={(id) => setSelectedId(selectedId === id ? null : id)}

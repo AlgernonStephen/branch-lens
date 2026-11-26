@@ -1,6 +1,6 @@
 import React, { type RefObject } from 'react';
 import type { AnnotationResult, BranchNode } from '../../types';
-import { RegionOverlay } from './RegionOverlay';
+import { RegionOverlay, type VerificationOverlayConfig } from './RegionOverlay';
 import type { CanvasSubMode } from './SubModeSwitch';
 
 interface AnnotatorCanvasProps {
@@ -9,6 +9,7 @@ interface AnnotatorCanvasProps {
   targetRef: string | null;
   route: string;
   result: AnnotationResult | null;
+  verificationOverlay?: VerificationOverlayConfig;
   loading: boolean;
   progressText: string;
   error: string | null;
@@ -33,6 +34,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
   targetRef,
   route,
   result,
+  verificationOverlay,
   loading,
   progressText,
   error,
@@ -132,7 +134,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
     ) : (
       <div className="w-full max-w-[1080px] flex flex-col">
         {/* 画布顶部极简标尺 */}
-        <div className="w-full flex items-baseline justify-between mb-2.5 text-[11px]">
+        <div className="w-full flex items-baseline justify-between mb-2.5 text-[11px] flex-wrap gap-2">
           <span className="mono" style={{ color: effectiveMode === 'original' ? 'var(--accent)' : 'var(--muted)' }}>
             {effectiveMode === 'original'
               ? `原版 · ${result.baseRef}`
@@ -142,6 +144,22 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
                   ? `左：${result.baseRef}  /  右：${result.targetRef}`
                   : `新版 · ${result.targetRef}`}
           </span>
+          {verificationOverlay && (
+            <div className="flex items-center gap-3 text-[11px] flex-wrap" data-verify-legend="true">
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block w-3 h-2" style={{ border: '2px solid #16a34a', background: 'rgba(22, 163, 74, 0.14)' }} />
+                <span>命中原批注</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block w-3 h-2" style={{ border: '2px solid #d97706', background: 'rgba(217, 119, 6, 0.1)' }} />
+                <span>未命中原批注</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="inline-block w-3 h-2" style={{ border: '2px dashed #dc2626', background: 'rgba(220, 38, 38, 0.1)' }} />
+                <span>副作用区域</span>
+              </span>
+            </div>
+          )}
           <span className="mono" style={{ color: 'var(--faint)' }}>
             {result.imageSize.width}×{result.imageSize.height} · 差异 {(result.totalDiffRatio * 100).toFixed(2)}%
           </span>
@@ -177,6 +195,8 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
                 showBoxes={showBoxes}
                 effectiveMode={effectiveMode}
                 baseImageUrl={result.baseImageUrl}
+                imageSize={result.imageSize}
+                verificationOverlay={verificationOverlay}
                 selectedId={selectedId}
                 hoveredId={hoveredId}
                 onSelectRegion={onSelectRegion}
@@ -224,6 +244,8 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
                 showBoxes={showBoxes}
                 effectiveMode={effectiveMode}
                 baseImageUrl={result.baseImageUrl}
+                imageSize={result.imageSize}
+                verificationOverlay={verificationOverlay}
                 selectedId={selectedId}
                 hoveredId={hoveredId}
                 onSelectRegion={onSelectRegion}
