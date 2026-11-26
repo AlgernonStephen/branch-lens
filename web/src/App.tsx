@@ -710,7 +710,6 @@ export default function App() {
               analysisProgress={analysisProgress}
               onAnalyzeBranch={(ref, force) => void handleAnalyzeBranch(ref, force)}
               onAnalyzeAll={(force) => void handleAnalyzeAllBranches(force)}
-              onOpenSettings={() => setSettingsOpen(true)}
               onCleanWorktrees={() => void handleCleanWorktrees()}
               cleaning={cleaning}
             />

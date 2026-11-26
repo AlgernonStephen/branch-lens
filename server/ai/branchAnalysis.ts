@@ -209,7 +209,6 @@ export async function analyzeBranchEvolution(
         }
     }
     else {
-        fallbackReason = '尚未配置 Google Gemini API Key，当前为基于 Git 提交与代码文件的本地摘要';
         const local = buildLocalBranchFallback(branch, comparedToLabel, commits, gitDiff.files);
         summary = local.summary;
         highlights = local.highlights;

@@ -536,14 +536,9 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
                   {result?.aiPowered ? (
                     <span className="mono">{result.aiProvider}</span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={onOpenSettings}
-                      className="sheet-link text-[12px]"
-                      title="配置 AI Key 启用深度语义批注"
-                    >
-                      本地 · 配AI →
-                    </button>
+                    <span className="mono" style={{ color: 'var(--muted)' }}>
+                      本地解析
+                    </span>
                   )}
                 </div>
               </div>

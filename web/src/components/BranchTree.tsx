@@ -34,7 +34,6 @@ interface BranchTreeProps {
   analysisProgress: string;
   onAnalyzeBranch: (ref: string, forceRefresh?: boolean) => void;
   onAnalyzeAll: (forceRefresh?: boolean) => void;
-  onOpenSettings: () => void;
   onCleanWorktrees: () => void;
   cleaning: boolean;
 }
@@ -79,7 +78,6 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
   analysisProgress,
   onAnalyzeBranch,
   onAnalyzeAll,
-  onOpenSettings,
   onCleanWorktrees,
   cleaning,
 }) => {
@@ -444,23 +442,6 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                     </ul>
                   )}
 
-                  {!analysis.aiPowered && (
-                    <div
-                      className="pt-1.5 flex items-center justify-between gap-2 flex-wrap text-[11px]"
-                      style={{ borderTop: '1px dashed var(--hair)', color: 'var(--muted)' }}
-                    >
-                      <span className="truncate">{analysis.fallbackReason || '当前为本地 Git 差异摘要'}</span>
-                      <button
-                        type="button"
-                        onClick={onOpenSettings}
-                        className="sheet-link shrink-0 text-[11px]"
-                        style={{ color: 'var(--accent)' }}
-                      >
-                        配 Gemini Key →
-                      </button>
-                    </div>
-                  )}
-
                   <div
                     className="pt-1.5 flex items-center justify-between gap-2 text-[11px]"
                     style={{ borderTop: '1px solid var(--hair)' }}
@@ -672,7 +653,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                 title={
                   aiHasKey
                     ? `使用 ${aiModel} 批量分析所有分支与前置版本的差别`
-                    : '批量生成分支与前置版本的差别摘要（在设置中填入 Google Gemini Key 即可启用多模态深度分析）'
+                    : '批量分析所有分支与前置版本的差别'
                 }
               >
                 {batchAnalyzing ? 'AI 分析中…' : '✦ AI 分析全部分支'}
@@ -682,21 +663,10 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                 onClick={onToggleAutoAnalyze}
                 className="bl-pill-action"
                 style={{ fontWeight: autoAnalyze ? 600 : 500 }}
-                title="开启且配置 Gemini Key 后，新分支进来时自动分析它与前置版本的差别"
+                title="新分支进入时自动分析它与前置版本的差别"
               >
                 新分支自动分析：{autoAnalyze ? '开' : '关'}
               </button>
-              {!aiHasKey && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="bl-pill-action"
-                  style={{ color: 'var(--accent)' }}
-                  title="填入你的 Google Gemini API Key 启用免费额度多模态分析"
-                >
-                  配置 Gemini Key →
-                </button>
-              )}
               <button
                 type="button"
                 onClick={onCleanWorktrees}
