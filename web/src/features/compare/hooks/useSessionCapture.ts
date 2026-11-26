@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { api } from '../../../api';
-import { resolveMessageSlot, type FrameSlot } from './useFrameBridge';
+import { resolveMessageSlot, type FrameSlot, type HiddenSlots } from './useFrameBridge';
 
 export interface SessionCaptureOptions {
   iframeARef: RefObject<HTMLIFrameElement | null>;
@@ -9,6 +9,7 @@ export interface SessionCaptureOptions {
   onSessionSaved: () => void;
   isLoginLikeA?: boolean;
   isLoginLikeB?: boolean;
+  hiddenSlots?: HiddenSlots;
 }
 
 export function handleStorageMessage(
@@ -20,6 +21,7 @@ export function handleStorageMessage(
   if (!data || !data.__bl || data.type !== 'bl:storage') return;
   const slot = resolveMessageSlot(ev, options.iframeARef, options.iframeBRef);
   if (!slot) return;
+  if ((slot === 'a' && options.hiddenSlots?.a) || (slot === 'b' && options.hiddenSlots?.b)) return;
   const sibling: FrameSlot = slot === 'a' ? 'b' : 'a';
 
   const local = (data.localStorage || {}) as Record<string, string>;
@@ -55,7 +57,10 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
     onSessionSaved,
     isLoginLikeA,
     isLoginLikeB,
+    hiddenSlots,
   } = options;
+  const hiddenA = !!hiddenSlots?.a;
+  const hiddenB = !!hiddenSlots?.b;
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
@@ -68,11 +73,12 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
           onSessionSaved,
           isLoginLikeA,
           isLoginLikeB,
+          hiddenSlots: { a: hiddenA, b: hiddenB },
         },
         lastStorageHashRef,
       );
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [iframeARef, iframeBRef, postToFrame, onSessionSaved, isLoginLikeA, isLoginLikeB]);
+  }, [iframeARef, iframeBRef, postToFrame, onSessionSaved, isLoginLikeA, isLoginLikeB, hiddenA, hiddenB]);
 }

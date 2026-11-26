@@ -24,6 +24,8 @@ export interface StageLayout {
   isSingleMode: boolean;
   isOverlayReady: boolean;
   isOverlayPending: boolean;
+  hiddenA: boolean;
+  hiddenB: boolean;
   outerScrollClass: string;
   outerScrollStyle: React.CSSProperties | undefined;
   canvasInnerClass: string;
@@ -39,6 +41,23 @@ export interface StageLayout {
   iframeAStyle: React.CSSProperties | undefined;
   iframeBClass: string;
   iframeBStyle: React.CSSProperties | undefined;
+}
+
+export function computeHiddenSlots(
+  viewMode: CompareViewMode,
+  holdingOriginal: boolean,
+  baseUrl: string | null,
+  targetUrl: string | null,
+): { a: boolean; b: boolean } {
+  const showHoldingOriginal = holdingOriginal && !!baseUrl;
+  const isOverlayPending =
+    !showHoldingOriginal &&
+    (viewMode === 'slider' || viewMode === 'blend' || viewMode === 'onion') &&
+    (!baseUrl || !targetUrl);
+  return {
+    a: (!showHoldingOriginal && viewMode === 'single') || (isOverlayPending && !!baseUrl),
+    b: showHoldingOriginal || (isOverlayPending && !!targetUrl),
+  };
 }
 
 export function computeStageLayout(input: StageLayoutInput): StageLayout {
@@ -58,6 +77,7 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
   const isOverlayPending = isOverlayMode && (!baseUrl || !targetUrl);
   const isSplitMode = !showHoldingOriginal && viewMode === 'split';
   const isSingleMode = !showHoldingOriginal && viewMode === 'single';
+  const { a: hiddenA, b: hiddenB } = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
 
   const slotBStyle: React.CSSProperties | undefined = isOverlayReady
     ? viewMode === 'slider'
@@ -67,12 +87,23 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
         : OnionView.getOverlayStyle(opacity)
     : undefined;
 
+  const baseIframeAStyle: React.CSSProperties | undefined =
+    showHoldingOriginal || isOverlayReady
+      ? undefined
+      : { ...frameBoxStyle, border: isAutoViewport ? 0 : '1px solid var(--hair-strong)' };
+
+  const baseIframeBStyle: React.CSSProperties | undefined = isOverlayReady
+    ? undefined
+    : { ...frameBoxStyle, border: isAutoViewport ? 0 : '1px solid var(--hair-strong)' };
+
   return {
     showHoldingOriginal,
     isSplitMode,
     isSingleMode,
     isOverlayReady,
     isOverlayPending,
+    hiddenA,
+    hiddenB,
     outerScrollClass: showHoldingOriginal
       ? viewportHostClass
       : isOverlayReady
@@ -148,16 +179,11 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
       ? 'w-full h-full border-0 bg-white block'
       : isOverlayReady
         ? `w-full h-full border-0 bg-white block ${draggingSlider ? 'pointer-events-none' : ''}`
-        : `bg-white block ${isAutoViewport ? '' : 'mx-auto shadow-sm'}`,
-    iframeAStyle:
-      showHoldingOriginal || isOverlayReady
-        ? undefined
-        : { ...frameBoxStyle, border: isAutoViewport ? 0 : '1px solid var(--hair-strong)' },
+        : `bg-white block ${isAutoViewport ? '' : 'mx-auto shadow-sm'} ${hiddenA ? 'pointer-events-none' : ''}`,
+    iframeAStyle: hiddenA ? { ...baseIframeAStyle, pointerEvents: 'none' } : baseIframeAStyle,
     iframeBClass: isOverlayReady
       ? 'w-full h-full border-0 bg-white block'
-      : `bg-white block ${isAutoViewport ? '' : 'mx-auto shadow-sm'}`,
-    iframeBStyle: isOverlayReady
-      ? undefined
-      : { ...frameBoxStyle, border: isAutoViewport ? 0 : '1px solid var(--hair-strong)' },
+      : `bg-white block ${isAutoViewport ? '' : 'mx-auto shadow-sm'} ${hiddenB ? 'pointer-events-none' : ''}`,
+    iframeBStyle: hiddenB ? { ...baseIframeBStyle, pointerEvents: 'none' } : baseIframeBStyle,
   };
 }

@@ -112,7 +112,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           style={layout.canvasInnerStyle}
         >
           {/* 槽位 A：始终保持 slot-a > host-a > iframe-a 路径与 key 不变 */}
-          <div key="slot-a" className={layout.slotAClass}>
+          <div key="slot-a" className={layout.slotAClass} aria-hidden={layout.hiddenA ? 'true' : undefined}>
             {layout.isSplitMode ? <SplitView.Header slot="A" label={baseLabel} url={baseUrl} /> : null}
             <div key="host-a" className={layout.hostAClass} style={layout.hostAStyle}>
               {baseUrl ? (
@@ -127,6 +127,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                         ? '叠加原版'
                         : `原版-${baseRef}`
                   }
+                  aria-hidden={layout.hiddenA ? 'true' : undefined}
+                  tabIndex={layout.hiddenA ? -1 : undefined}
                   style={layout.iframeAStyle}
                   className={layout.iframeAClass}
                 />
@@ -160,7 +162,12 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           </div>
 
           {/* 槽位 B：始终保持 slot-b > host-b > iframe-b 路径与 key 不变 */}
-          <div key="slot-b" className={layout.slotBClass} style={layout.slotBStyle}>
+          <div
+            key="slot-b"
+            className={layout.slotBClass}
+            style={layout.slotBStyle}
+            aria-hidden={layout.hiddenB ? 'true' : undefined}
+          >
             {layout.isSplitMode ? (
               <SplitView.Header slot="B" label={targetLabel} url={targetUrl} />
             ) : layout.isSingleMode ? (
@@ -179,6 +186,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                         ? '叠加新版'
                         : `新版-${targetRef}`
                   }
+                  aria-hidden={layout.hiddenB ? 'true' : undefined}
+                  tabIndex={layout.hiddenB ? -1 : undefined}
                   style={layout.iframeBStyle}
                   className={layout.iframeBClass}
                 />

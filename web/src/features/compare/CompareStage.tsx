@@ -11,6 +11,7 @@ import { useSpotlight } from './hooks/useSpotlight';
 import { buildFrameUrl } from './lib/buildFrameUrl';
 import { computeLiveDiffs } from './lib/computeLiveDiffs';
 import { StageCanvas } from './views/StageCanvas';
+import { computeHiddenSlots } from './views/stageLayout';
 
 export type { CompareViewMode };
 
@@ -69,11 +70,6 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const iframeARef = useRef<HTMLIFrameElement>(null);
   const iframeBRef = useRef<HTMLIFrameElement>(null);
 
-  const bridgeA = useFrameBridge(iframeARef, 'a', route);
-  const bridgeB = useFrameBridge(iframeBRef, 'b', route);
-  const { post: postA, rescan: rescanA, resetSnapshot: resetSnapshotA } = bridgeA;
-  const { post: postB, rescan: rescanB, resetSnapshot: resetSnapshotB } = bridgeB;
-
   const baseInst = baseRef ? instances[baseRef] : undefined;
   const targetInst = targetRef ? instances[targetRef] : undefined;
   const baseLabel = branches.find((b) => b.ref === baseRef)?.label || baseRef || '未选择';
@@ -81,6 +77,13 @@ export const CompareStage: React.FC<CompareStageProps> = ({
 
   const baseUrl = buildFrameUrl(baseInst?.status === 'ready' ? baseInst.previewUrl : null, route, reloadNonce, 'a');
   const targetUrl = buildFrameUrl(targetInst?.status === 'ready' ? targetInst.previewUrl : null, route, reloadNonce, 'b');
+  const hiddenSlots = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
+  const anySlotHidden = hiddenSlots.a || hiddenSlots.b;
+
+  const bridgeA = useFrameBridge(iframeARef, 'a', route, hiddenSlots.a);
+  const bridgeB = useFrameBridge(iframeBRef, 'b', route, hiddenSlots.b);
+  const { post: postA, rescan: rescanA, resetSnapshot: resetSnapshotA } = bridgeA;
+  const { post: postB, rescan: rescanB, resetSnapshot: resetSnapshotB } = bridgeB;
 
   const liveDiffs = useMemo(
     () => computeLiveDiffs(bridgeA.snapshot, bridgeB.snapshot),
@@ -97,12 +100,12 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   );
 
   const triggerDomRescan = useCallback(() => {
-    rescanA();
-    rescanB();
-  }, [rescanA, rescanB]);
+    if (!hiddenSlots.a) rescanA();
+    if (!hiddenSlots.b) rescanB();
+  }, [rescanA, rescanB, hiddenSlots.a, hiddenSlots.b]);
 
   const { spotlightEnabled, activeDiffIdx, toggleSpotlight, resetActiveDiff, focusDiffSpot } =
-    useSpotlight(liveDiffs, postToFrame);
+    useSpotlight(liveDiffs, postToFrame, anySlotHidden);
 
   useEffect(() => {
     resetSnapshotA();
@@ -110,7 +113,12 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     resetActiveDiff();
   }, [route, baseRef, targetRef, reloadNonce, resetSnapshotA, resetSnapshotB, resetActiveDiff]);
 
-  useScrollSync(syncEnabled, { iframeARef, iframeBRef, postToFrame, rescanAll: triggerDomRescan });
+  useEffect(() => {
+    if (hiddenSlots.a && document.activeElement === iframeARef.current) iframeARef.current?.blur();
+    if (hiddenSlots.b && document.activeElement === iframeBRef.current) iframeBRef.current?.blur();
+  }, [hiddenSlots.a, hiddenSlots.b]);
+
+  useScrollSync(syncEnabled, { iframeARef, iframeBRef, postToFrame, rescanAll: triggerDomRescan, hiddenSlots });
   useSessionCapture({
     iframeARef,
     iframeBRef,
@@ -118,6 +126,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     onSessionSaved,
     isLoginLikeA: bridgeA.snapshot?.isLoginLike,
     isLoginLikeB: bridgeB.snapshot?.isLoginLike,
+    hiddenSlots,
   });
 
   useEffect(() => {
@@ -181,7 +190,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         route={route}
         onRouteChange={onRouteChange}
         compareTargets={compareTargets}
-        liveDiffs={liveDiffs}
+        liveDiffs={anySlotHidden ? [] : liveDiffs}
         activeDiffIdx={activeDiffIdx}
         baseUrl={baseUrl}
         targetUrl={targetUrl}

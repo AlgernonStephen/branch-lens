@@ -3,6 +3,11 @@ import type { DomSnapshot } from '../lib/computeLiveDiffs';
 
 export type FrameSlot = 'a' | 'b';
 
+export interface HiddenSlots {
+  a: boolean;
+  b: boolean;
+}
+
 export function resolveMessageSlot(
   ev: MessageEvent,
   iframeARef: RefObject<HTMLIFrameElement | null>,
@@ -27,6 +32,7 @@ export function useFrameBridge(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   slot: FrameSlot,
   route = '/',
+  paused = false,
 ): FrameBridge {
   const [snapshot, setSnapshot] = useState<DomSnapshot | null>(null);
 
@@ -51,6 +57,7 @@ export function useFrameBridge(
   }, []);
 
   useEffect(() => {
+    if (paused) return;
     const onMessage = (ev: MessageEvent) => {
       const data = ev.data;
       if (!data || !data.__bl || data.type !== 'bl:dom-snapshot') return;
@@ -72,7 +79,7 @@ export function useFrameBridge(
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [iframeRef, slot, route]);
+  }, [iframeRef, slot, route, paused]);
 
   return { snapshot, post, rescan, resetSnapshot };
 }
