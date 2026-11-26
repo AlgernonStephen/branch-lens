@@ -2,7 +2,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { promisify } from 'node:util';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../../core/processTree.js';
-import type { AgentEventBrief } from '../../types.js';
+import type { AgentEventBrief, TaskPlan } from '../../types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -31,6 +31,18 @@ export interface CodexRunOptions {
     images: string[];
     schemaPath: string;
     resultPath: string;
+    /**
+     * 若提供，优先调用 `codex exec resume` 续接已有会话：
+     * - 实测 `codex exec resume` 支持：`-m`、`-i`、`--json`、`--output-schema`、`-o`、`-c key=value`、`--ephemeral`；
+     * - 实测 `codex exec resume` 不支持：`-s`（sandbox）与 `-C`（工作目录）；
+     * - 因此 resume 时改用 `-c sandbox_mode="<sandbox>"` 配置沙箱，并通过 `spawn(..., { cwd: worktreePath })` 切换目录；
+     * - 若 CLI 拒绝该配置项或会话不可恢复，且提供了 `fallbackPrompt`，适配器会自动退回为新开会话（`codex exec -s <sandbox> -C <wt>`）并附带已确认方案全文。
+     */
+    resumeSessionId?: string;
+    /** resume 不可用时退回新开会话所使用的完整提示词（含已确认方案或完整上下文） */
+    fallbackPrompt?: string;
+    /** resume 退回新开会话时使用的附图列表（默认沿用 options.images） */
+    fallbackImages?: string[];
     timeoutMs?: number;
     cancelGraceMs?: number;
     onPid?: (pid: number) => void | Promise<void>;
@@ -48,7 +60,14 @@ export interface CodexRunOutcome {
     error?: string;
     /** 若终止进程树本身发生错误（如 EPERM / taskkill 失败），设为 true，调用方严禁继续清理 worktree */
     terminationFailed?: boolean;
+    /** 本次是否实际经由 `codex exec resume` 完成 */
+    usedResume?: boolean;
+    /** 若 resume 失败并自动退回新会话，记录退回原因供诊断 */
+    fallbackReason?: string;
     structured?: CodexStructuredResult;
+    /** 通用原始结构化 JSON（如 plan.schema.json 的 TaskPlan 输出） */
+    rawStructured?: unknown;
+    planStructured?: TaskPlan;
 }
 
 export interface AgentAdapter {
@@ -63,6 +82,7 @@ interface ParsedCodexLine {
     sessionId?: string;
     turnFailedMessage?: string;
     topLevelErrorMessage?: string;
+    hasWorkProgress?: boolean;
 }
 
 function extractMessageText(value: unknown): string {
@@ -132,6 +152,35 @@ function formatFileChangeItem(item: Record<string, unknown>): string {
     return `文件改动：${extractMessageText(item) || '已更新工作区文件'}`;
 }
 
+function isTaskPlanShape(value: unknown): value is TaskPlan {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return false;
+    const obj = value as Record<string, unknown>;
+    return typeof obj.summary === 'string'
+        && Array.isArray(obj.steps)
+        && Array.isArray(obj.files)
+        && Array.isArray(obj.risks)
+        && Array.isArray(obj.questions);
+}
+
+/**
+ * 判断一次 `codex exec resume` 失败是否属于 CLI 参数/配置项不兼容或会话无法续接，
+ * 仅在此类“未产生实际改动的前置失败”下自动退回为新开会话，避免吞掉真实的执行失败。
+ */
+function isRecoverableResumeError(reason: string, hadWorkProgress: boolean): boolean {
+    if (hadWorkProgress)
+        return false;
+    return /unknown|unexpected|unrecognized|invalid.*(arg|option|flag|config|override|sandbox|session|thread)|sandbox_mode|not\s+found.*(session|thread)|session.*not\s+found|thread.*not\s+found|cannot\s+resume|failed\s+to\s+resume|usage:\s*codex/i.test(reason);
+}
+
+function validateSafeSessionId(sessionId: string): string | undefined {
+    const trimmed = sessionId.trim();
+    if (!trimmed || trimmed.startsWith('-') || /[\x00-\x20\x7f]/.test(trimmed)) {
+        return undefined;
+    }
+    return trimmed;
+}
+
 /**
  * 解析单行 Codex `--json` 输出：
  * - 严格区分 `item.type === 'error'`（Codex 启动/运行期的非致命警告，不代表任务失败）与
@@ -176,6 +225,7 @@ export function parseCodexJsonLine(rawLine: string): ParsedCodexLine {
     if (type === 'turn.completed') {
         return {
             sessionId,
+            hasWorkProgress: true,
             brief: { ts, kind: 'status', text: '任务轮次执行完成' }
         };
     }
@@ -210,12 +260,14 @@ export function parseCodexJsonLine(rawLine: string): ParsedCodexLine {
         if (itemType === 'command_execution') {
             return {
                 sessionId,
+                hasWorkProgress: true,
                 brief: { ts, kind: 'command', text: formatCommandItem(item) }
             };
         }
         if (itemType === 'file_change') {
             return {
                 sessionId,
+                hasWorkProgress: true,
                 brief: { ts, kind: 'file_change', text: formatFileChangeItem(item) }
             };
         }
@@ -255,6 +307,16 @@ export interface CodexAdapterOptions {
     terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
 }
 
+/**
+ * Codex CLI 适配器：
+ * - 方案阶段 / 新会话：`codex exec --json -m <model> -C <wt> -s <sandbox> [-i <img>...] --output-schema <schema> -o <out> <prompt>`
+ * - 续接会话（执行 / 追问）：基于实测结果，`codex exec resume` 支持 `-m`、`-i`、`--json`、`--output-schema`、`-o`、`-c key=value`、`--ephemeral`，
+ *   但不支持 `-s` 与 `-C`。因此续接调用采用：
+ *   `codex exec resume --json -m <model> -c sandbox_mode="<sandbox>" [-i <img>...] --output-schema <schema> -o <out> <sessionId> <prompt>`
+ *   并经由 `spawn(..., { cwd: worktreePath })` 绑定工作目录；若 CLI 拒绝 `sandbox_mode` 或会话无法续接，
+ *   则自动退回新开会话并在提示词中附带已确认的方案全文。
+ * - 严禁传递 `--dangerously-bypass-approvals-and-sandbox`，所有参数均以数组传入（`shell: false`）。
+ */
 export class CodexAdapter implements AgentAdapter {
     readonly id = 'codex' as const;
     private active = new Map<string, ActiveCodexProcess>();
@@ -305,6 +367,46 @@ export class CodexAdapter implements AgentAdapter {
         return true;
     }
 
+    private buildFreshArgs(
+        model: string,
+        options: CodexRunOptions,
+        prompt: string,
+        images: string[]
+    ): string[] {
+        return [
+            'exec',
+            '--json',
+            '-m', model,
+            '-C', options.worktreePath,
+            '-s', options.sandbox,
+            ...images.flatMap(img => ['-i', img]),
+            '--output-schema', options.schemaPath,
+            '-o', options.resultPath,
+            prompt
+        ];
+    }
+
+    private buildResumeArgs(
+        model: string,
+        options: CodexRunOptions,
+        sessionId: string
+    ): string[] {
+        // 注意：codex exec resume 不支持 -s 与 -C；工作目录通过 spawn 的 cwd 传入，沙箱通过 -c sandbox_mode="..." 传入；
+        // 将 --output-schema 与 -o 放在 -i 之后，避免 CLI 解析多值参数时误吞位置参数 sessionId。
+        return [
+            'exec',
+            'resume',
+            '--json',
+            '-m', model,
+            '-c', `sandbox_mode="${options.sandbox}"`,
+            ...options.images.flatMap(img => ['-i', img]),
+            '--output-schema', options.schemaPath,
+            '-o', options.resultPath,
+            sessionId,
+            options.prompt
+        ];
+    }
+
     async run(options: CodexRunOptions): Promise<CodexRunOutcome> {
         if (options.sandbox !== 'workspace-write' && options.sandbox !== 'read-only') {
             throw new Error(`不允许的 Codex 沙箱级别：${String(options.sandbox)}`);
@@ -314,18 +416,56 @@ export class CodexAdapter implements AgentAdapter {
             throw new Error(`无效的 Codex 模型名称：${options.model}`);
         }
 
-        const args: string[] = [
-            'exec',
-            '--json',
-            '-m', model,
-            '-C', options.worktreePath,
-            '-s', options.sandbox,
-            ...options.images.flatMap(img => ['-i', img]),
-            '--output-schema', options.schemaPath,
-            '-o', options.resultPath,
-            options.prompt
-        ];
+        const safeResumeId = options.resumeSessionId ? validateSafeSessionId(options.resumeSessionId) : undefined;
+        if (safeResumeId) {
+            const resumeArgs = this.buildResumeArgs(model, options, safeResumeId);
+            const attempt = await this.executeOnce(options, resumeArgs, true);
+            if (
+                attempt.outcome.status === 'failed'
+                && !attempt.outcome.terminationFailed
+                && attempt.outcome.processExitConfirmed
+                && options.fallbackPrompt
+                && isRecoverableResumeError(attempt.outcome.error || '', attempt.hadWorkProgress)
+            ) {
+                const reason = attempt.outcome.error || 'resume 参数或会话不可用';
+                await options.onEvent?.(
+                    JSON.stringify({ type: 'branch_lens.resume_fallback', reason }),
+                    {
+                        ts: new Date().toISOString(),
+                        kind: 'status',
+                        text: `codex exec resume 不可用（${reason}），已自动退回为新开会话并附带已确认方案全文`
+                    }
+                );
+                const freshArgs = this.buildFreshArgs(
+                    model,
+                    options,
+                    options.fallbackPrompt,
+                    options.fallbackImages ?? options.images
+                );
+                const fallbackAttempt = await this.executeOnce(options, freshArgs, false);
+                return {
+                    ...fallbackAttempt.outcome,
+                    usedResume: false,
+                    fallbackReason: reason
+                };
+            }
+            return attempt.outcome;
+        }
 
+        const prompt = options.fallbackPrompt && options.resumeSessionId ? options.fallbackPrompt : options.prompt;
+        const images = options.fallbackPrompt && options.resumeSessionId
+            ? (options.fallbackImages ?? options.images)
+            : options.images;
+        const freshArgs = this.buildFreshArgs(model, options, prompt, images);
+        const attempt = await this.executeOnce(options, freshArgs, false);
+        return attempt.outcome;
+    }
+
+    private async executeOnce(
+        options: CodexRunOptions,
+        args: string[],
+        usedResume: boolean
+    ): Promise<{ outcome: CodexRunOutcome; hadWorkProgress: boolean }> {
         const timeoutMs = options.timeoutMs ?? 20 * 60 * 1000;
         const cancelGraceMs = options.cancelGraceMs ?? 5000;
 
@@ -344,9 +484,10 @@ export class CodexAdapter implements AgentAdapter {
         this.active.set(options.taskId, record);
 
         const codexPid = typeof child.pid === 'number' && child.pid > 0 ? child.pid : undefined;
-        let codexSessionId: string | undefined;
+        let codexSessionId: string | undefined = usedResume ? options.resumeSessionId : undefined;
         let turnFailedMessage: string | undefined;
         let topLevelErrorMessage: string | undefined;
+        let hadWorkProgress = false;
         let timedOut = false;
         let stdoutBuffer = '';
         let stderrText = '';
@@ -359,7 +500,10 @@ export class CodexAdapter implements AgentAdapter {
             if (!trimmed)
                 return;
             const parsed = parseCodexJsonLine(trimmed);
-            if (parsed.sessionId && !codexSessionId) {
+            if (parsed.hasWorkProgress) {
+                hadWorkProgress = true;
+            }
+            if (parsed.sessionId && (!codexSessionId || !usedResume)) {
                 codexSessionId = parsed.sessionId;
                 const sid = codexSessionId;
                 eventQueue = eventQueue.then(() => options.onSessionId?.(sid)).catch(() => {});
@@ -429,7 +573,6 @@ export class CodexAdapter implements AgentAdapter {
 
         clearTimeout(timer);
 
-        // 若被取消或超时，务必等待整个进程树终止尝试完成；若终止本身失败则绝不吞错
         let terminationErr: Error | undefined = exitResult.terminationErr || record.terminationError || timeoutTerminationError;
         if (record.cancelPromise) {
             try {
@@ -452,49 +595,65 @@ export class CodexAdapter implements AgentAdapter {
 
         if (terminationErr) {
             return {
-                status: record.cancelled ? 'cancelled' : 'failed',
-                exitCode: exitResult.code,
-                codexSessionId,
-                codexPid,
-                processExitConfirmed: false,
-                terminationFailed: true,
-                error: `终止 Codex 进程树失败，已保留临时工作区：${terminationErr.message}`
+                hadWorkProgress,
+                outcome: {
+                    status: record.cancelled ? 'cancelled' : 'failed',
+                    exitCode: exitResult.code,
+                    codexSessionId,
+                    codexPid,
+                    processExitConfirmed: false,
+                    terminationFailed: true,
+                    usedResume,
+                    error: `终止 Codex 进程树失败，已保留临时工作区：${terminationErr.message}`
+                }
             };
         }
 
         if (record.cancelled) {
             return {
-                status: 'cancelled',
-                exitCode: exitResult.code,
-                codexSessionId,
-                codexPid,
-                processExitConfirmed: true
+                hadWorkProgress,
+                outcome: {
+                    status: 'cancelled',
+                    exitCode: exitResult.code,
+                    codexSessionId,
+                    codexPid,
+                    processExitConfirmed: true,
+                    usedResume
+                }
             };
         }
 
         if (timedOut) {
             const minutes = Math.max(1, Math.round(timeoutMs / 60000));
             return {
-                status: 'failed',
-                exitCode: exitResult.code,
-                codexSessionId,
-                codexPid,
-                processExitConfirmed: true,
-                error: `Codex 任务执行超时（超过 ${minutes} 分钟）`
+                hadWorkProgress,
+                outcome: {
+                    status: 'failed',
+                    exitCode: exitResult.code,
+                    codexSessionId,
+                    codexPid,
+                    processExitConfirmed: true,
+                    usedResume,
+                    error: `Codex 任务执行超时（超过 ${minutes} 分钟）`
+                }
             };
         }
 
         if (exitResult.spawnErr) {
             const code = (exitResult.spawnErr as NodeJS.ErrnoException).code;
             return {
-                status: 'failed',
-                exitCode: null,
-                codexSessionId,
-                codexPid,
-                processExitConfirmed: true,
-                error: code === 'ENOENT'
-                    ? '未检测到 codex 命令，请先安装 Codex CLI'
-                    : `启动 Codex 失败：${exitResult.spawnErr.message}`
+                hadWorkProgress,
+                outcome: {
+                    status: 'failed',
+                    exitCode: null,
+                    codexSessionId,
+                    codexPid,
+                    processExitConfirmed: true,
+                    usedResume,
+                    error: code === 'ENOENT'
+                        ? '未检测到 codex 命令，请先安装 Codex CLI'
+                        : `启动 Codex 失败：${exitResult.spawnErr.message}`
+                }
             };
         }
 
@@ -505,23 +664,37 @@ export class CodexAdapter implements AgentAdapter {
                 || stderrText.trim()
                 || `Codex 执行失败（退出码 ${exitResult.code}）`;
             return {
-                status: 'failed',
-                exitCode: exitResult.code,
-                codexSessionId,
-                codexPid,
-                processExitConfirmed: true,
-                error: reason
+                hadWorkProgress,
+                outcome: {
+                    status: 'failed',
+                    exitCode: exitResult.code,
+                    codexSessionId,
+                    codexPid,
+                    processExitConfirmed: true,
+                    usedResume,
+                    error: reason
+                }
             };
         }
 
         let structured: CodexStructuredResult | undefined;
+        let rawStructured: unknown;
+        let planStructured: TaskPlan | undefined;
         try {
             const rawOut = (await fs.readFile(options.resultPath, 'utf8')).trim();
             if (rawOut) {
                 try {
-                    structured = JSON.parse(rawOut) as CodexStructuredResult;
+                    const parsedJson = JSON.parse(rawOut) as unknown;
+                    rawStructured = parsedJson;
+                    if (isTaskPlanShape(parsedJson)) {
+                        planStructured = parsedJson;
+                    }
+                    if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+                        structured = parsedJson as CodexStructuredResult;
+                    }
                 }
                 catch {
+                    rawStructured = rawOut;
                     structured = { summary: rawOut };
                 }
             }
@@ -530,12 +703,18 @@ export class CodexAdapter implements AgentAdapter {
         }
 
         return {
-            status: 'succeeded',
-            exitCode: 0,
-            codexSessionId,
-            codexPid,
-            processExitConfirmed: true,
-            structured
+            hadWorkProgress,
+            outcome: {
+                status: 'succeeded',
+                exitCode: 0,
+                codexSessionId,
+                codexPid,
+                processExitConfirmed: true,
+                usedResume,
+                structured,
+                rawStructured,
+                planStructured
+            }
         };
     }
 }

@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
+import { assertValidTaskTransition, RECOVERABLE_INTERRUPTED_STATUSES } from './stateMachine.js';
 import type { AgentEventBrief, AgentTask } from '../types.js';
 
 export function validateTaskId(id: unknown): string {
@@ -38,6 +39,11 @@ interface StoredEventLine {
     raw: string;
 }
 
+export interface TaskBranchLink {
+    taskId: string;
+    sourceRef: string;
+}
+
 function normalizeVersion(value: unknown): number {
     return typeof value === 'number' && Number.isFinite(value) && value >= 0
         ? Math.floor(value)
@@ -50,9 +56,66 @@ function normalizeSeq(value: unknown): number | undefined {
         : undefined;
 }
 
+function sortTasksNewestFirst(tasks: AgentTask[]): AgentTask[] {
+    return [...tasks].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+}
+
+function buildBranchMapFromTasks(tasks: AgentTask[]): Map<string, TaskBranchLink> {
+    const map = new Map<string, TaskBranchLink>();
+    // tasks 已按创建时间由新到旧排列，同名分支取最新任务
+    for (const t of tasks) {
+        if (t.taskBranch && t.taskBranch.startsWith('bl/task-') && !map.has(t.taskBranch)) {
+            map.set(t.taskBranch, {
+                taskId: t.id,
+                sourceRef: t.sourceRef
+            });
+        }
+    }
+    return map;
+}
+
 export class TaskStore {
     private writeChains = new Map<string, Promise<unknown>>();
     private eventSeqs = new Map<string, number>();
+    /** 按 `${dataHome()}:${repoHash}` 缓存任务列表与 bl/task-* 分支映射，避免 inspectRepo 重复扫盘 */
+    private listCache = new Map<string, AgentTask[]>();
+    private branchMapCache = new Map<string, Map<string, TaskBranchLink>>();
+    private diskScanCounter = 0;
+
+    get diskScans(): number {
+        return this.diskScanCounter;
+    }
+
+    private cacheKey(validHash: string): string {
+        return `${dataHome()}:${validHash}`;
+    }
+
+    private updateCachedTask(validHash: string, task: AgentTask): void {
+        const key = this.cacheKey(validHash);
+        const existing = this.listCache.get(key);
+        if (!existing) {
+            // 尚未预热列表缓存时，仅使分支索引失效即可（下次按需扫描）
+            this.branchMapCache.delete(key);
+            return;
+        }
+        const idx = existing.findIndex(item => item.id === task.id);
+        const nextList = idx === -1
+            ? sortTasksNewestFirst([task, ...existing])
+            : sortTasksNewestFirst(existing.map((item, i) => (i === idx ? task : item)));
+        this.listCache.set(key, nextList);
+        this.branchMapCache.set(key, buildBranchMapFromTasks(nextList));
+    }
+
+    invalidateCache(repoHash?: string): void {
+        if (!repoHash) {
+            this.listCache.clear();
+            this.branchMapCache.clear();
+            return;
+        }
+        const key = this.cacheKey(validateRepoHash(repoHash));
+        this.listCache.delete(key);
+        this.branchMapCache.delete(key);
+    }
 
     private enqueueWrite<T>(key: string, fn: () => Promise<T>): Promise<T> {
         const prev = this.writeChains.get(key) ?? Promise.resolve();
@@ -83,31 +146,64 @@ export class TaskStore {
         return path.join(this.taskDir(repoHash, id), 'events.jsonl');
     }
 
+    planFilePath(repoHash: string, id: string): string {
+        return path.join(this.taskDir(repoHash, id), 'plan.json');
+    }
+
     resultFilePath(repoHash: string, id: string): string {
         return path.join(this.taskDir(repoHash, id), 'result.json');
     }
 
-    async list(repoHash: string): Promise<AgentTask[]> {
-        const root = this.tasksRoot(repoHash);
+    async list(repoHash: string, opts: { forceReload?: boolean } = {}): Promise<AgentTask[]> {
+        const validHash = validateRepoHash(repoHash);
+        const key = this.cacheKey(validHash);
+        if (!opts.forceReload) {
+            const cached = this.listCache.get(key);
+            if (cached) {
+                return cached.map(t => ({ ...t }));
+            }
+        }
+
+        this.diskScanCounter++;
+        const root = this.tasksRoot(validHash);
         let dirs: string[];
         try {
             dirs = await fs.readdir(root);
         }
         catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                this.listCache.set(key, []);
+                this.branchMapCache.set(key, new Map());
                 return [];
+            }
             throw error;
         }
         const tasks: AgentTask[] = [];
         for (const dir of dirs) {
             if (!/^[a-zA-Z0-9_-]{1,64}$/.test(dir))
                 continue;
-            const task = await this.get(repoHash, dir);
+            const task = await this.get(validHash, dir);
             if (task)
                 tasks.push(task);
         }
-        tasks.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-        return tasks;
+        const sorted = sortTasksNewestFirst(tasks);
+        this.listCache.set(key, sorted);
+        this.branchMapCache.set(key, buildBranchMapFromTasks(sorted));
+        return sorted.map(t => ({ ...t }));
+    }
+
+    /**
+     * 查询 `bl/task-* -> { taskId, sourceRef }` 映射（走内存缓存，避免 inspectRepo 每次扫盘）。
+     */
+    async getTaskBranchMap(repoHash: string): Promise<Map<string, TaskBranchLink>> {
+        const validHash = validateRepoHash(repoHash);
+        const key = this.cacheKey(validHash);
+        const cached = this.branchMapCache.get(key);
+        if (cached) {
+            return new Map(cached);
+        }
+        await this.list(validHash);
+        return new Map(this.branchMapCache.get(key) ?? []);
     }
 
     async get(repoHash: string, id: string): Promise<AgentTask | null> {
@@ -130,12 +226,14 @@ export class TaskStore {
     async create(task: AgentTask): Promise<AgentTask> {
         const validHash = validateRepoHash(task.repoHash);
         const validId = validateTaskId(task.id);
-        return this.enqueueWrite(`${validHash}:${validId}`, async () => {
+        return this.enqueueWrite(`${this.cacheKey(validHash)}:${validId}`, async () => {
             const saved: AgentTask = {
                 ...task,
-                version: Math.max(1, normalizeVersion(task.version))
+                version: Math.max(1, normalizeVersion(task.version)),
+                timeline: task.timeline ?? [{ ts: task.createdAt, status: task.status }]
             };
             await writeJsonAtomic(this.taskFilePath(validHash, validId), saved);
+            this.updateCachedTask(validHash, saved);
             return saved;
         });
     }
@@ -143,28 +241,50 @@ export class TaskStore {
     async update(
         repoHash: string,
         id: string,
-        patch: Partial<AgentTask> | ((current: AgentTask) => AgentTask)
+        patch: Partial<AgentTask> | ((current: AgentTask) => AgentTask),
+        options: { timelineMessage?: string } = {}
     ): Promise<AgentTask> {
         const validHash = validateRepoHash(repoHash);
         const validId = validateTaskId(id);
-        return this.enqueueWrite(`${validHash}:${validId}`, async () => {
+        return this.enqueueWrite(`${this.cacheKey(validHash)}:${validId}`, async () => {
             const current = await this.get(validHash, validId);
             if (!current) {
                 throw new HttpError(404, `任务「${validId}」不存在`);
             }
             const nextVersion = normalizeVersion(current.version) + 1;
+            const now = new Date().toISOString();
             const nextBase: AgentTask = typeof patch === 'function'
                 ? patch(current)
                 : {
                     ...current,
                     ...patch,
-                    updatedAt: new Date().toISOString()
+                    updatedAt: now
                 };
+
+            // 显式状态机强校验：任何跨状态持久化都必须通过 TASK_TRANSITIONS 迁移表
+            if (nextBase.status !== current.status) {
+                assertValidTaskTransition(validId, current.status, nextBase.status);
+            }
+
+            let timeline = nextBase.timeline ?? current.timeline ?? [];
+            if (nextBase.status !== current.status || options.timelineMessage) {
+                timeline = [
+                    ...timeline,
+                    {
+                        ts: nextBase.updatedAt || now,
+                        status: nextBase.status,
+                        ...(options.timelineMessage ? { message: options.timelineMessage } : {})
+                    }
+                ];
+            }
+
             const next: AgentTask = {
                 ...nextBase,
+                timeline,
                 version: nextVersion
             };
             await writeJsonAtomic(this.taskFilePath(validHash, validId), next);
+            this.updateCachedTask(validHash, next);
             return next;
         });
     }
@@ -172,7 +292,7 @@ export class TaskStore {
     async appendEvent(repoHash: string, id: string, rawLine: string, brief: AgentEventBrief): Promise<AgentEventBrief> {
         const validHash = validateRepoHash(repoHash);
         const validId = validateTaskId(id);
-        const seqKey = `${validHash}:${validId}`;
+        const seqKey = `${this.cacheKey(validHash)}:${validId}`;
         return this.enqueueWrite(`events:${seqKey}`, async () => {
             const file = this.eventsFilePath(validHash, validId);
             let currentSeq = this.eventSeqs.get(seqKey);
@@ -248,7 +368,7 @@ export class TaskStore {
     }
 
     /**
-     * 服务启动时恢复：将遗留为 running / planning 状态的任务标记为 interrupted，
+     * 服务启动时恢复：将遗留为 planning / running / committing / verifying 状态的任务标记为 interrupted，
      * 避免服务意外重启后任务永久卡在运行中。
      */
     async recoverInterrupted(targetRepoHash?: string): Promise<number> {
@@ -271,22 +391,29 @@ export class TaskStore {
         let recovered = 0;
         const now = new Date().toISOString();
         for (const hash of repoHashes) {
-            const tasks = await this.list(hash);
+            const tasks = await this.list(hash, { forceReload: true });
             for (const task of tasks) {
-                if (task.status === 'running' || task.status === 'planning' || task.status === 'committing') {
-                    await this.enqueueWrite(`${hash}:${task.id}`, async () => {
+                if (RECOVERABLE_INTERRUPTED_STATUSES.has(task.status)) {
+                    await this.enqueueWrite(`${this.cacheKey(hash)}:${task.id}`, async () => {
                         const latest = await this.get(hash, task.id);
-                        if (!latest || (latest.status !== 'running' && latest.status !== 'planning' && latest.status !== 'committing'))
+                        if (!latest || !RECOVERABLE_INTERRUPTED_STATUSES.has(latest.status))
                             return;
-                        await writeJsonAtomic(this.taskFilePath(hash, task.id), {
+                        assertValidTaskTransition(task.id, latest.status, 'interrupted');
+                        const nextTask: AgentTask = {
                             ...latest,
                             status: 'interrupted',
                             // 安全底线：重启恢复时只要 worktreePath 存在，一律设为 false（无论是否记录 codexPid）
                             processExitConfirmed: latest.worktreePath ? false : true,
                             error: '服务重启，任务已中断',
+                            timeline: [
+                                ...(latest.timeline ?? []),
+                                { ts: now, status: 'interrupted', message: '服务重启，任务已中断' }
+                            ],
                             version: normalizeVersion(latest.version) + 1,
                             updatedAt: now
-                        } satisfies AgentTask);
+                        };
+                        await writeJsonAtomic(this.taskFilePath(hash, task.id), nextTask);
+                        this.updateCachedTask(hash, nextTask);
                         recovered++;
                     });
                 }

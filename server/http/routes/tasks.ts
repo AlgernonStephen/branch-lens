@@ -3,12 +3,30 @@ import type { AppContext } from '../../context.js';
 import { git, repoHash } from '../../git/tree.js';
 import { validateTaskId } from '../../agent/taskStore.js';
 import { HttpError } from '../errors.js';
-import type { AgentStatusResponse, CreateTaskRequest } from '../../types.js';
+import type {
+    AcceptTaskRequest,
+    AgentStatusResponse,
+    ApproveTaskPlanRequest,
+    CreateTaskRequest,
+    FollowUpTaskRequest,
+    RejectTaskPlanRequest
+} from '../../types.js';
 
-async function readJsonObjectBody(req: { json: () => Promise<unknown> }): Promise<Record<string, unknown>> {
+async function readJsonObjectBody(
+    req: { json: () => Promise<unknown>; text?: () => Promise<string> },
+    allowEmpty = false
+): Promise<Record<string, unknown>> {
     let parsed: unknown;
     try {
-        parsed = await req.json();
+        if (allowEmpty && typeof req.text === 'function') {
+            const raw = (await req.text()).trim();
+            if (!raw)
+                return {};
+            parsed = JSON.parse(raw);
+        }
+        else {
+            parsed = await req.json();
+        }
     }
     catch {
         throw new HttpError(400, '请求体必须为合法的 JSON 对象');
@@ -65,10 +83,47 @@ export function register(app: Hono, ctx: AppContext): void {
         return c.json(task);
     });
 
+    app.post('/api/tasks/:id/approve', async (c) => {
+        const id = validateTaskId(c.req.param('id'));
+        const body = await readJsonObjectBody(c.req, true);
+        const { root, hash } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.approvePlan(root, hash, id, body as ApproveTaskPlanRequest));
+    });
+
+    app.post('/api/tasks/:id/reject-plan', async (c) => {
+        const id = validateTaskId(c.req.param('id'));
+        const body = await readJsonObjectBody(c.req);
+        const { root, hash } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.rejectPlan(root, hash, id, body as unknown as RejectTaskPlanRequest));
+    });
+
+    app.post('/api/tasks/:id/follow-up', async (c) => {
+        const id = validateTaskId(c.req.param('id'));
+        const body = await readJsonObjectBody(c.req);
+        const { root, hash } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.followUpTask(root, hash, id, body as unknown as FollowUpTaskRequest));
+    });
+
+    app.post('/api/tasks/:id/accept', async (c) => {
+        const id = validateTaskId(c.req.param('id'));
+        const body = await readJsonObjectBody(c.req, true);
+        const { root, hash } = await activeRepoInfo();
+        const reqBody: AcceptTaskRequest = {
+            strategy: (body.strategy === undefined ? 'squash' : body.strategy) as AcceptTaskRequest['strategy']
+        };
+        return c.json(await ctx.taskRunner.acceptTask(root, hash, id, reqBody));
+    });
+
+    app.post('/api/tasks/:id/reject', async (c) => {
+        const id = validateTaskId(c.req.param('id'));
+        const { root, hash } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.rejectTask(root, hash, id));
+    });
+
     app.post('/api/tasks/:id/cancel', async (c) => {
         const id = validateTaskId(c.req.param('id'));
-        const { hash } = await activeRepoInfo();
-        return c.json(await ctx.taskRunner.cancelTask(hash, id));
+        const { root, hash } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.cancelTask(hash, id, root));
     });
 
     app.post('/api/tasks/:id/cleanup', async (c) => {

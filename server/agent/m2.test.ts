@@ -1,0 +1,1089 @@
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile, readFile, chmod, access, rm, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { createApp } from '../app.js';
+import { repoHash } from '../git/tree.js';
+import { TaskStore } from './taskStore.js';
+import { assertValidTaskTransition, InvalidTaskTransitionError } from './stateMachine.js';
+import { removeTaskWorktree } from './taskWorkspace.js';
+import type { TaskRunner } from './taskRunner.js';
+import type {
+    AcceptTaskResult,
+    AgentEventBrief,
+    AgentTask,
+    AnnotatedRegion,
+    AnnotationResult,
+    RepoTreeResponse
+} from '../types.js';
+
+const TEST_TIMEOUT_MS = 30000;
+const FAKE_CODEX_SCRIPT = path.resolve(process.cwd(), 'test/fixtures/fake-codex.mjs');
+const activeRunners = new Set<TaskRunner>();
+
+afterEach(async () => {
+    for (const runner of [...activeRunners]) {
+        await runner.cancelAll().catch(() => {});
+        activeRunners.delete(runner);
+    }
+});
+
+function deferred<T = void>() {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+function gitSync(cwd: string, args: string[]): string {
+    return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+}
+
+async function pathExists(target: string): Promise<boolean> {
+    try {
+        await access(target);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+
+const FAKE_ENV_KEYS = [
+    'FAKE_CODEX_VERSION',
+    'FAKE_CODEX_LOG_FILE',
+    'FAKE_CODEX_JSONL_FILE',
+    'FAKE_CODEX_SCRIPT_FILE',
+    'FAKE_CODEX_EDIT_FILE',
+    'FAKE_CODEX_EDIT_CONTENT',
+    'FAKE_CODEX_RESULT_JSON',
+    'FAKE_CODEX_EXIT_CODE',
+    'FAKE_CODEX_HOLD_MS'
+] as const;
+
+async function setupM2Fixture() {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-m2-'));
+    const previousHome = process.env.BRANCH_LENS_HOME;
+    const previousPath = process.env.PATH || '';
+    const savedEnv: Record<string, string | undefined> = {};
+    for (const key of FAKE_ENV_KEYS) {
+        savedEnv[key] = process.env[key];
+        delete process.env[key];
+    }
+
+    const tempHome = path.join(root, 'home');
+    process.env.BRANCH_LENS_HOME = tempHome;
+
+    const fakeBinDir = path.join(root, 'bin');
+    await mkdir(fakeBinDir, { recursive: true });
+    const fakeCodexBin = path.join(fakeBinDir, 'codex');
+    await writeFile(
+        fakeCodexBin,
+        `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_CODEX_SCRIPT)} "$@"\n`
+    );
+    await chmod(fakeCodexBin, 0o755);
+    process.env.PATH = `${fakeBinDir}${path.delimiter}${previousPath}`;
+
+    const repoDir = path.join(root, 'repo');
+    await mkdir(path.join(repoDir, 'src'), { recursive: true });
+    gitSync(repoDir, ['init', '-b', 'main']);
+    gitSync(repoDir, ['config', 'user.email', 'm2@example.com']);
+    gitSync(repoDir, ['config', 'user.name', 'M2 Test']);
+    await writeFile(path.join(repoDir, 'package.json'), JSON.stringify({
+        name: 'm2-demo',
+        scripts: { typecheck: 'node -e "process.exit(0)"' }
+    }, null, 2));
+    await writeFile(path.join(repoDir, 'src', 'App.tsx'), 'export const App = () => <h1>初始标题</h1>;\n');
+    await writeFile(path.join(repoDir, '.env.local'), 'VITE_FLAG=1\n');
+    gitSync(repoDir, ['add', 'package.json', 'src/App.tsx']);
+    gitSync(repoDir, ['commit', '-m', '初始提交']);
+
+    // 准备一个非当前检出的特性分支 feat/source，便于测试采纳（squash）直接更新源分支
+    gitSync(repoDir, ['checkout', '-b', 'feat/source']);
+    await writeFile(path.join(repoDir, 'src', 'Banner.tsx'), 'export const Banner = () => <div>横幅</div>;\n');
+    gitSync(repoDir, ['add', 'src/Banner.tsx']);
+    gitSync(repoDir, ['commit', '-m', '新增横幅组件']);
+    gitSync(repoDir, ['checkout', 'main']);
+
+    const realRepo = await realpath(repoDir);
+    const hash = repoHash(realRepo);
+
+    const cleanup = async () => {
+        process.env.PATH = previousPath;
+        if (previousHome === undefined)
+            delete process.env.BRANCH_LENS_HOME;
+        else
+            process.env.BRANCH_LENS_HOME = previousHome;
+        for (const key of FAKE_ENV_KEYS) {
+            if (savedEnv[key] === undefined)
+                delete process.env[key];
+            else
+                process.env[key] = savedEnv[key];
+        }
+        await rm(root, { recursive: true, force: true });
+    };
+
+    return { root, tempHome, repoDir: realRepo, hash, cleanup };
+}
+
+function makeSampleRegion(id: number, x: number, y: number, w: number, h: number, diffRatio = 0.02): AnnotatedRegion {
+    return {
+        id,
+        box: { x, y, width: w, height: h },
+        normBox: { x: x / 1000, y: y / 1000, width: w / 1000, height: h / 1000 },
+        diffPixels: Math.round(w * h * 0.5),
+        diffRatio,
+        category: '样式调整',
+        title: `区域 ${id}`,
+        description: `差异区域 ${id}`,
+        relatedFiles: ['src/App.tsx'],
+        domHints: []
+    };
+}
+
+function makeMockAnnotation(
+    baseRef: string,
+    targetRef: string,
+    regions: AnnotatedRegion[],
+    cacheKey = '1234567890abcdef',
+    route = '/'
+): AnnotationResult {
+    return {
+        cacheKey,
+        cached: false,
+        aiPowered: false,
+        baseRef,
+        baseSha: 'aaaaaaa',
+        targetRef,
+        targetSha: 'bbbbbbb',
+        route,
+        viewport: { width: 1280, height: 800 },
+        imageSize: { width: 1280, height: 800 },
+        baseImageUrl: `/api/assets/cache/x/${cacheKey}/base.png`,
+        targetImageUrl: `/api/assets/cache/x/${cacheKey}/target.png`,
+        diffImageUrl: `/api/assets/cache/x/${cacheKey}/diff.png`,
+        annotatedImageUrl: `/api/assets/cache/x/${cacheKey}/annotated.png`,
+        totalDiffRatio: regions.reduce((s, r) => s + r.diffRatio, 0),
+        summary: `共 ${regions.length} 处变化`,
+        highlights: [],
+        regions,
+        changedFiles: [],
+        createdAt: new Date().toISOString()
+    };
+}
+
+test('M2 状态机非法迁移拦截 + BACKLOG B2（review 任务清理期间取消必须变为 cancelled 而非 done）', { timeout: TEST_TIMEOUT_MS }, async () => {
+    // 1. 显式状态迁移表断言
+    assert.throws(() => assertValidTaskTransition('t1', 'committing', 'cancelled'), InvalidTaskTransitionError);
+    assert.throws(() => assertValidTaskTransition('t1', 'cancelled', 'done'), InvalidTaskTransitionError);
+    assert.throws(() => assertValidTaskTransition('t1', 'done', 'planning'), InvalidTaskTransitionError);
+    assert.throws(() => assertValidTaskTransition('t1', 'accepted', 'rejected'), InvalidTaskTransitionError);
+
+    // 2. BACKLOG B2：review 任务执行完成后进入清理 worktree 期间收到 cancel → 终态必须为 cancelled
+    const fx = await setupM2Fixture();
+    try {
+        const scriptFile = path.join(fx.root, 'review-script.json');
+        await writeFile(scriptFile, JSON.stringify([
+            {
+                jsonl: [{ type: 'turn.started' }, { type: 'turn.completed' }],
+                resultJson: {
+                    summary: '只读审查完成',
+                    changedFiles: [],
+                    deviations: [],
+                    checks: [],
+                    needsHuman: null,
+                    notes: null
+                }
+            }
+        ]));
+        process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
+
+        const enteredCleanup = deferred<void>();
+        const releaseCleanup = deferred<void>();
+        const { app, store, taskRunner } = createApp({
+            serverPort: 4950,
+            taskRemoveWorktreeFn: async (repo, wtPath) => {
+                enteredCleanup.resolve();
+                await releaseCleanup.promise;
+                await removeTaskWorktree(repo, wtPath);
+            }
+        });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'review',
+                title: 'Review Cancel Race',
+                instruction: '检查页面可访问性',
+                sourceRef: 'main'
+            })
+        })).json() as AgentTask;
+
+        // 等 review 任务完成 Codex 执行并进入 tryRemoveWorktree 清理阶段
+        await enteredCleanup.promise;
+        // 在清理阻塞期间发起取消，随后放行清理
+        const cancelPromise = app.request(`/api/tasks/${created.id}/cancel`, { method: 'POST' });
+        await new Promise(r => setTimeout(r, 30));
+        releaseCleanup.resolve();
+
+        const cancelRes = await cancelPromise;
+        assert.equal(cancelRes.status, 200);
+        const finalTask = await cancelRes.json() as AgentTask;
+        assert.equal(finalTask.status, 'cancelled', 'review 任务在清理期间取消后必须为 cancelled，绝不能变为 done');
+
+        await taskRunner.waitForIdle();
+        const persisted = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(persisted.status, 'cancelled');
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执行 → 跳过纯代码验收 → squash 采纳并清理', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        const callLog = path.join(fx.root, 'calls.jsonl');
+        const scriptFile = path.join(fx.root, 'plan-exec.json');
+        await writeFile(scriptFile, JSON.stringify([
+            // 第 1 次：方案阶段（read-only）
+            {
+                jsonl: [
+                    { type: 'thread.started', thread_id: 'thr_plan_001' },
+                    { type: 'turn.started' },
+                    { type: 'item.completed', item: { type: 'reasoning', text: '分析 Banner.tsx' } },
+                    { type: 'turn.completed' }
+                ],
+                resultJson: {
+                    summary: '修改 Banner 组件文案',
+                    steps: [{ regionId: null, action: '更新文案', detail: '将横幅文字改为新版欢迎语' }],
+                    files: [{ path: 'src/Banner.tsx', change: 'modify' }],
+                    risks: ['无明显副作用'],
+                    questions: [],
+                    confidence: 'high'
+                }
+            },
+            // 第 2 次：执行阶段（resume）
+            {
+                jsonl: [
+                    { type: 'turn.started' },
+                    { type: 'item.completed', item: { type: 'file_change', changes: [{ kind: 'update', path: 'src/Banner.tsx' }] } },
+                    { type: 'turn.completed' }
+                ],
+                editFile: 'src/Banner.tsx',
+                editContent: 'export const Banner = () => <div>新版横幅</div>;\n',
+                resultJson: {
+                    summary: '已按方案更新 Banner 文案',
+                    changedFiles: ['src/Banner.tsx'],
+                    deviations: [],
+                    checks: [{ command: 'npm run typecheck', passed: true, output: null }],
+                    needsHuman: null,
+                    notes: null
+                }
+            }
+        ]));
+        process.env.FAKE_CODEX_LOG_FILE = callLog;
+        process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
+
+        const { app, store, taskRunner } = createApp({ serverPort: 4950 });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const oldSourceSha = gitSync(fx.repoDir, ['rev-parse', 'refs/heads/feat/source']);
+
+        // 1. 创建 plan-first 任务
+        const createRes = await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Update Banner Copy',
+                instruction: '把横幅文案改为新版横幅',
+                sourceRef: 'feat/source',
+                mode: 'plan-first'
+            })
+        });
+        assert.equal(createRes.status, 201);
+        const created = await createRes.json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        // 2. 方案阶段完成进入 awaiting
+        const awaitingTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(awaitingTask.status, 'awaiting');
+        assert.equal(awaitingTask.codexSessionId, 'thr_plan_001');
+        assert.match(awaitingTask.plan || '', /修改 Banner 组件文案/);
+        assert.equal(awaitingTask.planStructured?.confidence, 'high');
+        assert.ok(awaitingTask.worktreePath && await pathExists(awaitingTask.worktreePath));
+
+        // 3. 确认方案并执行
+        const approveRes = await app.request(`/api/tasks/${created.id}/approve`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({})
+        });
+        assert.equal(approveRes.status, 200);
+        await taskRunner.waitForIdle();
+
+        const doneTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(doneTask.status, 'done');
+        assert.ok(doneTask.taskBranch.startsWith('bl/task-'));
+        assert.equal(doneTask.verification?.skipped, true, '纯代码任务未关联批注区域应跳过视觉验收');
+        assert.match(doneTask.verification?.reason || '', /纯代码任务|跳过/);
+
+        // 校验两次调用参数：方案阶段用 -s read-only -C；执行阶段用 codex exec resume + -c sandbox_mode="workspace-write" + cwd（不含 -s/-C）
+        const calls = (await readFile(callLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l)) as Array<{
+            isResume: boolean;
+            resumeSessionId: string;
+            argv: string[];
+            sandbox: string;
+            configOverrides: string[];
+            cwd: string;
+        }>;
+        assert.equal(calls.length, 2);
+        assert.equal(calls[0].isResume, false);
+        assert.equal(calls[0].sandbox, 'read-only');
+        assert.ok(calls[0].argv.includes('-s'));
+        assert.ok(calls[0].argv.includes('-C'));
+
+        assert.equal(calls[1].isResume, true);
+        assert.equal(calls[1].resumeSessionId, 'thr_plan_001');
+        assert.ok(calls[1].configOverrides.includes('sandbox_mode="workspace-write"'));
+        assert.ok(!calls[1].argv.includes('-s'), 'resume 不应传 -s');
+        assert.ok(!calls[1].argv.includes('-C'), 'resume 不应传 -C');
+        assert.equal(await realpath(calls[1].cwd), await realpath(doneTask.worktreePath!));
+
+        // 4. 分支树关联：bl/task-* 的 parentBranch 强制为 feat/source 且带 taskId
+        const treeRes = await app.request('/api/repo/tree');
+        assert.equal(treeRes.status, 200);
+        const tree = await treeRes.json() as RepoTreeResponse;
+        const taskNode = tree.branches.find(b => b.ref === doneTask.taskBranch);
+        assert.ok(taskNode, '任务分支应出现在分支树中');
+        assert.equal(taskNode!.parentBranch, 'feat/source');
+        assert.equal(taskNode!.taskId, created.id);
+
+        // 5. 采纳（squash 合入 feat/source 并清理任务分支和 worktree）
+        const acceptRes = await app.request(`/api/tasks/${created.id}/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'squash' })
+        });
+        assert.equal(acceptRes.status, 200);
+        const accepted = await acceptRes.json() as AcceptTaskResult;
+        assert.equal(accepted.task.status, 'accepted');
+        assert.equal(accepted.sourceRef, 'feat/source');
+        assert.equal(accepted.deletedBranch, doneTask.taskBranch);
+        assert.equal(accepted.task.worktreePath, null);
+
+        // 源分支 feat/source 前移了一个 squash 提交，包含修改，任务分支与 worktree 均已清理干净
+        const newSourceSha = gitSync(fx.repoDir, ['rev-parse', 'refs/heads/feat/source']);
+        assert.notEqual(newSourceSha, oldSourceSha);
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', 'refs/heads/feat/source~1']), oldSourceSha);
+        assert.equal(gitSync(fx.repoDir, ['show', 'feat/source:src/Banner.tsx']), 'export const Banner = () => <div>新版横幅</div>;');
+        assert.match(gitSync(fx.repoDir, ['log', '-1', '--format=%B', 'feat/source']), /Update Banner Copy[\s\S]*已按方案更新 Banner 文案/);
+        const allBranches = gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n');
+        assert.ok(!allBranches.includes(doneTask.taskBranch), '采纳后任务分支应被删除');
+        assert.equal(await pathExists(doneTask.worktreePath!), false, '采纳后任务 worktree 应被删除');
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 方案打回重写（reject-plan）+ resume 参数不兼容时自动退回新开会话并附带修改后方案', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        const callLog = path.join(fx.root, 'reject-fallback.jsonl');
+        const scriptFile = path.join(fx.root, 'reject-fallback-script.json');
+        await writeFile(scriptFile, JSON.stringify([
+            // 1. 初版方案
+            {
+                jsonl: [{ type: 'thread.started', thread_id: 'thr_v1' }, { type: 'turn.completed' }],
+                resultJson: {
+                    summary: '初版方案：重做整个布局',
+                    steps: [],
+                    files: [{ path: 'src/App.tsx', change: 'modify' }],
+                    risks: [],
+                    questions: [],
+                    confidence: 'medium'
+                }
+            },
+            // 2. 打回后第二版方案
+            {
+                jsonl: [{ type: 'thread.started', thread_id: 'thr_v2' }, { type: 'turn.completed' }],
+                resultJson: {
+                    summary: '第二版方案：仅微调标题文案',
+                    steps: [{ regionId: null, action: '微调标题', detail: '保持结构不变' }],
+                    files: [{ path: 'src/App.tsx', change: 'modify' }],
+                    risks: [],
+                    questions: [],
+                    confidence: 'high'
+                }
+            },
+            // 3. approve 后 resume 尝试失败（模拟 CLI 拒绝 sandbox_mode 配置项）
+            {
+                stderr: 'error: unknown config key sandbox_mode in resume',
+                exitCode: 2
+            },
+            // 4. adapter 自动退回新开会话（fresh exec -s workspace-write -C <wt>）成功完成
+            {
+                jsonl: [{ type: 'thread.started', thread_id: 'thr_fresh_fallback' }, { type: 'turn.completed' }],
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1>回退新会话修改成功</h1>;\n',
+                resultJson: {
+                    summary: '通过新会话按用户修改版方案完成',
+                    changedFiles: ['src/App.tsx'],
+                    deviations: [],
+                    checks: [],
+                    needsHuman: null,
+                    notes: null
+                }
+            }
+        ]));
+        process.env.FAKE_CODEX_LOG_FILE = callLog;
+        process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
+
+        const { app, store, taskRunner } = createApp({ serverPort: 4950 });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Refine Title',
+                instruction: '调整首页标题',
+                sourceRef: 'feat/source',
+                mode: 'plan-first'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        // 打回初版方案
+        const rejectRes = await app.request(`/api/tasks/${created.id}/reject-plan`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ feedback: '不要重做布局，只改标题文字即可' })
+        });
+        assert.equal(rejectRes.status, 200);
+        await taskRunner.waitForIdle();
+
+        const replanned = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(replanned.status, 'awaiting');
+        assert.match(replanned.plan || '', /第二版方案：仅微调标题文案/);
+
+        // 修改方案后确认执行 → 触发 resume 失败并自动退回新开会话
+        const approveRes = await app.request(`/api/tasks/${created.id}/approve`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ editedPlan: '只把 h1 改为“回退新会话修改成功”' })
+        });
+        assert.equal(approveRes.status, 200);
+        await taskRunner.waitForIdle();
+
+        const finalTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(finalTask.status, 'done');
+        assert.equal(finalTask.codexSessionId, 'thr_fresh_fallback');
+
+        const calls = (await readFile(callLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l)) as Array<{
+            isResume: boolean;
+            sandbox: string;
+            prompt: string;
+        }>;
+        assert.equal(calls.length, 4);
+        assert.match(calls[1].prompt, /不要重做布局，只改标题文字即可/, '重做方案提示词必须携带用户反馈');
+        assert.equal(calls[2].isResume, true, '第 3 次应先尝试 codex exec resume');
+        assert.equal(calls[3].isResume, false, '第 4 次应自动退回新开会话');
+        assert.equal(calls[3].sandbox, 'workspace-write');
+        assert.match(calls[3].prompt, /只把 h1 改为“回退新会话修改成功”/, '退回新会话的提示词必须包含已确认的方案全文');
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 方案阶段只读约束违规检测：修改 worktree 文件即判为 failed 并丢弃改动', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        const scriptFile = path.join(fx.root, 'ro-violation.json');
+        await writeFile(scriptFile, JSON.stringify([
+            {
+                jsonl: [{ type: 'turn.started' }, { type: 'turn.completed' }],
+                // 模拟 Codex 在 plan 只读阶段违规写入文件
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1>违规改动</h1>;\n',
+                resultJson: {
+                    summary: '试图夹带修改',
+                    steps: [],
+                    files: [],
+                    risks: [],
+                    questions: [],
+                    confidence: 'low'
+                }
+            }
+        ]));
+        process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
+
+        const { app, store, taskRunner } = createApp({ serverPort: 4950 });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'ReadOnly Guard',
+                instruction: '出方案',
+                sourceRef: 'feat/source',
+                mode: 'plan-first'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        const failedTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(failedTask.status, 'failed');
+        assert.match(failedTask.error || '', /违反只读约束/);
+        assert.match(failedTask.error || '', /src\/App\.tsx/);
+        assert.equal(failedTask.worktreePath, null, '违规后应丢弃改动并清理工作区');
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref 移动分支 → 验收通过）与追问上限/乐观锁冲突', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        // 准备假验收缓存图片，验证 follow-up attachVerification 会附带改前/改后/差异图
+        const verifyCacheKey1 = 'aabbccdd11223344';
+        const verifyCacheDir = path.join(fx.tempHome, 'cache', fx.hash, verifyCacheKey1);
+        await mkdir(verifyCacheDir, { recursive: true });
+        await writeFile(path.join(verifyCacheDir, 'base.png'), 'png-base');
+        await writeFile(path.join(verifyCacheDir, 'target.png'), 'png-target');
+        await writeFile(path.join(verifyCacheDir, 'diff.png'), 'png-diff');
+
+        const callLog = path.join(fx.root, 'followup-calls.jsonl');
+        const scriptFile = path.join(fx.root, 'followup-script.json');
+        await writeFile(scriptFile, JSON.stringify([
+            // 1. 首次 direct 执行（命中目标区域但带副作用）
+            {
+                jsonl: [{ type: 'thread.started', thread_id: 'thr_fu_1' }, { type: 'turn.completed' }],
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1 className="wide">第一次修改</h1>;\n',
+                resultJson: {
+                    summary: '第一次修改完成',
+                    changedFiles: ['src/App.tsx'],
+                    deviations: [],
+                    checks: [],
+                    needsHuman: null,
+                    notes: null
+                }
+            },
+            // 2. 追问 1 次后消除副作用
+            {
+                jsonl: [{ type: 'turn.completed' }],
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1>精准修复</h1>;\n',
+                resultJson: {
+                    summary: '追问后已消除副作用',
+                    changedFiles: ['src/App.tsx'],
+                    deviations: [],
+                    checks: [],
+                    needsHuman: null,
+                    notes: null
+                }
+            }
+        ]));
+        process.env.FAKE_CODEX_LOG_FILE = callLog;
+        process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
+
+        let verifyRound = 0;
+        const { app, store, taskRunner } = createApp({
+            serverPort: 4950,
+            taskVerifyCheckOtherRoutes: false,
+            taskVerifyAnnotateFn: async (_repo, _pool, _store, input) => {
+                verifyRound++;
+                if (verifyRound === 1) {
+                    // 第 1 次验收：命中目标区域 1 (10,10,100x50)，但区域外 (400,400,120x60) 出现 diffRatio=0.02 (>0.005) 副作用
+                    return makeMockAnnotation(
+                        input.baseRef,
+                        input.targetRef,
+                        [
+                            makeSampleRegion(10, 15, 15, 90, 45, 0.015),
+                            makeSampleRegion(11, 400, 400, 120, 60, 0.02)
+                        ],
+                        verifyCacheKey1
+                    );
+                }
+                // 第 2 次验收（追问后）：仅目标区域 1 发生变化，无区域外副作用
+                return makeMockAnnotation(
+                    input.baseRef,
+                    input.targetRef,
+                    [makeSampleRegion(10, 15, 15, 90, 45, 0.015)],
+                    'ffeeddcc44332211'
+                );
+            }
+        });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+        // 设置追问上限为 1，同时覆盖测试追问上限拦截
+        await store.update({ agent: { maxFollowUps: 1, verify: { sideEffectRatio: 0.005 } } });
+
+        const targetRegion = makeSampleRegion(1, 10, 10, 100, 50, 0.02);
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'visual-fix',
+                title: 'Fix Header Visual',
+                instruction: '修复标题样式',
+                sourceRef: 'feat/source',
+                mode: 'direct',
+                context: {
+                    route: '/',
+                    viewport: { width: 1280, height: 800 },
+                    regions: [targetRegion]
+                }
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        const afterFirst = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(afterFirst.status, 'done');
+        assert.equal(afterFirst.verification?.passed, false, '存在超出 0.5% 阈值的区域外副作用，验收应为不通过');
+        assert.deepEqual(afterFirst.verification?.hitRegions, [1]);
+        assert.equal(afterFirst.verification?.sideEffects.length, 1);
+        const shaAfterFirst = gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFirst.taskBranch}`]);
+
+        // 发起追问（附带验收截图）
+        const fuRes = await app.request(`/api/tasks/${created.id}/follow-up`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                message: '请消除底部偏移副作用',
+                attachVerification: true
+            })
+        });
+        assert.equal(fuRes.status, 200);
+        await taskRunner.waitForIdle();
+
+        const afterFollowUp = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(afterFollowUp.status, 'done');
+        assert.equal(afterFollowUp.followUpCount, 1);
+        assert.equal(afterFollowUp.verification?.passed, true, '追问消除副作用后重新验收应通过');
+        assert.equal(afterFollowUp.verification?.sideEffects.length, 0);
+
+        const shaAfterFollowUp = gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFollowUp.taskBranch}`]);
+        assert.notEqual(shaAfterFollowUp, shaAfterFirst, '追问应提交新 commit 并推进任务分支');
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFollowUp.taskBranch}~1`]), shaAfterFirst);
+
+        // 校验追问调用使用了 resume 且附带 3 张验收截图
+        const calls = (await readFile(callLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l)) as Array<{
+            isResume: boolean;
+            resumeSessionId: string;
+            images: string[];
+            prompt: string;
+        }>;
+        assert.equal(calls.length, 2);
+        assert.equal(calls[1].isResume, true);
+        assert.equal(calls[1].resumeSessionId, 'thr_fu_1');
+        assert.equal(calls[1].images.length, 3);
+        assert.match(calls[1].prompt, /请消除底部偏移副作用/);
+
+        // 超出 maxFollowUps=1 限制 → 返回 409
+        const overLimitRes = await app.request(`/api/tasks/${created.id}/follow-up`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: '再改一次' })
+        });
+        assert.equal(overLimitRes.status, 409);
+        assert.match((await overLimitRes.json() as { error: string }).error, /上限/);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 采纳安全边界：当前检出分支 409（含建议命令）、合并冲突 409（含冲突文件且零残留）与 update-ref 乐观锁冲突', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        process.env.FAKE_CODEX_EDIT_FILE = 'src/App.tsx';
+        process.env.FAKE_CODEX_EDIT_CONTENT = 'export const App = () => <h1>任务版本标题</h1>;\n';
+        process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
+            summary: '修改 App.tsx',
+            changedFiles: ['src/App.tsx'],
+            deviations: [],
+            checks: [],
+            needsHuman: null,
+            notes: null
+        });
+
+        const { app, store, taskRunner } = createApp({ serverPort: 4950 });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        // 1. sourceRef 为主仓库当前检出分支 main → accept 返回 409 并给建议命令
+        const mainTask = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'On Checked Out Main',
+                instruction: '修改标题',
+                sourceRef: 'main',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        const checkedOutRes = await app.request(`/api/tasks/${mainTask.id}/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'squash' })
+        });
+        assert.equal(checkedOutRes.status, 409);
+        const checkedOutBody = await checkedOutRes.json() as { error: string; suggestedCommand?: string };
+        assert.match(checkedOutBody.error, /当前检出的分支/);
+        assert.match(checkedOutBody.suggestedCommand || '', /git merge --squash bl\/task-/);
+
+        // 2. 合并冲突：源分支 feat/source 与任务分支同时修改 src/App.tsx 同一行 → 409 + 冲突文件列表 + 零残留
+        const conflictTask = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Conflict Edit',
+                instruction: '修改 App.tsx',
+                sourceRef: 'feat/source',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        // 在 feat/source 上制造同文件同行的竞争提交（通过临时检出再切回 main）
+        gitSync(fx.repoDir, ['checkout', 'feat/source']);
+        await writeFile(path.join(fx.repoDir, 'src', 'App.tsx'), 'export const App = () => <h1>源分支冲突标题</h1>;\n');
+        gitSync(fx.repoDir, ['add', 'src/App.tsx']);
+        gitSync(fx.repoDir, ['commit', '-m', '源分支冲突提交']);
+        const sourceShaBeforeConflict = gitSync(fx.repoDir, ['rev-parse', 'HEAD']);
+        gitSync(fx.repoDir, ['checkout', 'main']);
+
+        const conflictRes = await app.request(`/api/tasks/${conflictTask.id}/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'squash' })
+        });
+        assert.equal(conflictRes.status, 409);
+        const conflictBody = await conflictRes.json() as { error: string; conflicts?: string[] };
+        assert.deepEqual(conflictBody.conflicts, ['src/App.tsx']);
+        // 验证零残留：merge-worktrees 目录为空且 git worktree list 无 merge-worktrees，源分支未动
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', 'refs/heads/feat/source']), sourceShaBeforeConflict);
+        assert.doesNotMatch(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), /merge-worktrees/);
+
+        // 3. 乐观锁冲突：beforeUpdateRef 期间源分支被别人前移 → update-ref 拒绝返回 409，源分支不被覆盖
+        gitSync(fx.repoDir, ['branch', 'feat/race', 'main']);
+        process.env.FAKE_CODEX_EDIT_FILE = 'src/Race.tsx';
+        process.env.FAKE_CODEX_EDIT_CONTENT = 'export const Race = 1;\n';
+
+        let movedExternallySha = '';
+        const raceApp = createApp({
+            serverPort: 4951,
+            taskSquashAcceptOptions: {
+                beforeUpdateRef: async (srcRef) => {
+                    // 在 update-ref 前模拟外部并发推送/提交移动 feat/race
+                    const tmpWt = path.join(fx.root, 'ext-move');
+                    gitSync(fx.repoDir, ['worktree', 'add', '--detach', tmpWt, srcRef]);
+                    await writeFile(path.join(tmpWt, 'src', 'External.tsx'), 'export const Ext = 1;\n');
+                    gitSync(tmpWt, ['add', 'src/External.tsx']);
+                    gitSync(tmpWt, ['commit', '-m', '外部并发提交']);
+                    movedExternallySha = gitSync(tmpWt, ['rev-parse', 'HEAD']);
+                    gitSync(fx.repoDir, ['update-ref', `refs/heads/${srcRef}`, movedExternallySha]);
+                    gitSync(fx.repoDir, ['worktree', 'remove', '--force', tmpWt]);
+                }
+            }
+        });
+        activeRunners.add(raceApp.taskRunner);
+        await raceApp.store.select(fx.repoDir);
+
+        const raceTask = await (await raceApp.app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Optimistic Lock Race',
+                instruction: '新增 Race.tsx',
+                sourceRef: 'feat/race',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await raceApp.taskRunner.waitForIdle();
+
+        const raceAcceptRes = await raceApp.app.request(`/api/tasks/${raceTask.id}/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'squash' })
+        });
+        assert.equal(raceAcceptRes.status, 409);
+        assert.match((await raceAcceptRes.json() as { error: string }).error, /乐观锁|已被移动/);
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', 'refs/heads/feat/race']), movedExternallySha, '乐观锁必须保护外部新提交不被覆盖');
+        assert.doesNotMatch(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), /merge-worktrees/);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 拒绝任务（复用 hygiene + 强制 bl/task-* 前缀校验）+ TaskStore 缓存与 BACKLOG B4（并发 seq 与跨实例续号）', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        process.env.FAKE_CODEX_EDIT_FILE = 'src/App.tsx';
+        process.env.FAKE_CODEX_EDIT_CONTENT = 'export const App = () => <h1>待拒绝修改</h1>;\n';
+        process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
+            summary: '修改待审核',
+            changedFiles: ['src/App.tsx'],
+            deviations: [],
+            checks: [],
+            needsHuman: null,
+            notes: null
+        });
+
+        const { app, store, taskRunner, taskStore } = createApp({ serverPort: 4950 });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Reject Me',
+                instruction: '测试拒绝流程',
+                sourceRef: 'feat/source',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        const doneTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(doneTask.status, 'done');
+        assert.ok(doneTask.taskBranch.startsWith('bl/task-'));
+        const wtBeforeReject = doneTask.worktreePath!;
+        assert.equal(await pathExists(wtBeforeReject), true);
+
+        // 1. TaskStore 缓存测试：连续多次查询 getTaskBranchMap 不应重复扫盘
+        const scansBefore = taskStore.diskScans;
+        await taskStore.getTaskBranchMap(fx.hash);
+        const scansAfterFirst = taskStore.diskScans;
+        await taskStore.getTaskBranchMap(fx.hash);
+        await taskStore.getTaskBranchMap(fx.hash);
+        assert.equal(taskStore.diskScans, scansAfterFirst, '后续查询应命中内存缓存，不再扫盘');
+        assert.ok(scansAfterFirst - scansBefore <= 1);
+
+        // 2. 正常拒绝任务：删除 bl/task-* 任务分支与 worktree，状态变为 rejected
+        const rejectRes = await app.request(`/api/tasks/${created.id}/reject`, { method: 'POST' });
+        assert.equal(rejectRes.status, 200);
+        const rejected = await rejectRes.json() as AgentTask;
+        assert.equal(rejected.status, 'rejected');
+        assert.equal(rejected.worktreePath, null);
+        assert.equal(await pathExists(wtBeforeReject), false);
+        const branchesAfterReject = gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n');
+        assert.ok(!branchesAfterReject.includes(doneTask.taskBranch));
+
+        // 3. 安全红线：若任务记录被篡改为非 bl/task-* 分支，reject 必须拒绝且绝不删除该分支
+        const tamperedStore = new TaskStore();
+        const now = new Date().toISOString();
+        await tamperedStore.create({
+            id: 'tamper1',
+            repoHash: fx.hash,
+            kind: 'code-change',
+            title: 'Tampered',
+            instruction: '恶意分支名',
+            sourceRef: 'main',
+            taskBranch: 'feat/source',
+            worktreePath: null,
+            context: {},
+            mode: 'direct',
+            agent: 'codex',
+            status: 'done',
+            processExitConfirmed: true,
+            createdAt: now,
+            updatedAt: now
+        });
+        const badRejectRes = await app.request('/api/tasks/tamper1/reject', { method: 'POST' });
+        assert.equal(badRejectRes.status, 400);
+        assert.match((await badRejectRes.json() as { error: string }).error, /bl\/task-/);
+        const branchesStillSafe = gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n');
+        assert.ok(branchesStillSafe.includes('feat/source'), '非 bl/task-* 分支绝不可被拒绝接口误删');
+
+        // 4. BACKLOG B4：seq 并发唯一性 + 新 TaskStore 实例续号
+        const storeA = new TaskStore();
+        const concurrentEvents: AgentEventBrief[] = await Promise.all(
+            Array.from({ length: 20 }, (_, i) =>
+                storeA.appendEvent(fx.hash, created.id, JSON.stringify({ i }), {
+                    ts: new Date().toISOString(),
+                    kind: 'status',
+                    text: `parallel-${i}`
+                })
+            )
+        );
+        const seqs = concurrentEvents.map(e => e.seq!).sort((a, b) => a - b);
+        const uniqueSeqs = new Set(seqs);
+        assert.equal(uniqueSeqs.size, 20, '20 次并发写入的 seq 必须全部唯一');
+        for (let i = 1; i < seqs.length; i++) {
+            assert.equal(seqs[i], seqs[i - 1] + 1, '并发 seq 必须严格连续递增');
+        }
+        const maxSeqA = seqs[seqs.length - 1];
+
+        // 创建全新的 TaskStore 实例模拟服务重启后续写事件 → 必须从 maxSeqA + 1 续号
+        const storeB = new TaskStore();
+        const continued = await storeB.appendEvent(fx.hash, created.id, JSON.stringify({ resumed: true }), {
+            ts: new Date().toISOString(),
+            kind: 'message',
+            text: 'after-restart'
+        });
+        assert.equal(continued.seq, maxSeqA + 1, '新 TaskStore 实例必须从磁盘已有最大 seq 续号');
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响其他路由检查与追问 update-ref 乐观锁冲突', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        const scriptFile = path.join(fx.root, 'verify-extra.json');
+        await writeFile(scriptFile, JSON.stringify([
+            {
+                jsonl: [{ type: 'thread.started', thread_id: 'thr_vcfg' }, { type: 'turn.completed' }],
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1>自定义阈值</h1>;\n',
+                resultJson: {
+                    summary: '样式调整',
+                    changedFiles: ['src/App.tsx'],
+                    deviations: [],
+                    checks: [],
+                    needsHuman: null,
+                    notes: null
+                }
+            },
+            {
+                jsonl: [{ type: 'turn.completed' }],
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1>追问冲突提交</h1>;\n',
+                resultJson: {
+                    summary: '追问提交',
+                    changedFiles: ['src/App.tsx'],
+                    deviations: [],
+                    checks: [],
+                    needsHuman: null,
+                    notes: null
+                }
+            }
+        ]));
+        process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
+
+        const { app, store, taskRunner } = createApp({
+            serverPort: 4950,
+            taskVerifyCheckOtherRoutes: true,
+            taskVerifyDiscoverRoutesFn: async () => ({
+                recommendedRoute: '/',
+                targets: [
+                    { route: '/', label: '首页', reason: '主路由', noLogin: true, changedFiles: ['src/App.tsx'], score: 60 },
+                    { route: '/pricing', label: '定价页', reason: '共享样式', noLogin: true, changedFiles: ['src/App.tsx'], score: 25 }
+                ]
+            }),
+            taskVerifyAnnotateFn: async (_repo, _pool, _store, input) => {
+                if (input.route === '/pricing') {
+                    // 其他路由出现 0.03（> 0.02）的副作用
+                    return makeMockAnnotation(
+                        input.baseRef,
+                        input.targetRef,
+                        [makeSampleRegion(9, 20, 20, 200, 100, 0.03)],
+                        '1111222233334444',
+                        '/pricing'
+                    );
+                }
+                // 主路由：目标区域 1 命中，区域外 0.015（小于自定义阈值 0.02，不算主路由副作用）
+                return makeMockAnnotation(
+                    input.baseRef,
+                    input.targetRef,
+                    [
+                        makeSampleRegion(1, 10, 10, 100, 50, 0.02),
+                        makeSampleRegion(2, 500, 500, 80, 40, 0.015)
+                    ],
+                    '5555666677778888',
+                    '/'
+                );
+            }
+        });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+        // 调高阈值到 0.02：主路由 0.015 不再判为副作用，但 /pricing 0.03 仍会被记入 otherRouteEffects 与 sideEffects
+        await store.update({ agent: { verify: { sideEffectRatio: 0.02 } } });
+
+        const created = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'visual-fix',
+                title: 'Verify Threshold',
+                instruction: '调整首页标题',
+                sourceRef: 'feat/source',
+                mode: 'direct',
+                context: {
+                    route: '/',
+                    viewport: { width: 1280, height: 800 },
+                    regions: [makeSampleRegion(1, 10, 10, 100, 50, 0.02)]
+                }
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        const verified = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(verified.status, 'done');
+        assert.equal(verified.verification?.passed, false);
+        assert.equal(verified.verification?.otherRouteEffects?.length, 1);
+        assert.equal(verified.verification?.otherRouteEffects?.[0].route, '/pricing');
+        // 主路由 0.015 < 0.02 被忽略，仅 /pricing 的 0.03 进入 sideEffects
+        assert.equal(verified.verification?.sideEffects.length, 1);
+        assert.match(verified.verification?.sideEffects[0].title || '', /\/pricing/);
+
+        // 在发起追问前，从外部强行移动任务分支（模拟并发改写 taskBranch），验证 update-ref 乐观锁能拦截
+        const branchRef = verified.taskBranch;
+        const origBranchSha = gitSync(fx.repoDir, ['rev-parse', `refs/heads/${branchRef}`]);
+        const extWt = path.join(fx.root, 'ext-branch-move');
+        gitSync(fx.repoDir, ['worktree', 'add', '--detach', extWt, origBranchSha]);
+        await writeFile(path.join(extWt, 'src', 'Ext.tsx'), 'export const E = 1;\n');
+        gitSync(extWt, ['add', 'src/Ext.tsx']);
+        gitSync(extWt, ['commit', '-m', '外部移动任务分支']);
+        const movedBranchSha = gitSync(extWt, ['rev-parse', 'HEAD']);
+        gitSync(fx.repoDir, ['update-ref', `refs/heads/${branchRef}`, movedBranchSha]);
+        gitSync(fx.repoDir, ['worktree', 'remove', '--force', extWt]);
+
+        // task.json 中记录的 taskBranchSha 仍是 origBranchSha → 追问提交时 update-ref 应因 old SHA 不匹配而失败且不覆盖外部提交
+        const fuRes = await app.request(`/api/tasks/${created.id}/follow-up`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: '尝试在分支已被移动后追问' })
+        });
+        assert.equal(fuRes.status, 200);
+        await taskRunner.waitForIdle();
+
+        const failedFu = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
+        assert.equal(failedFu.status, 'failed');
+        assert.match(failedFu.error || '', /乐观锁/);
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', `refs/heads/${branchRef}`]), movedBranchSha, '外部移动的任务分支提交不可被覆盖');
+    }
+    finally {
+        await fx.cleanup();
+    }
+});

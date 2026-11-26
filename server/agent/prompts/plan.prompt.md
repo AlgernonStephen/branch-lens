@@ -11,4 +11,8 @@
 {{rejectFeedback}}
 {{/if}}
 
+{{#if kindAddon}}
+{{kindAddon}}
+{{/if}}
+
 最终回复必须符合给定的 JSON Schema。

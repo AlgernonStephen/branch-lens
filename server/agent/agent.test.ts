@@ -102,7 +102,8 @@ const FAKE_ENV_KEYS = [
     'FAKE_CODEX_RESULT_JSON',
     'FAKE_CODEX_EXIT_CODE',
     'FAKE_CODEX_IGNORE_SIGINT',
-    'FAKE_CODEX_PID_FILE'
+    'FAKE_CODEX_PID_FILE',
+    'FAKE_CODEX_SCRIPT_FILE'
 ] as const;
 
 async function setupAgentFixture() {
@@ -165,10 +166,11 @@ async function setupAgentFixture() {
     return { root, tempHome, repoDir: realRepo, hash, cleanup };
 }
 
-test('GET /api/agent/status、agent.codexModel 配置与 cleanup/plan-first 返回 501', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('GET /api/agent/status、agent 配置（codexModel/maxFollowUps/verify）与 cleanup 强制 plan-first', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {
-        const { app, store } = createApp({ serverPort: 4950 });
+        const { app, store, taskRunner } = createApp({ serverPort: 4950 });
+        activeRunners.add(taskRunner);
         await store.select(fx.repoDir);
 
         // 1. 检测 fake-codex 版本与默认模型 gpt-6.1-terra
@@ -179,13 +181,22 @@ test('GET /api/agent/status、agent.codexModel 配置与 cleanup/plan-first 返�
         assert.equal(status.codex.version, 'codex-cli 0.165.0-fake');
         assert.equal(status.codex.model, 'gpt-6.1-terra');
 
-        // 2. 通过 PUT /api/config 修改 agent.codexModel，并拒绝非法模型名
+        // 2. 通过 PUT /api/config 修改 agent.codexModel / maxFollowUps / verify.sideEffectRatio，并拒绝非法值
         const putOk = await app.request('/api/config', {
             method: 'PUT',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agent: { codexModel: 'gpt-6.1-custom' } })
+            body: JSON.stringify({
+                agent: {
+                    codexModel: 'gpt-6.1-custom',
+                    maxFollowUps: 3,
+                    verify: { sideEffectRatio: 0.01 }
+                }
+            })
         });
         assert.equal(putOk.status, 200);
+        const cfgAfter = await putOk.json() as { agent?: { codexModel: string; maxFollowUps?: number; verify?: { sideEffectRatio?: number } } };
+        assert.equal(cfgAfter.agent?.maxFollowUps, 3);
+        assert.equal(cfgAfter.agent?.verify?.sideEffectRatio, 0.01);
         const statusAfter = await (await app.request('/api/agent/status')).json() as AgentStatusResponse;
         assert.equal(statusAfter.codex.model, 'gpt-6.1-custom');
 
@@ -196,7 +207,22 @@ test('GET /api/agent/status、agent.codexModel 配置与 cleanup/plan-first 返�
         });
         assert.equal(putBad.status, 400);
 
-        // 3. kind='cleanup'（即便传 direct）与 mode='plan-first' 均返回 501“即将支持”
+        const putBadRatio = await app.request('/api/config', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent: { verify: { sideEffectRatio: 0 } } })
+        });
+        assert.equal(putBadRatio.status, 400);
+
+        // 3. M2 已启用 plan-first：kind='cleanup' 即使传 mode='direct' 也会强制改为 plan-first
+        process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
+            summary: '清理计划',
+            steps: [],
+            files: [],
+            risks: [],
+            questions: [],
+            confidence: 'high'
+        });
         const cleanupRes = await app.request('/api/tasks', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -207,21 +233,12 @@ test('GET /api/agent/status、agent.codexModel 配置与 cleanup/plan-first 返�
                 mode: 'direct'
             })
         });
-        assert.equal(cleanupRes.status, 501);
-        assert.match((await cleanupRes.json() as { error: string }).error, /即将支持/);
-
-        const planFirstRes = await app.request('/api/tasks', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-                kind: 'visual-fix',
-                instruction: '修复按钮间距',
-                sourceRef: 'main',
-                mode: 'plan-first'
-            })
-        });
-        assert.equal(planFirstRes.status, 501);
-        assert.match((await planFirstRes.json() as { error: string }).error, /即将支持/);
+        assert.equal(cleanupRes.status, 201);
+        const cleanupTask = await cleanupRes.json() as AgentTask;
+        assert.equal(cleanupTask.mode, 'plan-first');
+        await taskRunner.waitForIdle();
+        const planned = await (await app.request(`/api/tasks/${cleanupTask.id}`)).json() as AgentTask;
+        assert.equal(planned.status, 'awaiting');
     }
     finally {
         await fx.cleanup();
@@ -302,7 +319,45 @@ test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=er
             notes: '完成'
         });
 
-        const { app, store, bus, taskRunner, taskStore } = createApp({ serverPort: 4950 });
+        const { app, store, bus, taskRunner, taskStore } = createApp({
+            serverPort: 4950,
+            taskVerifyCheckOtherRoutes: false,
+            taskVerifyAnnotateFn: async (_repo, _pool, _store, input) => ({
+                cacheKey: 'fedcba9876543210',
+                cached: false,
+                aiPowered: false,
+                baseRef: input.baseRef,
+                baseSha: '0000000',
+                targetRef: input.targetRef,
+                targetSha: '1111111',
+                route: input.route || '/dashboard',
+                viewport: { width: input.width || 1280, height: input.height || 800 },
+                imageSize: { width: 200, height: 120 },
+                baseImageUrl: '/base.png',
+                targetImageUrl: '/target.png',
+                diffImageUrl: '/diff.png',
+                annotatedImageUrl: '/annotated.png',
+                totalDiffRatio: 0.03,
+                summary: '命中顶部标题区域',
+                highlights: [],
+                regions: [
+                    {
+                        id: 1,
+                        box: { x: 10, y: 10, width: 80, height: 40 },
+                        normBox: { x: 0.05, y: 0.08, width: 0.4, height: 0.33 },
+                        diffPixels: 100,
+                        diffRatio: 0.03,
+                        category: '文案变更',
+                        title: '顶部标题变化',
+                        description: '标题文字已更新',
+                        relatedFiles: ['src/App.tsx'],
+                        domHints: []
+                    }
+                ],
+                changedFiles: [],
+                createdAt: new Date().toISOString()
+            })
+        });
         activeRunners.add(taskRunner);
         await store.select(fx.repoDir);
 
@@ -540,9 +595,9 @@ test('取消运行中的任务（含忽略 SIGINT 升级 SIGKILL）：进程彻�
             })
         })).json() as AgentTask;
 
-        // 等 fake-codex 真正启动并写出 PID
+        // 等 fake-codex 真正启动并写出 PID（高并发测试负载下留足启动等待时间）
         let codexPid = 0;
-        const deadline = Date.now() + 5000;
+        const deadline = Date.now() + 15000;
         while (Date.now() < deadline) {
             try {
                 const parsed = Number((await readFile(pidFile, 'utf8')).trim());

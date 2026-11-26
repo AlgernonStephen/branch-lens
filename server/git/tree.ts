@@ -107,7 +107,17 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
     return out;
 }
 
-export async function inspectRepo(repoPath: string, overrideBaseBranch?: string, cacheMetaLookup?: (ref: string, sha: string) => unknown): Promise<RepoTreeResponse> {
+export interface TaskBranchLink {
+    taskId: string;
+    sourceRef: string;
+}
+
+export async function inspectRepo(
+    repoPath: string,
+    overrideBaseBranch?: string,
+    cacheMetaLookup?: (ref: string, sha: string) => unknown,
+    taskBranchMap?: ReadonlyMap<string, TaskBranchLink>
+): Promise<RepoTreeResponse> {
     const root = await git(repoPath, 'rev-parse', '--show-toplevel');
     const raw = await git(root, 'for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(subject)%00%(authorname)%00%(committerdate:iso-strict)', 'refs/heads');
     const records = raw.split('\n').filter(Boolean).map(l => l.split('\0'));
@@ -209,15 +219,52 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
             n.mergeBaseShortSha = best.sha.slice(0, 7);
         }
     });
+
+    // 任务分支关联：bl/task-* 分支的 parentBranch 强制设为任务的 sourceRef，并写入 taskId
+    if (taskBranchMap && taskBranchMap.size > 0) {
+        await mapLimit(
+            nodes.filter(n => !n.isBase && n.ref.startsWith('bl/task-')),
+            6,
+            async (n) => {
+                const link = taskBranchMap.get(n.ref);
+                if (!link)
+                    return;
+                n.taskId = link.taskId;
+                const sourceNode = nodeByRef.get(link.sourceRef);
+                if (sourceNode && sourceNode.ref !== n.ref) {
+                    n.parentBranch = sourceNode.ref;
+                    try {
+                        const mb = await git(root, 'merge-base', sourceNode.sha, n.sha);
+                        n.mergeBaseSha = mb;
+                        n.mergeBaseShortSha = mb.slice(0, 7);
+                        n.aheadOfParent = Number(await git(root, 'rev-list', '--count', `${mb}..${n.sha}`)) || 0;
+                    }
+                    catch {
+                    }
+                }
+            }
+        );
+    }
+
     const sorted: BranchNode[] = [];
+    const visited = new Set<string>();
     let lane = 0;
     function visit(n: BranchNode) {
+        if (visited.has(n.ref))
+            return;
+        visited.add(n.ref);
         n.lane = n.isBase ? 0 : ++lane;
         n.colorIndex = n.lane % 8;
         sorted.push(n);
         nodes.filter(x => x.parentBranch === n.ref).sort((a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref)).forEach(visit);
     }
     visit(nodes.find(n => n.isBase)!);
+    // 兜底：若某个任务分支的 parentBranch 构成环或指向已删除分支，仍确保它出现在树中
+    for (const n of nodes) {
+        if (!visited.has(n.ref)) {
+            visit(n);
+        }
+    }
     const head = nodes.find(n => n.ref === current) || nodes[0];
     const trunkLogs = await git(root, 'log', '--first-parent', '-120', '--format=%H%x00%h%x00%s%x00%an%x00%aI', base);
     const trunkCommits: CommitBrief[] = trunkLogs.split('\n').filter(Boolean).map(l => {

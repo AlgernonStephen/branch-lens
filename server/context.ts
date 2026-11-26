@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ConfigStore, dataHome } from './store/configStore.js';
-import { inspectRepo, resolveRefToSha } from './git/tree.js';
+import { git, inspectRepo, repoHash, resolveRefToSha } from './git/tree.js';
 import { InstancePool } from './runner/pool.js';
 import { buildAllowedParentOrigins } from './runner/proxy.js';
 import { RepoSessionStore } from './runner/sessionStore.js';
@@ -11,6 +11,8 @@ import { createEventBus, type BusEvent, type EventBus } from './events/bus.js';
 import { TaskStore } from './agent/taskStore.js';
 import { CodexAdapter, type AgentAdapter } from './agent/adapters/codex.js';
 import { TaskRunner, type TaskCommitHooks, type TaskRunnerOptions } from './agent/taskRunner.js';
+import type { SquashAcceptOptions } from './agent/taskWorkspace.js';
+import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './agent/verify.js';
 import type { BranchAnalysis, RepoTreeResponse } from './types.js';
 
 export function snapshotFolder(ref: string, sha: string): string {
@@ -68,7 +70,11 @@ export interface AppContextOptions {
     taskCreateWorktreeFn?: TaskRunnerOptions['createWorktreeFn'];
     taskRemoveWorktreeFn?: TaskRunnerOptions['removeWorktreeFn'];
     taskProbeProcessFn?: TaskRunnerOptions['probeProcessFn'];
+    taskVerifyAnnotateFn?: AnnotateForVerifyFn;
+    taskVerifyDiscoverRoutesFn?: DiscoverRoutesForVerifyFn;
+    taskVerifyCheckOtherRoutes?: boolean;
     taskCommitHooks?: TaskCommitHooks;
+    taskSquashAcceptOptions?: SquashAcceptOptions;
 }
 
 export interface AppContext {
@@ -263,7 +269,12 @@ export function createAppContext(options: AppContextOptions): AppContext {
             return data;
         }
         const task = (async () => {
-            const c = await store.public(), t = await inspectRepo(r, c.repoConfig.baseBranch);
+            const [c, root] = await Promise.all([
+                store.public(),
+                git(r, 'rev-parse', '--show-toplevel')
+            ]);
+            const taskBranchMap = await taskStore.getTaskBranchMap(repoHash(root));
+            const t = await inspectRepo(r, c.repoConfig.baseBranch, undefined, taskBranchMap);
             const recent = c.recentRepos.find(item => item.path === t.repoPath);
             if (recent?.name) t.repoName = recent.name;
             const { workingSha } = await hydrateTreeMeta(r, t);
@@ -300,13 +311,19 @@ export function createAppContext(options: AppContextOptions): AppContext {
         taskStore,
         bus,
         adapter: codexAdapter,
+        pool,
+        sessionStore,
         maxConcurrent: options.taskMaxConcurrent,
         timeoutMs: options.taskTimeoutMs,
         cancelGraceMs: options.taskCancelGraceMs,
         createWorktreeFn: options.taskCreateWorktreeFn,
         removeWorktreeFn: options.taskRemoveWorktreeFn,
         probeProcessFn: options.taskProbeProcessFn,
+        verifyAnnotateFn: options.taskVerifyAnnotateFn,
+        verifyDiscoverRoutesFn: options.taskVerifyDiscoverRoutesFn,
+        verifyCheckOtherRoutes: options.taskVerifyCheckOtherRoutes,
         commitHooks: options.taskCommitHooks,
+        squashAcceptOptions: options.taskSquashAcceptOptions,
         onRepoMutated: async () => {
             const fresh = await tree(false, true);
             emit('repo:update', fresh);

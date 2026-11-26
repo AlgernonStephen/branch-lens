@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
@@ -8,6 +9,16 @@ import { withRepoLock } from '../core/repoLock.js';
 import { HttpError, type HttpErrorStatus } from '../http/errors.js';
 import { validateTaskId } from './taskStore.js';
 import type { ChangedFileStat } from '../types.js';
+
+export const TASK_BRANCH_PREFIX = 'bl/task-';
+
+export function assertTaskBranchPrefix(branch: string): string {
+    const valid = validateBranchRef(branch);
+    if (!valid.startsWith(TASK_BRANCH_PREFIX)) {
+        throw new HttpError(400, `仅允许操作 ${TASK_BRANCH_PREFIX}* 前缀的任务分支（收到：${valid}）`);
+    }
+    return valid;
+}
 
 const FRONTEND_EXT = /\.(tsx?|jsx?|vue|svelte|css|scss|less|html|svg)$/i;
 
@@ -294,5 +305,328 @@ export async function removeTaskWorktree(repo: string, worktreePath: string): Pr
     const root = await git(repo, 'rev-parse', '--show-toplevel');
     await withRepoLock(root, async () => {
         await removeWorktreeUnlocked(root, worktreePath);
+    });
+}
+
+function buildExcludePathspecs(excludeFiles: string[]): string[] {
+    if (excludeFiles.length === 0)
+        return [];
+    return ['--', '.', ...excludeFiles.map(rel => `:(exclude,literal)${rel.split(path.sep).join('/')}`)];
+}
+
+async function resolveCommitArgs(worktreePath: string, message: string): Promise<string[]> {
+    let hasUserName = false;
+    let hasUserEmail = false;
+    try {
+        hasUserName = !!(await git(worktreePath, 'config', 'user.name')).trim();
+    }
+    catch {
+    }
+    try {
+        hasUserEmail = !!(await git(worktreePath, 'config', 'user.email')).trim();
+    }
+    catch {
+    }
+    const args: string[] = [];
+    if (!hasUserName)
+        args.push('-c', 'user.name=BranchLens');
+    if (!hasUserEmail)
+        args.push('-c', 'user.email=branch-lens@local');
+    args.push('commit', '-m', message);
+    return args;
+}
+
+function parseNumstat(numstat: string): ChangedFileStat[] {
+    return numstat
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+            const [a, d, ...parts] = line.split('\t');
+            const filePath = parts.join('\t');
+            const additions = Number(a) || 0;
+            const deletions = Number(d) || 0;
+            return {
+                path: filePath,
+                status: additions > 0 && deletions === 0 ? 'A' : deletions > 0 && additions === 0 ? 'D' : 'M',
+                additions,
+                deletions,
+                isFrontend: FRONTEND_EXT.test(filePath)
+            };
+        });
+}
+
+/**
+ * 方案阶段只读约束校验：
+ * 检查 worktree 的 `git status --porcelain=v1`（排除 BranchLens 复制的未跟踪 `.env*` 文件）。
+ * 若不为空，说明 Codex 违反了只读约束：立即丢弃全部修改与未跟踪文件并返回违规文件列表。
+ */
+export async function verifyWorktreeReadOnlyAndDiscard(
+    worktreePath: string,
+    excludeFiles: string[] = []
+): Promise<{ clean: true } | { clean: false; dirtyFiles: string[] }> {
+    const pathspecs = buildExcludePathspecs(excludeFiles);
+    const statusRaw = await git(worktreePath, 'status', '--porcelain=v1', ...pathspecs);
+    if (!statusRaw.trim()) {
+        return { clean: true };
+    }
+    const dirtyFiles = statusRaw
+        .split('\n')
+        .map(line => line.slice(3).trim())
+        .filter(Boolean);
+
+    // 丢弃所有已跟踪修改，并移除非排除列表内的未跟踪文件
+    await git(worktreePath, 'reset', '--hard', 'HEAD').catch(() => {});
+    const cleanArgs = ['clean', '-fd', ...excludeFiles.flatMap(rel => ['-e', rel.split(path.sep).join('/')])];
+    await git(worktreePath, ...cleanArgs).catch(() => {});
+
+    return { clean: false, dirtyFiles };
+}
+
+/**
+ * 追问阶段提交：在同一个任务 worktree 上追加新 commit，并通过 `git update-ref <ref> <new> <old>`
+ * 带乐观锁移动任务分支指针；若期间任务分支被外部移动则抛出 409。
+ */
+export async function commitFollowUpWorkspace(
+    repo: string,
+    worktreePath: string,
+    taskBranch: string,
+    expectedOldSha: string,
+    sourceRef: string,
+    title: string,
+    excludeFiles: string[] = [],
+    options: CommitTaskWorkspaceOptions = {}
+): Promise<CommitTaskWorkspaceResult> {
+    const validBranch = assertTaskBranchPrefix(taskBranch);
+    const validSource = validateBranchRef(sourceRef);
+    const root = await git(repo, 'rev-parse', '--show-toplevel');
+
+    return withRepoLock(root, async () => {
+        await options.beforeLockCheck?.();
+        if (options.tryBeginCommit) {
+            const allowed = await options.tryBeginCommit();
+            if (!allowed) {
+                return {
+                    cancelledBeforeCommit: true,
+                    hasChanges: false,
+                    changedFiles: []
+                };
+            }
+        }
+        await options.duringCommit?.();
+
+        const pathspecs = buildExcludePathspecs(excludeFiles);
+        const statusRaw = await git(worktreePath, 'status', '--porcelain=v1', ...pathspecs);
+        if (!statusRaw.trim()) {
+            const existingNumstat = await git(root, 'diff', '--numstat', '--no-renames', `${validSource}...${validBranch}`).catch(() => '');
+            return {
+                hasChanges: false,
+                commitSha: expectedOldSha,
+                taskBranch: validBranch,
+                changedFiles: parseNumstat(existingNumstat)
+            };
+        }
+
+        await git(worktreePath, 'add', '-A', ...pathspecs);
+        const statusAfterAdd = await git(worktreePath, 'diff', '--cached', '--name-only');
+        if (!statusAfterAdd.trim()) {
+            return {
+                hasChanges: false,
+                commitSha: expectedOldSha,
+                taskBranch: validBranch,
+                changedFiles: []
+            };
+        }
+
+        const commitMsg = `bl(follow-up): ${title.replace(/[\r\n]+/g, ' ').trim().slice(0, 100) || '追问修正'}`;
+        const commitArgs = await resolveCommitArgs(worktreePath, commitMsg);
+        await git(worktreePath, ...commitArgs);
+        const newSha = await git(worktreePath, 'rev-parse', 'HEAD');
+
+        try {
+            await git(root, 'update-ref', `refs/heads/${validBranch}`, newSha, expectedOldSha);
+        }
+        catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            throw new HttpError(
+                409,
+                `任务分支「${validBranch}」在追问执行期间已发生变动（乐观锁校验失败），未能更新引用：${detail}`
+            );
+        }
+
+        const totalNumstat = await git(root, 'diff', '--numstat', '--no-renames', `${validSource}...${newSha}`).catch(() => '');
+        return {
+            hasChanges: true,
+            commitSha: newSha,
+            taskBranch: validBranch,
+            changedFiles: parseNumstat(totalNumstat)
+        };
+    });
+}
+
+export interface SquashAcceptOptions {
+    /** 测试用钩子：在 merge 成功提交后、update-ref 前触发（用于模拟并发移动源分支） */
+    beforeUpdateRef?: (sourceRef: string, oldSha: string) => Promise<void>;
+}
+
+export interface SquashAcceptResult {
+    sourceRef: string;
+    oldSourceSha: string;
+    newSourceSha: string;
+}
+
+/**
+ * 采纳任务（squash 合并）：
+ * - 全程在 `withRepoLock(root)` 内执行，不碰主仓库工作区；
+ * - 若 `sourceRef` 正被主仓库（或任意其他 worktree）检出，直接返回 409 并附建议手动合并命令；
+ * - 使用临时 detached worktree 执行 `git merge --squash <taskBranch>` 并提交；
+ * - 使用 `git update-ref refs/heads/<sourceRef> <newSha> <oldSha>` 带 old 值乐观锁前移源分支；
+ * - 发生合并冲突时返回 409 与冲突文件列表，并在 `finally` 中彻底删除临时 worktree，不留任何残留。
+ */
+export async function squashAcceptTaskBranch(
+    repo: string,
+    taskId: string,
+    sourceRef: string,
+    taskBranch: string,
+    commitMessage: string,
+    options: SquashAcceptOptions = {}
+): Promise<SquashAcceptResult> {
+    const validId = validateTaskId(taskId);
+    const validSource = validateBranchRef(sourceRef);
+    const validTaskBranch = assertTaskBranchPrefix(taskBranch);
+    const root = await git(repo, 'rev-parse', '--show-toplevel');
+    const hash = repoHash(root);
+
+    return withRepoLock(root, async () => {
+        const currentBranch = (await git(root, 'branch', '--show-current')).trim();
+        const suggestedManualCmd = `git merge --squash ${validTaskBranch} && git commit -m ${JSON.stringify(commitMessage.split('\n')[0] || `bl: merge ${validTaskBranch}`)}`;
+
+        if (currentBranch === validSource) {
+            throw new HttpError(
+                409,
+                `源分支「${validSource}」是主仓库当前检出的分支，无法在后台直接移动指针。请在主仓库手动执行合并命令。`,
+                {
+                    sourceRef: validSource,
+                    taskBranch: validTaskBranch,
+                    suggestedCommand: suggestedManualCmd
+                }
+            );
+        }
+
+        // 同时检查是否被其他外部 worktree 检出
+        const wtRaw = await git(root, 'worktree', 'list', '--porcelain');
+        if (wtRaw.split('\n').some(line => line.trim() === `branch refs/heads/${validSource}`)) {
+            throw new HttpError(
+                409,
+                `源分支「${validSource}」正被某个工作区检出，请在对应工作区手动执行合并命令。`,
+                {
+                    sourceRef: validSource,
+                    taskBranch: validTaskBranch,
+                    suggestedCommand: suggestedManualCmd
+                }
+            );
+        }
+
+        let oldSourceSha: string;
+        try {
+            oldSourceSha = await git(root, 'rev-parse', '--verify', `refs/heads/${validSource}`);
+        }
+        catch {
+            throw new HttpError(404, `源分支「${validSource}」不存在`);
+        }
+
+        try {
+            await git(root, 'rev-parse', '--verify', `refs/heads/${validTaskBranch}`);
+        }
+        catch {
+            throw new HttpError(404, `任务分支「${validTaskBranch}」不存在`);
+        }
+
+        const mergeWt = path.join(
+            dataHome(),
+            'projects',
+            hash,
+            'merge-worktrees',
+            `${validId}-${randomUUID().slice(0, 8)}`
+        );
+        await fs.mkdir(path.dirname(mergeWt), { recursive: true });
+        await git(root, 'worktree', 'add', '--detach', mergeWt, oldSourceSha);
+
+        try {
+            try {
+                await git(mergeWt, 'merge', '--squash', '--', validTaskBranch);
+            }
+            catch (mergeErr) {
+                let conflicts: string[] = [];
+                try {
+                    const unmerged = await git(mergeWt, 'diff', '--name-only', '--diff-filter=U');
+                    conflicts = unmerged.split('\n').map(s => s.trim()).filter(Boolean);
+                }
+                catch {
+                }
+                if (conflicts.length === 0) {
+                    try {
+                        const porcelain = await git(mergeWt, 'status', '--porcelain=v1');
+                        conflicts = porcelain
+                            .split('\n')
+                            .filter(l => /^(UU|AA|DD|DU|UD|AU|UA)\s/.test(l))
+                            .map(l => l.slice(3).trim())
+                            .filter(Boolean);
+                    }
+                    catch {
+                    }
+                }
+                const detail = mergeErr && typeof mergeErr === 'object' && 'stderr' in mergeErr
+                    ? String((mergeErr as { stderr?: unknown }).stderr || '').trim()
+                    : mergeErr instanceof Error ? mergeErr.message : String(mergeErr);
+                throw new HttpError(
+                    409,
+                    conflicts.length > 0
+                        ? `采纳失败：合并任务分支「${validTaskBranch}」到「${validSource}」时存在 ${conflicts.length} 个冲突文件`
+                        : `采纳失败：squash 合并失败（${detail || '存在冲突'}）`,
+                    {
+                        conflicts,
+                        sourceRef: validSource,
+                        taskBranch: validTaskBranch,
+                        suggestedCommand: `git checkout ${validSource} && git merge --squash ${validTaskBranch}`
+                    }
+                );
+            }
+
+            const staged = (await git(mergeWt, 'diff', '--cached', '--name-only')).trim();
+            if (!staged) {
+                throw new HttpError(409, `任务分支「${validTaskBranch}」相对「${validSource}」没有可合入的新改动`);
+            }
+
+            const commitArgs = await resolveCommitArgs(mergeWt, commitMessage);
+            await git(mergeWt, ...commitArgs);
+            const newSourceSha = await git(mergeWt, 'rev-parse', 'HEAD');
+
+            await options.beforeUpdateRef?.(validSource, oldSourceSha);
+
+            try {
+                await git(root, 'update-ref', `refs/heads/${validSource}`, newSourceSha, oldSourceSha);
+            }
+            catch (refErr) {
+                const detail = refErr instanceof Error ? refErr.message : String(refErr);
+                throw new HttpError(
+                    409,
+                    `采纳失败：源分支「${validSource}」在合并期间已被移动（乐观锁冲突），请刷新后重试：${detail}`,
+                    {
+                        sourceRef: validSource,
+                        taskBranch: validTaskBranch,
+                        expectedSha: oldSourceSha
+                    }
+                );
+            }
+
+            return {
+                sourceRef: validSource,
+                oldSourceSha,
+                newSourceSha
+            };
+        }
+        finally {
+            await removeWorktreeUnlocked(root, mergeWt).catch(() => {});
+        }
     });
 }

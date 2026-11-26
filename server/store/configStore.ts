@@ -5,6 +5,8 @@ import type { AgentConfig, AiConfigInput, AppConfigResponse, RecentRepoItem, Rep
 import { findChrome } from '../ai/capture.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
 export const DEFAULT_CODEX_MODEL = 'gpt-6.1-terra';
+export const DEFAULT_VERIFY_SIDE_EFFECT_RATIO = 0.005;
+export const DEFAULT_MAX_FOLLOW_UPS = 5;
 type Config = {
     activeRepoPath: string | null;
     recentRepos: RecentRepoItem[];
@@ -23,7 +25,11 @@ const defaults = (): Config => ({
         autoAnalyzeNewBranches: true
     },
     agent: {
-        codexModel: DEFAULT_CODEX_MODEL
+        codexModel: DEFAULT_CODEX_MODEL,
+        maxFollowUps: DEFAULT_MAX_FOLLOW_UPS,
+        verify: {
+            sideEffectRatio: DEFAULT_VERIFY_SIDE_EFFECT_RATIO
+        }
     }
 });
 function validateModelName(model: unknown): string {
@@ -43,7 +49,14 @@ export class ConfigStore {
                 ...base,
                 ...parsed,
                 ai: { ...base.ai, ...(parsed.ai || {}) },
-                agent: { ...base.agent, ...(parsed.agent || {}) }
+                agent: {
+                    ...base.agent,
+                    ...(parsed.agent || {}),
+                    verify: {
+                        ...base.agent.verify,
+                        ...(parsed.agent?.verify || {})
+                    }
+                }
             };
         }
         catch (e) {
@@ -98,6 +111,26 @@ export class ConfigStore {
                     throw new Error('任务超时时间必须为 1~120 分钟');
                 nextAgent.timeoutMinutes = m;
             }
+            if (input.agent.maxFollowUps !== undefined) {
+                const f = Number(input.agent.maxFollowUps);
+                if (!Number.isInteger(f) || f < 1 || f > 20)
+                    throw new Error('追问次数上限必须为 1~20 的整数');
+                nextAgent.maxFollowUps = f;
+            }
+            if (input.agent.verify !== undefined) {
+                if (!input.agent.verify || typeof input.agent.verify !== 'object' || Array.isArray(input.agent.verify)) {
+                    throw new Error('验收配置（agent.verify）必须为对象');
+                }
+                const nextVerify = { ...(nextAgent.verify || {}) };
+                if (input.agent.verify.sideEffectRatio !== undefined) {
+                    const ratio = Number(input.agent.verify.sideEffectRatio);
+                    if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1) {
+                        throw new Error('副作用阈值（sideEffectRatio）必须为 (0, 1] 之间的数字');
+                    }
+                    nextVerify.sideEffectRatio = ratio;
+                }
+                nextAgent.verify = nextVerify;
+            }
             c.agent = nextAgent;
         }
         await this.save(c);
@@ -139,7 +172,11 @@ export class ConfigStore {
             agent: {
                 codexModel: c.agent?.codexModel || DEFAULT_CODEX_MODEL,
                 ...(c.agent?.maxConcurrentTasks !== undefined ? { maxConcurrentTasks: c.agent.maxConcurrentTasks } : {}),
-                ...(c.agent?.timeoutMinutes !== undefined ? { timeoutMinutes: c.agent.timeoutMinutes } : {})
+                ...(c.agent?.timeoutMinutes !== undefined ? { timeoutMinutes: c.agent.timeoutMinutes } : {}),
+                maxFollowUps: c.agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
+                verify: {
+                    sideEffectRatio: c.agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO
+                }
             }
         };
     }
@@ -148,7 +185,11 @@ export class ConfigStore {
         return {
             codexModel: c.agent?.codexModel || DEFAULT_CODEX_MODEL,
             maxConcurrentTasks: c.agent?.maxConcurrentTasks,
-            timeoutMinutes: c.agent?.timeoutMinutes
+            timeoutMinutes: c.agent?.timeoutMinutes,
+            maxFollowUps: c.agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
+            verify: {
+                sideEffectRatio: c.agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO
+            }
         };
     }
 }

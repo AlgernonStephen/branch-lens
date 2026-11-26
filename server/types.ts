@@ -67,6 +67,8 @@ export interface BranchNode {
   thumbnailUrl?: string | null;
   aiSummary?: string | null;
   aiAnalysis?: BranchAnalysis | null;
+  /** 若该分支为 BranchLens Agent 任务分支（bl/task-*），关联对应的任务 ID */
+  taskId?: string;
 }
 
 export type InstanceStatus =
@@ -200,10 +202,18 @@ export interface RecentRepoItem {
   lastOpenedAt: string;
 }
 
+export interface AgentVerifyConfig {
+  /** 目标区域外差异像素占比超过此阈值即视为副作用（默认 0.005，即 0.5%） */
+  sideEffectRatio?: number;
+}
+
 export interface AgentConfig {
   codexModel: string;
   maxConcurrentTasks?: number;
   timeoutMinutes?: number;
+  /** 单个任务允许的最大追问轮数（默认 5） */
+  maxFollowUps?: number;
+  verify?: AgentVerifyConfig;
 }
 
 export interface AppConfigResponse {
@@ -352,6 +362,56 @@ export interface TaskContext {
   compareWith?: string;
 }
 
+export interface TaskPlanStep {
+  regionId: number | null;
+  action: string;
+  detail: string;
+}
+
+export interface TaskPlanFile {
+  path: string;
+  change: 'modify' | 'create' | 'delete';
+}
+
+export interface TaskPlan {
+  summary: string;
+  steps: TaskPlanStep[];
+  files: TaskPlanFile[];
+  risks: string[];
+  questions: string[];
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export interface RouteSideEffect {
+  route: string;
+  label?: string;
+  totalDiffRatio: number;
+  regionsCount: number;
+  annotationCacheKey?: string;
+}
+
+export interface TaskVerification {
+  /** 无批注区域（纯代码任务）等情况下跳过视觉验收 */
+  skipped?: boolean;
+  /** 跳过验收时的中文说明 */
+  reason?: string;
+  passed: boolean;
+  /** 与原批注区域相交的差异面积占总差异面积比例（0~1） */
+  hitRate?: number;
+  hitRegions: number[];
+  sideEffects: AnnotatedRegion[];
+  otherRouteEffects?: RouteSideEffect[];
+  annotation?: AnnotationResult;
+  note: string;
+  verifiedAt?: string;
+}
+
+export interface TaskTimelineEntry {
+  ts: string;
+  status: TaskStatus;
+  message?: string;
+}
+
 export interface AgentTask {
   id: string;
   repoHash: string;
@@ -361,7 +421,11 @@ export interface AgentTask {
   sourceRef: string;
   sourceSha?: string;
   taskBranch: string;
+  /** 任务分支最新提交 SHA，用于追问时通过 update-ref 乐观锁安全推进 */
+  taskBranchSha?: string | null;
   worktreePath: string | null;
+  /** 创建任务工作区时由 BranchLens 复制的未跟踪文件（如 .env.local），提交与只读校验时始终排除 */
+  untrackedCopiedFiles?: string[];
   context: TaskContext;
   mode: 'plan-first' | 'direct';
   agent: 'codex';
@@ -369,18 +433,53 @@ export interface AgentTask {
   codexSessionId?: string;
   codexPid?: number | null;
   processExitConfirmed?: boolean;
+  /** Markdown 格式方案文本（由 planStructured 渲染或模型原文） */
   plan?: string;
+  /** 结构化方案（plan.schema.json） */
+  planStructured?: TaskPlan;
+  /** 用户确认方案时手动修改后的方案文本 */
+  editedPlan?: string | null;
+  /** 上一次方案被打回重写时的用户反馈 */
+  planRejectFeedback?: string | null;
+  /** 已完成的追问轮数 */
+  followUpCount?: number;
   resultSummary?: string;
   changedFiles?: ChangedFileStat[];
-  verification?: AnnotationResult;
+  verification?: TaskVerification;
   error?: string | null;
   cleanupError?: string | null;
   notes?: string | null;
   needsHuman?: string | null;
+  timeline?: TaskTimelineEntry[];
   /** 单调递增持久化版本号，每次落盘 +1（向后兼容旧数据） */
   version?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ApproveTaskPlanRequest {
+  editedPlan?: string;
+}
+
+export interface RejectTaskPlanRequest {
+  feedback: string;
+}
+
+export interface FollowUpTaskRequest {
+  message: string;
+  attachVerification?: boolean;
+}
+
+export interface AcceptTaskRequest {
+  strategy: 'squash';
+}
+
+export interface AcceptTaskResult {
+  task: AgentTask;
+  sourceRef: string;
+  commitSha: string;
+  deletedBranch?: string;
+  warnings?: string[];
 }
 
 export interface AgentEventBrief {
