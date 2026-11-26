@@ -1433,6 +1433,7 @@
   left: 0;
   right: 0;
   bottom: 0;
+  z-index: 30;
   padding: 0 24px 20px;
   background: transparent;
   pointer-events: none;
@@ -1446,25 +1447,25 @@
   gap: 18px;
   padding: 11px 14px 11px 22px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.80) 0%, rgba(246, 250, 255, 0.64) 100%);
-  backdrop-filter: blur(36px) saturate(215%);
-  -webkit-backdrop-filter: blur(36px) saturate(215%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 255, 0.93) 100%);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   box-shadow:
     0 0 0 0.5px rgba(15, 23, 42, 0.08),
-    0 8px 24px -4px rgba(15, 23, 42, 0.12),
-    0 24px 52px -12px rgba(20, 42, 86, 0.18),
+    0 10px 26px -4px rgba(15, 23, 42, 0.14),
+    0 24px 56px -12px rgba(20, 42, 86, 0.22),
     inset 0 1.5px 1px rgba(255, 255, 255, 1);
   transition: box-shadow 0.36s var(--spring), border-color 0.3s ease;
 }
 
 [data-style="glass"][data-theme="dark"] .bl-dock {
   border-color: rgba(255, 255, 255, 0.22);
-  background: linear-gradient(145deg, rgba(48, 54, 68, 0.76) 0%, rgba(22, 25, 34, 0.70) 100%);
+  background: linear-gradient(180deg, rgba(38, 43, 56, 0.95) 0%, rgba(22, 25, 34, 0.93) 100%);
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.5),
-    0 28px 60px -12px rgba(0, 0, 0, 0.7),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.26);
+    0 12px 32px rgba(0, 0, 0, 0.58),
+    0 28px 64px -12px rgba(0, 0, 0, 0.78),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.22);
 }
 
 [data-style="glass"] .bl-dock[data-ready="true"] {
