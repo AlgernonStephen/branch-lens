@@ -260,17 +260,28 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
       );
     });
 
-    // 无滚动/导航转发，也无非空高亮推送
+    // 无滚动/导航转发，也无非空 bl:highlight 推送
     expect(postA).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:scroll' }), '*');
     expect(postB).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:scroll' }), '*');
     expect(postA).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:navigate' }), '*');
     expect(postB).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:navigate' }), '*');
+    const hasNonEmptyHighlight = (spy: ReturnType<typeof vi.fn>) =>
+      spy.mock.calls.some(
+        ([msg]) =>
+          msg &&
+          msg.type === 'bl:highlight' &&
+          Array.isArray(msg.highlights) &&
+          msg.highlights.length > 0,
+      );
+    expect(hasNonEmptyHighlight(postA)).toBe(false);
+    expect(hasNonEmptyHighlight(postB)).toBe(false);
     expect(container.textContent).not.toContain('发现 1 处页面差异');
 
-    // 切回并排模式后，滚动同步与差异聚光灯恢复正常工作
+    // 切回并排模式后，滚动同步与差异聚光灯恢复正常工作，双侧收到非空 bl:highlight
     await act(async () => {
       findButton(container, '并排').click();
     });
+    postA.mockClear();
     postB.mockClear();
     await act(async () => {
       window.dispatchEvent(new MessageEvent('message', { data: { __bl: true, slot: 'a', type: 'bl:scroll', x: 0, y: 420 } }));
@@ -289,12 +300,32 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
       );
     });
     expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scroll', x: 0, y: 420 }, '*');
+    expect(postA).toHaveBeenCalledWith(
+      { __bl_cmd: true, type: 'bl:highlight', highlights: [{ id: 1, idx: 0 }], activeId: 1 },
+      '*',
+    );
+    expect(postB).toHaveBeenCalledWith(
+      { __bl_cmd: true, type: 'bl:highlight', highlights: [{ id: 1, idx: 0 }], activeId: 1 },
+      '*',
+    );
     expect(container.textContent).toContain('发现 1 处页面差异');
 
-    // 再切回独览模式时，隐藏聚光灯入口且不产生副作用
+    // 再切回独览模式时，双侧清空高亮且隐藏聚光灯入口
+    postA.mockClear();
+    postB.mockClear();
     await act(async () => {
       findButton(container, '独览').click();
     });
+    expect(postA).toHaveBeenCalledWith(
+      { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
+      '*',
+    );
+    expect(postB).toHaveBeenCalledWith(
+      { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
+      '*',
+    );
+    expect(hasNonEmptyHighlight(postA)).toBe(false);
+    expect(hasNonEmptyHighlight(postB)).toBe(false);
     expect(container.textContent).not.toContain('发现 1 处页面差异');
   });
 });
