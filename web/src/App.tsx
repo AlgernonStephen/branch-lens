@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { api, subscribeEvents } from './api';
 import type {
   AiConfigInput,
@@ -66,7 +66,6 @@ export default function App() {
   const [batchAnalyzing, setBatchAnalyzing] = useState(false);
   const [analyzingRefs, setAnalyzingRefs] = useState<Record<string, boolean>>({});
   const [analysisProgress, setAnalysisProgress] = useState('');
-  const autoAnalyzedKeysRef = useRef<Set<string>>(new Set());
 
   const [logOpen, setLogOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -183,7 +182,7 @@ export default function App() {
           analysis?: BranchAnalysis;
           message?: string;
         };
-        if (message) setAnalysisProgress(message);
+        if (message !== undefined) setAnalysisProgress(message);
         if (ref) {
           setAnalyzingRefs((prev) => {
             const next = { ...prev };
@@ -290,39 +289,10 @@ export default function App() {
       },
     });
     setConfig(updated);
-  };
-
-  // 新分支进入时（或首次切到带未分析分支的项目），若已配置 Gemini/AI Key 且开启自动分析，则后台自动分析新分支差异
-  useEffect(() => {
-    if (!repo || !config?.ai.hasApiKey || !config.ai.autoAnalyzeNewBranches || batchAnalyzing) return;
-    const pending = repo.branches.filter((b) => {
-      if (b.isBase) return false;
-      if (b.aiAnalysis?.aiPowered) return false;
-      const key = `${repo.repoHash}:${b.ref}:${b.sha}:${config.ai.provider}:${config.ai.model}`;
-      return !autoAnalyzedKeysRef.current.has(key);
-    });
-    if (pending.length === 0) return;
-    for (const b of pending) {
-      autoAnalyzedKeysRef.current.add(`${repo.repoHash}:${b.ref}:${b.sha}:${config.ai.provider}:${config.ai.model}`);
+    if (next && repo) {
+      void loadRepoTree();
     }
-    let cancelled = false;
-    setBatchAnalyzing(true);
-    setAnalysisProgress(`检测到 ${pending.length} 个新分支，正在调用 ${config.ai.model || 'AI'} 自动分析与前置版本的差别…`);
-    void api
-      .analyzeBranches({ refs: pending.map((b) => b.ref), forceRefresh: false })
-      .catch((err) => {
-        if (!cancelled) setGlobalError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setBatchAnalyzing(false);
-          setTimeout(() => setAnalysisProgress(''), 3000);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [repo?.repoHash, repo?.branches.length, config?.ai.hasApiKey, config?.ai.autoAnalyzeNewBranches, config?.ai.provider, config?.ai.model]);
+  };
 
   const ensureStart = useCallback(
     async (ref: string, shaOverride?: string, labelOverride?: string) => {

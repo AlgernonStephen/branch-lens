@@ -74,6 +74,7 @@ async function webRoot(): Promise<string> {
 export function createApp() {
     const app = new Hono(), store = new ConfigStore(), pool = new InstancePool(), events = new EventEmitter();
     let repoGeneration = 0;
+    const inFlightAnalysis = new Set<string>();
     for (const type of ['instance:update', 'instance:log'])
         pool.on(type, data => events.emit('event', type, data));
     const emit = (type: string, data: unknown) => events.emit('event', type, data);
@@ -83,7 +84,77 @@ export function createApp() {
             throw new Error('尚未选择仓库');
         return c.activeRepoPath;
     };
-    const tree = async () => {
+    const runAnalysisBatch = async (
+        repoPath: string,
+        t: Awaited<ReturnType<typeof inspectRepo>>,
+        targetRefs: string[],
+        forceRefresh: boolean,
+        gen: number
+    ): Promise<BranchAnalysis[]> => {
+        const results: BranchAnalysis[] = [];
+        const queue = targetRefs.filter(ref => {
+            const b = t.branches.find(x => x.ref === ref);
+            if (!b) return false;
+            const k = `${t.repoHash}:${b.ref}:${b.sha}`;
+            if (!forceRefresh && inFlightAnalysis.has(k)) return false;
+            return true;
+        });
+        const total = queue.length;
+        if (total === 0) return results;
+        let done = 0;
+        let cursor = 0;
+        const concurrency = Math.min(4, total);
+        const worker = async () => {
+            while (cursor < total) {
+                if (gen !== repoGeneration) return;
+                const ref = queue[cursor++];
+                const branch = t.branches.find(b => b.ref === ref);
+                if (!branch) continue;
+                const key = `${t.repoHash}:${branch.ref}:${branch.sha}`;
+                inFlightAnalysis.add(key);
+                emit('analysis:update', {
+                    ref,
+                    status: 'analyzing',
+                    message: `AI 正在分析 (${Math.min(done + 1, total)}/${total})：${branch.label}`
+                });
+                try {
+                    const analysis = await analyzeBranchEvolution(repoPath, branch, t.branches, t.baseBranch, store, forceRefresh);
+                    done++;
+                    results.push(analysis);
+                    emit('analysis:update', {
+                        ref,
+                        status: 'ok',
+                        analysis,
+                        message: done >= total ? '' : `已完成 AI 分析 (${done}/${total})：${branch.label}`
+                    });
+                }
+                catch (e) {
+                    done++;
+                    emit('analysis:update', {
+                        ref,
+                        status: 'error',
+                        error: e instanceof Error ? e.message : '分析失败',
+                        message: done >= total ? '' : `分析失败 (${done}/${total})：${branch.label}`
+                    });
+                }
+                finally {
+                    inFlightAnalysis.delete(key);
+                }
+            }
+        };
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+        return results;
+    };
+    const scheduleAutoAnalyze = async (repoPath: string, t: Awaited<ReturnType<typeof inspectRepo>>, gen: number) => {
+        const ai = await store.effectiveAi();
+        if (ai.provider === 'none' || !ai.apiKey || ai.autoAnalyzeNewBranches === false) return;
+        const pending = t.branches
+            .filter(b => !b.isBase && !b.aiAnalysis?.aiPowered)
+            .map(b => b.ref);
+        if (pending.length === 0) return;
+        void runAnalysisBatch(repoPath, t, pending, false, gen).catch(() => {});
+    };
+    const tree = async (triggerAutoAnalyze = true) => {
         const r = await repo(), c = await store.public(), t = await inspectRepo(r, c.repoConfig.baseBranch);
         const recent = c.recentRepos.find(item => item.path === t.repoPath);
         if (recent?.name) t.repoName = recent.name;
@@ -107,6 +178,8 @@ export function createApp() {
                     throw e;
             }
         }
+        if (triggerAutoAnalyze)
+            void scheduleAutoAnalyze(r, t, repoGeneration);
         return t;
     };
     app.onError((e, c) => c.json({ error: e.message || '服务器发生错误' }, 400));
@@ -186,41 +259,17 @@ export function createApp() {
     app.post('/api/branches/analyze', async (c) => {
         const gen = repoGeneration;
         const input = await c.req.json().catch(() => ({}));
-        const r = await repo(), t = await tree();
+        const r = await repo(), t = await tree(false);
         const targetRefs: string[] = Array.isArray(input.refs) && input.refs.length > 0
             ? input.refs
             : t.branches.filter(b => !b.isBase).map(b => b.ref);
         const forceRefresh = !!input.forceRefresh;
-        const results: BranchAnalysis[] = [];
-        for (const [index, ref] of targetRefs.entries()) {
-            if (gen !== repoGeneration) break;
-            const branch = t.branches.find(b => b.ref === ref);
-            if (!branch) continue;
-            emit('analysis:update', { ref, status: 'analyzing', message: `AI 正在分析 (${index + 1}/${targetRefs.length})：${branch.label}` });
-            try {
-                const analysis = await analyzeBranchEvolution(r, branch, t.branches, t.baseBranch, store, forceRefresh);
-                results.push(analysis);
-                emit('analysis:update', {
-                    ref,
-                    status: 'ok',
-                    analysis,
-                    message: `已完成 AI 分析 (${index + 1}/${targetRefs.length})：${branch.label}`
-                });
-            }
-            catch (e) {
-                emit('analysis:update', {
-                    ref,
-                    status: 'error',
-                    error: e instanceof Error ? e.message : '分析失败',
-                    message: `分析失败 (${index + 1}/${targetRefs.length})：${branch.label}`
-                });
-            }
-        }
+        const results = await runAnalysisBatch(r, t, targetRefs, forceRefresh, gen);
         return c.json(results);
     });
     app.post('/api/snapshots/batch', async (c) => {
         const gen = repoGeneration;
-        const input = await c.req.json(), r = await repo(), t = await tree(), cfg = (await store.public()).repoConfig;
+        const input = await c.req.json(), r = await repo(), t = await tree(false), cfg = (await store.public()).repoConfig;
         const refs: string[] = input.refs || t.branches.filter(b => !b.isWorkingTree).map(b => b.ref);
         const result: BatchSnapshotItem[] = [];
         for (const [index, ref] of refs.entries()) {
