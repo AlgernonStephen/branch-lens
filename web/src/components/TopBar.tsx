@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AppConfigResponse, PreviewInstance, RepoTreeResponse } from '../types';
 
-export type WorkspaceMode = 'compare' | 'annotate' | 'gallery';
+export type WorkspaceMode = 'tree' | 'compare' | 'annotate';
 
 export interface ViewportPreset {
   id: 'auto' | 'desktop' | 'laptop' | 'tablet' | 'mobile';
@@ -103,15 +103,20 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header
-      className="h-13 shrink-0 px-5 flex items-center justify-between gap-6 select-none z-30"
+      className="h-13 shrink-0 px-6 flex items-center justify-between gap-6 select-none z-30"
       style={{ borderBottom: '2px solid var(--rule)', background: 'var(--bg)' }}
     >
-      {/* 左：品牌字标 + 项目切换 */}
+      {/* 左：品牌 + 仓库选择 */}
       <div className="flex items-baseline gap-4 shrink-0" ref={menuRef}>
-        <div className="flex items-baseline gap-2">
+        <button
+          type="button"
+          onClick={() => onModeChange('tree')}
+          className="flex items-baseline gap-2 text-left"
+          title="返回分支树首页"
+        >
           <span className="text-[17px] font-bold tracking-[0.08em]">枝镜</span>
           <span className="caps hidden sm:inline">BRANCHLENS</span>
-        </div>
+        </button>
 
         <span style={{ color: 'var(--hair-strong)' }}>/</span>
 
@@ -208,7 +213,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={onRefreshRepo}
             disabled={refreshing}
-            title="刷新分支状态"
+            title="刷新 Git 分支状态"
             className="mono text-[12px] hover:opacity-100 opacity-60 transition-opacity"
           >
             {refreshing ? '…' : '↻'}
@@ -216,8 +221,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         )}
       </div>
 
-      {/* 中：3 个纯文字视图标签（零底色胶囊） */}
+      {/* 中：3 个纯文字视图 Tab */}
       <nav className="flex items-center gap-7" role="tablist" aria-label="工作模式">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'tree'}
+          onClick={() => onModeChange('tree')}
+          className="sheet-tab"
+        >
+          分支树
+          {branchTotal > 0 && (
+            <sup className="mono text-[10px] ml-1" style={{ color: mode === 'tree' ? 'var(--accent)' : 'var(--faint)' }}>
+              {String(branchTotal).padStart(2, '0')}
+            </sup>
+          )}
+        </button>
         <button
           type="button"
           role="tab"
@@ -241,23 +260,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             </sup>
           )}
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'gallery'}
-          onClick={() => onModeChange('gallery')}
-          className="sheet-tab"
-        >
-          版本索引
-          {branchTotal > 0 && (
-            <sup className="mono text-[10px] ml-1" style={{ color: 'var(--faint)' }}>
-              {String(branchTotal).padStart(2, '0')}
-            </sup>
-          )}
-        </button>
       </nav>
 
-      {/* 右：极简路由输入 + 纯文字动作 */}
+      {/* 右：路由 + 日志 + 设置 + 明暗 */}
       <div className="flex items-center gap-4 shrink-0">
         <form onSubmit={submitRoute} className="hidden md:flex items-center gap-1.5">
           <span className="caps">路由</span>
@@ -274,7 +279,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleLogs}
-          className="text-xs hover:underline underline-offset-4"
+          className="text-xs hover:underline underline-offset-4 whitespace-nowrap"
           style={{ color: logOpen ? 'var(--accent)' : 'var(--muted)' }}
         >
           日志
@@ -288,7 +293,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="text-xs hover:underline underline-offset-4"
+          className="text-xs hover:underline underline-offset-4 whitespace-nowrap"
           style={{ color: 'var(--muted)' }}
         >
           设置
@@ -300,7 +305,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleTheme}
-          className="text-xs hover:underline underline-offset-4"
+          className="text-xs hover:underline underline-offset-4 whitespace-nowrap"
           style={{ color: 'var(--muted)' }}
           title="切换浅色纸面 / 深色墨面"
         >

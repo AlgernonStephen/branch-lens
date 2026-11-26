@@ -18,6 +18,7 @@ interface AiAnnotatorProps {
   onOpenSettings: () => void;
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
   onBackToLiveCompare: () => void;
+  onBackToTree: () => void;
 }
 
 export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
@@ -35,6 +36,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   onOpenSettings,
   onOpenFileDiff,
   onBackToLiveCompare,
+  onBackToTree,
 }) => {
   const [subMode, setSubMode] = useState<CanvasSubMode>('annotated');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -167,13 +169,25 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         style={{ borderBottom: '1px solid var(--hair)', background: 'var(--bg)' }}
       >
         <div className="flex items-baseline gap-2.5 text-xs">
+          <button
+            type="button"
+            onClick={onBackToTree}
+            className="hover:underline underline-offset-4 mr-2 font-medium"
+            style={{ color: 'var(--ink)' }}
+          >
+            ← 分支树
+          </button>
+          <span style={{ color: 'var(--hair-strong)' }}>|</span>
           <select
             value={baseRef || ''}
             onChange={(e) => onBaseChange(e.target.value)}
             aria-label="原版分支"
-            className="sheet-select text-xs font-medium py-0.5 max-w-[130px]"
+            className="sheet-select text-xs font-medium py-0.5 max-w-[150px]"
           >
             <option value="" disabled>原版</option>
+            {baseRef && !branches.some((b) => b.ref === baseRef) && (
+              <option value={baseRef}>历史提交 {baseRef.slice(0, 7)}</option>
+            )}
             {branches.map((b) => (
               <option key={b.ref} value={b.ref}>{b.label}</option>
             ))}

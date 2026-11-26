@@ -17,6 +17,7 @@ interface CompareStageProps {
   onSwap: () => void;
   onRetryStart: (ref: string) => void;
   onGoAnnotate: () => void;
+  onBackToTree: () => void;
   onOpenLogs: () => void;
 }
 
@@ -40,6 +41,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   onSwap,
   onRetryStart,
   onGoAnnotate,
+  onBackToTree,
   onOpenLogs,
 }) => {
   const [viewMode, setViewMode] = useState<CompareViewMode>('split');
@@ -179,16 +181,28 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         className="min-h-11 py-2 px-5 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10"
         style={{ borderBottom: '1px solid var(--hair)', background: 'var(--bg)' }}
       >
-        {/* A ⇄ B */}
+        {/* 返回分支树 + A ⇄ B */}
         <div className="flex items-baseline gap-2.5 text-xs">
+          <button
+            type="button"
+            onClick={onBackToTree}
+            className="hover:underline underline-offset-4 mr-2 font-medium"
+            style={{ color: 'var(--ink)' }}
+          >
+            ← 分支树
+          </button>
+          <span style={{ color: 'var(--hair-strong)' }}>|</span>
           <span className="caps">A 原版</span>
           <select
             value={baseRef || ''}
             onChange={(e) => onBaseChange(e.target.value)}
             aria-label="选择原版分支"
-            className="sheet-select text-xs font-medium py-0.5 max-w-[140px]"
+            className="sheet-select text-xs font-medium py-0.5 max-w-[160px]"
           >
             <option value="" disabled>选择原版</option>
+            {baseRef && !branches.some((b) => b.ref === baseRef) && (
+              <option value={baseRef}>历史提交 {baseRef.slice(0, 7)}</option>
+            )}
             {branches.map((b) => (
               <option key={b.ref} value={b.ref}>{b.label}</option>
             ))}

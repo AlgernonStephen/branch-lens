@@ -14,7 +14,6 @@ import { TopBar, VIEWPORT_PRESETS, type ViewportPreset, type WorkspaceMode } fro
 import { BranchTree } from './components/BranchTree';
 import { CompareStage } from './components/CompareStage';
 import { AiAnnotator } from './components/AiAnnotator';
-import { GalleryView } from './components/GalleryView';
 import { DiffModal } from './components/DiffModal';
 import { LogDrawer } from './components/LogDrawer';
 import { SettingsModal } from './components/SettingsModal';
@@ -30,13 +29,13 @@ export default function App() {
   const [config, setConfig] = useState<AppConfigResponse | null>(null);
   const [repo, setRepo] = useState<RepoTreeResponse | null>(null);
   const [instances, setInstances] = useState<Record<string, PreviewInstance>>({});
-  const [mode, setMode] = useState<WorkspaceMode>('compare');
+  // 默认主界面就是全屏居中分支树
+  const [mode, setMode] = useState<WorkspaceMode>('tree');
   const [route, setRoute] = useState('/');
   const [viewport, setViewport] = useState<ViewportPreset>(VIEWPORT_PRESETS[0]);
 
   const [compareBaseRef, setCompareBaseRef] = useState<string | null>(null);
   const [compareTargetRef, setCompareTargetRef] = useState<string | null>(null);
-  const [useMergeBaseDefault, setUseMergeBaseDefault] = useState(false);
 
   const [annotation, setAnnotation] = useState<AnnotationResult | null>(null);
   const [annotating, setAnnotating] = useState(false);
@@ -71,14 +70,17 @@ export default function App() {
       const tree = await api.getRepoTree();
       setRepo(tree);
       setInstances(tree.instances || {});
+      // 默认把主干预选为 A 原版，用户再点任意 1 个分支即可成对开启对比（也可点掉重选任意两分支）
       setCompareBaseRef((prev) =>
-        prev && tree.branches.some((b) => b.ref === prev) ? prev : tree.baseBranch,
+        prev && (tree.branches.some((b) => b.ref === prev) || tree.trunkCommits?.some((c) => c.sha === prev))
+          ? prev
+          : tree.baseBranch,
       );
-      setCompareTargetRef((prev) => {
-        if (prev && tree.branches.some((b) => b.ref === prev)) return prev;
-        const nonBase = tree.branches.find((b) => !b.isBase && !b.isWorkingTree);
-        return nonBase?.ref ?? tree.branches[0]?.ref ?? null;
-      });
+      setCompareTargetRef((prev) =>
+        prev && (tree.branches.some((b) => b.ref === prev) || tree.trunkCommits?.some((c) => c.sha === prev))
+          ? prev
+          : null,
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (!message.includes('尚未选择')) {
@@ -156,9 +158,9 @@ export default function App() {
     setRepo(tree);
     setInstances(tree.instances || {});
     setCompareBaseRef(tree.baseBranch);
-    const firstFeature = tree.branches.find((b) => !b.isBase && !b.isWorkingTree);
-    setCompareTargetRef(firstFeature?.ref ?? tree.branches[0]?.ref ?? null);
+    setCompareTargetRef(null);
     setAnnotation(null);
+    setMode('tree');
     const cfg = await api.getConfig();
     setConfig(cfg);
   };
@@ -179,6 +181,26 @@ export default function App() {
     },
     [repo],
   );
+
+  // 在全屏分支树上点选两个节点（A & B）
+  const handleTogglePick = (ref: string) => {
+    if (compareBaseRef === ref) {
+      setCompareBaseRef(null);
+      return;
+    }
+    if (compareTargetRef === ref) {
+      setCompareTargetRef(null);
+      return;
+    }
+    if (!compareBaseRef) {
+      setCompareBaseRef(ref);
+    } else if (!compareTargetRef) {
+      setCompareTargetRef(ref);
+    } else {
+      // A 与 B 都已选时，点第三个节点直接替换 B
+      setCompareTargetRef(ref);
+    }
+  };
 
   const runAnnotationPair = useCallback(
     async (baseRef: string, targetRef: string, forceRefresh = false) => {
@@ -219,36 +241,32 @@ export default function App() {
     [route, viewport],
   );
 
-  const handleQuickCompareOriginal = async (branch: BranchNode, openAnnotate = false) => {
+  const handleEnterCompare = async (baseOverride?: string, targetOverride?: string) => {
+    const base = baseOverride ?? compareBaseRef;
+    const target = targetOverride ?? compareTargetRef;
+    if (!base || !target) return;
+    setCompareBaseRef(base);
+    setCompareTargetRef(target);
+    setMode('compare');
+    await Promise.all([ensureStart(base), ensureStart(target)]);
+  };
+
+  const handleEnterAnnotate = async (baseOverride?: string, targetOverride?: string) => {
+    const base = baseOverride ?? compareBaseRef;
+    const target = targetOverride ?? compareTargetRef;
+    if (!base || !target) return;
+    setCompareBaseRef(base);
+    setCompareTargetRef(target);
+    await runAnnotationPair(base, target, false);
+  };
+
+  const handleQuickCompareWithBase = async (branch: BranchNode, openAnnotate = false) => {
     if (!repo) return;
-    let baseToUse = repo.baseBranch;
-    if (useMergeBaseDefault && branch.mergeBaseSha && !branch.isBase) {
-      baseToUse = branch.mergeBaseSha;
-    }
-    if (branch.isBase) {
-      setCompareBaseRef(branch.ref);
-      await ensureStart(branch.ref);
-      if (mode === 'gallery') setMode('compare');
-      return;
-    }
-
-    setCompareBaseRef(baseToUse);
-    setCompareTargetRef(branch.ref);
-
-    if (openAnnotate || mode === 'annotate') {
-      await runAnnotationPair(baseToUse, branch.ref, false);
+    const base = repo.baseBranch;
+    if (openAnnotate) {
+      await handleEnterAnnotate(base, branch.ref);
     } else {
-      setMode('compare');
-      await Promise.all([
-        ensureStart(
-          baseToUse,
-          baseToUse === branch.mergeBaseSha ? branch.mergeBaseSha : undefined,
-          baseToUse === branch.mergeBaseSha
-            ? `分叉原点 (${branch.mergeBaseShortSha || baseToUse.slice(0, 7)})`
-            : undefined,
-        ),
-        ensureStart(branch.ref),
-      ]);
+      await handleEnterCompare(base, branch.ref);
     }
   };
 
@@ -335,13 +353,24 @@ export default function App() {
     if (repo) await loadRepoTree();
   };
 
+  const handleModeChange = (next: WorkspaceMode) => {
+    if (next === 'compare' && compareBaseRef && compareTargetRef) {
+      void handleEnterCompare(compareBaseRef, compareTargetRef);
+      return;
+    }
+    setMode(next);
+  };
+
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div
+      className="h-screen w-screen flex flex-col overflow-hidden"
+      style={{ background: 'var(--bg)', color: 'var(--ink)' }}
+    >
       <TopBar
         repo={repo}
         config={config}
         mode={mode}
-        onModeChange={setMode}
+        onModeChange={handleModeChange}
         route={route}
         onRouteApply={setRoute}
         instances={instances}
@@ -358,8 +387,12 @@ export default function App() {
 
       {globalError && (
         <div
-          className="px-5 py-2 text-xs flex items-center justify-between gap-3 shrink-0"
-          style={{ borderBottom: '1px solid var(--accent)', color: 'var(--accent)', background: 'var(--accent-soft)' }}
+          className="px-6 py-2 text-xs flex items-center justify-between gap-3 shrink-0"
+          style={{
+            borderBottom: '1px solid var(--accent)',
+            color: 'var(--accent)',
+            background: 'var(--accent-soft)',
+          }}
         >
           <span>■ {globalError}</span>
           <button type="button" onClick={() => setGlobalError(null)} className="mono">
@@ -376,7 +409,7 @@ export default function App() {
               打开一个前端仓库。
             </h1>
             <p className="text-xs leading-relaxed mt-3 mb-6" style={{ color: 'var(--muted)' }}>
-              输入本地 Vite Git 仓库绝对路径，即可按竖向分支树浏览所有前端版本、双屏实时对比并用红框标注视觉改动。
+              输入本地 Vite Git 仓库绝对路径，即可在居中分支树中挑选任意两个版本开启全屏对比与红框批注。
             </p>
 
             <form
@@ -393,7 +426,11 @@ export default function App() {
                 placeholder="/Users/you/my-vite-app"
                 className="sheet-input flex-1 h-9 text-xs mono"
               />
-              <button type="submit" disabled={!initRepoInput.trim()} className="sheet-btn sheet-btn-primary">
+              <button
+                type="submit"
+                disabled={!initRepoInput.trim()}
+                className="sheet-btn sheet-btn-primary"
+              >
                 打开 →
               </button>
             </form>
@@ -418,7 +455,10 @@ export default function App() {
                           {item.name}
                         </span>
                       </div>
-                      <span className="mono text-[11px] truncate max-w-[240px]" style={{ color: 'var(--faint)' }}>
+                      <span
+                        className="mono text-[11px] truncate max-w-[240px]"
+                        style={{ color: 'var(--faint)' }}
+                      >
                         {item.path}
                       </span>
                     </button>
@@ -430,90 +470,97 @@ export default function App() {
         </div>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="flex-1 min-h-0 flex overflow-hidden">
+          {mode === 'tree' && (
             <BranchTree
+              repoName={repo.repoName}
               branches={repo.branches}
               trunkCommits={repo.trunkCommits}
               baseBranch={repo.baseBranch}
               instances={instances}
-              compareBaseRef={compareBaseRef}
-              compareTargetRef={compareTargetRef}
-              useMergeBaseDefault={useMergeBaseDefault}
-              onToggleMergeBaseDefault={setUseMergeBaseDefault}
-              onQuickCompareOriginal={(branch, openAnnotate) =>
-                void handleQuickCompareOriginal(branch, openAnnotate)
+              selectedA={compareBaseRef}
+              selectedB={compareTargetRef}
+              onTogglePick={handleTogglePick}
+              onClearSelection={() => {
+                setCompareBaseRef(null);
+                setCompareTargetRef(null);
+              }}
+              onSwapSelection={() => {
+                const a = compareBaseRef;
+                const b = compareTargetRef;
+                setCompareBaseRef(b);
+                setCompareTargetRef(a);
+              }}
+              onEnterCompare={() => void handleEnterCompare()}
+              onEnterAnnotate={() => void handleEnterAnnotate()}
+              onQuickCompareWithBase={(branch, openAnnotate) =>
+                void handleQuickCompareWithBase(branch, openAnnotate)
               }
-              onSelectAsBase={(ref) => void handleSelectBase(ref)}
-              onStopBranch={(ref) => void handleStopBranch(ref)}
               onOpenFileDiff={(base, target, file) => void handleOpenFileDiff(base, target, file)}
+              onBatchSnapshot={() => void handleBatchSnapshot()}
+              batchSnapshotting={batchSnapshotting}
+              snapshotProgress={snapshotProgress}
               onCleanWorktrees={() => void handleCleanWorktrees()}
               cleaning={cleaning}
             />
+          )}
 
-            {mode === 'compare' && (
-              <CompareStage
-                branches={repo.branches}
-                instances={instances}
-                baseRef={compareBaseRef}
-                targetRef={compareTargetRef}
-                route={route}
-                viewport={viewport}
-                onViewportChange={setViewport}
-                onBaseChange={(ref) => void handleSelectBase(ref)}
-                onTargetChange={(ref) => void handleSelectTarget(ref)}
-                onSwap={() => {
-                  const a = compareBaseRef;
-                  const b = compareTargetRef;
-                  setCompareBaseRef(b);
-                  setCompareTargetRef(a);
-                }}
-                onRetryStart={(ref) => void ensureStart(ref)}
-                onGoAnnotate={() => {
-                  if (compareBaseRef && compareTargetRef) {
-                    void runAnnotationPair(compareBaseRef, compareTargetRef, false);
-                  }
-                }}
-                onOpenLogs={() => setLogOpen(true)}
-              />
-            )}
-
-            {mode === 'annotate' && (
-              <AiAnnotator
-                branches={repo.branches}
-                baseRef={compareBaseRef}
-                targetRef={compareTargetRef}
-                route={route}
-                result={annotation}
-                loading={annotating}
-                progressText={annotateProgress}
-                error={annotateError}
-                onBaseChange={setCompareBaseRef}
-                onTargetChange={setCompareTargetRef}
-                onRunAnnotate={(force) => {
-                  if (compareBaseRef && compareTargetRef) {
-                    void runAnnotationPair(compareBaseRef, compareTargetRef, force);
-                  }
-                }}
-                onOpenSettings={() => setSettingsOpen(true)}
-                onOpenFileDiff={(base, target, file) => void handleOpenFileDiff(base, target, file)}
-                onBackToLiveCompare={() => setMode('compare')}
-              />
-            )}
-
-            {mode === 'gallery' && (
-              <GalleryView
-                branches={repo.branches}
-                instances={instances}
-                route={route}
-                batchSnapshotting={batchSnapshotting}
-                snapshotProgress={snapshotProgress}
-                onBatchSnapshot={() => void handleBatchSnapshot()}
-                onQuickCompareOriginal={(branch, openAnnotate) =>
-                  void handleQuickCompareOriginal(branch, openAnnotate)
+          {mode === 'compare' && (
+            <CompareStage
+              branches={repo.branches}
+              instances={instances}
+              baseRef={compareBaseRef}
+              targetRef={compareTargetRef}
+              route={route}
+              viewport={viewport}
+              onViewportChange={setViewport}
+              onBaseChange={(ref) => void handleSelectBase(ref)}
+              onTargetChange={(ref) => void handleSelectTarget(ref)}
+              onSwap={() => {
+                const a = compareBaseRef;
+                const b = compareTargetRef;
+                setCompareBaseRef(b);
+                setCompareTargetRef(a);
+              }}
+              onRetryStart={(ref) => void ensureStart(ref)}
+              onGoAnnotate={() => {
+                if (compareBaseRef && compareTargetRef) {
+                  void runAnnotationPair(compareBaseRef, compareTargetRef, false);
                 }
-              />
-            )}
-          </div>
+              }}
+              onBackToTree={() => setMode('tree')}
+              onOpenLogs={() => setLogOpen(true)}
+            />
+          )}
+
+          {mode === 'annotate' && (
+            <AiAnnotator
+              branches={repo.branches}
+              baseRef={compareBaseRef}
+              targetRef={compareTargetRef}
+              route={route}
+              result={annotation}
+              loading={annotating}
+              progressText={annotateProgress}
+              error={annotateError}
+              onBaseChange={setCompareBaseRef}
+              onTargetChange={setCompareTargetRef}
+              onRunAnnotate={(force) => {
+                if (compareBaseRef && compareTargetRef) {
+                  void runAnnotationPair(compareBaseRef, compareTargetRef, force);
+                }
+              }}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenFileDiff={(base, target, file) => void handleOpenFileDiff(base, target, file)}
+              onBackToLiveCompare={() => {
+                if (compareBaseRef && compareTargetRef) {
+                  void handleEnterCompare(compareBaseRef, compareTargetRef);
+                } else {
+                  setMode('compare');
+                }
+              }}
+              onBackToTree={() => setMode('tree')}
+            />
+          )}
 
           <LogDrawer
             open={logOpen}

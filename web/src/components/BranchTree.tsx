@@ -2,18 +2,23 @@ import React, { useMemo, useState } from 'react';
 import type { BranchNode, CommitBrief, PreviewInstance } from '../types';
 
 interface BranchTreeProps {
+  repoName: string;
   branches: BranchNode[];
   trunkCommits?: CommitBrief[];
   baseBranch: string;
   instances: Record<string, PreviewInstance>;
-  compareBaseRef: string | null;
-  compareTargetRef: string | null;
-  useMergeBaseDefault: boolean;
-  onToggleMergeBaseDefault: (v: boolean) => void;
-  onQuickCompareOriginal: (branch: BranchNode, openAnnotate?: boolean) => void;
-  onSelectAsBase: (ref: string) => void;
-  onStopBranch: (ref: string) => void;
+  selectedA: string | null;
+  selectedB: string | null;
+  onTogglePick: (ref: string) => void;
+  onClearSelection: () => void;
+  onSwapSelection: () => void;
+  onEnterCompare: () => void;
+  onEnterAnnotate: () => void;
+  onQuickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => void;
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
+  onBatchSnapshot: () => void;
+  batchSnapshotting: boolean;
+  snapshotProgress: string;
   onCleanWorktrees: () => void;
   cleaning: boolean;
 }
@@ -28,38 +33,46 @@ interface TrunkSegment {
 }
 
 export const BranchTree: React.FC<BranchTreeProps> = ({
+  repoName,
   branches,
   trunkCommits,
   baseBranch,
   instances,
-  compareBaseRef,
-  compareTargetRef,
-  useMergeBaseDefault,
-  onToggleMergeBaseDefault,
-  onQuickCompareOriginal,
-  onSelectAsBase,
-  onStopBranch,
+  selectedA,
+  selectedB,
+  onTogglePick,
+  onClearSelection,
+  onSwapSelection,
+  onEnterCompare,
+  onEnterAnnotate,
+  onQuickCompareWithBase,
   onOpenFileDiff,
+  onBatchSnapshot,
+  batchSnapshotting,
+  snapshotProgress,
   onCleanWorktrees,
   cleaning,
 }) => {
   const [keyword, setKeyword] = useState('');
-  const [wide, setWide] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  const [showThumbs, setShowThumbs] = useState(false);
 
   const kw = keyword.trim().toLowerCase();
 
-  // 建立序号映射（固定等宽编号 01, 02...）
   const indexMap = useMemo(() => {
     const map = new Map<string, number>();
     branches.forEach((b, i) => map.set(b.ref, i + 1));
     return map;
   }, [branches]);
 
+  const branchByRef = useMemo(() => {
+    const map = new Map<string, BranchNode>();
+    branches.forEach((b) => map.set(b.ref, b));
+    return map;
+  }, [branches]);
+
   const workingNode = useMemo(() => branches.find((b) => b.isWorkingTree) ?? null, [branches]);
   const baseNode = useMemo(() => branches.find((b) => b.isBase) ?? null, [branches]);
 
-  // 子分支映射：parentRef -> child branches
   const childrenMap = useMemo(() => {
     const map = new Map<string, BranchNode[]>();
     for (const b of branches) {
@@ -72,7 +85,6 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     return map;
   }, [branches, baseBranch]);
 
-  // 按主线提交（由旧到新，主线向下延伸）构建对称左右分叉段
   const segments = useMemo<TrunkSegment[]>(() => {
     const directChildren = (childrenMap.get(baseBranch) || []).filter((b) => {
       if (!kw) return true;
@@ -81,28 +93,26 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
         b.subject.toLowerCase().includes(kw) ||
         b.ref.toLowerCase().includes(kw);
       const matchDescendant = (childrenMap.get(b.ref) || []).some(
-        (c) =>
-          c.label.toLowerCase().includes(kw) ||
-          c.subject.toLowerCase().includes(kw),
+        (c) => c.label.toLowerCase().includes(kw) || c.subject.toLowerCase().includes(kw),
       );
       return matchSelf || matchDescendant;
     });
 
-    // 主干提交时间顺序：由旧到新（trunkCommits 默认由新到旧）
-    const orderedTrunk = (trunkCommits && trunkCommits.length > 0
-      ? [...trunkCommits].reverse()
-      : baseNode
-        ? [
-            {
-              sha: baseNode.sha,
-              shortSha: baseNode.shortSha,
-              subject: baseNode.subject,
-              author: baseNode.author,
-              date: baseNode.date,
-              relativeDate: baseNode.relativeDate,
-            },
-          ]
-        : []);
+    const orderedTrunk =
+      trunkCommits && trunkCommits.length > 0
+        ? [...trunkCommits].reverse()
+        : baseNode
+          ? [
+              {
+                sha: baseNode.sha,
+                shortSha: baseNode.shortSha,
+                subject: baseNode.subject,
+                author: baseNode.author,
+                date: baseNode.date,
+                relativeDate: baseNode.relativeDate,
+              },
+            ]
+          : [];
 
     const trunkOrderMap = new Map<string, number>();
     const trunkInfoMap = new Map<string, CommitBrief>();
@@ -111,7 +121,6 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
       trunkInfoMap.set(c.sha, c);
     });
 
-    // 按 mergeBaseSha 分组
     const groups = new Map<string, BranchNode[]>();
     for (const child of directChildren) {
       const key = child.mergeBaseSha || baseNode?.sha || 'root';
@@ -120,7 +129,6 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
       groups.set(key, arr);
     }
 
-    // 确保主干最新提交总有落点
     const headSha = baseNode?.sha || orderedTrunk[orderedTrunk.length - 1]?.sha || null;
     if (headSha && !groups.has(headSha)) {
       groups.set(headSha, []);
@@ -154,7 +162,6 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
         if (first && second) {
           pairs.push({ left: first, right: second });
         } else if (first) {
-          // 单个分支交替左右分布，不堆在同一边
           if (singleToggleSide === 'left') {
             pairs.push({ left: first, right: null });
             singleToggleSide = 'right';
@@ -178,108 +185,137 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     return out;
   }, [childrenMap, baseBranch, trunkCommits, baseNode, kw]);
 
-  const runningCount = Object.values(instances).filter((i) => i.status === 'ready').length;
+  const labelOf = (ref: string | null) => {
+    if (!ref) return null;
+    const node = branchByRef.get(ref);
+    if (node) return node.label;
+    return `${baseBranch}@${ref.slice(0, 7)}`;
+  };
 
-  const renderBranchCard = (branch: BranchNode, side: 'left' | 'right' | 'center') => {
+  const canCompare = !!selectedA && !!selectedB && selectedA !== selectedB;
+
+  const renderBranchNode = (branch: BranchNode, align: 'left' | 'right' | 'center') => {
     const inst = instances[branch.ref];
-    const isTarget = compareTargetRef === branch.ref;
-    const isBase = compareBaseRef === branch.ref;
-    const isActive = isTarget || (branch.isBase && isBase && !compareTargetRef);
+    const isA = selectedA === branch.ref;
+    const isB = selectedB === branch.ref;
+    const isPicked = isA || isB;
     const isRunning = inst?.status === 'ready';
-    const isBusy =
-      inst?.status === 'preparing' ||
-      inst?.status === 'installing' ||
-      inst?.status === 'starting';
-    const isErr = inst?.status === 'error';
     const idxNum = String(indexMap.get(branch.ref) ?? 0).padStart(2, '0');
     const subChildren = (childrenMap.get(branch.ref) || []).filter((c) => !c.isWorkingTree);
 
     return (
       <div className="flex flex-col items-stretch w-full min-w-0">
         <div
-          className="w-full min-w-0 px-2.5 py-2 transition-colors relative"
+          className="w-full min-w-0 px-4 py-3 transition-colors group"
           style={{
-            background: isActive ? 'var(--accent-soft)' : 'var(--bg)',
-            border: isActive
+            background: isB
+              ? 'var(--accent-soft)'
+              : isA
+                ? 'var(--surface)'
+                : 'var(--bg)',
+            border: isB
               ? '1.5px solid var(--accent)'
-              : isBase
+              : isA
                 ? '1.5px solid var(--rule)'
                 : '1px solid var(--hair-strong)',
           }}
         >
+          {/* 主点击区：选中 / 取消选中此分支用于对比 */}
           <button
             type="button"
-            onClick={() => onQuickCompareOriginal(branch, false)}
-            className="w-full text-left block min-w-0 group"
-            title={`${branch.label}\n${branch.subject}`}
+            onClick={() => onTogglePick(branch.ref)}
+            className="w-full text-left block min-w-0"
           >
-            <div className="flex items-baseline justify-between gap-1.5 min-w-0">
-              <div className="flex items-baseline gap-1.5 min-w-0">
+            <div className="flex items-baseline justify-between gap-2 min-w-0">
+              <div className="flex items-baseline gap-2 min-w-0">
                 <span
-                  className="mono text-[10px] shrink-0"
-                  style={{ color: isActive ? 'var(--accent)' : 'var(--faint)' }}
+                  className="mono text-[11px] shrink-0"
+                  style={{ color: isB ? 'var(--accent)' : isA ? 'var(--ink)' : 'var(--faint)' }}
                 >
                   {idxNum}
                 </span>
                 <span
-                  className="text-[12px] truncate group-hover:underline underline-offset-4"
-                  style={{
-                    fontWeight: isActive || branch.isBase ? 600 : 500,
-                    color: 'var(--ink)',
-                  }}
+                  className="text-[14px] truncate group-hover:underline underline-offset-4"
+                  style={{ fontWeight: isPicked || branch.isBase ? 600 : 500 }}
                 >
                   {branch.label}
                 </span>
               </div>
 
-              {(isRunning || isBusy || isErr || (isBase && !isTarget)) && (
-                <span
-                  className="mono text-[9.5px] shrink-0"
-                  style={{
-                    color: isErr || isActive ? 'var(--accent)' : 'var(--faint)',
-                  }}
-                >
-                  {isErr ? '错' : isBusy ? '启' : isRunning ? '●' : '原版'}
-                </span>
-              )}
+              <div className="flex items-baseline gap-2 shrink-0">
+                {isRunning && (
+                  <span className="mono text-[10px]" style={{ color: 'var(--faint)' }}>
+                    :{inst.proxyPort}
+                  </span>
+                )}
+                {isA && (
+                  <span
+                    className="mono text-[10.5px] font-semibold px-1.5 py-0.2"
+                    style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+                  >
+                    A 原版
+                  </span>
+                )}
+                {isB && (
+                  <span
+                    className="mono text-[10.5px] font-semibold px-1.5 py-0.2 text-white"
+                    style={{ background: 'var(--accent)' }}
+                  >
+                    B 对比
+                  </span>
+                )}
+              </div>
             </div>
 
-            <div className="flex items-baseline justify-between gap-1.5 mt-0.5">
-              <span className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
-                {branch.subject || '无提交说明'}
-              </span>
-              {branch.changedFrontendFilesCount > 0 && (
-                <span className="mono text-[10px] shrink-0" style={{ color: 'var(--faint)' }}>
-                  {branch.changedFrontendFilesCount}f
-                </span>
-              )}
-            </div>
+            <p className="text-[12.5px] mt-1.5 truncate" style={{ color: 'var(--muted)' }}>
+              {branch.aiSummary || branch.subject || '无提交说明'}
+            </p>
+
+            {/* 可选缩略图预览（开启缩略图模式时展现） */}
+            {showThumbs && branch.thumbnailUrl && (
+              <div
+                className="mt-2.5 aspect-[16/10] overflow-hidden"
+                style={{ border: '1px solid var(--hair-strong)', background: 'var(--surface)' }}
+              >
+                <img
+                  src={branch.thumbnailUrl}
+                  alt={branch.label}
+                  className="w-full h-full object-cover object-top block"
+                />
+              </div>
+            )}
           </button>
 
-          {/* 选中时展开紧凑单行操作 */}
-          {isActive && (
-            <div
-              className="mt-2 pt-1.5 flex items-center flex-wrap gap-x-2.5 gap-y-1 text-[11px]"
-              style={{ borderTop: '1px dashed var(--hair)' }}
-            >
+          {/* 极简底部元信息与悬停快捷操作 */}
+          <div
+            className="mt-2.5 pt-2 flex items-center justify-between gap-2 text-[11px]"
+            style={{ borderTop: '1px solid var(--hair)' }}
+          >
+            <span className="mono truncate" style={{ color: 'var(--faint)' }}>
+              {branch.shortSha} · {branch.relativeDate}
+              {branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''}
+            </span>
+
+            <div className="flex items-center gap-3 shrink-0 opacity-75 group-hover:opacity-100 transition-opacity">
               {!branch.isBase && (
                 <button
                   type="button"
-                  onClick={() => onQuickCompareOriginal(branch, true)}
-                  className="sheet-link"
-                  style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}
+                  onClick={() => onQuickCompareWithBase(branch, false)}
+                  className="hover:underline underline-offset-4"
+                  style={{ color: 'var(--ink)' }}
+                  title={`直接对比 ${baseBranch} 与 ${branch.label}`}
                 >
-                  批注 →
+                  对比原版 →
                 </button>
               )}
               {!branch.isBase && (
                 <button
                   type="button"
-                  onClick={() => onSelectAsBase(branch.ref)}
+                  onClick={() => onQuickCompareWithBase(branch, true)}
                   className="hover:underline underline-offset-4"
-                  style={{ color: 'var(--muted)' }}
+                  style={{ color: 'var(--accent)' }}
                 >
-                  设原版
+                  批注
                 </button>
               )}
               {branch.changedFilesCount > 0 && (
@@ -292,35 +328,25 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                   Diff
                 </button>
               )}
-              {(isRunning || isBusy) && (
-                <button
-                  type="button"
-                  onClick={() => onStopBranch(branch.ref)}
-                  className="hover:underline underline-offset-4"
-                  style={{ color: 'var(--muted)' }}
-                >
-                  停
-                </button>
-              )}
             </div>
-          )}
+          </div>
         </div>
 
-        {/* 若该侧支线还有子分支，以直线垂直向下延续 */}
+        {/* 若该支线还有子分支，以垂直直线向下延续 */}
         {subChildren.length > 0 && (
           <div className="flex flex-col items-center w-full">
             {subChildren.map((child) => {
-              const childActive = compareTargetRef === child.ref;
+              const childActive = selectedB === child.ref || selectedA === child.ref;
               return (
                 <div key={child.ref} className="w-full flex flex-col items-center">
                   <div
-                    className="h-4 w-[1.5px]"
+                    className="h-6 w-[1.5px]"
                     style={{
                       background: childActive ? 'var(--accent)' : 'var(--ink)',
                       opacity: childActive ? 0.9 : 0.35,
                     }}
                   />
-                  {renderBranchCard(child, side)}
+                  {renderBranchNode(child, align)}
                 </div>
               );
             })}
@@ -330,230 +356,294 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     );
   };
 
-  if (collapsed) {
-    return (
-      <aside
-        className="w-10 shrink-0 flex flex-col items-center py-3 select-none"
-        style={{ borderRight: '1px solid var(--hair)', background: 'var(--bg)' }}
-      >
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          title="展开竖向分支树"
-          className="mono text-xs px-1 py-2 hover:opacity-100 opacity-70"
-          style={{ writingMode: 'vertical-rl' }}
-        >
-          展开分支树 →
-        </button>
-      </aside>
-    );
-  }
-
   return (
-    <aside
-      className={`${wide ? 'w-[540px]' : 'w-[368px] xl:w-[408px]'} shrink-0 flex flex-col h-full select-none transition-[width] duration-150`}
-      style={{ borderRight: '1px solid var(--hair)', background: 'var(--bg)' }}
-    >
-      {/* 顶栏 */}
-      <div className="px-4 pt-3.5 pb-3 space-y-2.5" style={{ borderBottom: '1px solid var(--hair)' }}>
-        <div className="flex items-baseline justify-between gap-2">
-          <div className="flex items-baseline gap-2">
-            <span className="caps">分支树 · SPINE</span>
-            <span className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
-              {String(branches.length).padStart(2, '0')}
-            </span>
+    <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {/* 居中滚动主画布 */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-[960px] mx-auto px-6 sm:px-10 pt-8 pb-12">
+          {/* 顶部图纸标题区（2px 墨黑底线） */}
+          <div
+            className="pb-4 mb-10 flex items-end justify-between gap-6 flex-wrap"
+            style={{ borderBottom: '2px solid var(--rule)' }}
+          >
+            <div>
+              <div className="caps mb-1.5">
+                {repoName} · BRANCH TREE · {String(branches.length).padStart(2, '0')}
+              </div>
+              <h1 className="text-[24px] font-semibold tracking-tight leading-tight">
+                分支树
+              </h1>
+              <p className="text-xs mt-1.5" style={{ color: 'var(--muted)' }}>
+                在树上点选任意两个分支开启全屏对比，或直接点击节点右侧「对比原版」。
+              </p>
+            </div>
+
+            <div className="flex items-baseline gap-4 flex-wrap text-xs">
+              <input
+                type="text"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="筛选分支或提交…"
+                className="sheet-input w-40 h-7 text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => setShowThumbs((v) => !v)}
+                className="hover:underline underline-offset-4"
+                style={{ color: showThumbs ? 'var(--ink)' : 'var(--muted)', fontWeight: showThumbs ? 600 : 400 }}
+              >
+                缩略图：{showThumbs ? '开' : '关'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowThumbs(true);
+                  onBatchSnapshot();
+                }}
+                disabled={batchSnapshotting}
+                className="hover:underline underline-offset-4 disabled:opacity-40"
+                style={{ color: 'var(--muted)' }}
+              >
+                {batchSnapshotting ? '抓图中…' : '刷新快照'}
+              </button>
+              <button
+                type="button"
+                onClick={onCleanWorktrees}
+                disabled={cleaning}
+                className="hover:underline underline-offset-4 disabled:opacity-40"
+                style={{ color: 'var(--muted)' }}
+              >
+                {cleaning ? '清理中…' : '清理缓存'}
+              </button>
+            </div>
           </div>
-          <div className="flex items-center gap-3 text-[11px]" style={{ color: 'var(--muted)' }}>
-            <button
-              type="button"
-              onClick={() => setWide((w) => !w)}
-              className="hover:underline underline-offset-4"
-            >
-              {wide ? '还原宽度' : '加宽'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCollapsed(true)}
-              className="hover:underline underline-offset-4"
-            >
-              收起
-            </button>
+
+          {snapshotProgress && (
+            <div className="mb-6 text-center mono text-xs" style={{ color: 'var(--accent)' }}>
+              {snapshotProgress}
+            </div>
+          )}
+
+          {/* 正中央竖直主线 + 左右对称直线分叉 */}
+          <div className="relative flex flex-col items-stretch">
+            {/* 贯穿中央的主干竖线 */}
+            <div
+              className="pointer-events-none absolute top-4 bottom-4 left-1/2 -translate-x-1/2 w-[1.5px]"
+              style={{ background: 'var(--ink)', opacity: 0.3 }}
+            />
+
+            {segments.map((seg, segIdx) => {
+              const segRef = seg.isHead && baseNode ? baseNode.ref : seg.commitSha;
+              const isSegA = !!segRef && selectedA === segRef;
+              const isSegB = !!segRef && selectedB === segRef;
+
+              return (
+                <div key={seg.id} className="relative flex flex-col items-stretch">
+                  {/* 居中主干节点 */}
+                  <div className="relative z-10 flex justify-center mb-7">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (segRef) onTogglePick(segRef);
+                      }}
+                      className="px-5 py-2.5 text-center min-w-[240px] max-w-[340px] transition-colors group"
+                      style={{
+                        background: isSegB
+                          ? 'var(--accent-soft)'
+                          : isSegA
+                            ? 'var(--surface)'
+                            : 'var(--bg)',
+                        border: isSegB
+                          ? '1.5px solid var(--accent)'
+                          : seg.isHead || isSegA
+                            ? '1.5px solid var(--rule)'
+                            : '1px solid var(--hair-strong)',
+                      }}
+                    >
+                      <div className="flex items-center justify-center gap-2">
+                        <span
+                          className="inline-block w-2.5 h-2.5 shrink-0"
+                          style={{
+                            background: seg.isHead ? 'var(--ink)' : 'var(--bg)',
+                            border: '1.5px solid var(--ink)',
+                          }}
+                        />
+                        <span className="mono text-[13px] font-semibold">{baseBranch}</span>
+                        <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+                          {seg.shortSha}
+                        </span>
+                        {isSegA && (
+                          <span
+                            className="mono text-[10px] px-1.5 py-0.2"
+                            style={{ background: 'var(--ink)', color: 'var(--bg)' }}
+                          >
+                            A 原版
+                          </span>
+                        )}
+                        {isSegB && (
+                          <span
+                            className="mono text-[10px] px-1.5 py-0.2 text-white"
+                            style={{ background: 'var(--accent)' }}
+                          >
+                            B 对比
+                          </span>
+                        )}
+                        {seg.isHead && !isSegA && !isSegB && (
+                          <span className="mono text-[10px]" style={{ color: 'var(--accent)' }}>
+                            主线最新
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className="text-xs truncate mt-1 group-hover:underline underline-offset-4"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        {seg.subject}
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* 左右对称直线分叉行 */}
+                  {seg.pairs.map((pair, pairIdx) => {
+                    const leftPicked = !!pair.left && (selectedA === pair.left.ref || selectedB === pair.left.ref);
+                    const rightPicked = !!pair.right && (selectedA === pair.right.ref || selectedB === pair.right.ref);
+                    const leftIsB = !!pair.left && selectedB === pair.left.ref;
+                    const rightIsB = !!pair.right && selectedB === pair.right.ref;
+
+                    return (
+                      <div
+                        key={`${seg.id}-${pairIdx}`}
+                        className="relative grid items-start mb-7"
+                        style={{ gridTemplateColumns: 'minmax(0, 1fr) 88px minmax(0, 1fr)' }}
+                      >
+                        {/* 左侧分支 */}
+                        <div className="min-w-0">
+                          {pair.left ? renderBranchNode(pair.left, 'left') : <div />}
+                        </div>
+
+                        {/* 中央主线交点 + 向左/向右水平直线 */}
+                        <div className="relative h-[52px]">
+                          {pair.left && (
+                            <div
+                              className="absolute left-0 right-1/2 top-[26px] h-[1.5px]"
+                              style={{
+                                background: leftIsB ? 'var(--accent)' : 'var(--ink)',
+                                opacity: leftPicked ? 0.95 : 0.42,
+                              }}
+                            />
+                          )}
+                          {pair.right && (
+                            <div
+                              className="absolute left-1/2 right-0 top-[26px] h-[1.5px]"
+                              style={{
+                                background: rightIsB ? 'var(--accent)' : 'var(--ink)',
+                                opacity: rightPicked ? 0.95 : 0.42,
+                              }}
+                            />
+                          )}
+                          <div
+                            className="absolute top-[21.5px] left-1/2 -translate-x-1/2 w-[10px] h-[10px] z-10"
+                            style={{
+                              background: leftIsB || rightIsB ? 'var(--accent)' : 'var(--bg)',
+                              border: `1.5px solid ${leftIsB || rightIsB ? 'var(--accent)' : 'var(--ink)'}`,
+                            }}
+                          />
+                        </div>
+
+                        {/* 右侧分支 */}
+                        <div className="min-w-0">
+                          {pair.right ? renderBranchNode(pair.right, 'right') : <div />}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {segIdx < segments.length - 1 && <div className="h-5" />}
+                </div>
+              );
+            })}
+
+            {/* 末端居中：当前工作区 */}
+            {workingNode && (!kw || workingNode.label.toLowerCase().includes(kw)) && (
+              <div className="relative z-10 flex justify-center mt-4">
+                <div className="w-[340px] max-w-full">
+                  {renderBranchNode(workingNode, 'center')}
+                </div>
+              </div>
+            )}
           </div>
         </div>
+      </div>
 
-        <div className="flex items-baseline gap-3">
-          <input
-            type="text"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder="筛选分支…"
-            className="sheet-input flex-1 h-7 text-xs"
-          />
+      {/* 底部固定对比启动栏（选好 A & B 一键开启全屏对比 / 红框批注） */}
+      <div
+        className="shrink-0 px-6 py-3 flex items-center justify-between gap-4 flex-wrap select-none"
+        style={{ borderTop: '2px solid var(--rule)', background: 'var(--bg)' }}
+      >
+        <div className="flex items-baseline gap-3 text-xs flex-wrap">
+          <span className="caps">已选对比</span>
+
+          <span
+            className="px-2 py-0.5 mono text-xs"
+            style={{
+              border: `1px solid ${selectedA ? 'var(--rule)' : 'var(--hair-strong)'}`,
+              color: selectedA ? 'var(--ink)' : 'var(--faint)',
+            }}
+          >
+            A · {labelOf(selectedA) || '请在树上点选第 1 个分支'}
+          </span>
+
           <button
             type="button"
-            onClick={() => onToggleMergeBaseDefault(!useMergeBaseDefault)}
-            className="text-[11px] shrink-0 hover:underline underline-offset-4"
-            style={{ color: 'var(--muted)' }}
-            title="切换点击分支时默认对比的“原版”基准"
+            onClick={onSwapSelection}
+            disabled={!selectedA && !selectedB}
+            title="互换 A 与 B"
+            className="mono px-1 opacity-60 hover:opacity-100 disabled:opacity-25"
           >
-            原版：{useMergeBaseDefault ? '分叉点' : baseBranch} ↻
+            ⇄
+          </button>
+
+          <span
+            className="px-2 py-0.5 mono text-xs"
+            style={{
+              border: `1px solid ${selectedB ? 'var(--accent)' : 'var(--hair-strong)'}`,
+              color: selectedB ? 'var(--accent)' : 'var(--faint)',
+            }}
+          >
+            B · {labelOf(selectedB) || '请在树上点选第 2 个分支'}
+          </span>
+
+          {(selectedA || selectedB) && (
+            <button
+              type="button"
+              onClick={onClearSelection}
+              className="text-[11.5px] hover:underline underline-offset-4 ml-1"
+              style={{ color: 'var(--muted)' }}
+            >
+              清空
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={onEnterCompare}
+            disabled={!canCompare}
+            className="sheet-btn sheet-btn-primary"
+          >
+            开启实时对比 →
+          </button>
+          <button
+            type="button"
+            onClick={onEnterAnnotate}
+            disabled={!canCompare}
+            className="sheet-btn sheet-btn-accent"
+          >
+            开启红框批注 →
           </button>
         </div>
       </div>
-
-      {/* 居中主干 + 左右直线分叉画布 */}
-      <div className="flex-1 overflow-y-auto px-3 py-5">
-        <div className="relative flex flex-col items-stretch">
-          {/* 贯穿整棵树的中央主线（从首段主干一直延伸到末端） */}
-          <div
-            className="pointer-events-none absolute top-3 bottom-3 left-1/2 -translate-x-1/2 w-[1.5px]"
-            style={{ background: 'var(--ink)', opacity: 0.28 }}
-          />
-
-          {segments.map((seg, segIdx) => {
-            const isBaseActive =
-              seg.isHead && baseNode && (compareBaseRef === baseNode.ref || compareTargetRef === baseNode.ref);
-
-            return (
-              <div key={seg.id} className="relative flex flex-col items-stretch">
-                {/* 主干里程碑节点（居中坐落在主线上） */}
-                <div className="relative z-10 flex justify-center mb-3.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (seg.isHead && baseNode) {
-                        onQuickCompareOriginal(baseNode, false);
-                      } else if (seg.commitSha) {
-                        onSelectAsBase(seg.commitSha);
-                      }
-                    }}
-                    title={`${baseBranch} · ${seg.shortSha}\n${seg.subject}`}
-                    className="px-3 py-1.5 text-center max-w-[230px] transition-colors group"
-                    style={{
-                      background: 'var(--bg)',
-                      border: seg.isHead
-                        ? `1.5px solid ${isBaseActive ? 'var(--accent)' : 'var(--rule)'}`
-                        : '1px solid var(--hair-strong)',
-                    }}
-                  >
-                    <div className="flex items-center justify-center gap-1.5">
-                      <span
-                        className="inline-block w-2 h-2 shrink-0"
-                        style={{
-                          background: seg.isHead ? 'var(--ink)' : 'var(--bg)',
-                          border: '1.5px solid var(--ink)',
-                        }}
-                      />
-                      <span className="mono text-[11px] font-semibold">
-                        {baseBranch}
-                      </span>
-                      <span className="mono text-[10px]" style={{ color: 'var(--faint)' }}>
-                        {seg.shortSha}
-                      </span>
-                      {seg.isHead && (
-                        <span className="mono text-[9.5px]" style={{ color: 'var(--accent)' }}>
-                          主线
-                        </span>
-                      )}
-                    </div>
-                    <div
-                      className="text-[10.5px] truncate mt-0.5 group-hover:underline underline-offset-4"
-                      style={{ color: 'var(--muted)' }}
-                    >
-                      {seg.subject}
-                    </div>
-                  </button>
-                </div>
-
-                {/* 该段主干分出的左右对称支线行（每行左 1 条 + 右 1 条，由中央主线左右直连） */}
-                {seg.pairs.map((pair, pairIdx) => {
-                  const leftActive = !!pair.left && compareTargetRef === pair.left.ref;
-                  const rightActive = !!pair.right && compareTargetRef === pair.right.ref;
-
-                  return (
-                    <div
-                      key={`${seg.id}-${pairIdx}`}
-                      className="relative grid items-start mb-4"
-                      style={{ gridTemplateColumns: 'minmax(0, 1fr) 36px minmax(0, 1fr)' }}
-                    >
-                      {/* 左侧支线 */}
-                      <div className="min-w-0">
-                        {pair.left ? renderBranchCard(pair.left, 'left') : <div />}
-                      </div>
-
-                      {/* 中央主线十字交点 + 向左/向右水平直线 */}
-                      <div className="relative h-[44px] flex items-center justify-center">
-                        {/* 向左直线 */}
-                        {pair.left && (
-                          <div
-                            className="absolute left-0 right-1/2 top-[22px] h-[1.5px]"
-                            style={{
-                              background: leftActive ? 'var(--accent)' : 'var(--ink)',
-                              opacity: leftActive ? 0.95 : 0.4,
-                            }}
-                          />
-                        )}
-                        {/* 向右直线 */}
-                        {pair.right && (
-                          <div
-                            className="absolute left-1/2 right-0 top-[22px] h-[1.5px]"
-                            style={{
-                              background: rightActive ? 'var(--accent)' : 'var(--ink)',
-                              opacity: rightActive ? 0.95 : 0.4,
-                            }}
-                          />
-                        )}
-                        {/* 中心交点圆点 */}
-                        <div
-                          className="absolute top-[18.5px] left-1/2 -translate-x-1/2 w-[8px] h-[8px] z-10"
-                          style={{
-                            background: leftActive || rightActive ? 'var(--accent)' : 'var(--bg)',
-                            border: `1.5px solid ${leftActive || rightActive ? 'var(--accent)' : 'var(--ink)'}`,
-                          }}
-                        />
-                      </div>
-
-                      {/* 右侧支线 */}
-                      <div className="min-w-0">
-                        {pair.right ? renderBranchCard(pair.right, 'right') : <div />}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* 段间主线向下延伸留白 */}
-                {segIdx < segments.length - 1 && <div className="h-3" />}
-              </div>
-            );
-          })}
-
-          {/* 末端居中：当前工作区（实时编辑态） */}
-          {workingNode && (!kw || workingNode.label.toLowerCase().includes(kw)) && (
-            <div className="relative z-10 flex flex-col items-center mt-2">
-              <div className="w-[220px] max-w-full">
-                {renderBranchCard(workingNode, 'center')}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 页脚 */}
-      <div
-        className="px-4 py-2.5 flex items-center justify-between text-[11px]"
-        style={{ borderTop: '1px solid var(--hair)', color: 'var(--faint)' }}
-      >
-        <span className="mono">运行 {String(runningCount).padStart(2, '0')}</span>
-        <button
-          type="button"
-          onClick={onCleanWorktrees}
-          disabled={cleaning}
-          className="hover:underline underline-offset-4"
-          style={{ color: 'var(--muted)' }}
-        >
-          {cleaning ? '清理中…' : '清理缓存'}
-        </button>
-      </div>
-    </aside>
+    </main>
   );
 };
