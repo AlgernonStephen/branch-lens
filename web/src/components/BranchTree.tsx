@@ -414,7 +414,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     <main className="bl-stage-enter flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
       {/* 居中滚动主画布 */}
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-28">
+        <div className="max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-32">
           {/* 顶部标题区 */}
           <div className="bl-tree-header pb-5 mb-10 flex items-end justify-between gap-6 flex-wrap">
             <div>
@@ -489,13 +489,15 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
             </div>
           ) : (
           <div className="relative flex flex-col items-stretch">
-            <div className="bl-spine-line pointer-events-none absolute top-5 bottom-5 left-1/2 -translate-x-1/2" />
-
             {segments.map((seg, segIdx) => {
               const segRef = seg.isHead && baseNode ? baseNode.ref : seg.commitSha;
               const isSegA = !!segRef && selectedA === segRef;
               const isSegB = !!segRef && selectedB === segRef;
               const segPick = isSegB ? 'b' : isSegA ? 'a' : undefined;
+              const hasNextSeg = segIdx < segments.length - 1;
+              const hasWorking = !!(workingNode && workingMatches);
+              const hasAnythingAfterSeg = hasNextSeg || hasWorking;
+              const hasBelowTrunk = seg.pairs.length > 0 || hasAnythingAfterSeg;
 
               return (
                 <div
@@ -503,8 +505,8 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                   className="bl-stagger-item relative flex flex-col items-stretch"
                   style={{ animationDelay: isGlass ? `${segIdx * 70}ms` : undefined }}
                 >
-                  {/* 居中主干节点 */}
-                  <div className="relative z-10 flex justify-center mb-8">
+                  {/* 居中主干节点（主干竖线在卡片外起止，绝不穿透毛玻璃卡片内部） */}
+                  <div className="relative z-10 flex justify-center">
                     <TiltGlass
                       enabled={isGlass}
                       maxTilt={3.2}
@@ -551,25 +553,38 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                     </TiltGlass>
                   </div>
 
+                  {/* 从主干卡片下沿向下引出的主线分段 */}
+                  {hasBelowTrunk && (
+                    <div className="relative h-8 flex justify-center pointer-events-none">
+                      <div className="bl-spine-line h-full" />
+                    </div>
+                  )}
+
                   {/* 左右对称直线分叉行 */}
                   {seg.pairs.map((pair, pairIdx) => {
                     const leftPicked = !!pair.left && (selectedA === pair.left.ref || selectedB === pair.left.ref);
                     const rightPicked = !!pair.right && (selectedA === pair.right.ref || selectedB === pair.right.ref);
                     const leftIsB = !!pair.left && selectedB === pair.left.ref;
                     const rightIsB = !!pair.right && selectedB === pair.right.ref;
+                    const isLastPairInSeg = pairIdx === seg.pairs.length - 1;
+                    const hasBelowPair = !isLastPairInSeg || hasAnythingAfterSeg;
 
                     return (
                       <div
                         key={`${seg.id}-${pairIdx}`}
-                        className="relative grid items-start mb-8"
+                        className="relative grid items-stretch"
                         style={{ gridTemplateColumns: 'minmax(0, 1fr) 92px minmax(0, 1fr)' }}
                       >
-                        <div className="min-w-0">
+                        <div className={`min-w-0 ${hasBelowPair ? 'pb-8' : ''}`}>
                           {pair.left ? renderBranchNode(pair.left, 'left') : <div />}
                         </div>
 
-                        {/* 中央主线交点珠 + 向左/向右水平直线 */}
-                        <div className="relative h-[64px]">
+                        {/* 中央主线分段 + 交点珠 + 向左/向右水平直线 */}
+                        <div className="relative">
+                          <div
+                            className="bl-spine-line pointer-events-none absolute left-1/2 -translate-x-1/2 top-0"
+                            style={hasBelowPair ? { bottom: 0 } : { height: '32px' }}
+                          />
                           {pair.left && (
                             <div
                               className="bl-arm-line absolute left-0 right-1/2 top-[31px]"
@@ -590,22 +605,27 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                           />
                         </div>
 
-                        <div className="min-w-0">
+                        <div className={`min-w-0 ${hasBelowPair ? 'pb-8' : ''}`}>
                           {pair.right ? renderBranchNode(pair.right, 'right') : <div />}
                         </div>
                       </div>
                     );
                   })}
 
-                  {segIdx < segments.length - 1 && <div className="h-5" />}
+                  {/* 段间留白主线，连接到下一主干卡片顶沿 */}
+                  {hasNextSeg && seg.pairs.length > 0 && (
+                    <div className="relative h-4 flex justify-center pointer-events-none">
+                      <div className="bl-spine-line h-full" />
+                    </div>
+                  )}
                 </div>
               );
             })}
 
-            {/* 末端居中：当前工作区 */}
+            {/* 末端居中：当前工作区（主线恰好止于其上沿） */}
             {workingNode && workingMatches && (
               <div
-                className="bl-stagger-item relative z-10 flex justify-center mt-5"
+                className="bl-stagger-item relative z-10 flex justify-center"
                 style={{ animationDelay: isGlass ? `${segments.length * 70}ms` : undefined }}
               >
                 <div className="w-[400px] max-w-full">
