@@ -242,3 +242,48 @@ test('installDeps 取消（Unix）：孙进程忽略 SIGTERM 且关闭继承输�
         await rm(root, { recursive: true, force: true });
     }
 });
+
+test('terminateProcessTree（macOS XNU 瞬时 EPERM 恢复与持续 EPERM 传播，BACKLOG B3）', { timeout: 15000 }, async () => {
+    // 1. SIGINT 与 SIGKILL 成功表明拥有进程组权限，随后内核退出过渡期短暂返回 EPERM 再变为 ESRCH → 应安全等待并成功返回
+    let step = 0;
+    await terminateProcessTree(66666, {
+        platform: 'darwin',
+        initialSignal: 'SIGINT',
+        graceMs: 30,
+        pollIntervalMs: 10,
+        killFn: (_pid, sig) => {
+            step++;
+            if (sig === 'SIGINT' || sig === 'SIGKILL') {
+                return;
+            }
+            if (step <= 5) {
+                const err = new Error('Operation not permitted') as NodeJS.ErrnoException;
+                err.code = 'EPERM';
+                throw err;
+            }
+            const esrch = new Error('No such process') as NodeJS.ErrnoException;
+            esrch.code = 'ESRCH';
+            throw esrch;
+        }
+    });
+    assert.ok(step >= 6, '必须等待真实观察到 ESRCH 才返回成功，绝不将 EPERM 当成已退出');
+
+    // 2. SIGKILL 之后一直持续返回 EPERM 且始终未观察到 ESRCH → 回收窗口结束后仍必须抛出 EPERM
+    await assert.rejects(
+        () => terminateProcessTree(66667, {
+            platform: 'darwin',
+            initialSignal: 'SIGINT',
+            graceMs: 10,
+            pollIntervalMs: 10,
+            killFn: (_pid, sig) => {
+                if (sig === 'SIGINT' || sig === 'SIGKILL') {
+                    return;
+                }
+                const err = new Error('Operation not permitted') as NodeJS.ErrnoException;
+                err.code = 'EPERM';
+                throw err;
+            }
+        }),
+        /EPERM/
+    );
+});
