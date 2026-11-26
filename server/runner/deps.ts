@@ -123,22 +123,41 @@ function run(
         let aborted = false;
         let settled = false;
         let terminationPromise: Promise<void> | null = null;
+        let terminationError: Error | null = null;
         let closed = false;
         let exitCode: number | null = null;
         let spawnErr: Error | null = null;
 
+        const finishWithError = (err: Error) => {
+            if (settled)
+                return;
+            settled = true;
+            signal?.removeEventListener('abort', onAbort);
+            reject(err);
+        };
+
         const tryFinish = () => {
             if (settled)
                 return;
+            if (terminationError) {
+                finishWithError(terminationError);
+                return;
+            }
             if (!closed && !spawnErr)
                 return;
             if (terminationPromise) {
                 const wait = terminationPromise;
                 settled = true;
-                void wait.finally(() => {
-                    signal?.removeEventListener('abort', onAbort);
-                    reject(createAbortError());
-                });
+                wait.then(
+                    () => {
+                        signal?.removeEventListener('abort', onAbort);
+                        reject(createAbortError());
+                    },
+                    (err) => {
+                        signal?.removeEventListener('abort', onAbort);
+                        reject(err instanceof Error ? err : new Error(String(err)));
+                    }
+                );
                 return;
             }
             settled = true;
@@ -165,6 +184,15 @@ function run(
                 graceMs: terminateGraceMs,
                 initialSignal: 'SIGTERM'
             });
+            terminationPromise.then(
+                () => {
+                    tryFinish();
+                },
+                (err) => {
+                    terminationError = err instanceof Error ? err : new Error(String(err));
+                    finishWithError(terminationError);
+                }
+            );
             tryFinish();
         };
 

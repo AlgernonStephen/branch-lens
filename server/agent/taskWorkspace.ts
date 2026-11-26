@@ -35,19 +35,29 @@ export interface CreatedTaskWorkspace {
     untrackedCopiedFiles: string[];
 }
 
+export interface CreateTaskWorktreeHooks {
+    cp?: (src: string, dest: string, opts: { recursive: boolean }) => Promise<void>;
+    removeWorktree?: (repo: string, wtPath: string) => Promise<unknown>;
+}
+
 /**
  * 在 `withRepoLock` 内基于 `sourceRef` 的 HEAD 创建独立 detached worktree 并复制 `.env*`。
+ * `worktree add` 之后若发生任何错误（路径校验、复制失败等），必须在同一锁内执行
+ * `worktree remove --force` 并 `prune` 回滚；回滚也失败时合并两个错误向上抛出。
  * 返回后即释放锁，Codex 运行期间绝不持有仓库锁。
  */
 export async function createTaskWorktree(
     repo: string,
     taskId: string,
     sourceRef: string,
-    copyFiles: string[] = []
+    copyFiles: string[] = [],
+    hooks: CreateTaskWorktreeHooks = {}
 ): Promise<CreatedTaskWorkspace> {
     const validId = validateTaskId(taskId);
     const validSource = validateBranchRef(sourceRef);
     const root = await git(repo, 'rev-parse', '--show-toplevel');
+    const doCp = hooks.cp ?? ((src: string, dst: string, opts: { recursive: boolean }) => fs.cp(src, dst, opts));
+    const doRollbackRemove = hooks.removeWorktree ?? ((r: string, wt: string) => removeWorktreeUnlocked(r, wt));
 
     return withRepoLock(root, async () => {
         let sourceSha: string;
@@ -63,54 +73,82 @@ export async function createTaskWorktree(
         await fs.mkdir(path.dirname(dest), { recursive: true });
         await git(root, 'worktree', 'add', '--detach', dest, sourceSha);
 
-        const untrackedCopiedFiles: string[] = [];
-        const seenRel = new Set<string>();
+        try {
+            const untrackedCopiedFiles: string[] = [];
+            const seenRel = new Set<string>();
 
-        for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
-            const source = path.resolve(root, file);
-            const target = path.resolve(dest, file);
-            if (!source.startsWith(root + path.sep) || !target.startsWith(dest + path.sep)) {
-                throw new HttpError(400, '复制文件路径无效');
-            }
-            const relPosix = path.relative(root, source).split(path.sep).join('/');
-            if (!relPosix || seenRel.has(relPosix))
-                continue;
-            try {
-                await fs.lstat(source);
-            }
-            catch (error) {
-                if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+            for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
+                const source = path.resolve(root, file);
+                const target = path.resolve(dest, file);
+                if (!source.startsWith(root + path.sep) || !target.startsWith(dest + path.sep)) {
+                    throw new HttpError(400, '复制文件路径无效');
+                }
+                const relPosix = path.relative(root, source).split(path.sep).join('/');
+                if (!relPosix || seenRel.has(relPosix))
                     continue;
-                throw error;
-            }
-            seenRel.add(relPosix);
-            await fs.mkdir(path.dirname(target), { recursive: true });
-            await fs.cp(source, target, { recursive: true });
+                try {
+                    await fs.lstat(source);
+                }
+                catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+                        continue;
+                    throw error;
+                }
+                seenRel.add(relPosix);
+                await fs.mkdir(path.dirname(target), { recursive: true });
+                await doCp(source, target, { recursive: true });
 
-            // 若该文件在 sourceSha 中未被跟踪，则记录为需排除的临时复制文件，绝不提交进任务分支
-            let tracked = '';
-            try {
-                tracked = (await git(root, 'ls-tree', '-r', '--name-only', sourceSha, '--', relPosix)).trim();
+                // 若该文件在 sourceSha 中未被跟踪，则记录为需排除的临时复制文件，绝不提交进任务分支
+                let tracked = '';
+                try {
+                    tracked = (await git(root, 'ls-tree', '-r', '--name-only', sourceSha, '--', relPosix)).trim();
+                }
+                catch {
+                    tracked = '';
+                }
+                if (!tracked) {
+                    untrackedCopiedFiles.push(relPosix);
+                }
             }
-            catch {
-                tracked = '';
-            }
-            if (!tracked) {
-                untrackedCopiedFiles.push(relPosix);
-            }
+
+            return {
+                root,
+                repoHash: hash,
+                worktreePath: dest,
+                sourceSha,
+                untrackedCopiedFiles
+            };
         }
-
-        return {
-            root,
-            repoHash: hash,
-            worktreePath: dest,
-            sourceSha,
-            untrackedCopiedFiles
-        };
+        catch (originalError) {
+            try {
+                await doRollbackRemove(root, dest);
+            }
+            catch (cleanupError) {
+                const origMsg = originalError instanceof Error ? originalError.message : String(originalError);
+                const cleanMsg = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+                const status = originalError instanceof HttpError ? originalError.status : 500;
+                const combined = new HttpError(status, `${origMsg}；且回滚清理临时 worktree 失败：${cleanMsg}`);
+                combined.cause = new AggregateError([originalError, cleanupError], combined.message);
+                throw combined;
+            }
+            throw originalError;
+        }
     });
 }
 
+export interface CommitTaskWorkspaceOptions {
+    /** 锁内、进入提交前检查是否已请求取消；返回 true 时中止提交且不建分支 */
+    checkCancelled?: () => boolean;
+    /** 同步确认未取消后立即调用，标记任务进入 committing 状态 */
+    onBeginCommit?: () => Promise<void>;
+    /** 测试用屏障：进入锁后、取消检查前触发 */
+    beforeLockCheck?: () => Promise<void>;
+    /** 测试用屏障：进入 committing 后、执行 git 提交前触发 */
+    duringCommit?: () => Promise<void>;
+}
+
 export interface CommitTaskWorkspaceResult {
+    cancelledBeforeCommit?: boolean;
     hasChanges: boolean;
     commitSha?: string;
     taskBranch?: string;
@@ -119,21 +157,34 @@ export interface CommitTaskWorkspaceResult {
 
 /**
  * Codex 执行完毕后，在 `withRepoLock` 内提交改动并创建任务分支 `bl/task-<id>-<slug>`（不 checkout 分支名）。
- * 无改动时不提交、不建分支；由 BranchLens 复制的未跟踪 `.env*` / `copyFiles` 永不提交。
+ * - 锁内开始提交前先检查取消标记，已取消则直接中止且不建分支；
+ * - 确认未取消后立即进入 committing 边界，随后执行暂存、提交与建分支；
+ * - 无改动时不提交、不建分支；由 BranchLens 复制的未跟踪 `.env*` / `copyFiles` 永不提交；
+ * - 绝不删除用户仓库中任何文件（包括用户可能自行跟踪的 `.branch-lens-task`）。
  */
 export async function commitTaskWorkspace(
     repo: string,
     worktreePath: string,
     taskBranch: string,
     title: string,
-    excludeFiles: string[] = []
+    excludeFiles: string[] = [],
+    options: CommitTaskWorkspaceOptions = {}
 ): Promise<CommitTaskWorkspaceResult> {
     const validBranch = validateBranchRef(taskBranch);
     const root = await git(repo, 'rev-parse', '--show-toplevel');
 
     return withRepoLock(root, async () => {
-        // 先移除临时任务上下文目录，绝不提交进用户仓库分支
-        await fs.rm(path.join(worktreePath, '.branch-lens-task'), { recursive: true, force: true });
+        await options.beforeLockCheck?.();
+        if (options.checkCancelled?.()) {
+            return {
+                cancelledBeforeCommit: true,
+                hasChanges: false,
+                changedFiles: []
+            };
+        }
+        // checkCancelled 与 onBeginCommit 之间无 await，确保与 cancelTask 的状态边界严格互斥
+        await options.onBeginCommit?.();
+        await options.duringCommit?.();
 
         const pathspecs = excludeFiles.length > 0
             ? ['--', '.', ...excludeFiles.map(rel => `:(exclude,literal)${rel.split(path.sep).join('/')}`)]

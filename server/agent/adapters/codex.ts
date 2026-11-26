@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { promisify } from 'node:util';
-import { terminateProcessTree } from '../../core/processTree.js';
+import { terminateProcessTree, type TerminateProcessTreeOptions } from '../../core/processTree.js';
 import type { AgentEventBrief } from '../../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -42,6 +42,8 @@ export interface CodexRunOutcome {
     exitCode: number | null;
     codexSessionId?: string;
     error?: string;
+    /** 若终止进程树本身发生错误（如 EPERM / taskkill 失败），设为 true，调用方严禁继续清理 worktree */
+    terminationFailed?: boolean;
     structured?: CodexStructuredResult;
 }
 
@@ -240,15 +242,29 @@ interface ActiveCodexProcess {
     cancelled: boolean;
     cancelGraceMs: number;
     cancelPromise?: Promise<void>;
+    terminationError?: Error;
+    onTerminationError?: (err: Error) => void;
+}
+
+export interface CodexAdapterOptions {
+    binary?: string;
+    terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
 }
 
 export class CodexAdapter implements AgentAdapter {
     readonly id = 'codex' as const;
     private active = new Map<string, ActiveCodexProcess>();
     private readonly binary: string;
+    private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
 
-    constructor(binary = 'codex') {
-        this.binary = binary;
+    constructor(binaryOrOptions: string | CodexAdapterOptions = 'codex') {
+        if (typeof binaryOrOptions === 'string') {
+            this.binary = binaryOrOptions;
+        }
+        else {
+            this.binary = binaryOrOptions.binary ?? 'codex';
+            this.terminateOptions = binaryOrOptions.terminateOptions;
+        }
     }
 
     async detect(): Promise<CodexDetectResult> {
@@ -269,9 +285,17 @@ export class CodexAdapter implements AgentAdapter {
         proc.cancelled = true;
         if (!proc.cancelPromise) {
             proc.cancelPromise = terminateProcessTree(proc.child.pid, {
+                ...this.terminateOptions,
                 initialSignal: 'SIGINT',
                 graceMs: proc.cancelGraceMs
+            }).catch((err) => {
+                const error = err instanceof Error ? err : new Error(String(err));
+                proc.terminationError = error;
+                proc.onTerminationError?.(error);
+                throw error;
             });
+            // 防止并发调用方尚未 await 时产生 unhandledRejection，同时保留拒绝状态给 await proc.cancelPromise
+            proc.cancelPromise.then(() => {}, () => {});
         }
         await proc.cancelPromise;
         return true;
@@ -358,39 +382,59 @@ export class CodexAdapter implements AgentAdapter {
         });
 
         let timeoutPromise: Promise<void> | null = null;
+        let timeoutTerminationError: Error | undefined;
+        let resolveWait!: (res: { code: number | null; spawnErr?: Error; terminationErr?: Error }) => void;
+        let settled = false;
+        const settleWait = (res: { code: number | null; spawnErr?: Error; terminationErr?: Error }) => {
+            if (settled)
+                return;
+            settled = true;
+            resolveWait(res);
+        };
+
+        record.onTerminationError = (err) => {
+            settleWait({ code: null, terminationErr: err });
+        };
+
         const timer = setTimeout(() => {
             timedOut = true;
             timeoutPromise = terminateProcessTree(child.pid, {
+                ...this.terminateOptions,
                 initialSignal: 'SIGINT',
                 graceMs: cancelGraceMs
+            }).catch((err) => {
+                const error = err instanceof Error ? err : new Error(String(err));
+                timeoutTerminationError = error;
+                settleWait({ code: null, terminationErr: error });
             });
         }, timeoutMs);
         timer.unref?.();
 
-        const exitResult = await new Promise<{ code: number | null; spawnErr?: Error }>((resolve) => {
-            let settled = false;
+        const exitResult = await new Promise<{ code: number | null; spawnErr?: Error; terminationErr?: Error }>((resolve) => {
+            resolveWait = resolve;
             child.once('error', (err) => {
-                if (settled)
-                    return;
-                settled = true;
-                resolve({ code: null, spawnErr: err });
+                settleWait({ code: null, spawnErr: err });
             });
             child.once('close', (code) => {
-                if (settled)
-                    return;
-                settled = true;
-                resolve({ code });
+                settleWait({ code });
             });
         });
 
         clearTimeout(timer);
 
-        // 若被取消或超时，务必等待整个进程树彻底终止再返回，确保后续 worktree 操作安全
+        // 若被取消或超时，务必等待整个进程树终止尝试完成；若终止本身失败则绝不吞错
+        let terminationErr: Error | undefined = exitResult.terminationErr || record.terminationError || timeoutTerminationError;
         if (record.cancelPromise) {
-            await record.cancelPromise;
+            try {
+                await record.cancelPromise;
+            }
+            catch (err) {
+                terminationErr = terminationErr || (err instanceof Error ? err : new Error(String(err)));
+            }
         }
         if (timeoutPromise) {
             await timeoutPromise;
+            terminationErr = terminationErr || timeoutTerminationError;
         }
         this.active.delete(options.taskId);
 
@@ -398,6 +442,16 @@ export class CodexAdapter implements AgentAdapter {
             handleLine(stdoutBuffer);
         }
         await eventQueue;
+
+        if (terminationErr) {
+            return {
+                status: record.cancelled ? 'cancelled' : 'failed',
+                exitCode: exitResult.code,
+                codexSessionId,
+                terminationFailed: true,
+                error: `终止 Codex 进程树失败，已保留临时工作区：${terminationErr.message}`
+            };
+        }
 
         if (record.cancelled) {
             return {

@@ -203,7 +203,13 @@ export class InstancePool extends EventEmitter {
                         return;
                     await installDeps(repo, cwd, s => this.log(i, s), config.installCommand, ac.signal);
                 })();
-                const settledInstall = installPromise.catch(() => {});
+                const settledInstall = installPromise.catch((err) => {
+                    if (err instanceof Error && err.name === 'AbortError')
+                        return;
+                    throw err;
+                });
+                // 防止自然失败且未调用 stopUnlocked 时出现未处理 rejection，但保留拒绝状态供 stopUnlocked 传播终止错误
+                settledInstall.then(() => {}, () => {});
                 this.installTasks.set(i.ref, settledInstall);
                 try {
                     await installPromise;

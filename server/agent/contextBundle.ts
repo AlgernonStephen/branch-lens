@@ -15,7 +15,6 @@ import type {
 export interface ContextBundleInput {
     task: AgentTask;
     taskDir: string;
-    worktreePath: string;
     sourceShortSha: string;
     framework: string;
     packageManager: string;
@@ -27,21 +26,58 @@ export interface ContextBundleInput {
 
 export interface ContextBundleOutput {
     contextMdPath: string;
-    worktreeContextMdPath: string;
     screenshots: string[];
     regions: AnnotatedRegion[];
+    outOfBoundsRegionIds: number[];
 }
 
-function cropRegionPng(srcPng: PNG, region: AnnotatedRegion): Buffer {
-    const x0 = Math.max(0, Math.min(srcPng.width - 1, Math.floor(region.box.x)));
-    const y0 = Math.max(0, Math.min(srcPng.height - 1, Math.floor(region.box.y)));
-    const maxW = Math.max(1, srcPng.width - x0);
-    const maxH = Math.max(1, srcPng.height - y0);
-    const width = Math.max(1, Math.min(maxW, Math.ceil(region.box.width)));
-    const height = Math.max(1, Math.min(maxH, Math.ceil(region.box.height)));
+export interface CropRect {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
 
-    const dst = new PNG({ width, height });
-    PNG.bitblt(srcPng, dst, x0, y0, width, height, 0, 0);
+/**
+ * 计算裁剪区域 `[x, x+w) ∩ [0, imgW)` 与 `[y, y+h) ∩ [0, imgH)`。
+ * 交集为空时返回 null。
+ */
+export function computeCropRect(
+    box: { x: number; y: number; width: number; height: number },
+    imgWidth: number,
+    imgHeight: number
+): CropRect | null {
+    if (
+        !Number.isFinite(box.x)
+        || !Number.isFinite(box.y)
+        || !Number.isFinite(box.width)
+        || !Number.isFinite(box.height)
+        || box.width <= 0
+        || box.height <= 0
+        || imgWidth <= 0
+        || imgHeight <= 0
+    ) {
+        return null;
+    }
+    const left = Math.max(0, Math.floor(box.x));
+    const top = Math.max(0, Math.floor(box.y));
+    const right = Math.min(imgWidth, Math.ceil(box.x + box.width));
+    const bottom = Math.min(imgHeight, Math.ceil(box.y + box.height));
+    const width = right - left;
+    const height = bottom - top;
+    if (width <= 0 || height <= 0) {
+        return null;
+    }
+    return { x: left, y: top, width, height };
+}
+
+function cropRegionPng(srcPng: PNG, region: AnnotatedRegion): Buffer | null {
+    const rect = computeCropRect(region.box, srcPng.width, srcPng.height);
+    if (!rect) {
+        return null;
+    }
+    const dst = new PNG({ width: rect.width, height: rect.height });
+    PNG.bitblt(srcPng, dst, rect.x, rect.y, rect.width, rect.height, 0, 0);
     return PNG.sync.write(dst);
 }
 
@@ -54,20 +90,22 @@ function formatPickedElements(items: PickedElement[] | undefined) {
     }));
 }
 
-function formatRegions(regions: AnnotatedRegion[]) {
+function formatRegions(regions: AnnotatedRegion[], outOfBoundsIds: Set<number>) {
     return regions.map(r => ({
         ...r,
+        cropNote: outOfBoundsIds.has(r.id) ? '区域超出截图范围' : '',
         relatedFiles: r.relatedFiles && r.relatedFiles.length > 0 ? r.relatedFiles.join('、') : '待定位',
         domHints: r.domHints && r.domHints.length > 0 ? r.domHints.join('；') : '无'
     }));
 }
 
 export async function generateContextBundle(input: ContextBundleInput): Promise<ContextBundleOutput> {
-    const { task, taskDir, worktreePath } = input;
+    const { task, taskDir } = input;
     await fs.mkdir(taskDir, { recursive: true });
 
     let regions: AnnotatedRegion[] = Array.isArray(task.context.regions) ? [...task.context.regions] : [];
     const screenshots: string[] = [];
+    const outOfBoundsIds = new Set<number>();
     let route = task.context.route || '/';
     let viewport = task.context.viewport || { width: 1280, height: 800 };
 
@@ -114,6 +152,10 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
             const parsedPng = PNG.sync.read(imgBuf);
             for (const region of regions) {
                 const croppedBuf = cropRegionPng(parsedPng, region);
+                if (!croppedBuf) {
+                    outOfBoundsIds.add(region.id);
+                    continue;
+                }
                 const regionFile = path.join(taskDir, `region-${region.id}.png`);
                 await fs.writeFile(regionFile, croppedBuf);
                 screenshots.push(regionFile);
@@ -141,27 +183,22 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
         route,
         viewportWidth: viewport.width,
         viewportHeight: viewport.height,
-        regions: formatRegions(regions),
+        hasImages: screenshots.length > 0,
+        regions: formatRegions(regions, outOfBoundsIds),
         pickedElements: formatPickedElements(task.context.pickedElements),
         compareWith: task.context.compareWith || '',
         changedFilesList,
         typecheckCommand: input.typecheckCommand
     });
 
+    // context.md 只写在 BranchLens 数据目录（<taskDir>），绝不在用户 worktree 内写入任何临时文件
     const contextMdPath = path.join(taskDir, 'context.md');
     await fs.writeFile(contextMdPath, rendered, 'utf8');
 
-    // 同时写入 worktree 内的 .branch-lens-task/context.md 供 Codex 沙箱内直接阅读
-    // （提交任务分支前会由 taskWorkspace 移除，绝不提交进用户仓库）
-    const wtTaskDir = path.join(worktreePath, '.branch-lens-task');
-    await fs.mkdir(wtTaskDir, { recursive: true });
-    const worktreeContextMdPath = path.join(wtTaskDir, 'context.md');
-    await fs.writeFile(worktreeContextMdPath, rendered, 'utf8');
-
     return {
         contextMdPath,
-        worktreeContextMdPath,
         screenshots,
-        regions
+        regions,
+        outOfBoundsRegionIds: [...outOfBoundsIds]
     };
 }

@@ -71,6 +71,12 @@ export function register(app: Hono, ctx: AppContext): void {
         return c.json(await ctx.taskRunner.cancelTask(hash, id));
     });
 
+    app.post('/api/tasks/:id/cleanup', async (c) => {
+        const id = validateTaskId(c.req.param('id'));
+        const { root, hash } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.cleanupTask(root, hash, id));
+    });
+
     app.get('/api/tasks/:id/events', async (c) => {
         await ctx.taskRunner.ensureRecovered();
         const id = validateTaskId(c.req.param('id'));

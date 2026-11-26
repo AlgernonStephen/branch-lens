@@ -43,13 +43,14 @@ export class TaskStore {
 
     private enqueueWrite<T>(key: string, fn: () => Promise<T>): Promise<T> {
         const prev = this.writeChains.get(key) ?? Promise.resolve();
-        const next = prev.catch(() => {}).then(fn);
-        this.writeChains.set(key, next);
-        void next.finally(() => {
+        const next = prev.then(fn, fn);
+        const cleanup = () => {
             if (this.writeChains.get(key) === next) {
                 this.writeChains.delete(key);
             }
-        });
+        };
+        this.writeChains.set(key, next);
+        next.then(cleanup, cleanup);
         return next;
     }
 
@@ -217,10 +218,10 @@ export class TaskStore {
         for (const hash of repoHashes) {
             const tasks = await this.list(hash);
             for (const task of tasks) {
-                if (task.status === 'running' || task.status === 'planning') {
+                if (task.status === 'running' || task.status === 'planning' || task.status === 'committing') {
                     await this.enqueueWrite(`${hash}:${task.id}`, async () => {
                         const latest = await this.get(hash, task.id);
-                        if (!latest || (latest.status !== 'running' && latest.status !== 'planning'))
+                        if (!latest || (latest.status !== 'running' && latest.status !== 'planning' && latest.status !== 'committing'))
                             return;
                         await writeJsonAtomic(this.taskFilePath(hash, task.id), {
                             ...latest,

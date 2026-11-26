@@ -38,6 +38,12 @@ interface QueuedTaskEntry {
     annotationCacheKey?: string;
 }
 
+export interface TaskCommitHooks {
+    beforeLockCheck?: (taskId: string) => Promise<void>;
+    duringCommit?: (taskId: string) => Promise<void>;
+    onCancelRegistered?: (taskId: string) => void;
+}
+
 export interface TaskRunnerOptions {
     store: ConfigStore;
     taskStore: TaskStore;
@@ -47,6 +53,8 @@ export interface TaskRunnerOptions {
     timeoutMs?: number;
     cancelGraceMs?: number;
     onRepoMutated?: () => Promise<void>;
+    removeWorktreeFn?: (repo: string, worktreePath: string) => Promise<void>;
+    commitHooks?: TaskCommitHooks;
 }
 
 function generateTaskId(): string {
@@ -85,10 +93,13 @@ export class TaskRunner {
     private readonly overrideTimeoutMs?: number;
     private readonly cancelGraceMs?: number;
     private readonly onRepoMutated?: () => Promise<void>;
+    private readonly removeWorktreeFn: (repo: string, worktreePath: string) => Promise<void>;
+    private readonly commitHooks?: TaskCommitHooks;
 
     private queue: QueuedTaskEntry[] = [];
     private running = new Map<string, Promise<void>>();
     private cancelling = new Set<string>();
+    private committing = new Set<string>();
     private drainPromise: Promise<void> | null = null;
     private drainRequested = false;
     private startupRecovery: Promise<number> | null = null;
@@ -102,6 +113,8 @@ export class TaskRunner {
         this.overrideTimeoutMs = options.timeoutMs;
         this.cancelGraceMs = options.cancelGraceMs;
         this.onRepoMutated = options.onRepoMutated;
+        this.removeWorktreeFn = options.removeWorktreeFn ?? removeTaskWorktree;
+        this.commitHooks = options.commitHooks;
     }
 
     get activeCount(): number {
@@ -217,6 +230,11 @@ export class TaskRunner {
             throw new HttpError(404, `任务「${id}」不存在`);
         }
 
+        // 0. 已进入提交边界：严格禁止取消，避免出现“状态显示已取消但已建分支”的不一致
+        if (this.committing.has(id) || current.status === 'committing') {
+            throw new HttpError(409, '任务正在提交结果，无法取消');
+        }
+
         // 1. 尚在等待队列中（未启动）
         const queueIndex = this.queue.findIndex(item => item.repoHash === hash && item.taskId === id);
         if (queueIndex !== -1) {
@@ -229,13 +247,33 @@ export class TaskRunner {
             return updated;
         }
 
-        // 2. 正在运行中
+        // 2. 正在运行中（此处的 checking committing -> adding cancelling 之间无 await，保证原子互斥）
         const runningPromise = this.running.get(id);
         if (runningPromise || current.status === 'running' || current.status === 'planning') {
             this.cancelling.add(id);
-            await this.adapter.cancel(id);
+            this.commitHooks?.onCancelRegistered?.(id);
+            let terminationError: Error | null = null;
+            try {
+                await this.adapter.cancel(id);
+            }
+            catch (error) {
+                terminationError = error instanceof Error ? error : new Error(String(error));
+            }
             if (runningPromise) {
                 await runningPromise;
+            }
+            if (terminationError) {
+                const latest = await this.taskStore.get(hash, id);
+                const msg = `终止任务进程树失败，已保留临时工作区：${terminationError.message}`;
+                if (latest && !latest.cleanupError) {
+                    const updated = await this.taskStore.update(hash, id, {
+                        status: 'failed',
+                        error: msg,
+                        cleanupError: msg
+                    });
+                    this.bus.emit({ type: 'task:update', data: updated });
+                }
+                throw new HttpError(500, msg);
             }
             const latest = await this.taskStore.get(hash, id);
             if (latest && latest.status !== 'cancelled') {
@@ -252,6 +290,70 @@ export class TaskRunner {
         throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，无法取消`);
     }
 
+    /**
+     * 幂等重试清理残留的任务 worktree（供 POST /api/tasks/:id/cleanup 调用）。
+     */
+    async cleanupTask(repoPath: string, hash: string, rawId: string): Promise<AgentTask> {
+        await this.ensureRecovered();
+        const id = validateTaskId(rawId);
+        const current = await this.taskStore.get(hash, id);
+        if (!current) {
+            throw new HttpError(404, `任务「${id}」不存在`);
+        }
+        if (
+            this.running.has(id)
+            || this.committing.has(id)
+            || current.status === 'running'
+            || current.status === 'planning'
+            || current.status === 'committing'
+        ) {
+            throw new HttpError(409, '任务仍在执行中，无法清理临时工作区');
+        }
+        if (!current.worktreePath) {
+            if (current.cleanupError) {
+                const cleared = await this.taskStore.update(hash, id, { cleanupError: null });
+                this.bus.emit({ type: 'task:update', data: cleared });
+                return cleared;
+            }
+            return current;
+        }
+        try {
+            await this.removeWorktreeFn(repoPath, current.worktreePath);
+            const updated = await this.taskStore.update(hash, id, {
+                worktreePath: null,
+                cleanupError: null
+            });
+            this.bus.emit({ type: 'task:update', data: updated });
+            return updated;
+        }
+        catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            const msg = `清理临时 worktree 失败：${detail}`;
+            const updated = await this.taskStore.update(hash, id, {
+                cleanupError: msg
+            });
+            this.bus.emit({ type: 'task:update', data: updated });
+            throw new HttpError(500, msg);
+        }
+    }
+
+    private async tryRemoveWorktree(
+        repoPath: string,
+        wtPath: string
+    ): Promise<{ worktreePath: string | null; cleanupError: string | null }> {
+        try {
+            await this.removeWorktreeFn(repoPath, wtPath);
+            return { worktreePath: null, cleanupError: null };
+        }
+        catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            return {
+                worktreePath: wtPath,
+                cleanupError: `清理临时 worktree 失败：${detail}`
+            };
+        }
+    }
+
     async cancelAll(): Promise<void> {
         // 先清空未启动队列，再取消所有正在运行的任务
         const queued = this.queue.splice(0, this.queue.length);
@@ -261,7 +363,7 @@ export class TaskRunner {
                 error: '任务已取消'
             }).catch(() => {});
         }
-        const activeIds = [...this.running.keys()];
+        const activeIds = [...this.running.keys()].filter(id => !this.committing.has(id));
         for (const id of activeIds) {
             this.cancelling.add(id);
         }
@@ -310,6 +412,7 @@ export class TaskRunner {
                         const p = this.executeEntry(next).finally(() => {
                             this.running.delete(next.taskId);
                             this.cancelling.delete(next.taskId);
+                            this.committing.delete(next.taskId);
                             void this.drainQueue();
                         });
                         this.running.set(next.taskId, p);
@@ -363,12 +466,17 @@ export class TaskRunner {
             });
 
             if (this.cancelling.has(taskId)) {
-                await removeTaskWorktree(repoPath, worktreePath).catch(() => {});
-                await updateAndEmit({ status: 'cancelled', worktreePath: null, error: '任务已取消' });
+                const cleanup = await this.tryRemoveWorktree(repoPath, worktreePath);
+                await updateAndEmit({
+                    status: 'cancelled',
+                    worktreePath: cleanup.worktreePath,
+                    cleanupError: cleanup.cleanupError,
+                    error: '任务已取消'
+                });
                 return;
             }
 
-            // 2. 生成 context.md 与批注截图/区域裁剪图
+            // 2. 生成 context.md（仅写入 <taskDir>，不污染 worktree）与批注截图/区域裁剪图
             const treeInfo = await inspectRepo(repoPath, pubConfig.repoConfig.baseBranch);
             const currentSourceRef = task.sourceRef;
             const sourceNode = treeInfo.branches.find(b => b.ref === currentSourceRef);
@@ -377,7 +485,6 @@ export class TaskRunner {
             const bundle = await generateContextBundle({
                 task,
                 taskDir,
-                worktreePath,
                 sourceShortSha: workspace.sourceSha.slice(0, 7),
                 framework: treeInfo.framework,
                 packageManager: treeInfo.packageManager,
@@ -395,7 +502,7 @@ export class TaskRunner {
                 }
             });
 
-            // 3. 拼装执行提示词（从 server/agent/prompts/ 读取模板）
+            // 3. 拼装执行提示词（使用 <taskDir>/context.md 绝对路径；无图时不提及附图）
             const executeTemplate = await loadPromptTemplate('execute.prompt.md');
             const kindAddonRaw = KIND_ADDONS[task.kind] || '';
             const kindAddon = kindAddonRaw
@@ -406,6 +513,8 @@ export class TaskRunner {
                 : '';
             const prompt = renderTemplate(executeTemplate, {
                 resumed: false,
+                contextPath: bundle.contextMdPath,
+                hasImages: bundle.screenshots.length > 0,
                 approvedPlan: task.instruction,
                 editedPlan: '',
                 typecheckCommand,
@@ -419,8 +528,13 @@ export class TaskRunner {
                 ?? ((agentConfig.timeoutMinutes ?? 20) * 60 * 1000);
 
             if (this.cancelling.has(taskId)) {
-                await removeTaskWorktree(repoPath, worktreePath).catch(() => {});
-                await updateAndEmit({ status: 'cancelled', worktreePath: null, error: '任务已取消' });
+                const cleanup = await this.tryRemoveWorktree(repoPath, worktreePath);
+                await updateAndEmit({
+                    status: 'cancelled',
+                    worktreePath: cleanup.worktreePath,
+                    cleanupError: cleanup.cleanupError,
+                    error: '任务已取消'
+                });
                 return;
             }
 
@@ -448,11 +562,25 @@ export class TaskRunner {
                 }
             });
 
+            // 若进程树终止失败（如 EPERM / taskkill 失败），严禁继续清理 worktree，保留路径并记录错误
+            if (outcome.terminationFailed) {
+                const msg = outcome.error || '终止 Codex 进程树失败，已保留临时工作区';
+                await updateAndEmit({
+                    status: 'failed',
+                    worktreePath,
+                    codexSessionId: outcome.codexSessionId || task.codexSessionId,
+                    error: msg,
+                    cleanupError: msg
+                });
+                return;
+            }
+
             if (outcome.status === 'cancelled' || this.cancelling.has(taskId)) {
-                await removeTaskWorktree(repoPath, worktreePath).catch(() => {});
+                const cleanup = await this.tryRemoveWorktree(repoPath, worktreePath);
                 await updateAndEmit({
                     status: 'cancelled',
-                    worktreePath: null,
+                    worktreePath: cleanup.worktreePath,
+                    cleanupError: cleanup.cleanupError,
                     codexSessionId: outcome.codexSessionId || task.codexSessionId,
                     error: '任务已取消'
                 });
@@ -460,10 +588,11 @@ export class TaskRunner {
             }
 
             if (outcome.status === 'failed') {
-                await removeTaskWorktree(repoPath, worktreePath).catch(() => {});
+                const cleanup = await this.tryRemoveWorktree(repoPath, worktreePath);
                 await updateAndEmit({
                     status: 'failed',
-                    worktreePath: null,
+                    worktreePath: cleanup.worktreePath,
+                    cleanupError: cleanup.cleanupError,
                     codexSessionId: outcome.codexSessionId || task.codexSessionId,
                     error: outcome.error || 'Codex 执行失败'
                 });
@@ -473,10 +602,11 @@ export class TaskRunner {
             const structured = outcome.structured;
 
             if (task.kind === 'review') {
-                await removeTaskWorktree(repoPath, worktreePath).catch(() => {});
+                const cleanup = await this.tryRemoveWorktree(repoPath, worktreePath);
                 await updateAndEmit({
                     status: 'done',
-                    worktreePath: null,
+                    worktreePath: cleanup.worktreePath,
+                    cleanupError: cleanup.cleanupError,
                     taskBranch: '',
                     codexSessionId: outcome.codexSessionId || task.codexSessionId,
                     resultSummary: structured?.summary || '审查已完成',
@@ -486,20 +616,48 @@ export class TaskRunner {
                 return;
             }
 
-            // 5. 在 withRepoLock 内提交改动并创建任务分支（无改动则不建分支，永不提交未跟踪的复制文件）
+            // 5. 在 withRepoLock 内检查取消边界 → 标记 committing → 提交改动并创建任务分支
             const commitRes = await commitTaskWorkspace(
                 repoPath,
                 worktreePath,
                 task.taskBranch,
                 task.title,
-                workspace.untrackedCopiedFiles
+                workspace.untrackedCopiedFiles,
+                {
+                    beforeLockCheck: this.commitHooks?.beforeLockCheck
+                        ? () => this.commitHooks!.beforeLockCheck!(taskId)
+                        : undefined,
+                    checkCancelled: () => this.cancelling.has(taskId),
+                    onBeginCommit: () => {
+                        // 同步标记 committing，保证 cancelTask 立即返回 409
+                        this.committing.add(taskId);
+                        return updateAndEmit({ status: 'committing' }).then(() => {});
+                    },
+                    duringCommit: this.commitHooks?.duringCommit
+                        ? () => this.commitHooks!.duringCommit!(taskId)
+                        : undefined
+                }
             );
 
+            if (commitRes.cancelledBeforeCommit) {
+                const cleanup = await this.tryRemoveWorktree(repoPath, worktreePath);
+                await updateAndEmit({
+                    status: 'cancelled',
+                    worktreePath: cleanup.worktreePath,
+                    cleanupError: cleanup.cleanupError,
+                    taskBranch: '',
+                    codexSessionId: outcome.codexSessionId || task.codexSessionId,
+                    error: '任务已取消'
+                });
+                return;
+            }
+
             if (!commitRes.hasChanges) {
-                await removeTaskWorktree(repoPath, worktreePath).catch(() => {});
+                const cleanup = await this.tryRemoveWorktree(repoPath, worktreePath);
                 await updateAndEmit({
                     status: 'done',
-                    worktreePath: null,
+                    worktreePath: cleanup.worktreePath,
+                    cleanupError: cleanup.cleanupError,
                     taskBranch: '',
                     changedFiles: [],
                     codexSessionId: outcome.codexSessionId || task.codexSessionId,
@@ -509,6 +667,7 @@ export class TaskRunner {
                     notes: structured?.notes ?? null,
                     needsHuman: structured?.needsHuman ?? null
                 });
+                this.committing.delete(taskId);
                 return;
             }
 
@@ -517,10 +676,12 @@ export class TaskRunner {
                 taskBranch: commitRes.taskBranch!,
                 changedFiles: commitRes.changedFiles,
                 codexSessionId: outcome.codexSessionId || task.codexSessionId,
+                cleanupError: null,
                 resultSummary: structured?.summary || `已完成修改并生成任务分支 ${commitRes.taskBranch}`,
                 notes: structured?.notes ?? null,
                 needsHuman: structured?.needsHuman ?? null
             });
+            this.committing.delete(taskId);
 
             try {
                 await this.onRepoMutated?.();
@@ -530,13 +691,14 @@ export class TaskRunner {
             }
         }
         catch (error) {
-            if (worktreePath) {
-                await removeTaskWorktree(repoPath, worktreePath).catch(() => {});
-            }
+            const cleanup = worktreePath
+                ? await this.tryRemoveWorktree(repoPath, worktreePath)
+                : { worktreePath: null, cleanupError: null };
             const message = error instanceof Error ? error.message : '任务执行发生未知错误';
             await updateAndEmit({
                 status: this.cancelling.has(taskId) ? 'cancelled' : 'failed',
-                worktreePath: null,
+                worktreePath: cleanup.worktreePath,
+                cleanupError: cleanup.cleanupError,
                 error: this.cancelling.has(taskId) ? '任务已取消' : message
             }).catch(() => {});
         }

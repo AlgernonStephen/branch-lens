@@ -318,6 +318,7 @@ export type TaskStatus =
   | 'planning'
   | 'awaiting'
   | 'running'
+  | 'committing'
   | 'verifying'
   | 'done'
   | 'failed'
@@ -371,6 +372,7 @@ export interface AgentTask {
   changedFiles?: ChangedFileStat[];
   verification?: AnnotationResult;
   error?: string | null;
+  cleanupError?: string | null;
   notes?: string | null;
   needsHuman?: string | null;
   createdAt: string;

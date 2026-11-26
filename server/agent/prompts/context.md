@@ -10,14 +10,15 @@
 
 ## 视觉上下文
 - 页面路由：`{{route}}`，视口：{{viewportWidth}}×{{viewportHeight}}
-- 附图 1 为标注后的整页截图（编号框对应下面的区域），之后的附图依次为各区域的裁剪图。
-
+{{#if hasImages}}- 附图 1 为标注后的整页截图（编号框对应下面的区域），之后的附图依次为各区域的裁剪图。
+{{/if}}
 {{#each regions}}
 ### 区域 {{id}}：{{title}}（{{category}}）
 - 位置：x={{box.x}}, y={{box.y}}, w={{box.width}}, h={{box.height}}
 - 描述：{{description}}
 {{#if beforeDesc}}- 改前：{{beforeDesc}}
 {{/if}}{{#if afterDesc}}- 改后：{{afterDesc}}
+{{/if}}{{#if cropNote}}- 裁剪说明：{{cropNote}}
 {{/if}}- 可能相关的文件：{{relatedFiles}}
 - DOM 线索：{{domHints}}
 {{/each}}

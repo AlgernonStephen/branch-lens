@@ -1,4 +1,4 @@
-{{#if resumed}}方案已获用户确认，请按方案执行。{{else}}请阅读 .branch-lens-task/context.md 和附图，然后按下面这份任务要求执行：
+{{#if resumed}}方案已获用户确认，请按方案执行。{{else}}请阅读 {{contextPath}}{{#if hasImages}}和附图{{/if}}，然后按下面这份任务要求执行：
 {{approvedPlan}}{{/if}}
 
 {{#if editedPlan}}用户对方案做了修改，以这一版为准：

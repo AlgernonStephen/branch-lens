@@ -10,7 +10,7 @@ import { analyzeBranchEvolution, loadCachedBranchAnalyses } from './ai/branchAna
 import { createEventBus, type BusEvent, type EventBus } from './events/bus.js';
 import { TaskStore } from './agent/taskStore.js';
 import { CodexAdapter, type AgentAdapter } from './agent/adapters/codex.js';
-import { TaskRunner } from './agent/taskRunner.js';
+import { TaskRunner, type TaskCommitHooks } from './agent/taskRunner.js';
 import type { BranchAnalysis, RepoTreeResponse } from './types.js';
 
 export function snapshotFolder(ref: string, sha: string): string {
@@ -65,6 +65,8 @@ export interface AppContextOptions {
     taskMaxConcurrent?: number;
     taskTimeoutMs?: number;
     taskCancelGraceMs?: number;
+    taskRemoveWorktreeFn?: (repo: string, worktreePath: string) => Promise<void>;
+    taskCommitHooks?: TaskCommitHooks;
 }
 
 export interface AppContext {
@@ -299,6 +301,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
         maxConcurrent: options.taskMaxConcurrent,
         timeoutMs: options.taskTimeoutMs,
         cancelGraceMs: options.taskCancelGraceMs,
+        removeWorktreeFn: options.taskRemoveWorktreeFn,
+        commitHooks: options.taskCommitHooks,
         onRepoMutated: async () => {
             const fresh = await tree(false, true);
             emit('repo:update', fresh);

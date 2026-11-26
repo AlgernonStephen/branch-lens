@@ -56,6 +56,66 @@ test('terminateProcessTree（Unix 分支）：直接子进程退出后若进程�
     assert.ok(sent.some(s => s.pid === -4321 && s.signal === 'SIGKILL'));
 });
 
+test('terminateProcessTree（Windows 错误传播）：128 或 tasklist 确认已退出视为成功，其他失败一律抛出', { timeout: 15000 }, async () => {
+    // 1. 退出码 128（进程不存在）→ 成功返回
+    await terminateProcessTree(22222, {
+        platform: 'win32',
+        execFileFn: async () => {
+            throw Object.assign(new Error('ERROR: The process "22222" not found.'), { code: 128 });
+        }
+    });
+
+    // 2. 非 128 错误但 tasklist 确认 PID 已不存在 → 成功返回
+    const callsMissing: Array<{ file: string; args: string[] }> = [];
+    await terminateProcessTree(33333, {
+        platform: 'win32',
+        execFileFn: async (file, args) => {
+            callsMissing.push({ file, args });
+            if (file === 'taskkill') {
+                throw Object.assign(new Error('taskkill exited with 1'), { code: 1 });
+            }
+            return { stdout: 'INFO: No tasks are running which match the specified criteria.\r\n' };
+        }
+    });
+    assert.equal(callsMissing.length, 2);
+    assert.equal(callsMissing[1].file, 'tasklist');
+
+    // 3. taskkill 失败且 tasklist 显示进程仍存活 → 必须向上抛出错误
+    await assert.rejects(
+        () => terminateProcessTree(44444, {
+            platform: 'win32',
+            execFileFn: async (file) => {
+                if (file === 'taskkill') {
+                    throw Object.assign(new Error('ERROR: Access is denied.'), { code: 1 });
+                }
+                return { stdout: '"node.exe","44444","Console","1","20,000 K"\r\n' };
+            }
+        }),
+        /终止 Windows 进程树失败.*Access is denied/
+    );
+});
+
+test('terminateProcessTree（Unix EPERM 传播）：遇到非 ESRCH 错误立即抛出，不当成存活继续等待', { timeout: 15000 }, async () => {
+    let calls = 0;
+    const start = Date.now();
+    await assert.rejects(
+        () => terminateProcessTree(55555, {
+            platform: 'darwin',
+            graceMs: 5000,
+            pollIntervalMs: 50,
+            killFn: () => {
+                calls++;
+                const err = new Error('Operation not permitted') as NodeJS.ErrnoException;
+                err.code = 'EPERM';
+                throw err;
+            }
+        }),
+        /EPERM/
+    );
+    assert.equal(calls, 1, '首次收到 EPERM 即应立刻抛出，不得继续轮询等待');
+    assert.ok(Date.now() - start < 1000, '不应等待宽限期');
+});
+
 test('installDeps 取消（Unix）：孙进程忽略 SIGTERM 且关闭继承输出流时，宽限期后经 SIGKILL 彻底退出', { skip: process.platform === 'win32', timeout: 15000 }, async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-proctree-'));
     const pidFile = path.join(root, 'grandchild.pid');
