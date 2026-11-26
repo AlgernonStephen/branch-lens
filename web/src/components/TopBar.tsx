@@ -258,11 +258,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={() => onModeChange('tree')}
           className="sheet-tab"
         >
-          分支树
+          <span>分支树</span>
           {branchTotal > 0 && (
-            <sup className="mono text-[11px] ml-1" style={{ color: mode === 'tree' ? 'var(--accent)' : 'var(--faint)' }}>
-              {String(branchTotal).padStart(2, '0')}
-            </sup>
+            <span className="bl-count-badge">
+              {visualStyle === 'sheet' ? String(branchTotal).padStart(2, '0') : branchTotal}
+            </span>
           )}
         </button>
         <button
@@ -275,7 +275,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={() => onModeChange('compare')}
           className="sheet-tab"
         >
-          实时对比
+          <span>实时对比</span>
         </button>
         <button
           ref={(el) => {
@@ -287,11 +287,11 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={() => onModeChange('annotate')}
           className="sheet-tab"
         >
-          红框批注
+          <span>红框批注</span>
           {annotationCount > 0 && (
-            <sup className="mono text-[11px] ml-1" style={{ color: 'var(--accent)' }}>
-              {String(annotationCount).padStart(2, '0')}
-            </sup>
+            <span className="bl-count-badge bl-count-badge-accent">
+              {visualStyle === 'sheet' ? String(annotationCount).padStart(2, '0') : annotationCount}
+            </span>
           )}
         </button>
       </nav>
@@ -313,25 +313,29 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleLogs}
-          className="bl-pill-action text-[13px] font-medium whitespace-nowrap"
+          className="bl-pill-action inline-flex items-center text-[13px] font-medium whitespace-nowrap"
           style={{ color: logOpen ? 'var(--accent)' : undefined }}
         >
-          日志
+          <span>日志</span>
           {runningCount > 0 && (
-            <sup className="mono text-[10.5px] ml-0.5" style={{ color: 'var(--accent)' }}>
+            <span className="bl-count-badge bl-count-badge-accent">
               {runningCount}
-            </sup>
+            </span>
           )}
         </button>
 
         <button
           type="button"
           onClick={onOpenSettings}
-          className="bl-pill-action text-[13px] font-medium whitespace-nowrap"
+          className="bl-pill-action inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap"
         >
-          设置
+          <span>设置</span>
           {config?.ai.hasApiKey && (
-            <span className="mono ml-1 text-[11px]" style={{ color: 'var(--accent)' }}>·AI</span>
+            <span
+              className="inline-block w-1.5 h-1.5 rounded-full"
+              style={{ background: 'var(--accent)' }}
+              title="已配置 AI 模型"
+            />
           )}
         </button>
 

@@ -602,10 +602,66 @@
 }
 
 [data-style="glass"] .bl-nav-tabs .sheet-tab {
-  padding: 6px 18px;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 16px;
   border-radius: 999px;
   font-size: 14px;
-  font-weight: 500;
+  font-weight: 520;
+}
+
+/* 计数角标：图纸风保留建筑上标；液态玻璃风采用 Apple 原生水平居中微磨砂胶囊 */
+.bl-count-badge {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  vertical-align: super;
+  margin-left: 3px;
+  color: var(--faint);
+}
+
+.sheet-tab[aria-selected="true"] .bl-count-badge,
+.bl-count-badge-accent {
+  color: var(--accent);
+}
+
+[data-style="glass"] .bl-count-badge {
+  vertical-align: baseline;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 19px;
+  min-width: 19px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  background: rgba(15, 23, 42, 0.065);
+  color: var(--muted);
+  transition: background-color 0.24s var(--spring), color 0.24s ease, transform 0.24s var(--spring);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-count-badge {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--muted);
+}
+
+[data-style="glass"] .sheet-tab[aria-selected="true"] .bl-count-badge,
+[data-style="glass"] .bl-count-badge-accent {
+  background: rgba(0, 113, 227, 0.12);
+  color: var(--accent);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.75);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-tab[aria-selected="true"] .bl-count-badge,
+[data-style="glass"][data-theme="dark"] .bl-count-badge-accent {
+  background: rgba(41, 151, 255, 0.22);
+  color: #66b6ff;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18);
 }
 
 [data-style="glass"] .bl-subtab {
@@ -1229,13 +1285,15 @@
   align-items: center;
   justify-content: center;
   height: 22px;
-  min-width: 26px;
-  padding: 0 6px;
+  min-width: 24px;
+  padding: 0 6.5px;
   border-radius: 7px;
-  font-size: 11.5px;
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
   font-weight: 600;
   background: rgba(15, 23, 42, 0.055);
-  box-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.07), 0 1px 0 rgba(255, 255, 255, 0.8);
+  box-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.06), 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-node-index {

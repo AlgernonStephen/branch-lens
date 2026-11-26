@@ -466,24 +466,24 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
               <button
                 type="button"
                 onClick={() => setRightTab('regions')}
-                className="sheet-tab bl-subtab text-[13px]"
+                className="sheet-tab bl-subtab inline-flex items-center text-[13px]"
                 aria-selected={rightTab === 'regions'}
               >
-                批注索引
-                <sup className="mono text-[10.5px] ml-1" style={{ color: 'var(--faint)' }}>
-                  {String(result?.regions.length ?? 0).padStart(2, '0')}
-                </sup>
+                <span>批注索引</span>
+                <span className="bl-count-badge">
+                  {result?.regions.length ?? 0}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => setRightTab('files')}
-                className="sheet-tab bl-subtab text-[13px]"
+                className="sheet-tab bl-subtab inline-flex items-center text-[13px]"
                 aria-selected={rightTab === 'files'}
               >
-                源码改动
-                <sup className="mono text-[10.5px] ml-1" style={{ color: 'var(--faint)' }}>
-                  {String(result?.changedFiles.length ?? 0).padStart(2, '0')}
-                </sup>
+                <span>源码改动</span>
+                <span className="bl-count-badge">
+                  {result?.changedFiles.length ?? 0}
+                </span>
               </button>
             </div>
           </div>

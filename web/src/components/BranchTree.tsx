@@ -205,7 +205,8 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
     const isB = selectedB === branch.ref;
     const pickState = isB ? 'b' : isA ? 'a' : undefined;
     const isRunning = inst?.status === 'ready';
-    const idxNum = String(indexMap.get(branch.ref) ?? 0).padStart(2, '0');
+    const idxRaw = indexMap.get(branch.ref) ?? 0;
+    const idxNum = isGlass ? String(idxRaw) : String(idxRaw).padStart(2, '0');
     const subChildren = (childrenMap.get(branch.ref) || []).filter((c) => !c.isWorkingTree);
 
     return (
