@@ -20,7 +20,9 @@ export const TASK_STATUS_META: Record<DisplayTaskStatus, TaskStatusMeta> = {
   failed: { label: '失败', tone: 'danger', active: false },
   cancelled: { label: '已取消', tone: 'neutral', active: false },
   interrupted: { label: '已中断', tone: 'warning', active: false },
+  accepting: { label: '采纳中', tone: 'info', active: true },
   accepted: { label: '已采纳', tone: 'success', active: false },
+  rejecting: { label: '拒绝中', tone: 'warning', active: true },
   rejected: { label: '已拒绝', tone: 'neutral', active: false },
 };
 

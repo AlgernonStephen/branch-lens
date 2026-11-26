@@ -464,6 +464,8 @@ export async function commitFollowUpWorkspace(
 }
 
 export interface SquashAcceptOptions {
+    /** 测试用钩子：进入 squash 流程后、实际执行 merge 前触发（用于构造 accepting 并发屏障） */
+    beforeSquash?: (sourceRef: string, taskBranch: string) => Promise<void>;
     /** 测试用钩子：在 merge 成功提交后、update-ref 前触发（用于模拟并发移动源分支） */
     beforeUpdateRef?: (sourceRef: string, oldSha: string) => Promise<void>;
 }
@@ -497,6 +499,7 @@ export async function squashAcceptTaskBranch(
     const hash = repoHash(root);
 
     return withRepoLock(root, async () => {
+        await options.beforeSquash?.(validSource, validTaskBranch);
         const currentBranch = (await git(root, 'branch', '--show-current')).trim();
         const suggestedManualCmd = `git merge --squash ${validTaskBranch} && git commit -m ${JSON.stringify(commitMessage.split('\n')[0] || `bl: merge ${validTaskBranch}`)}`;
 

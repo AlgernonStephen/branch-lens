@@ -334,7 +334,9 @@ export type TaskStatus =
   | 'failed'
   | 'cancelled'
   | 'interrupted'
+  | 'accepting'
   | 'accepted'
+  | 'rejecting'
   | 'rejected';
 
 export interface PickedElement {
@@ -395,8 +397,11 @@ export interface TaskVerification {
   skipped?: boolean;
   /** 跳过验收时的中文说明 */
   reason?: string;
-  passed: boolean;
-  /** 与原批注区域相交的差异面积占总差异面积比例（0~1） */
+  /** 旧格式 AnnotationResult 归一化后标记为 true */
+  legacy?: boolean;
+  /** 是否通过视觉验收；旧格式历史数据无法回溯判定时为 null */
+  passed: boolean | null;
+  /** mask 内有差异的面积 / mask 总面积（0~1） */
   hitRate?: number;
   hitRegions: number[];
   sideEffects: AnnotatedRegion[];
@@ -404,6 +409,50 @@ export interface TaskVerification {
   annotation?: AnnotationResult;
   note: string;
   verifiedAt?: string;
+}
+
+export function isLegacyAnnotationResult(
+  value: TaskVerification | AnnotationResult | null | undefined
+): value is AnnotationResult {
+  if (!value || typeof value !== 'object')
+    return false;
+  return (
+    typeof (value as AnnotationResult).cacheKey === 'string' &&
+    Array.isArray((value as AnnotationResult).regions) &&
+    !('passed' in value) &&
+    !('skipped' in value) &&
+    !('hitRegions' in value)
+  );
+}
+
+/**
+ * 统一将 AgentTask.verification（新格式 TaskVerification 或旧格式 AnnotationResult）归一化为 TaskVerification。
+ * 前后端一律通过此函数读取验收信息，确保历史任务数据 100% 向后兼容。
+ */
+export function normalizeVerification(
+  value: TaskVerification | AnnotationResult | null | undefined
+): TaskVerification | undefined {
+  if (!value || typeof value !== 'object')
+    return undefined;
+  if (isLegacyAnnotationResult(value)) {
+    return {
+      passed: null,
+      legacy: true,
+      hitRegions: [],
+      sideEffects: [],
+      annotation: value,
+      note: value.summary || '历史视觉批注记录（旧版格式）',
+      verifiedAt: value.createdAt
+    };
+  }
+  const tv = value as TaskVerification;
+  return {
+    ...tv,
+    passed: tv.passed === undefined ? null : tv.passed,
+    hitRegions: Array.isArray(tv.hitRegions) ? tv.hitRegions : [],
+    sideEffects: Array.isArray(tv.sideEffects) ? tv.sideEffects : [],
+    note: typeof tv.note === 'string' ? tv.note : (tv.reason || '')
+  };
 }
 
 export interface TaskTimelineEntry {
@@ -445,7 +494,8 @@ export interface AgentTask {
   followUpCount?: number;
   resultSummary?: string;
   changedFiles?: ChangedFileStat[];
-  verification?: TaskVerification;
+  /** 向后兼容：新任务写入 TaskVerification，旧磁盘数据可能保留为 AnnotationResult，读写均经由 normalizeVerification */
+  verification?: TaskVerification | AnnotationResult;
   error?: string | null;
   cleanupError?: string | null;
   notes?: string | null;

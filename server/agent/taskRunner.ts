@@ -47,18 +47,19 @@ import {
 } from './verify.js';
 import { getPromptFilePath, loadPromptTemplate, renderTemplate } from './prompts/loader.js';
 import type { AgentAdapter, CodexSandboxMode } from './adapters/codex.js';
-import type {
-    AcceptTaskRequest,
-    AcceptTaskResult,
-    AgentTask,
-    ApproveTaskPlanRequest,
-    CreateTaskRequest,
-    FollowUpTaskRequest,
-    RejectTaskPlanRequest,
-    TaskKind,
-    TaskPlan,
-    TaskStatus,
-    TaskVerification
+import {
+    normalizeVerification,
+    type AcceptTaskRequest,
+    type AcceptTaskResult,
+    type AgentTask,
+    type ApproveTaskPlanRequest,
+    type CreateTaskRequest,
+    type FollowUpTaskRequest,
+    type RejectTaskPlanRequest,
+    type TaskKind,
+    type TaskPlan,
+    type TaskStatus,
+    type TaskVerification
 } from '../types.js';
 
 const VALID_KINDS = new Set<TaskKind>(['visual-fix', 'code-change', 'cleanup', 'review']);
@@ -224,7 +225,6 @@ export class TaskRunner {
     private queue: QueuedTaskEntry[] = [];
     private running = new Map<string, Promise<void>>();
     private cancelling = new Set<string>();
-    private finalizing = new Set<string>();
     private drainPromise: Promise<void> | null = null;
     private drainRequested = false;
     private startupRecovery: Promise<number> | null = null;
@@ -504,13 +504,16 @@ export class TaskRunner {
         const agentCfg = await this.store.effectiveAgent();
         const maxFollowUps = agentCfg.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS;
 
-        // 预先在锁外读取当前分支 SHA 校验准备条件（避免锁内长时间 I/O）
+        // 预先在锁外读取并检查准备条件（采纳/拒绝进行中直接拦截 409；锁内会再次原子复核状态机）
         const preTask = await this.taskStore.get(hash, id);
         if (!preTask) {
             throw new HttpError(404, `任务「${id}」不存在`);
         }
-        if (preTask.status !== 'done') {
-            throw new HttpError(409, `任务「${id}」当前状态为 ${preTask.status}，仅已完成（done）任务支持追问`);
+        if (preTask.status === 'accepting' || preTask.status === 'rejecting') {
+            throw new HttpError(409, `任务「${id}」正在${preTask.status === 'accepting' ? '采纳' : '拒绝'}处理中，无法发起追问`);
+        }
+        if (preTask.status !== 'done' && preTask.status !== 'failed') {
+            throw new HttpError(409, `任务「${id}」当前状态为 ${preTask.status}，仅已完成（done）或失败（failed）任务支持追问`);
         }
         if (!preTask.taskBranch || !preTask.taskBranch.startsWith('bl/task-')) {
             throw new HttpError(409, '该任务未生成可继续修改的任务分支，无法发起追问');
@@ -539,8 +542,11 @@ export class TaskRunner {
             if (!current) {
                 throw new HttpError(404, `任务「${id}」不存在`);
             }
-            if (current.status !== 'done') {
-                throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅已完成（done）任务支持追问`);
+            if (current.status === 'accepting' || current.status === 'rejecting') {
+                throw new HttpError(409, `任务「${id}」正在${current.status === 'accepting' ? '采纳' : '拒绝'}处理中，无法发起追问`);
+            }
+            if (current.status !== 'done' && current.status !== 'failed') {
+                throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅已完成（done）或失败（failed）任务支持追问`);
             }
             const usedFollowUps = current.followUpCount ?? 0;
             if (usedFollowUps >= maxFollowUps) {
@@ -589,13 +595,14 @@ export class TaskRunner {
         }
         const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
+        // 1. 在 task:<id> 锁内先持久化迁移 done → accepting，阻断并发追问 / 重复采纳 / 拒绝 / 取消
         const snapshot = await this.withTaskLock(`task:${id}`, async () => {
-            if (this.finalizing.has(id)) {
-                throw new HttpError(409, `任务「${id}」正在采纳或拒绝处理中，请稍候`);
-            }
             const current = await this.taskStore.get(hash, id);
             if (!current) {
                 throw new HttpError(404, `任务「${id}」不存在`);
+            }
+            if (current.status === 'accepting' || current.status === 'rejecting') {
+                throw new HttpError(409, `任务「${id}」正在${current.status === 'accepting' ? '采纳' : '拒绝'}处理中，请稍候`);
             }
             if (current.status !== 'done') {
                 throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅已完成（done）任务可采纳`);
@@ -604,16 +611,24 @@ export class TaskRunner {
                 throw new HttpError(409, '该任务未生成代码分支，无法执行 squash 采纳');
             }
             assertTaskBranchPrefix(current.taskBranch);
-            this.finalizing.add(id);
-            return current;
+            return this.updateAndEmitUnlocked(
+                hash,
+                id,
+                {
+                    status: 'accepting',
+                    error: null
+                },
+                '开始 squash 采纳并清理任务分支'
+            );
         });
 
-        try {
-            const titleLine = snapshot.title.replace(/[\r\n]+/g, ' ').trim().slice(0, 100) || `采纳任务 ${id}`;
-            const summaryBody = snapshot.resultSummary?.trim();
-            const commitMessage = summaryBody ? `${titleLine}\n\n${summaryBody}` : titleLine;
+        const titleLine = snapshot.title.replace(/[\r\n]+/g, ' ').trim().slice(0, 100) || `采纳任务 ${id}`;
+        const summaryBody = snapshot.resultSummary?.trim();
+        const commitMessage = summaryBody ? `${titleLine}\n\n${summaryBody}` : titleLine;
 
-            const squash = await squashAcceptTaskBranch(
+        let squash: Awaited<ReturnType<typeof squashAcceptTaskBranch>>;
+        try {
+            squash = await squashAcceptTaskBranch(
                 root,
                 id,
                 snapshot.sourceRef,
@@ -621,78 +636,90 @@ export class TaskRunner {
                 commitMessage,
                 this.squashAcceptOptions
             );
-
-            // 采纳成功后清理任务 worktree 并复用 hygiene 删除任务分支（非致命清理错误记录警告，不影响已完成的 squash）
-            const warnings: string[] = [];
-            let remainingWorktreePath: string | null = snapshot.worktreePath;
-            let cleanupError: string | null = null;
-
-            if (snapshot.worktreePath && snapshot.processExitConfirmed !== false) {
-                try {
-                    await this.removeWorktreeFn(root, snapshot.worktreePath);
-                    remainingWorktreePath = null;
-                }
-                catch (err) {
-                    const msg = `清理任务临时工作区失败：${err instanceof Error ? err.message : String(err)}`;
-                    cleanupError = msg;
-                    warnings.push(msg);
-                }
-            }
-
-            let deletedBranch: string | undefined;
-            try {
-                const pub = await this.store.public();
-                const branchExists = await this.localBranchExists(root, snapshot.taskBranch);
-                if (branchExists) {
-                    if (this.pool) {
-                        await deleteBranch(
-                            root,
-                            { ref: snapshot.taskBranch, force: true, deleteRemote: false },
-                            {
-                                pool: this.pool,
-                                baseBranchOverride: pub.repoConfig.baseBranch,
-                                onRepoMutated: this.onRepoMutated
-                            }
-                        );
-                    }
-                    else {
-                        await git(root, 'branch', '-D', '--', snapshot.taskBranch);
-                        await this.onRepoMutated?.();
-                    }
-                    deletedBranch = snapshot.taskBranch;
-                }
-                else {
-                    await this.onRepoMutated?.();
-                }
-            }
-            catch (err) {
-                const msg = `清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`;
-                cleanupError = cleanupError ? `${cleanupError}；${msg}` : msg;
-                warnings.push(msg);
-            }
-
-            const acceptedTask = await this.lockedUpdate(
+        }
+        catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            // squash 尚未前移源分支，回退到 done 并记录 error 以便用户解决冲突后重试
+            await this.lockedUpdate(
                 hash,
                 id,
                 {
-                    status: 'accepted',
-                    worktreePath: remainingWorktreePath,
-                    cleanupError
+                    status: 'done',
+                    error: msg
                 },
-                `已 squash 采纳至 ${squash.sourceRef}（${squash.newSourceSha.slice(0, 7)}）`
-            );
+                `采纳失败并回退：${msg}`
+            ).catch(() => {});
+            throw err;
+        }
 
-            return {
-                task: acceptedTask,
-                sourceRef: squash.sourceRef,
-                commitSha: squash.newSourceSha,
-                ...(deletedBranch ? { deletedBranch } : {}),
-                ...(warnings.length > 0 ? { warnings } : {})
-            };
+        // 2. 采纳成功后在 accepting 状态下清理任务 worktree 并复用 hygiene 删除任务分支
+        const warnings: string[] = [];
+        let remainingWorktreePath: string | null = snapshot.worktreePath;
+        let cleanupError: string | null = null;
+
+        if (snapshot.worktreePath && snapshot.processExitConfirmed !== false) {
+            try {
+                await this.removeWorktreeFn(root, snapshot.worktreePath);
+                remainingWorktreePath = null;
+            }
+            catch (err) {
+                const msg = `清理任务临时工作区失败：${err instanceof Error ? err.message : String(err)}`;
+                cleanupError = msg;
+                warnings.push(msg);
+            }
         }
-        finally {
-            this.finalizing.delete(id);
+
+        let deletedBranch: string | undefined;
+        try {
+            const pub = await this.store.public();
+            const branchExists = await this.localBranchExists(root, snapshot.taskBranch);
+            if (branchExists) {
+                if (this.pool) {
+                    await deleteBranch(
+                        root,
+                        { ref: snapshot.taskBranch, force: true, deleteRemote: false },
+                        {
+                            pool: this.pool,
+                            baseBranchOverride: pub.repoConfig.baseBranch,
+                            onRepoMutated: this.onRepoMutated
+                        }
+                    );
+                }
+                else {
+                    await git(root, 'branch', '-D', '--', snapshot.taskBranch);
+                    await this.onRepoMutated?.();
+                }
+                deletedBranch = snapshot.taskBranch;
+            }
+            else {
+                await this.onRepoMutated?.();
+            }
         }
+        catch (err) {
+            const msg = `清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`;
+            cleanupError = cleanupError ? `${cleanupError}；${msg}` : msg;
+            warnings.push(msg);
+        }
+
+        const acceptedTask = await this.lockedUpdate(
+            hash,
+            id,
+            {
+                status: 'accepted',
+                worktreePath: remainingWorktreePath,
+                cleanupError,
+                error: null
+            },
+            `已 squash 采纳至 ${squash.sourceRef}（${squash.newSourceSha.slice(0, 7)}）`
+        );
+
+        return {
+            task: acceptedTask,
+            sourceRef: squash.sourceRef,
+            commitSha: squash.newSourceSha,
+            ...(deletedBranch ? { deletedBranch } : {}),
+            ...(warnings.length > 0 ? { warnings } : {})
+        };
     }
 
     /**
@@ -703,13 +730,14 @@ export class TaskRunner {
         const id = validateTaskId(rawId);
         const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
-        const snapshot = await this.withTaskLock(`task:${id}`, async () => {
-            if (this.finalizing.has(id)) {
-                throw new HttpError(409, `任务「${id}」正在采纳或拒绝处理中，请稍候`);
-            }
+        // 1. 在 task:<id> 锁内先持久化迁移 done/failed → rejecting，阻断并发追问/采纳/取消
+        const { snapshot, previousStatus } = await this.withTaskLock(`task:${id}`, async () => {
             const current = await this.taskStore.get(hash, id);
             if (!current) {
                 throw new HttpError(404, `任务「${id}」不存在`);
+            }
+            if (current.status === 'accepting' || current.status === 'rejecting') {
+                throw new HttpError(409, `任务「${id}」正在${current.status === 'accepting' ? '采纳' : '拒绝'}处理中，请稍候`);
             }
             if (current.status !== 'done' && current.status !== 'failed') {
                 throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，无法拒绝`);
@@ -721,28 +749,37 @@ export class TaskRunner {
             if (current.worktreePath && current.processExitConfirmed === false) {
                 throw new HttpError(409, '任务进程退出状态尚未确认，请先确认退出或使用清理残留接口');
             }
-            this.finalizing.add(id);
-            return current;
+            const prev: 'done' | 'failed' = current.status;
+            const updated = await this.updateAndEmitUnlocked(
+                hash,
+                id,
+                {
+                    status: 'rejecting',
+                    error: null
+                },
+                '开始拒绝任务并清理任务分支与工作区'
+            );
+            return { snapshot: updated, previousStatus: prev };
         });
 
-        try {
-            let cleanupError: string | null = null;
-            let remainingWorktreePath: string | null = snapshot.worktreePath;
-            let repoMutated = false;
+        let remainingWorktreePath: string | null = snapshot.worktreePath;
+        let repoMutated = false;
+        const errors: string[] = [];
 
-            if (snapshot.worktreePath) {
-                try {
-                    await this.removeWorktreeFn(root, snapshot.worktreePath);
-                    remainingWorktreePath = null;
-                }
-                catch (err) {
-                    cleanupError = `清理任务临时工作区失败：${err instanceof Error ? err.message : String(err)}`;
-                }
+        if (snapshot.worktreePath) {
+            try {
+                await this.removeWorktreeFn(root, snapshot.worktreePath);
+                remainingWorktreePath = null;
             }
+            catch (err) {
+                errors.push(`清理任务临时工作区失败：${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
 
-            if (snapshot.taskBranch) {
-                const branchExists = await this.localBranchExists(root, snapshot.taskBranch);
-                if (branchExists) {
+        if (snapshot.taskBranch) {
+            const branchExists = await this.localBranchExists(root, snapshot.taskBranch);
+            if (branchExists) {
+                try {
                     const pub = await this.store.public();
                     if (this.pool) {
                         await deleteBranch(
@@ -761,27 +798,45 @@ export class TaskRunner {
                     }
                     repoMutated = true;
                 }
+                catch (err) {
+                    errors.push(`清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`);
+                }
             }
+        }
 
-            const rejectedTask = await this.lockedUpdate(
+        // 若清理失败则从 rejecting 回退至原状态（done/failed）并记录 error 以便用户重试
+        if (errors.length > 0) {
+            const msg = errors.join('；');
+            await this.lockedUpdate(
                 hash,
                 id,
                 {
-                    status: 'rejected',
+                    status: previousStatus,
                     worktreePath: remainingWorktreePath,
-                    cleanupError
+                    cleanupError: msg,
+                    error: msg
                 },
-                '已拒绝任务并清理任务分支与工作区'
+                `拒绝清理失败并回退：${msg}`
             );
+            throw new HttpError(500, msg);
+        }
 
-            if (!repoMutated) {
-                await this.onRepoMutated?.().catch(() => {});
-            }
-            return rejectedTask;
+        const rejectedTask = await this.lockedUpdate(
+            hash,
+            id,
+            {
+                status: 'rejected',
+                worktreePath: remainingWorktreePath,
+                cleanupError: null,
+                error: null
+            },
+            '已拒绝任务并清理任务分支与工作区'
+        );
+
+        if (!repoMutated) {
+            await this.onRepoMutated?.().catch(() => {});
         }
-        finally {
-            this.finalizing.delete(id);
-        }
+        return rejectedTask;
     }
 
     private async localBranchExists(root: string, ref: string): Promise<boolean> {
@@ -958,8 +1013,10 @@ export class TaskRunner {
                 || current.status === 'planning'
                 || current.status === 'committing'
                 || current.status === 'verifying'
+                || current.status === 'accepting'
+                || current.status === 'rejecting'
             ) {
-                throw new HttpError(409, '任务仍在执行中，无法清理临时工作区');
+                throw new HttpError(409, '任务仍在执行或清理中，无法清理临时工作区');
             }
             if (!current.worktreePath) {
                 if (current.cleanupError) {
@@ -1456,9 +1513,15 @@ export class TaskRunner {
             let resumeSessionId: string | undefined;
 
             if (stage === 'follow-up') {
-                const verification = task.verification;
+                const verification = normalizeVerification(task.verification);
                 const passedText = verification
-                    ? (verification.skipped ? `已跳过（${verification.reason || verification.note}）` : verification.passed ? '通过' : '未通过')
+                    ? (verification.skipped
+                        ? `已跳过（${verification.reason || verification.note}）`
+                        : verification.legacy
+                            ? '历史视觉批注记录（旧版格式）'
+                            : verification.passed === true
+                                ? '通过'
+                                : '未通过')
                     : '尚未验收';
                 const hitRegionsText = verification && verification.hitRegions.length > 0
                     ? verification.hitRegions.map(r => `区域 ${r}`).join('、')

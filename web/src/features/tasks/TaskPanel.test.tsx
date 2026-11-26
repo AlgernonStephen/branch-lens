@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../../api';
 import { dispatchServerEvent } from '../../hooks/useServerEvents';
 import { MAX_TASK_EVENTS, useRepoStore, useTaskStore, useUiStore } from '../../stores';
-import type { AgentEventBrief, AgentTask, TaskStatus } from '../../types';
+import { normalizeVerification, type AgentEventBrief, type AgentTask, type AnnotationResult, type TaskStatus } from '../../types';
 import { TopBar } from '../shell/TopBar';
 import { TaskComposer } from './TaskComposer';
 import { TaskPanel } from './TaskPanel';
@@ -518,5 +518,65 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
         annotationCacheKey: '0123456789abcdef',
       }),
     );
+  });
+
+  it('旧格式任务（verification 为 AnnotationResult）经 normalizeVerification 正常加载、列出和展示，accepting/rejecting 状态徽标与置灰正常', async () => {
+    const legacyAnnotation: AnnotationResult = {
+      cacheKey: 'abcdef0123456789',
+      cached: false,
+      aiPowered: true,
+      baseRef: 'main',
+      baseSha: '1111111',
+      targetRef: 'bl/task-leg1-fix',
+      targetSha: '2222222',
+      route: '/',
+      viewport: { width: 1280, height: 800 },
+      imageSize: { width: 1280, height: 800 },
+      baseImageUrl: '/base.png',
+      targetImageUrl: '/target.png',
+      diffImageUrl: '/diff.png',
+      annotatedImageUrl: '/annotated.png',
+      totalDiffRatio: 0.02,
+      summary: '旧版批注摘要：修复卡片阴影层次',
+      highlights: ['阴影优化'],
+      regions: [],
+      changedFiles: [],
+      createdAt: '2026-11-20T00:00:00.000Z',
+    };
+    const legacyTask = makeTask('leg1', 'done', {
+      verification: legacyAnnotation,
+    });
+    const acceptingTask = makeTask('acc1', 'accepting', { version: 2 });
+
+    vi.spyOn(api, 'listTasks').mockResolvedValue([legacyTask, acceptingTask]);
+    vi.spyOn(api, 'getTaskEvents').mockResolvedValue([]);
+
+    await act(async () => {
+      await useTaskStore.getState().loadTasks();
+      useTaskStore.setState({ selectedTaskId: 'leg1', historyLoaded: { leg1: true, acc1: true } });
+      root.render(<TaskPanel />);
+    });
+
+    // store 已通过 normalizeVerification 统一转为 TaskVerification
+    const stored = useTaskStore.getState().tasks.find((t) => t.id === 'leg1');
+    const norm = normalizeVerification(stored?.verification);
+    expect(norm?.passed).toBeNull();
+    expect(norm?.legacy).toBe(true);
+    expect(norm?.annotation?.cacheKey).toBe('abcdef0123456789');
+
+    // TaskPanel 正常渲染旧版批注记录与 accepting 徽标
+    expect(container.textContent).toContain('历史视觉批注记录');
+    expect(container.textContent).toContain('旧版批注摘要：修复卡片阴影层次');
+    expect(container.querySelector('[data-task-status="accepting"]')?.textContent?.trim()).toBe('采纳中');
+
+    // 切换到 accepting 任务，取消按钮置灰并提示原因
+    await act(async () => {
+      useTaskStore.setState({ selectedTaskId: 'acc1' });
+    });
+    const cancelBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('取消任务'),
+    ) as HTMLButtonElement;
+    expect(cancelBtn.disabled).toBe(true);
+    expect(container.textContent).toContain('任务正在采纳合入，无法取消');
   });
 });

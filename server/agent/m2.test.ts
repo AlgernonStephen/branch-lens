@@ -9,14 +9,16 @@ import { repoHash } from '../git/tree.js';
 import { TaskStore } from './taskStore.js';
 import { assertValidTaskTransition, InvalidTaskTransitionError } from './stateMachine.js';
 import { removeTaskWorktree } from './taskWorkspace.js';
+import { evaluateVerificationRegions, unionArea } from './verify.js';
 import type { TaskRunner } from './taskRunner.js';
-import type {
-    AcceptTaskResult,
-    AgentEventBrief,
-    AgentTask,
-    AnnotatedRegion,
-    AnnotationResult,
-    RepoTreeResponse
+import {
+    normalizeVerification,
+    type AcceptTaskResult,
+    type AgentEventBrief,
+    type AgentTask,
+    type AnnotatedRegion,
+    type AnnotationResult,
+    type RepoTreeResponse
 } from '../types.js';
 
 const TEST_TIMEOUT_MS = 30000;
@@ -335,8 +337,9 @@ test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执�
         const doneTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
         assert.equal(doneTask.status, 'done');
         assert.ok(doneTask.taskBranch.startsWith('bl/task-'));
-        assert.equal(doneTask.verification?.skipped, true, '纯代码任务未关联批注区域应跳过视觉验收');
-        assert.match(doneTask.verification?.reason || '', /纯代码任务|跳过/);
+        const doneVer = normalizeVerification(doneTask.verification);
+        assert.equal(doneVer?.skipped, true, '纯代码任务未关联批注区域应跳过视觉验收');
+        assert.match(doneVer?.reason || '', /纯代码任务|跳过/);
 
         // 校验两次调用参数：方案阶段用 -s read-only -C；执行阶段用 codex exec resume + -c sandbox_mode="workspace-write" + cwd（不含 -s/-C）
         const calls = (await readFile(callLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l)) as Array<{
@@ -659,9 +662,10 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
 
         const afterFirst = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
         assert.equal(afterFirst.status, 'done');
-        assert.equal(afterFirst.verification?.passed, false, '存在超出 0.5% 阈值的区域外副作用，验收应为不通过');
-        assert.deepEqual(afterFirst.verification?.hitRegions, [1]);
-        assert.equal(afterFirst.verification?.sideEffects.length, 1);
+        const firstVer = normalizeVerification(afterFirst.verification);
+        assert.equal(firstVer?.passed, false, '存在超出 0.5% 阈值的区域外副作用，验收应为不通过');
+        assert.deepEqual(firstVer?.hitRegions, [1]);
+        assert.equal(firstVer?.sideEffects.length, 1);
         const shaAfterFirst = gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFirst.taskBranch}`]);
 
         // 发起追问（附带验收截图）
@@ -679,8 +683,9 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
         const afterFollowUp = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
         assert.equal(afterFollowUp.status, 'done');
         assert.equal(afterFollowUp.followUpCount, 1);
-        assert.equal(afterFollowUp.verification?.passed, true, '追问消除副作用后重新验收应通过');
-        assert.equal(afterFollowUp.verification?.sideEffects.length, 0);
+        const fuVer = normalizeVerification(afterFollowUp.verification);
+        assert.equal(fuVer?.passed, true, '追问消除副作用后重新验收应通过');
+        assert.equal(fuVer?.sideEffects.length, 0);
 
         const shaAfterFollowUp = gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFollowUp.taskBranch}`]);
         assert.notEqual(shaAfterFollowUp, shaAfterFirst, '追问应提交新 commit 并推进任务分支');
@@ -1050,12 +1055,13 @@ test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响�
 
         const verified = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
         assert.equal(verified.status, 'done');
-        assert.equal(verified.verification?.passed, false);
-        assert.equal(verified.verification?.otherRouteEffects?.length, 1);
-        assert.equal(verified.verification?.otherRouteEffects?.[0].route, '/pricing');
+        const verifiedNorm = normalizeVerification(verified.verification);
+        assert.equal(verifiedNorm?.passed, false);
+        assert.equal(verifiedNorm?.otherRouteEffects?.length, 1);
+        assert.equal(verifiedNorm?.otherRouteEffects?.[0].route, '/pricing');
         // 主路由 0.015 < 0.02 被忽略，仅 /pricing 的 0.03 进入 sideEffects
-        assert.equal(verified.verification?.sideEffects.length, 1);
-        assert.match(verified.verification?.sideEffects[0].title || '', /\/pricing/);
+        assert.equal(verifiedNorm?.sideEffects.length, 1);
+        assert.match(verifiedNorm?.sideEffects[0].title || '', /\/pricing/);
 
         // 在发起追问前，从外部强行移动任务分支（模拟并发改写 taskBranch），验证 update-ref 乐观锁能拦截
         const branchRef = verified.taskBranch;
@@ -1082,6 +1088,242 @@ test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响�
         assert.equal(failedFu.status, 'failed');
         assert.match(failedFu.error || '', /乐观锁/);
         assert.equal(gitSync(fx.repoDir, ['rev-parse', `refs/heads/${branchRef}`]), movedBranchSha, '外部移动的任务分支提交不可被覆盖');
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 Round 2（项1）：accepting/rejecting 状态机互斥屏障——采纳进行中发起追问返回 409，拒绝清理失败回退 done 可重试', { timeout: TEST_TIMEOUT_MS }, async () => {
+    // 验证状态机禁止从 done 直接跳过 accepting/rejecting 迁移到 accepted/rejected
+    assert.throws(() => assertValidTaskTransition('m1', 'done', 'accepted'), InvalidTaskTransitionError);
+    assert.throws(() => assertValidTaskTransition('m1', 'done', 'rejected'), InvalidTaskTransitionError);
+    assert.throws(() => assertValidTaskTransition('m1', 'accepting', 'running'), InvalidTaskTransitionError);
+    assert.throws(() => assertValidTaskTransition('m1', 'rejecting', 'running'), InvalidTaskTransitionError);
+
+    const fx = await setupM2Fixture();
+    try {
+        process.env.FAKE_CODEX_EDIT_FILE = 'src/Banner.tsx';
+        process.env.FAKE_CODEX_EDIT_CONTENT = 'export const Banner = () => <div>并发互斥横幅</div>;\n';
+        process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
+            summary: '修改横幅',
+            changedFiles: ['src/Banner.tsx'],
+            deviations: [],
+            checks: [],
+            needsHuman: null,
+            notes: null
+        });
+
+        const enteredAccepting = deferred<void>();
+        const releaseAccepting = deferred<void>();
+        let failNextRejectCleanup = false;
+
+        const { app, store, taskRunner } = createApp({
+            serverPort: 4950,
+            taskSquashAcceptOptions: {
+                beforeSquash: async () => {
+                    enteredAccepting.resolve();
+                    await releaseAccepting.promise;
+                }
+            },
+            taskRemoveWorktreeFn: async (repo, wtPath) => {
+                if (failNextRejectCleanup) {
+                    failNextRejectCleanup = false;
+                    throw new Error('模拟清理目录被占用');
+                }
+                await removeTaskWorktree(repo, wtPath);
+            }
+        });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        // 1. 创建任务并完成至 done
+        const task1 = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Mutex Accept Task',
+                instruction: '更新横幅',
+                sourceRef: 'feat/source',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+        const done1 = await (await app.request(`/api/tasks/${task1.id}`)).json() as AgentTask;
+        assert.equal(done1.status, 'done');
+
+        // 发起采纳，在 beforeSquash 屏障处暂停（此时磁盘状态已为 accepting）
+        const acceptPromise = app.request(`/api/tasks/${task1.id}/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ strategy: 'squash' })
+        });
+        await enteredAccepting.promise;
+
+        const midTask = await (await app.request(`/api/tasks/${task1.id}`)).json() as AgentTask;
+        assert.equal(midTask.status, 'accepting', '释放锁前必须已持久化为 accepting');
+
+        // 采纳进行中并发发起追问 / 重复采纳 / 拒绝 / 取消 → 全部返回 409
+        const [fuRes, dupAcceptRes, rejRes, cancelRes] = await Promise.all([
+            app.request(`/api/tasks/${task1.id}/follow-up`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ message: '采纳期间尝试追问' })
+            }),
+            app.request(`/api/tasks/${task1.id}/accept`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ strategy: 'squash' })
+            }),
+            app.request(`/api/tasks/${task1.id}/reject`, { method: 'POST' }),
+            app.request(`/api/tasks/${task1.id}/cancel`, { method: 'POST' })
+        ]);
+        assert.equal(fuRes.status, 409, 'accepting 期间追问必须返回 409');
+        assert.equal(dupAcceptRes.status, 409, 'accepting 期间重复采纳必须返回 409');
+        assert.equal(rejRes.status, 409, 'accepting 期间拒绝必须返回 409');
+        assert.equal(cancelRes.status, 409, 'accepting 期间取消必须返回 409');
+
+        // 放行屏障，采纳应顺利完成且状态与 worktree 完全一致
+        releaseAccepting.resolve();
+        const acceptRes = await acceptPromise;
+        assert.equal(acceptRes.status, 200);
+        const final1 = await (await app.request(`/api/tasks/${task1.id}`)).json() as AgentTask;
+        assert.equal(final1.status, 'accepted');
+        assert.equal(final1.worktreePath, null);
+        assert.equal(await pathExists(done1.worktreePath!), false);
+
+        // 2. 拒绝清理失败时回退至 done 并记录 error，随后可重试成功进入 rejected
+        process.env.FAKE_CODEX_EDIT_FILE = 'src/App.tsx';
+        process.env.FAKE_CODEX_EDIT_CONTENT = 'export const App = () => <h1>待拒绝重试</h1>;\n';
+        const task2 = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Reject Retry Task',
+                instruction: '测试拒绝失败回退',
+                sourceRef: 'feat/source',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+
+        failNextRejectCleanup = true;
+        const failReject = await app.request(`/api/tasks/${task2.id}/reject`, { method: 'POST' });
+        assert.equal(failReject.status, 500);
+        const rolledBack = await (await app.request(`/api/tasks/${task2.id}`)).json() as AgentTask;
+        assert.equal(rolledBack.status, 'done', '拒绝清理失败后必须回退至 done 以便重试');
+        assert.match(rolledBack.error || '', /清理目录被占用/);
+
+        // 重试拒绝 → 成功迁移至 rejected
+        const retryReject = await app.request(`/api/tasks/${task2.id}/reject`, { method: 'POST' });
+        assert.equal(retryReject.status, 200);
+        const rejectedFinal = await retryReject.json() as AgentTask;
+        assert.equal(rejectedFinal.status, 'rejected');
+        assert.equal(rejectedFinal.worktreePath, null);
+        assert.equal(rejectedFinal.error, null);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('M2 Round 2（项2）：验收精确并集 mask 判定——跨边界大差异框必须报副作用，重叠批注区域绝不重复计面积', () => {
+    // 1. 跨越边界的大差异框（仅 20x20=400px 一小角落在 100x100 mask 内，89600px 在外面）
+    const targetSingle = [makeSampleRegion(1, 10, 10, 100, 100, 0.05)];
+    const boundaryDiff = makeSampleRegion(10, 90, 90, 300, 300, 0.05);
+    const annBoundary = makeMockAnnotation('main', 'bl/task-1-x', [boundaryDiff]);
+
+    const resBoundary = evaluateVerificationRegions(targetSingle, annBoundary, 0.005);
+    assert.deepEqual(resBoundary.hitRegions, [1]);
+    assert.equal(resBoundary.hitRate, 400 / 10000, '命中率应等于 mask 内有差异面积 / mask 总面积（0.04）');
+    assert.equal(resBoundary.sideEffects.length, 1, '跨边界大差异框落在 mask 外的面积超出阈值，必须报告副作用');
+    assert.equal(resBoundary.passed, false);
+
+    // 2. 多个互相重叠的批注区域：
+    // 区域 1: [0, 100] x [0, 100] (10000)，区域 2: [50, 150] x [0, 100] (10000)，重叠 5000 → 精确并集面积为 15000
+    const overlappingTargets = [
+        makeSampleRegion(1, 0, 0, 100, 100, 0.05),
+        makeSampleRegion(2, 50, 0, 100, 100, 0.05)
+    ];
+    assert.equal(unionArea(overlappingTargets.map(t => t.box)), 15000);
+
+    // 差异框恰好位于两个目标的重叠区 [50, 100] x [0, 100]（面积 5000，完全在 mask 内）
+    const overlapDiff = makeSampleRegion(20, 50, 0, 50, 100, 0.05);
+    const resOverlap = evaluateVerificationRegions(
+        overlappingTargets,
+        makeMockAnnotation('main', 'bl/task-2-x', [overlapDiff]),
+        0.005
+    );
+    assert.deepEqual(resOverlap.hitRegions, [1, 2]);
+    assert.equal(resOverlap.hitRate, Number((5000 / 15000).toFixed(4)), '重叠批注绝不能重复计算 mask 或交集面积');
+    assert.equal(resOverlap.sideEffects.length, 0);
+    assert.equal(resOverlap.passed, true);
+
+    // 差异框覆盖整个并集 [0, 150] x [0, 100] → hitRate 严格等于 1 且无副作用
+    const fullUnionDiff = makeSampleRegion(21, 0, 0, 150, 100, 0.05);
+    const resFull = evaluateVerificationRegions(
+        overlappingTargets,
+        makeMockAnnotation('main', 'bl/task-3-x', [fullUnionDiff]),
+        0.005
+    );
+    assert.equal(resFull.hitRate, 1);
+    assert.equal(resFull.sideEffects.length, 0);
+    assert.equal(resFull.passed, true);
+});
+
+test('M2 Round 2（项3）：旧格式持久化任务（verification 为 AnnotationResult）经 normalizeVerification 正常加载与列出', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupM2Fixture();
+    try {
+        const legacyAnn = makeMockAnnotation('main', 'bl/task-old-1', [makeSampleRegion(1, 10, 10, 60, 40, 0.02)], 'deadbeef12345678');
+        legacyAnn.summary = '旧版视觉批注总结：顶部导航配色调整';
+
+        const taskDir = path.join(fx.tempHome, 'projects', fx.hash, 'tasks', 'legver1');
+        await mkdir(taskDir, { recursive: true });
+        const now = new Date().toISOString();
+        // 直接写入磁盘上的旧格式 task.json（verification 为原始 AnnotationResult）
+        await writeFile(path.join(taskDir, 'task.json'), JSON.stringify({
+            id: 'legver1',
+            repoHash: fx.hash,
+            kind: 'visual-fix',
+            title: 'Legacy Verification Task',
+            instruction: '修复顶部导航',
+            sourceRef: 'main',
+            taskBranch: 'bl/task-legver1-nav',
+            worktreePath: null,
+            context: {},
+            mode: 'direct',
+            agent: 'codex',
+            status: 'done',
+            verification: legacyAnn,
+            createdAt: now,
+            updatedAt: now
+        }, null, 2));
+
+        const { app, store } = createApp({ serverPort: 4950 });
+        await store.select(fx.repoDir);
+
+        // 1. GET /api/tasks/:id 正常加载并归一化为 TaskVerification { passed: null, legacy: true, annotation }
+        const detailRes = await app.request('/api/tasks/legver1');
+        assert.equal(detailRes.status, 200);
+        const detail = await detailRes.json() as AgentTask;
+        const verDetail = normalizeVerification(detail.verification);
+        assert.equal(verDetail?.passed, null);
+        assert.equal(verDetail?.legacy, true);
+        assert.equal(verDetail?.annotation?.cacheKey, 'deadbeef12345678');
+        assert.equal(verDetail?.note, '旧版视觉批注总结：顶部导航配色调整');
+
+        // 2. GET /api/tasks 列表同样正常加载并归一化
+        const listRes = await app.request('/api/tasks');
+        assert.equal(listRes.status, 200);
+        const list = await listRes.json() as AgentTask[];
+        const found = list.find(t => t.id === 'legver1');
+        assert.ok(found);
+        const verList = normalizeVerification(found!.verification);
+        assert.equal(verList?.passed, null);
+        assert.equal(verList?.legacy, true);
+        assert.equal(verList?.annotation?.cacheKey, 'deadbeef12345678');
     }
     finally {
         await fx.cleanup();

@@ -4,7 +4,8 @@ import type { TaskStatus } from '../types.js';
 /**
  * 显式任务状态迁移表（唯一真源）：
  * draft → planning → awaiting → running → committing → verifying → done / failed
- * 外加 cancelled / interrupted / accepted / rejected。
+ * 终结动作经由显式互斥中间态：done → accepting → accepted（失败回退 done）；
+ * done / failed → rejecting → rejected（失败回退原态）。
  * 任何不在此表中的迁移都会直接抛出 InvalidTaskTransitionError（409）。
  */
 export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, ReadonlySet<TaskStatus>>> = {
@@ -15,8 +16,11 @@ export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, ReadonlySet<TaskStatu
     // committing 阶段禁止被取消（严守提交边界），只能进入 verifying / done / failed / interrupted
     committing: new Set<TaskStatus>(['verifying', 'done', 'failed', 'interrupted']),
     verifying: new Set<TaskStatus>(['done', 'failed', 'cancelled', 'interrupted']),
-    done: new Set<TaskStatus>(['running', 'accepted', 'rejected']),
-    failed: new Set<TaskStatus>(['rejected']),
+    done: new Set<TaskStatus>(['running', 'accepting', 'rejecting']),
+    failed: new Set<TaskStatus>(['running', 'rejecting']),
+    // accepting / rejecting 为显式互斥中间态：禁止并发追问、取消、重复采纳或拒绝
+    accepting: new Set<TaskStatus>(['accepted', 'done', 'interrupted']),
+    rejecting: new Set<TaskStatus>(['rejected', 'done', 'failed', 'interrupted']),
     cancelled: new Set<TaskStatus>(),
     interrupted: new Set<TaskStatus>(),
     accepted: new Set<TaskStatus>(),
@@ -28,7 +32,9 @@ export const ACTIVE_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>
     'planning',
     'running',
     'committing',
-    'verifying'
+    'verifying',
+    'accepting',
+    'rejecting'
 ]);
 
 export const CANCELLABLE_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
@@ -52,7 +58,9 @@ export const RECOVERABLE_INTERRUPTED_STATUSES: ReadonlySet<TaskStatus> = new Set
     'planning',
     'running',
     'committing',
-    'verifying'
+    'verifying',
+    'accepting',
+    'rejecting'
 ]);
 
 export class InvalidTaskTransitionError extends HttpError {

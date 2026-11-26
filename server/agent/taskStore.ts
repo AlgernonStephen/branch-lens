@@ -4,7 +4,7 @@ import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
 import { assertValidTaskTransition, RECOVERABLE_INTERRUPTED_STATUSES } from './stateMachine.js';
-import type { AgentEventBrief, AgentTask } from '../types.js';
+import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../types.js';
 
 export function validateTaskId(id: unknown): string {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
@@ -210,8 +210,12 @@ export class TaskStore {
         const file = this.taskFilePath(repoHash, id);
         try {
             const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as AgentTask;
+            const normalizedVerification = parsed.verification !== undefined
+                ? normalizeVerification(parsed.verification)
+                : undefined;
             return {
                 ...parsed,
+                ...(normalizedVerification !== undefined ? { verification: normalizedVerification } : {}),
                 version: normalizeVersion(parsed.version)
             };
         }

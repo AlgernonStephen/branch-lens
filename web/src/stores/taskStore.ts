@@ -1,11 +1,12 @@
 import { create } from 'zustand';
 import { api } from '../api';
-import type {
-  AgentEventBrief,
-  AgentStatusResponse,
-  AgentTask,
-  AnnotatedRegion,
-  CreateTaskRequest,
+import {
+  normalizeVerification,
+  type AgentEventBrief,
+  type AgentStatusResponse,
+  type AgentTask,
+  type AnnotatedRegion,
+  type CreateTaskRequest,
 } from '../types';
 import { registerStoreBridge } from './shared';
 import { useUiStore } from './uiStore';
@@ -52,6 +53,14 @@ export interface TaskState {
 
 let loadTasksSeq = 0;
 let resetEpoch = 0;
+
+function normalizeTaskRecord(task: AgentTask): AgentTask {
+  if (task.verification === undefined) return task;
+  return {
+    ...task,
+    verification: normalizeVerification(task.verification),
+  };
+}
 
 function readTaskVersion(task: AgentTask): number | null {
   return typeof task.version === 'number' && Number.isFinite(task.version)
@@ -191,8 +200,9 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         const incomingIds = new Set<string>();
         const merged: AgentTask[] = [];
 
-        // 1. 逐条按版本号合并服务端返回的任务（不整体覆盖）
-        for (const incoming of list) {
+        // 1. 逐条按版本号合并服务端返回的任务（不整体覆盖），并统一归一化 verification
+        for (const rawIncoming of list) {
+          const incoming = normalizeTaskRecord(rawIncoming);
           incomingIds.add(incoming.id);
           const existing = existingById.get(incoming.id);
           if (!existing) {
@@ -316,8 +326,9 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     return updated;
   },
 
-  upsertTask: (task) =>
+  upsertTask: (rawTask) =>
     set((state) => {
+      const task = normalizeTaskRecord(rawTask);
       const existing = state.tasks.find((t) => t.id === task.id);
       if (existing && !shouldReplaceTask(existing, task)) {
         return state;

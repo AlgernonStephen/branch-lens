@@ -19,7 +19,7 @@ import {
   useTaskStore,
   useUiStore,
 } from '../../stores';
-import type { AgentEventBrief, AgentTask } from '../../types';
+import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../../types';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import {
   getTaskStatusMeta,
@@ -98,6 +98,7 @@ export const TaskPanel: React.FC = () => {
   const eventEndRef = useRef<HTMLDivElement>(null);
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks[0] ?? null;
+  const selectedVerification = selectedTask ? normalizeVerification(selectedTask.verification) : undefined;
   const selectedEvents = selectedTask ? eventsByTaskId[selectedTask.id] ?? [] : [];
   const isTruncated = selectedTask ? !!truncatedByTaskId[selectedTask.id] : false;
 
@@ -267,6 +268,38 @@ export const TaskPanel: React.FC = () => {
                 </p>
               )}
 
+              {selectedVerification && (
+                <div
+                  className="p-2 rounded-lg text-[11.5px] space-y-1"
+                  style={{
+                    background: 'var(--surface)',
+                    border: '1px solid var(--hair-strong)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">
+                      {selectedVerification.legacy
+                        ? '历史视觉批注记录'
+                        : selectedVerification.skipped
+                          ? '视觉验收已跳过'
+                          : selectedVerification.passed
+                            ? '视觉验收通过'
+                            : '视觉验收未通过'}
+                    </span>
+                    {typeof selectedVerification.hitRate === 'number' && !selectedVerification.skipped && (
+                      <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+                        覆盖率 {Math.round(selectedVerification.hitRate * 100)}%
+                      </span>
+                    )}
+                  </div>
+                  {selectedVerification.note && (
+                    <div className="break-words" style={{ color: 'var(--muted)' }}>
+                      {selectedVerification.note}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {selectedTask.error && (
                 <div
                   className="p-2.5 rounded-lg space-y-1.5"
@@ -361,13 +394,20 @@ export const TaskPanel: React.FC = () => {
                     <button
                       type="button"
                       disabled={
-                        selectedTask.status === 'committing' || cancellingId === selectedTask.id
+                        selectedTask.status === 'committing' ||
+                        selectedTask.status === 'accepting' ||
+                        selectedTask.status === 'rejecting' ||
+                        cancellingId === selectedTask.id
                       }
                       onClick={() => void handleCancel(selectedTask)}
                       title={
                         selectedTask.status === 'committing'
                           ? '任务正在提交结果，无法取消'
-                          : '取消当前任务'
+                          : selectedTask.status === 'accepting'
+                            ? '任务正在采纳合入，无法取消'
+                            : selectedTask.status === 'rejecting'
+                              ? '任务正在拒绝清理，无法取消'
+                              : '取消当前任务'
                       }
                       className="sheet-btn sheet-btn-accent disabled:opacity-40"
                       style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
@@ -380,6 +420,16 @@ export const TaskPanel: React.FC = () => {
                     {selectedTask.status === 'committing' && (
                       <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
                         任务正在提交结果，无法取消
+                      </span>
+                    )}
+                    {selectedTask.status === 'accepting' && (
+                      <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        任务正在采纳合入，无法取消
+                      </span>
+                    )}
+                    {selectedTask.status === 'rejecting' && (
+                      <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        任务正在拒绝清理，无法取消
                       </span>
                     )}
                   </div>

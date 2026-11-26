@@ -310,11 +310,14 @@ export interface CodexAdapterOptions {
 /**
  * Codex CLI 适配器：
  * - 方案阶段 / 新会话：`codex exec --json -m <model> -C <wt> -s <sandbox> [-i <img>...] --output-schema <schema> -o <out> <prompt>`
- * - 续接会话（执行 / 追问）：基于实测结果，`codex exec resume` 支持 `-m`、`-i`、`--json`、`--output-schema`、`-o`、`-c key=value`、`--ephemeral`，
- *   但不支持 `-s` 与 `-C`。因此续接调用采用：
- *   `codex exec resume --json -m <model> -c sandbox_mode="<sandbox>" [-i <img>...] --output-schema <schema> -o <out> <sessionId> <prompt>`
- *   并经由 `spawn(..., { cwd: worktreePath })` 绑定工作目录；若 CLI 拒绝 `sandbox_mode` 或会话无法续接，
- *   则自动退回新开会话并在提示词中附带已确认的方案全文。
+ * - 续接会话（执行 / 追问）：基于实测结果（codex-cli 0.165.0，验证日期 2026-11-27）：
+ *   1. `codex exec resume` 支持 `-m`、`-i`、`--json`、`--output-schema`、`-o`、`-c key=value`、`--ephemeral`，
+ *      但不支持 `-s` 与 `-C`，因此工作目录经由 `spawn(..., { cwd: worktreePath })` 绑定，沙箱经由 `-c sandbox_mode="<sandbox>"` 传入；
+ *   2. 真实 CLI 沙箱生效性三组实测结论（codex-cli 0.165.0，2026-11-27）：
+ *      - 实验 1：`-s read-only` 创建会话，resume 时带 `-c sandbox_mode="read-only"` 要求写文件 → 被拒绝（operation not permitted），文件未创建；
+ *      - 实验 2：`-s workspace-write` 创建会话，resume 时带 `-c sandbox_mode="read-only"` 要求写文件 → 被拒绝，文件未创建（证明 `-c` 可收紧权限，并非沿用原会话设置）；
+ *      - 实验 3（plan-first 全链路实跑）：`read-only` 创建会话，resume 时带 `-c sandbox_mode="workspace-write"` → 成功修改文件（证明 `-c` 可放宽权限）。
+ *   3. 兼容性兜底：若未来 CLI 版本拒绝 `sandbox_mode` 配置项或会话不可恢复，自动退回为新开会话（`codex exec -s <sandbox> -C <wt>`）并在提示词中附带已确认的方案全文。
  * - 严禁传递 `--dangerously-bypass-approvals-and-sandbox`，所有参数均以数组传入（`shell: false`）。
  */
 export class CodexAdapter implements AgentAdapter {

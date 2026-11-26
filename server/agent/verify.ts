@@ -48,14 +48,19 @@ export interface VerifyTaskDeps {
     onProgress?: (message: string) => void;
 }
 
-export function intersectionArea(a: BoundingBox, b: BoundingBox): number {
+export function intersectBox(a: BoundingBox, b: BoundingBox): BoundingBox | null {
     const x1 = Math.max(a.x, b.x);
     const y1 = Math.max(a.y, b.y);
-    const x2 = Math.min(a.x + a.width, b.x + b.width);
-    const y2 = Math.min(a.y + a.height, b.y + b.height);
+    const x2 = Math.min(a.x + Math.max(0, a.width), b.x + Math.max(0, b.width));
+    const y2 = Math.min(a.y + Math.max(0, a.height), b.y + Math.max(0, b.height));
     if (x2 <= x1 || y2 <= y1)
-        return 0;
-    return (x2 - x1) * (y2 - y1);
+        return null;
+    return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+}
+
+export function intersectionArea(a: BoundingBox, b: BoundingBox): number {
+    const inter = intersectBox(a, b);
+    return inter ? inter.width * inter.height : 0;
 }
 
 export function boxesIntersect(a: BoundingBox, b: BoundingBox): boolean {
@@ -63,9 +68,53 @@ export function boxesIntersect(a: BoundingBox, b: BoundingBox): boolean {
 }
 
 /**
- * 根据原批注目标区域与验收批注差异区域，计算命中率、命中区域列表与区域外副作用。
- * - 命中率 = 与原批注区域相交的差异面积 / 全部差异区域总面积（无差异时为 0）；
- * - 副作用 = 与所有原批注区域均不相交，且 diffRatio > sideEffectRatio（默认 0.005）的差异区域。
+ * 基于坐标离散化精确计算任意多个矩形并集的总面积（不重复计算任何重叠部分）。
+ */
+export function unionArea(rects: BoundingBox[]): number {
+    const valid = rects.filter(r => r.width > 0 && r.height > 0);
+    if (valid.length === 0)
+        return 0;
+    if (valid.length === 1)
+        return valid[0].width * valid[0].height;
+
+    const xs = Array.from(new Set(valid.flatMap(r => [r.x, r.x + r.width]))).sort((a, b) => a - b);
+    const ys = Array.from(new Set(valid.flatMap(r => [r.y, r.y + r.height]))).sort((a, b) => a - b);
+
+    let area = 0;
+    for (let i = 0; i < xs.length - 1; i++) {
+        const x0 = xs[i];
+        const x1 = xs[i + 1];
+        const dx = x1 - x0;
+        if (dx <= 0)
+            continue;
+        for (let j = 0; j < ys.length - 1; j++) {
+            const y0 = ys[j];
+            const y1 = ys[j + 1];
+            const dy = y1 - y0;
+            if (dy <= 0)
+                continue;
+            let covered = false;
+            for (const r of valid) {
+                if (r.x <= x0 && r.x + r.width >= x1 && r.y <= y0 && r.y + r.height >= y1) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (covered) {
+                area += dx * dy;
+            }
+        }
+    }
+    return area;
+}
+
+/**
+ * 基于精确矩形并集 mask 评估视觉验收结果：
+ * 1. 将全部原批注目标区域取精确并集作为 mask，避免重叠批注重复计面积；
+ * 2. 命中率 = `Union(diffBoxes) ∩ mask` 的面积 / `mask` 总面积（严格在 [0, 1] 内，无重复计数）；
+ * 3. 逐个检查差异区域：计算其落在 mask 外的面积 `outsideArea = diffArea - unionArea(diff ∩ target_i)`，
+ *    按落在外面的部分独立计算 `outsideDiffRatio = diff.diffRatio * (outsideArea / diffArea)`，
+ *    凡 `outsideArea > 0 && outsideDiffRatio > sideEffectRatio` 即报告为副作用（即便一小角落在 mask 内也会被捕获）。
  */
 export function evaluateVerificationRegions(
     targetRegions: AnnotatedRegion[],
@@ -74,32 +123,34 @@ export function evaluateVerificationRegions(
     extraRouteEffects: RouteSideEffect[] = [],
     extraSideEffectRegions: AnnotatedRegion[] = []
 ): TaskVerification {
+    const targetBoxes = targetRegions.map(t => t.box);
+    const maskArea = unionArea(targetBoxes);
     const diffRegions = annotation.regions || [];
     const hitRegionIds = new Set<number>();
+    const allHitIntersections: BoundingBox[] = [];
     const sideEffects: AnnotatedRegion[] = [];
 
-    let totalDiffArea = 0;
-    let intersectedDiffArea = 0;
-
     for (const diff of diffRegions) {
-        const diffArea = Math.max(0, diff.box.width * diff.box.height);
-        totalDiffArea += diffArea;
+        const diffArea = Math.max(0, diff.box.width) * Math.max(0, diff.box.height);
+        const insideRects: BoundingBox[] = [];
 
-        let matchedAnyTarget = false;
-        let matchedAreaForDiff = 0;
         for (const target of targetRegions) {
-            const area = intersectionArea(diff.box, target.box);
-            if (area > 0) {
-                matchedAnyTarget = true;
+            const inter = intersectBox(diff.box, target.box);
+            if (inter) {
                 hitRegionIds.add(target.id);
-                matchedAreaForDiff += area;
+                insideRects.push(inter);
+                allHitIntersections.push(inter);
             }
         }
-        if (matchedAnyTarget) {
-            intersectedDiffArea += Math.min(diffArea, matchedAreaForDiff);
-        }
-        else if (diff.diffRatio > sideEffectRatio) {
-            sideEffects.push(diff);
+
+        const insideArea = unionArea(insideRects);
+        const outsideArea = Math.max(0, diffArea - insideArea);
+        if (outsideArea > 0 && diffArea > 0) {
+            const outsideShare = outsideArea / diffArea;
+            const outsideDiffRatio = diff.diffRatio * outsideShare;
+            if (outsideDiffRatio > sideEffectRatio) {
+                sideEffects.push(diff);
+            }
         }
     }
 
@@ -108,7 +159,8 @@ export function evaluateVerificationRegions(
     }
 
     const hitRegions = [...hitRegionIds].sort((a, b) => a - b);
-    const hitRate = totalDiffArea > 0 ? Number(Math.min(1, intersectedDiffArea / totalDiffArea).toFixed(4)) : 0;
+    const hitMaskArea = unionArea(allHitIntersections);
+    const hitRate = maskArea > 0 ? Number(Math.min(1, hitMaskArea / maskArea).toFixed(4)) : 0;
     const passed = hitRegions.length > 0 && sideEffects.length === 0 && extraRouteEffects.length === 0;
 
     let note: string;
@@ -121,10 +173,10 @@ export function evaluateVerificationRegions(
         const extraHint = extraRouteEffects.length > 0
             ? `（含 ${extraRouteEffects.length} 个其他路由受波及）`
             : '';
-        note = `视觉验收未通过：命中 ${hitRegions.length}/${targetRegions.length} 个目标区域（命中率 ${Math.round(hitRate * 100)}%），但出现 ${sideEffects.length} 处超出阈值（${(sideEffectRatio * 100).toFixed(2)}%）的副作用${extraHint}`;
+        note = `视觉验收未通过：命中 ${hitRegions.length}/${targetRegions.length} 个目标区域（目标区覆盖率 ${Math.round(hitRate * 100)}%），但区域外出现 ${sideEffects.length} 处超出阈值（${(sideEffectRatio * 100).toFixed(2)}%）的副作用${extraHint}`;
     }
     else {
-        note = `视觉验收通过：命中 ${hitRegions.length}/${targetRegions.length} 个目标区域（命中率 ${Math.round(hitRate * 100)}%），未发现区域外副作用`;
+        note = `视觉验收通过：命中 ${hitRegions.length}/${targetRegions.length} 个目标区域（目标区覆盖率 ${Math.round(hitRate * 100)}%），未发现区域外副作用`;
     }
 
     return {
