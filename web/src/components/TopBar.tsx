@@ -72,7 +72,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     compare: null,
     annotate: null,
   });
-  const [glider, setGlider] = useState<{ left: number; width: number }>({ left: 4, width: 88 });
+  const [glider, setGlider] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 4,
+    width: 0,
+    ready: false,
+  });
+  const [gliderAnimate, setGliderAnimate] = useState(false);
 
   useEffect(() => {
     setRouteInput(route);
@@ -80,17 +85,37 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const branchTotal = repo?.branches.length ?? 0;
 
-  // 精确测量激活标签位置，驱动苹果阻尼弹簧胶囊滑块
+  // 使用 ResizeObserver + 字体就绪监听实时锁定激活 Tab 的精确尺寸，首帧直接落位不闪烁
   useLayoutEffect(() => {
-    const updateGlider = () => {
+    let rafId = 0;
+    const measure = () => {
       const btn = tabRefs.current[mode];
-      if (btn) {
-        setGlider({ left: btn.offsetLeft, width: btn.offsetWidth });
-      }
+      if (!btn || btn.offsetWidth === 0) return;
+      setGlider({ left: btn.offsetLeft, width: btn.offsetWidth, ready: true });
     };
-    updateGlider();
-    window.addEventListener('resize', updateGlider);
-    return () => window.removeEventListener('resize', updateGlider);
+
+    measure();
+    // 下一帧开启平滑弹簧动画，避免首次挂载产生从 0 滑入的残影
+    rafId = requestAnimationFrame(() => {
+      measure();
+      setGliderAnimate(true);
+    });
+
+    const ro = new ResizeObserver(() => measure());
+    if (navRef.current) ro.observe(navRef.current);
+    (Object.values(tabRefs.current) as Array<HTMLButtonElement | null>).forEach((el) => {
+      if (el) ro.observe(el);
+    });
+
+    if (document.fonts?.ready) {
+      void document.fonts.ready.then(() => measure());
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [mode, branchTotal, annotationCount, visualStyle]);
 
   useEffect(() => {
@@ -99,8 +124,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         setRepoMenuOpen(false);
       }
     };
+    const keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRepoMenuOpen(false);
+    };
     document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    window.addEventListener('keydown', keyHandler);
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      window.removeEventListener('keydown', keyHandler);
+    };
   }, []);
 
   const runningCount = Object.values(instances).filter(
@@ -246,7 +278,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div
           aria-hidden="true"
           className="bl-nav-glider"
-          style={{ left: `${glider.left}px`, width: `${glider.width}px` }}
+          data-animate={gliderAnimate ? 'true' : 'false'}
+          style={{
+            left: `${glider.left}px`,
+            width: `${glider.width}px`,
+            opacity: glider.ready ? 1 : 0,
+          }}
         />
         <button
           ref={(el) => {

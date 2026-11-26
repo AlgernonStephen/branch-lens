@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import type { BranchDiffResponse } from '../types';
 
 interface DiffModalProps {
@@ -18,24 +18,30 @@ export const DiffModal: React.FC<DiffModalProps> = ({
   onSelectFile,
   onClose,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const lines = (diff?.patch || '').split('\n');
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-6"
-      style={{ background: 'rgba(20, 19, 17, 0.45)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-6 backdrop-blur-sm"
+      style={{ background: 'rgba(15, 20, 30, 0.36)' }}
       onClick={onClose}
     >
       <div
         className="bl-modal w-full max-w-5xl h-[82vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div
-          className="h-12 px-5 flex items-center justify-between shrink-0"
-          style={{ borderBottom: '2px solid var(--rule)' }}
-        >
+        <div className="bl-modal-head h-13 px-6 flex items-center justify-between shrink-0">
           <div className="flex items-baseline gap-3 text-xs min-w-0">
             <span className="font-semibold text-sm">代码差异</span>
             {diff && (

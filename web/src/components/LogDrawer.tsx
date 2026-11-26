@@ -109,9 +109,9 @@ export const LogDrawer: React.FC<LogDrawerProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4 py-2.5 mono text-[11px] leading-5" style={{ color: 'var(--muted)' }}>
+      <div className="flex-1 overflow-y-auto px-5 py-3 mono text-xs leading-5" style={{ color: 'var(--muted)' }}>
         {!current ? (
-          <div style={{ color: 'var(--faint)' }}>在左侧点击任意分支后，此处实时输出启动日志。</div>
+          <div style={{ color: 'var(--faint)' }}>启动任意分支预览服务后，此处实时输出构建与运行日志。</div>
         ) : current.logs.length === 0 ? (
           <div>{current.statusMessage}</div>
         ) : (

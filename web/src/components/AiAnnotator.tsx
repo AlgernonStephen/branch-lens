@@ -287,20 +287,21 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         {/* 左画布 */}
         <div className="flex-1 min-w-0 overflow-auto p-6 flex flex-col items-center justify-center">
           {loading ? (
-            <div className="max-w-md w-full py-12 text-center" style={{ borderTop: '2px solid var(--rule)' }}>
-              <div className="caps mb-2" style={{ color: 'var(--accent)' }}>ANALYZING</div>
-              <div className="text-lg font-medium mb-2">正在校图与生成批注</div>
-              <p className="text-xs mono" style={{ color: 'var(--muted)' }}>
+            <div className="bl-empty-card max-w-md w-full text-center flex flex-col items-center">
+              <div className="bl-spinner mb-4" />
+              <div className="caps mb-1.5" style={{ color: 'var(--accent)' }}>ANALYZING</div>
+              <div className="text-[18px] font-semibold mb-2">正在校图与生成批注</div>
+              <p className="text-[13px] mono" style={{ color: 'var(--muted)' }}>
                 {progressText || '正在抓取双版本画面…'}
               </p>
             </div>
           ) : error ? (
-            <div className="max-w-md w-full py-10" style={{ borderTop: '2px solid var(--accent)' }}>
-              <div className="caps mb-2" style={{ color: 'var(--accent)' }}>■ 分析失败</div>
-              <p className="text-xs mb-4 break-all" style={{ color: 'var(--muted)' }}>{error}</p>
-              <div className="flex items-center gap-4 text-xs">
-                <button type="button" onClick={() => onRunAnnotate(true)} className="sheet-link">
-                  重试 →
+            <div className="bl-empty-card max-w-md w-full">
+              <div className="caps mb-2" style={{ color: 'var(--redline, var(--accent))' }}>■ 分析失败</div>
+              <p className="text-[13px] mb-5 break-all" style={{ color: 'var(--muted)' }}>{error}</p>
+              <div className="flex items-center gap-4 text-[13px]">
+                <button type="button" onClick={() => onRunAnnotate(true)} className="sheet-btn sheet-btn-primary">
+                  重试分析 →
                 </button>
                 <button
                   type="button"
@@ -313,23 +314,51 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
               </div>
             </div>
           ) : !result ? (
-            <div className="max-w-md w-full py-12" style={{ borderTop: '2px solid var(--rule)' }}>
-              <h2 className="text-[32px] font-extralight tracking-tight leading-tight">
-                红框视觉校图。
+            <div className="bl-empty-card max-w-lg w-full">
+              <div className="caps mb-2">REDLINE VISUAL DIFF</div>
+              <h2 className="text-[28px] font-semibold tracking-tight leading-tight">
+                红框视觉校图
               </h2>
-              <p className="text-xs leading-relaxed mt-3 mb-6" style={{ color: 'var(--muted)' }}>
-                自动对比 <span className="mono">{baseRef || '原版'}</span> 与{' '}
-                <span className="mono">{targetRef || '目标分支'}</span> 在路由{' '}
-                <span className="mono">{route}</span> 的真实渲染画面，标出每一处修改区域并支持一键闪回原版。
+              <p className="text-[13.5px] leading-relaxed mt-3 mb-5" style={{ color: 'var(--muted)' }}>
+                自动抓取 <span className="mono font-medium" style={{ color: 'var(--ink)' }}>{baseRef || '原版'}</span> 与{' '}
+                <span className="mono font-medium" style={{ color: 'var(--accent)' }}>{targetRef || '待选目标分支'}</span> 在路由{' '}
+                <span className="mono">{route}</span> 的真实渲染画面，精准框选每处视觉变动并支持一键闪看原版。
               </p>
-              <button
-                type="button"
-                onClick={() => onRunAnnotate(false)}
-                disabled={!baseRef || !targetRef}
-                className="sheet-btn sheet-btn-primary"
-              >
-                开始红框批注 →
-              </button>
+
+              {!targetRef ? (
+                <div>
+                  <div className="text-xs font-medium mb-2.5" style={{ color: 'var(--faint)' }}>
+                    快速点选一个目标分支立即开始分析：
+                  </div>
+                  <div className="flex flex-wrap gap-2 mb-4">
+                    {branches
+                      .filter((b) => b.ref !== baseRef && !b.isBase)
+                      .slice(0, 6)
+                      .map((b) => (
+                        <button
+                          key={b.ref}
+                          type="button"
+                          onClick={() => onTargetChange(b.ref)}
+                          className="bl-pill-action text-[13px] font-medium"
+                        >
+                          {b.label}
+                        </button>
+                      ))}
+                  </div>
+                  <button type="button" onClick={onBackToTree} className="sheet-link text-[13px]">
+                    ← 返回分支树挑选
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onRunAnnotate(false)}
+                  disabled={!baseRef || !targetRef}
+                  className="sheet-btn sheet-btn-primary"
+                >
+                  开始红框批注 →
+                </button>
+              )}
             </div>
           ) : (
             <div className="w-full max-w-[1080px] flex flex-col">

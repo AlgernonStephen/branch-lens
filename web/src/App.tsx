@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { api, subscribeEvents } from './api';
 import type {
   AiConfigInput,
@@ -43,6 +43,7 @@ export default function App() {
 
   const [config, setConfig] = useState<AppConfigResponse | null>(null);
   const [repo, setRepo] = useState<RepoTreeResponse | null>(null);
+  const [booting, setBooting] = useState(true);
   const [instances, setInstances] = useState<Record<string, PreviewInstance>>({});
   // 默认主界面就是全屏居中分支树
   const [mode, setMode] = useState<WorkspaceMode>('tree');
@@ -73,12 +74,12 @@ export default function App() {
   const [diffError, setDiffError] = useState<string | null>(null);
   const [diffPair, setDiffPair] = useState<{ base: string; target: string } | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('branch-lens-theme', theme);
   }, [theme]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-style', visualStyle);
     localStorage.setItem('branch-lens-style', visualStyle);
   }, [visualStyle]);
@@ -123,6 +124,8 @@ export default function App() {
       }
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBooting(false);
     }
   }, [loadRepoTree]);
 
@@ -374,11 +377,23 @@ export default function App() {
   };
 
   const handleModeChange = (next: WorkspaceMode) => {
-    if (next === 'compare' && compareBaseRef && compareTargetRef) {
-      void handleEnterCompare(compareBaseRef, compareTargetRef);
-      return;
+    if (next === 'compare') {
+      if (compareBaseRef && compareTargetRef) {
+        void handleEnterCompare(compareBaseRef, compareTargetRef);
+        return;
+      }
+      if (compareBaseRef) {
+        void ensureStart(compareBaseRef);
+      }
     }
     setMode(next);
+  };
+
+  const handleRouteApply = (nextRoute: string) => {
+    setRoute(nextRoute);
+    if (mode === 'annotate' && compareBaseRef && compareTargetRef) {
+      void runAnnotationPair(compareBaseRef, compareTargetRef, false);
+    }
   };
 
   return (
@@ -390,7 +405,7 @@ export default function App() {
         mode={mode}
         onModeChange={handleModeChange}
         route={route}
-        onRouteApply={setRoute}
+        onRouteApply={handleRouteApply}
         instances={instances}
         logOpen={logOpen}
         onToggleLogs={() => setLogOpen((v) => !v)}
@@ -421,12 +436,19 @@ export default function App() {
         </div>
       )}
 
-      {!repo ? (
-        <div className="flex-1 flex items-center justify-center p-8">
-          <div className="w-full max-w-lg py-10" style={{ borderTop: '2px solid var(--rule)' }}>
+      {booting ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 relative z-10">
+          <div className="bl-spinner" />
+          <span className="text-[13.5px] font-medium" style={{ color: 'var(--muted)' }}>
+            正在读取分支树…
+          </span>
+        </div>
+      ) : !repo ? (
+        <div className="flex-1 flex items-center justify-center p-8 relative z-10">
+          <div className="bl-empty-card w-full max-w-lg">
             <div className="caps mb-2">BRANCHLENS · 前端多分支视觉校图工作台</div>
-            <h1 className="text-[36px] font-extralight tracking-tight leading-tight">
-              打开一个前端仓库。
+            <h1 className="text-[32px] font-semibold tracking-tight leading-tight">
+              打开一个前端仓库
             </h1>
             <p className="text-xs leading-relaxed mt-3 mb-6" style={{ color: 'var(--muted)' }}>
               输入本地 Vite Git 仓库绝对路径，即可在居中分支树中挑选任意两个版本开启全屏对比与红框批注。
@@ -563,8 +585,18 @@ export default function App() {
               loading={annotating}
               progressText={annotateProgress}
               error={annotateError}
-              onBaseChange={setCompareBaseRef}
-              onTargetChange={setCompareTargetRef}
+              onBaseChange={(newBase) => {
+                setCompareBaseRef(newBase);
+                if (newBase && compareTargetRef) {
+                  void runAnnotationPair(newBase, compareTargetRef, false);
+                }
+              }}
+              onTargetChange={(newTarget) => {
+                setCompareTargetRef(newTarget);
+                if (compareBaseRef && newTarget) {
+                  void runAnnotationPair(compareBaseRef, newTarget, false);
+                }
+              }}
               onRunAnnotate={(force) => {
                 if (compareBaseRef && compareTargetRef) {
                   void runAnnotationPair(compareBaseRef, compareTargetRef, force);

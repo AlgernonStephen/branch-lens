@@ -347,7 +347,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
           <div className="bl-tree-header pb-5 mb-10 flex items-end justify-between gap-6 flex-wrap">
             <div>
               <div className="caps mb-1.5">
-                {repoName} · SPATIAL BRANCH GRAPH · {String(branches.length).padStart(2, '0')}
+                {repoName} · {isGlass ? `共 ${branches.length} 个版本` : `SPATIAL BRANCH GRAPH · ${String(branches.length).padStart(2, '0')}`}
               </div>
               <h1 className="bl-tree-title leading-tight">分支拓扑视图</h1>
               <p className="bl-tree-subtitle mt-1.5">

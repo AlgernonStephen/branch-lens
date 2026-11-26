@@ -103,14 +103,35 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       ? { width: '100%', height: '100%' }
       : { width: `${viewport.width}px`, height: `${viewport.height}px`, maxWidth: '100%' };
 
-  const renderPlaceholder = (role: string, ref: string | null, inst: PreviewInstance | undefined) => {
+  const renderPlaceholder = (
+    role: string,
+    ref: string | null,
+    inst: PreviewInstance | undefined,
+    isTargetSlot = false,
+  ) => {
     if (!ref) {
+      const candidates = branches.filter((b) => b.ref !== (isTargetSlot ? baseRef : targetRef));
       return (
-        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-          <div className="text-[22px] font-light tracking-tight mb-2">选择{role}</div>
-          <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            在左侧分支树点击任意分支，自动拉起实时对比。
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto">
+          <div className="text-[20px] font-semibold tracking-tight mb-2">请选择{role}</div>
+          <p className="text-[13px] mb-5" style={{ color: 'var(--muted)' }}>
+            可直接点选下方分支立即开启对比，或返回分支树全景挑选。
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-5">
+            {candidates.slice(0, 6).map((b) => (
+              <button
+                key={b.ref}
+                type="button"
+                onClick={() => (isTargetSlot ? onTargetChange(b.ref) : onBaseChange(b.ref))}
+                className="bl-pill-action text-[13px] font-medium"
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={onBackToTree} className="sheet-link text-[13px]">
+            ← 返回分支树挑选
+          </button>
         </div>
       );
     }
@@ -118,12 +139,12 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     if (inst?.status === 'error') {
       return (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto">
-          <div className="caps mb-2" style={{ color: 'var(--accent)' }}>■ 启动失败</div>
-          <p className="text-xs mb-4 break-all" style={{ color: 'var(--muted)' }}>
+          <div className="caps mb-2" style={{ color: 'var(--redline, var(--accent))' }}>■ 启动失败</div>
+          <p className="text-[13px] mb-4 break-all" style={{ color: 'var(--muted)' }}>
             {inst.error || inst.statusMessage}
           </p>
-          <div className="flex items-center gap-4 text-xs">
-            <button type="button" onClick={() => onRetryStart(ref)} className="sheet-link">
+          <div className="flex items-center gap-4 text-[13px]">
+            <button type="button" onClick={() => onRetryStart(ref)} className="sheet-btn sheet-btn-primary">
               重试启动 →
             </button>
             <button
@@ -146,12 +167,13 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
         {busy ? (
           <>
-            <div className="mono text-xs mb-2" style={{ color: 'var(--accent)' }}>
+            <div className="bl-spinner mb-3.5" />
+            <div className="text-[13.5px] font-medium mb-2" style={{ color: 'var(--ink)' }}>
               {inst?.statusMessage || '正在启动预览…'}
             </div>
             {inst && inst.logs.length > 0 && (
               <div
-                className="mt-2 w-full max-w-sm p-2.5 text-left mono text-[10.5px] max-h-20 overflow-hidden"
+                className="mt-2 w-full max-w-sm p-2.5 text-left mono text-[11px] max-h-20 overflow-hidden"
                 style={{ borderTop: '1px solid var(--hair)', color: 'var(--faint)' }}
               >
                 {inst.logs.slice(-3).map((l, i) => (
@@ -162,10 +184,10 @@ export const CompareStage: React.FC<CompareStageProps> = ({
           </>
         ) : (
           <>
-            <div className="text-xs mb-3" style={{ color: 'var(--muted)' }}>
-              <span className="mono">{ref}</span> 尚未启动
+            <div className="text-[13.5px] mb-3.5" style={{ color: 'var(--muted)' }}>
+              分支 <span className="mono font-medium" style={{ color: 'var(--ink)' }}>{ref}</span> 尚未启动预览服务
             </div>
-            <button type="button" onClick={() => onRetryStart(ref)} className="sheet-btn">
+            <button type="button" onClick={() => onRetryStart(ref)} className="sheet-btn sheet-btn-primary">
               启动预览 →
             </button>
           </>
@@ -378,7 +400,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                   <iframe src={targetUrl} title={`新版-${targetRef}`} style={frameBoxStyle} className="border-0 bg-white" />
                 ) : (
                   <div className="w-full h-full flex" style={{ background: 'var(--bg)' }}>
-                    {renderPlaceholder('对比分支 B', targetRef, targetInst)}
+                    {renderPlaceholder('对比分支 B', targetRef, targetInst, true)}
                   </div>
                 )}
               </div>
@@ -408,7 +430,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                 <iframe src={targetUrl} title={`独览-${targetRef}`} style={frameBoxStyle} className="border-0 bg-white" />
               ) : (
                 <div className="w-full h-full flex" style={{ background: 'var(--bg)' }}>
-                  {renderPlaceholder('对比分支 B', targetRef, targetInst)}
+                  {renderPlaceholder('对比分支 B', targetRef, targetInst, true)}
                 </div>
               )}
             </div>
@@ -483,7 +505,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                       对比版 B 已就绪
                     </div>
                   ) : (
-                    renderPlaceholder('对比分支 B', targetRef, targetInst)
+                    renderPlaceholder('对比分支 B', targetRef, targetInst, true)
                   )}
                 </div>
               </div>

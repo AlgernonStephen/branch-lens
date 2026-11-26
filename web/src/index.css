@@ -217,28 +217,26 @@
   }
 }
 
-/* 苹果式空间浮现与级联入场 */
+/* 苹果式空间浮现与级联入场（结束帧严格置为 transform: none 以免形成独立 backdrop-root 阻断毛玻璃折射） */
 @keyframes bl-stage-in {
-  from {
+  0% {
     opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.985);
-    filter: blur(6px);
+    transform: translate3d(0, 12px, 0) scale(0.988);
   }
-  to {
+  100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0);
+    transform: none;
   }
 }
 
 @keyframes bl-modal-in {
-  from {
+  0% {
     opacity: 0;
-    transform: scale(0.94) translate3d(0, 10px, 0);
+    transform: scale(0.95) translate3d(0, 8px, 0);
   }
-  to {
+  100% {
     opacity: 1;
-    transform: scale(1) translate3d(0, 0, 0);
+    transform: none;
   }
 }
 
@@ -548,16 +546,21 @@
   top: 4px;
   bottom: 4px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 255, 0.82) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 255, 0.84) 100%);
   box-shadow:
     0 2px 8px rgba(15, 23, 42, 0.10),
     0 6px 16px -4px rgba(0, 113, 227, 0.10),
     inset 0 1px 0 rgba(255, 255, 255, 1);
   transition:
-    left 0.42s var(--spring),
-    width 0.42s var(--spring);
+    left 0.4s var(--spring),
+    width 0.4s var(--spring),
+    opacity 0.18s ease;
   pointer-events: none;
   z-index: 0;
+}
+
+[data-style="glass"] .bl-nav-glider[data-animate="false"] {
+  transition: none;
 }
 
 [data-style="glass"][data-theme="dark"] .bl-nav-glider {
@@ -1688,4 +1691,85 @@
 
 [data-style="glass"] .bl-redbox-tag {
   border-radius: 6px;
+}
+
+/* 弹窗顶栏、单选瓷砖、空状态面板（双风格自适应） */
+.bl-modal-head {
+  border-bottom: 2px solid var(--rule);
+}
+
+[data-style="glass"] .bl-modal-head {
+  border-bottom: 1px solid var(--hair);
+}
+
+.bl-choice-btn {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  text-align: left;
+  border: 1px solid var(--hair-strong);
+  background: transparent;
+  color: var(--ink);
+  transition: all 0.2s var(--spring);
+}
+
+.bl-choice-btn[data-active="true"] {
+  border-color: var(--rule);
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+[data-style="glass"] .bl-choice-btn {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.48);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-choice-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-style="glass"] .bl-choice-btn[data-active="true"] {
+  background: linear-gradient(180deg, #2997ff 0%, #0071e3 100%);
+  border-color: rgba(0, 92, 188, 0.45);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 113, 227, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.bl-empty-card {
+  border-top: 2px solid var(--rule);
+  padding: 40px 0;
+}
+
+[data-style="glass"] .bl-empty-card {
+  border-top: 0;
+  border-radius: 26px;
+  padding: 36px 40px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(32px) saturate(210%);
+  -webkit-backdrop-filter: blur(32px) saturate(210%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+@keyframes bl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.bl-spinner {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid var(--hair-strong);
+  border-top-color: var(--accent);
+  animation: bl-spin 0.75s linear infinite;
 }

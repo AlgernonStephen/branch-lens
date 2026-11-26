@@ -74,6 +74,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSavedNotice(false);
   }, [config, open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleProviderChange = (next: AiProviderType) => {
@@ -116,8 +125,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ background: 'rgba(20, 19, 17, 0.45)' }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm"
+      style={{ background: 'rgba(15, 20, 30, 0.36)' }}
       onClick={onClose}
     >
       <div
@@ -125,10 +134,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div
-          className="h-12 px-5 flex items-center justify-between"
-          style={{ borderBottom: '2px solid var(--rule)' }}
-        >
+        <div className="bl-modal-head h-13 px-6 flex items-center justify-between">
           <span className="text-sm font-semibold">设置 · SETTINGS</span>
           <button
             type="button"
@@ -179,13 +185,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => handleProviderChange(item.id)}
-                      className="h-8 px-3 text-xs text-left transition-colors"
-                      style={{
-                        border: `1px solid ${provider === item.id ? 'var(--rule)' : 'var(--hair-strong)'}`,
-                        background: provider === item.id ? 'var(--ink)' : 'transparent',
-                        color: provider === item.id ? 'var(--bg)' : 'var(--ink)',
-                        fontWeight: provider === item.id ? 600 : 400,
-                      }}
+                      className="bl-choice-btn"
+                      data-active={provider === item.id ? 'true' : undefined}
                     >
                       {item.label}
                     </button>
