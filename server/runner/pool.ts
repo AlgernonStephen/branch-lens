@@ -7,10 +7,12 @@ import { promises as fs } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
 import { repoHash, resolveRefToSha } from '../git/tree.js';
-import { prepareWorktree } from '../git/worktree.js';
+import { prepareWorktreeUnlocked } from '../git/worktree.js';
+import { withRepoLock } from '../core/repoLock.js';
 import { installDeps } from './deps.js';
 import { createProxy } from './proxy.js';
 import type { RepoSessionStore } from './sessionStore.js';
+
 export async function findFreePort(reserved: Set<number>) {
     for (let n = 4410; n <= 65535; n++) {
         if (reserved.has(n))
@@ -33,6 +35,7 @@ export class InstancePool extends EventEmitter {
     private children = new Map<string, ChildProcess>();
     private proxies = new Map<string, Awaited<ReturnType<typeof createProxy>>>();
     private pending = new Map<string, Promise<PreviewInstance>>();
+    private cancelReasons = new Map<string, string>();
     private reserved = new Set<number>();
     private sessionStore?: RepoSessionStore;
     private readonly allowedParentOrigins: readonly string[];
@@ -84,11 +87,10 @@ export class InstancePool extends EventEmitter {
         }
         if (existing)
             await this.stop(ref);
-        const sha = opts.sha ? await resolveRefToSha(repo, opts.sha) : await resolveRefToSha(repo, ref);
         const i: PreviewInstance = {
             id: randomUUID(),
             ref,
-            sha,
+            sha: opts.sha || '',
             label: opts.label || ref,
             status: 'preparing',
             statusMessage: '正在准备预览',
@@ -101,30 +103,72 @@ export class InstancePool extends EventEmitter {
             logs: []
         };
         this.instances.set(ref, i);
-        const task = this.launch(repo, i, opts.config || {}).finally(() => this.pending.delete(ref));
+        const task = this.launch(repo, i, opts.config || {}, opts.sha).finally(() => {
+            this.pending.delete(ref);
+            this.cancelReasons.delete(i.id);
+        });
         this.pending.set(ref, task);
         return opts.waitReady ? task : i;
     }
-    private async launch(repo: string, i: PreviewInstance, config: RepoOverrideConfig) {
-        const stopped = () => i.status === 'stopped';
+    private async launch(repo: string, i: PreviewInstance, config: RepoOverrideConfig, requestedSha?: string) {
+        const stopped = () => i.status === 'stopped' || this.cancelReasons.has(i.id);
+        const finishIfCancelled = () => {
+            const reason = this.cancelReasons.get(i.id);
+            if (reason) {
+                i.error = reason;
+                this.update(i, 'error', reason);
+                if (this.instances.get(i.ref) === i) {
+                    this.instances.delete(i.ref);
+                }
+            }
+            return i;
+        };
         try {
             const active = [...this.instances.values()].filter(x => x !== i && !['stopped', 'error'].includes(x.status)).sort((a, b) => a.lastUsedAt - b.lastUsedAt);
             while (active.length >= (config.maxConcurrentInstances || 4))
                 await this.stop(active.shift()!.ref);
-            const cwd = i.ref === '__working__' ? repo : await prepareWorktree(repo, createHash('sha256').update(i.ref).digest('hex').slice(0, 16), i.sha, config.copyFiles);
+
+            // 锁策略：在仓库互斥锁内重新解析 ref 并准备 worktree，与分支删除串行执行；
+            // 锁内只做 git 校验与 worktree 准备，绝不把依赖安装与 dev server 启动放入锁内。
+            const cwd = await withRepoLock(repo, async () => {
+                if (stopped())
+                    return null;
+                let resolvedSha: string;
+                try {
+                    if (i.ref !== '__working__') {
+                        // 即使传入了 requestedSha，也必须确认分支 ref 在锁内仍然存在，防止与删除分支竞态残留 worktree
+                        const currentRefSha = await resolveRefToSha(repo, i.ref);
+                        resolvedSha = requestedSha ? await resolveRefToSha(repo, requestedSha) : currentRefSha;
+                    }
+                    else {
+                        resolvedSha = await resolveRefToSha(repo, '__working__');
+                    }
+                }
+                catch {
+                    throw new Error(`分支「${i.ref}」不存在或已被删除，无法启动预览`);
+                }
+                i.sha = resolvedSha;
+                if (stopped())
+                    return null;
+                if (i.ref === '__working__')
+                    return repo;
+                const slot = createHash('sha256').update(i.ref).digest('hex').slice(0, 16);
+                return prepareWorktreeUnlocked(repo, slot, i.sha, config.copyFiles);
+            });
+
+            if (!cwd || stopped())
+                return finishIfCancelled();
             i.worktreePath = cwd;
-            if (stopped())
-                return i;
             if (i.ref !== '__working__') {
                 this.update(i, 'installing', '正在准备依赖');
                 await installDeps(repo, cwd, s => this.log(i, s), config.installCommand);
             }
             if (stopped())
-                return i;
+                return finishIfCancelled();
             const upstream = await findFreePort(this.reserved);
             if (stopped()) {
                 this.reserved.delete(upstream);
-                return i;
+                return finishIfCancelled();
             }
             i.upstreamPort = upstream;
             const proxy = await createProxy(
@@ -136,7 +180,7 @@ export class InstancePool extends EventEmitter {
             if (stopped()) {
                 await proxy.close();
                 this.reserved.delete(upstream);
-                return i;
+                return finishIfCancelled();
             }
             this.proxies.set(i.ref, proxy);
             i.proxyPort = proxy.port;
@@ -173,7 +217,7 @@ export class InstancePool extends EventEmitter {
                 args = ['run', 'dev', '--', '--port', String(upstream), '--host', '127.0.0.1'];
             }
             if (stopped())
-                return i;
+                return finishIfCancelled();
             this.update(i, 'starting', '正在启动预览服务');
             const child = spawn(command, args, {
                 cwd,
@@ -218,20 +262,36 @@ export class InstancePool extends EventEmitter {
             }
             if (i.status === 'starting')
                 throw new Error('预览服务启动超时');
+            if (stopped())
+                return finishIfCancelled();
         }
         catch (e) {
             if (stopped())
-                return i;
+                return finishIfCancelled();
             i.error = e instanceof Error ? e.message : String(e);
             this.update(i, 'error', `启动失败：${i.error}`);
+            if (/不存在或已被删除/.test(i.error) && this.instances.get(i.ref) === i) {
+                this.instances.delete(i.ref);
+            }
         }
         return i;
     }
-    async stop(ref: string) {
+    /**
+     * 锁策略说明：停止实例不涉及 git 仓库写操作，因此绝不获取 `withRepoLock`，
+     * 供已持有仓库锁的删除/清理流程安全调用，避免死锁。
+     */
+    async stopUnlocked(ref: string, cancelReason?: string) {
         const i = this.instances.get(ref);
         if (!i)
             return;
-        this.update(i, 'stopped', '预览已停止');
+        if (cancelReason) {
+            this.cancelReasons.set(i.id, cancelReason);
+            i.error = cancelReason;
+            this.update(i, 'stopped', cancelReason);
+        }
+        else {
+            this.update(i, 'stopped', '预览已停止');
+        }
         const child = this.children.get(ref);
         if (child?.pid) {
             try {
@@ -258,7 +318,13 @@ export class InstancePool extends EventEmitter {
         if (i.upstreamPort)
             this.reserved.delete(i.upstreamPort);
     }
+    async stop(ref: string) {
+        return this.stopUnlocked(ref);
+    }
+    async stopAllUnlocked() {
+        await Promise.all([...this.instances.keys()].map(r => this.stopUnlocked(r)));
+    }
     async stopAll() {
-        await Promise.all([...this.instances.keys()].map(r => this.stop(r)));
+        return this.stopAllUnlocked();
     }
 }

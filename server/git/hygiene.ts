@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
 import { git, repoHash, validRef } from './tree.js';
+import { removeWorktreeUnlocked } from './worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
 import { HttpError } from '../http/errors.js';
 import type { InstancePool } from '../runner/pool.js';
@@ -10,6 +11,7 @@ import type {
     BranchDeletePlan,
     BranchDeleteRequest,
     BranchDeleteResult,
+    BranchUndoDeleteResult,
     StaleBranchItem
 } from '../types.js';
 
@@ -30,24 +32,36 @@ interface WorktreeEntry {
     branch: string;
 }
 
-interface UndoDeleteRecord {
+export interface UndoDeleteRecord {
     token: string;
     ref: string;
     sha: string;
+    status: 'pending' | 'committed';
+    remoteRef?: string;
+    remoteName?: string;
+    remoteBranch?: string;
+    remoteSha?: string;
+    remoteDeleted?: boolean;
     deletedAt: string;
     expiresAt: string;
+}
+
+export interface HygieneTestHooks {
+    writePendingUndo?: (filePath: string, records: UndoDeleteRecord[]) => Promise<void>;
+    commitUndo?: (filePath: string, records: UndoDeleteRecord[]) => Promise<void>;
+    stopInstance?: (ref: string) => Promise<void>;
+    removeWorktree?: (root: string, wtPath: string) => Promise<boolean>;
+    removeCachePath?: (targetPath: string) => Promise<void>;
+    deleteRemoteBranch?: (root: string, remoteName: string, remoteBranch: string) => Promise<void>;
+    deleteLocalBranch?: (root: string, ref: string, flag: '-d' | '-D') => Promise<void>;
+    onLockAcquired?: () => Promise<void>;
 }
 
 export interface HygieneRuntimeDeps {
     pool: InstancePool;
     baseBranchOverride?: string;
     onRepoMutated?: () => Promise<void>;
-}
-
-export interface UndoDeleteResult {
-    ref: string;
-    sha: string;
-    restored: true;
+    hooks?: HygieneTestHooks;
 }
 
 export function validateBranchRef(ref: unknown): string {
@@ -75,6 +89,14 @@ export function validateBranchRef(ref: unknown): string {
         throw new HttpError(400, '无效的分支名称');
     }
     return ref;
+}
+
+export function parseOptionalBoolean(value: unknown, fieldName: string): boolean {
+    if (value === undefined)
+        return false;
+    if (typeof value === 'boolean')
+        return value;
+    throw new HttpError(400, `参数 ${fieldName} 必须为布尔值（true 或 false）`);
 }
 
 function worktreeSlotForRef(ref: string): string {
@@ -145,7 +167,12 @@ async function readUndoRecords(hash: string, now = Date.now()): Promise<{ record
             pruned = true;
             continue;
         }
-        active.push(item as UndoDeleteRecord);
+        const rawStatus = (item as Partial<UndoDeleteRecord>).status;
+        const status: 'pending' | 'committed' = rawStatus === 'pending' ? 'pending' : 'committed';
+        active.push({
+            ...(item as UndoDeleteRecord),
+            status
+        });
     }
     return { records: active, pruned };
 }
@@ -311,7 +338,13 @@ async function collectBranchCachePaths(hash: string, ref: string): Promise<strin
 async function resolveUpstreamRemote(
     root: string,
     branch: LocalBranchMeta
-): Promise<{ hasRemote: boolean; remoteRef?: string; remoteName?: string; remoteBranch?: string }> {
+): Promise<{
+    hasRemote: boolean;
+    remoteRef?: string;
+    remoteName?: string;
+    remoteBranch?: string;
+    remoteSha?: string;
+}> {
     if (!branch.upstreamShort) {
         return { hasRemote: false };
     }
@@ -326,9 +359,10 @@ async function resolveUpstreamRemote(
     if (!remoteBranch || remoteBranch.startsWith('-')) {
         return { hasRemote: false };
     }
-    // 确认该 upstream 对应的本地远程追踪引用存在（避免 [gone] 残留误判）
+    // 确认该 upstream 对应的本地远程追踪引用存在，并读取远程 SHA 供撤销提示使用
+    let remoteSha: string;
     try {
-        await git(root, 'rev-parse', '--verify', '--quiet', `refs/remotes/${branch.upstreamShort}`);
+        remoteSha = await git(root, 'rev-parse', '--verify', '--quiet', `refs/remotes/${branch.upstreamShort}`);
     }
     catch {
         return { hasRemote: false };
@@ -337,7 +371,8 @@ async function resolveUpstreamRemote(
         hasRemote: true,
         remoteRef: branch.upstreamShort,
         remoteName,
-        remoteBranch
+        remoteBranch,
+        remoteSha
     };
 }
 
@@ -350,6 +385,7 @@ interface InternalDeletePlan {
     unmergedCount: number;
     remoteName?: string;
     remoteBranch?: string;
+    remoteSha?: string;
 }
 
 async function buildDeletePlanInternal(
@@ -391,51 +427,54 @@ async function buildDeletePlanInternal(
     const expectedSlotPath = path.join(blWorktreeDir, worktreeSlotForRef(ref));
     const canonicalRoot = await canonicalPath(root);
 
-    const matchedBlWorktrees = new Set<string>();
+    const instance = deps.pool.instances.get(ref);
+    const runningInstance = !!instance && !['stopped', 'error'].includes(instance.status);
+    let instanceWtCanonical: string | null = null;
+    if (instance?.worktreePath) {
+        const instWt = await canonicalPath(instance.worktreePath);
+        if (isInsideDir(instWt, blProjectRoot)) {
+            instanceWtCanonical = instWt;
+        }
+    }
+
+    // 严格归属判断：绝不按 SHA 推断归属；仅移除按 slot 命名规则明确属于该 ref、
+    // 或由 pool 中该 ref 对应实例持有、或在 BranchLens 目录内直接检出该分支的 worktree。
+    // 仅仅 SHA 相同的 detached worktree 一律保留，并在 warnings 中明确提示。
+    const ownedWorktrees = new Set<string>();
+    const sameShaKeptWorktrees: string[] = [];
     const externalWorktrees: string[] = [];
-    const otherBranchSlots = new Set(
-        branches.filter(b => b.ref !== ref).map(b => worktreeSlotForRef(b.ref))
-    );
 
     for (const wt of worktreesList) {
         const wtCanonical = await canonicalPath(wt.path);
         if (wtCanonical === canonicalRoot)
             continue;
         const isBranchLensWt = isInsideDir(wtCanonical, blProjectRoot);
-        const matchesBranch = wt.branch === `refs/heads/${ref}`;
         const matchesSlot = wtCanonical === expectedSlotPath;
-        const matchesOrphanSha = wt.head === target.sha && !wt.branch && !otherBranchSlots.has(path.basename(wtCanonical));
-        if (isBranchLensWt && (matchesBranch || matchesSlot || matchesOrphanSha)) {
-            matchedBlWorktrees.add(wtCanonical);
+        const matchesInstanceSlot = instanceWtCanonical !== null && wtCanonical === instanceWtCanonical;
+        const matchesCheckedOutBranch = wt.branch === `refs/heads/${ref}`;
+
+        if (isBranchLensWt && (matchesSlot || matchesInstanceSlot || matchesCheckedOutBranch)) {
+            ownedWorktrees.add(wtCanonical);
         }
-        else if (!isBranchLensWt && matchesBranch) {
+        else if (!isBranchLensWt && matchesCheckedOutBranch) {
             externalWorktrees.push(wt.path);
         }
-    }
-
-    // 补充检查目录存在但尚未或已脱离 git worktree 注册表的 BranchLens 槽位目录
-    try {
-        await fs.access(expectedSlotPath);
-        matchedBlWorktrees.add(expectedSlotPath);
-    }
-    catch {
-    }
-
-    const instance = deps.pool.instances.get(ref);
-    const runningInstance = !!instance && !['stopped', 'error'].includes(instance.status);
-    if (instance?.worktreePath) {
-        const instWt = await canonicalPath(instance.worktreePath);
-        if (isInsideDir(instWt, blProjectRoot)) {
-            try {
-                await fs.access(instWt);
-                matchedBlWorktrees.add(instWt);
-            }
-            catch {
-            }
+        else if (wt.head === target.sha && !wt.branch) {
+            sameShaKeptWorktrees.push(wt.path);
         }
     }
 
-    const worktrees = [...matchedBlWorktrees].sort();
+    // 若按 slot 命名规则或当前实例对应的目录仍存在于磁盘（即便已脱离 git worktree 列表），仍纳入清理清单
+    for (const explicitCandidate of [expectedSlotPath, ...(instanceWtCanonical ? [instanceWtCanonical] : [])]) {
+        try {
+            await fs.access(explicitCandidate);
+            ownedWorktrees.add(explicitCandidate);
+        }
+        catch {
+        }
+    }
+
+    const worktrees = [...ownedWorktrees].sort();
     const warnings: string[] = [];
     if (!isMerged) {
         warnings.push(`该分支有 ${unmergedCount} 个提交尚未合并进 ${baseBranch}`);
@@ -444,7 +483,10 @@ async function buildDeletePlanInternal(
         warnings.push('该分支有正在运行的预览实例，删除前将自动停止');
     }
     if (worktrees.length > 0) {
-        warnings.push(`将一并移除 ${worktrees.length} 个关联的 BranchLens worktree`);
+        warnings.push(`将一并移除 ${worktrees.length} 个明确归属该分支的 BranchLens worktree`);
+    }
+    if (sameShaKeptWorktrees.length > 0) {
+        warnings.push(`存在 ${sameShaKeptWorktrees.length} 个同 SHA 但非本分支专属的 detached worktree，将予以保留：${sameShaKeptWorktrees.join('、')}`);
     }
     if (externalWorktrees.length > 0) {
         warnings.push(`该分支正被外部 worktree 检出（${externalWorktrees.join('、')}），删除本地分支可能会失败`);
@@ -471,7 +513,8 @@ async function buildDeletePlanInternal(
         currentBranch,
         unmergedCount,
         remoteName: upstream.remoteName,
-        remoteBranch: upstream.remoteBranch
+        remoteBranch: upstream.remoteBranch,
+        remoteSha: upstream.remoteSha
     };
 }
 
@@ -484,26 +527,6 @@ export async function planBranchDelete(
     return internal.plan;
 }
 
-async function removeWorktreeIdempotent(root: string, wtPath: string): Promise<boolean> {
-    let removed = false;
-    try {
-        await git(root, 'worktree', 'remove', '--force', wtPath);
-        removed = true;
-    }
-    catch {
-        // worktree 可能未注册或目录已不存在，改为清理磁盘残留并 prune
-        try {
-            await fs.access(wtPath);
-            await fs.rm(wtPath, { recursive: true, force: true });
-            removed = true;
-        }
-        catch {
-        }
-    }
-    await git(root, 'worktree', 'prune').catch(() => {});
-    return removed;
-}
-
 function formatGitError(error: unknown, fallback: string): string {
     if (error && typeof error === 'object' && 'stderr' in error) {
         const stderr = String((error as { stderr?: unknown }).stderr || '').trim();
@@ -513,19 +536,38 @@ function formatGitError(error: unknown, fallback: string): string {
     return error instanceof Error && error.message ? error.message : fallback;
 }
 
+function isRemoteRefMissingError(detail: string): boolean {
+    return /remote ref does not exist|unable to delete .* remote ref does not exist/i.test(detail);
+}
+
+/**
+ * 删除分支的 8 步安全流程（全程持有不可重入 `withRepoLock(root)`；内部所有清理动作均调用 `*Unlocked` 版本避免死锁）：
+ * ① 生成只读删除计划并校验未合并拦截
+ * ② 先原子写入 pending 撤销记录（含 ref / sha / upstream / remoteSha），失败则直接中止、什么都不删
+ * ③ 停止预览实例（幂等）
+ * ④ 移除明确归属该分支的 worktree（幂等）
+ * ⑤ 清理缓存目录与分析文件（幂等）
+ * ⑥ 可选删除实际追踪的远程分支（幂等，远程已不存在视为成功）
+ * ⑦ 最后删除本地分支（不可逆步骤放最后，前面任何一步失败本地分支仍在、可直接重试）
+ * ⑧ 将撤销记录标记为 committed 并 emit `repo:update`（失败不改变删除成功结果，返回告警并保留可用 pending 撤销凭证）
+ */
 export async function deleteBranch(
     repo: string,
     request: BranchDeleteRequest,
     deps: HygieneRuntimeDeps
 ): Promise<BranchDeleteResult> {
     const ref = validateBranchRef(request.ref);
-    const force = !!request.force;
-    const deleteRemote = !!request.deleteRemote;
+    const force = parseOptionalBoolean(request.force, 'force');
+    const deleteRemote = parseOptionalBoolean(request.deleteRemote, 'deleteRemote');
     const root = await git(repo, 'rev-parse', '--show-toplevel');
+    const hooks = deps.hooks;
 
     return withRepoLock(root, async () => {
+        await hooks?.onLockAcquired?.();
+
+        // ① 生成只读删除计划
         const info = await buildDeletePlanInternal(root, ref, deps);
-        const { plan, hash, baseBranch, currentBranch, unmergedCount, remoteName, remoteBranch } = info;
+        const { plan, hash, baseBranch, currentBranch, unmergedCount, remoteName, remoteBranch, remoteSha } = info;
 
         if (!plan.isMerged && !force) {
             throw new HttpError(
@@ -534,93 +576,183 @@ export async function deleteBranch(
             );
         }
 
-        const deleted: string[] = [];
-
-        // 1. 停止该分支的预览实例
-        if (deps.pool.instances.has(ref)) {
-            await deps.pool.stop(ref);
-            deps.pool.instances.delete(ref);
-            deleted.push(`预览实例:${ref}`);
+        // ② 先原子写入 pending 撤销记录；失败则直接中止，绝不做任何破坏性操作
+        const now = Date.now();
+        const { records: existingRecords } = await readUndoRecords(hash, now);
+        // 若上一轮中途在删完远程后失败并重试，继承上次 pending 记录中的远程信息以保留撤销提示
+        const prevPending = existingRecords.find(r => r.status === 'pending' && r.ref === ref && r.sha === plan.sha);
+        const undoToken = randomUUID();
+        const pendingRecord: UndoDeleteRecord = {
+            token: undoToken,
+            ref,
+            sha: plan.sha,
+            status: 'pending',
+            remoteRef: plan.remoteRef || prevPending?.remoteRef,
+            remoteName: remoteName || prevPending?.remoteName,
+            remoteBranch: remoteBranch || prevPending?.remoteBranch,
+            remoteSha: remoteSha || prevPending?.remoteSha,
+            remoteDeleted: (deleteRemote && plan.hasRemote) || (deleteRemote && !!prevPending?.remoteDeleted) || false,
+            deletedAt: new Date(now).toISOString(),
+            expiresAt: new Date(now + UNDO_TTL_MS).toISOString()
+        };
+        const recordsWithPending = [
+            ...existingRecords.filter(r => !(r.status === 'pending' && r.ref === ref)),
+            pendingRecord
+        ];
+        const writePending = hooks?.writePendingUndo ?? writeJsonAtomic;
+        try {
+            await writePending(undoFilePath(hash), recordsWithPending);
+        }
+        catch (error) {
+            const reason = formatGitError(error, '写入撤销记录失败');
+            throw new HttpError(500, `写入撤销记录失败，已中止删除操作：${reason}`, {
+                completed: [],
+                failedStep: 'write-undo-pending',
+                reason
+            });
         }
 
-        // 2. 幂等移除关联的 BranchLens worktree
+        const deleted: string[] = [];
+
+        // ③ 停止预览实例（幂等；调用 stopUnlocked 避免死锁）
+        const hadInstance = deps.pool.instances.has(ref);
+        try {
+            if (hooks?.stopInstance) {
+                await hooks.stopInstance(ref);
+            }
+            else if (hadInstance) {
+                await deps.pool.stopUnlocked(ref, '分支正在被删除，已中止预览启动');
+                deps.pool.instances.delete(ref);
+            }
+            if (hadInstance) {
+                deleted.push(`预览实例:${ref}`);
+            }
+        }
+        catch (error) {
+            const reason = formatGitError(error, '停止预览实例失败');
+            throw new HttpError(500, `停止预览实例失败（本地分支仍保留，可直接重试）：${reason}`, {
+                completed: deleted,
+                failedStep: 'stop-instance',
+                reason
+            });
+        }
+
+        // ④ 移除明确归属该分支的 worktree（幂等；调用 removeWorktreeUnlocked 避免死锁）
+        const removeWt = hooks?.removeWorktree ?? removeWorktreeUnlocked;
         for (const wt of plan.worktrees) {
-            const removed = await removeWorktreeIdempotent(root, wt);
-            if (removed) {
-                deleted.push(`worktree:${path.basename(wt)}`);
+            try {
+                const removed = await removeWt(root, wt);
+                if (removed) {
+                    deleted.push(`worktree:${path.basename(wt)}`);
+                }
+            }
+            catch (error) {
+                const reason = formatGitError(error, '移除 worktree 失败');
+                throw new HttpError(500, `移除关联 worktree 失败（本地分支仍保留，可直接重试）：${reason}`, {
+                    completed: deleted,
+                    failedStep: 'remove-worktree',
+                    reason
+                });
             }
         }
 
-        // 3. 删除本地分支（已合并且 HEAD 等于 baseBranch 时用 -d；强制或已合并进 baseBranch 但 HEAD 在其他分支时用 -D）
-        const branchDeleteFlag = force || (plan.isMerged && currentBranch !== baseBranch) ? '-D' : '-d';
+        // ⑤ 清理缓存目录与分析文件（幂等）
+        const removeCache = hooks?.removeCachePath ?? (async (targetPath: string) => {
+            await fs.rm(targetPath, { recursive: true, force: true });
+        });
+        for (const targetPath of plan.cacheDirs) {
+            try {
+                await removeCache(targetPath);
+                deleted.push(`缓存:${path.basename(targetPath)}`);
+            }
+            catch (error) {
+                const reason = formatGitError(error, '清理缓存失败');
+                throw new HttpError(500, `清理分支缓存失败（本地分支仍保留，可直接重试）：${reason}`, {
+                    completed: deleted,
+                    failedStep: 'clean-cache',
+                    reason
+                });
+            }
+        }
+
+        // ⑥ 可选删除实际追踪的远程分支（绝不拼接用户输入；远程已不存在视为幂等成功）
+        if (deleteRemote && plan.hasRemote && remoteName && remoteBranch) {
+            const deleteRemoteFn = hooks?.deleteRemoteBranch ?? (async (r: string, rn: string, rb: string) => {
+                await git(r, 'push', rn, '--delete', '--', rb);
+            });
+            try {
+                await deleteRemoteFn(root, remoteName, remoteBranch);
+                deleted.push(`远程分支:${plan.remoteRef}`);
+            }
+            catch (error) {
+                const reason = formatGitError(error, '删除远程分支失败');
+                if (isRemoteRefMissingError(reason)) {
+                    // 远程分支已不存在（例如上一次尝试已删掉远程后重试），视为幂等成功
+                    deleted.push(`远程分支:${plan.remoteRef}（已不存在）`);
+                }
+                else {
+                    throw new HttpError(500, `删除远程分支「${plan.remoteRef}」失败（本地分支仍保留，可直接重试）：${reason}`, {
+                        completed: deleted,
+                        failedStep: 'delete-remote-branch',
+                        reason
+                    });
+                }
+            }
+        }
+
+        // ⑦ 最后删除本地分支（不可逆操作放到最后）
+        const branchDeleteFlag: '-d' | '-D' = force || (plan.isMerged && currentBranch !== baseBranch) ? '-D' : '-d';
+        const deleteLocalFn = hooks?.deleteLocalBranch ?? (async (r: string, branchRef: string, flag: '-d' | '-D') => {
+            await git(r, 'branch', flag, '--', branchRef);
+        });
         try {
-            await git(root, 'branch', branchDeleteFlag, '--', ref);
+            await deleteLocalFn(root, ref, branchDeleteFlag);
             deleted.push(`本地分支:${ref}`);
         }
         catch (error) {
-            if (deleted.length > 0) {
-                await deps.onRepoMutated?.().catch(() => {});
-            }
-            const detail = formatGitError(error, '删除本地分支失败');
-            const isUnmergedErr = /not fully merged/i.test(detail);
+            const reason = formatGitError(error, '删除本地分支失败');
+            const isUnmergedErr = /not fully merged/i.test(reason);
             throw new HttpError(
                 isUnmergedErr ? 409 : 500,
-                `删除本地分支「${ref}」失败：${detail}`,
+                `删除本地分支「${ref}」失败：${reason}`,
                 {
                     completed: deleted,
-                    failedStep: 'delete-local-branch'
+                    failedStep: 'delete-local-branch',
+                    reason
                 }
             );
         }
 
-        // 4. 本地分支已删除，立即原子写入撤销凭证（保留 7 天）
-        const undoToken = randomUUID();
-        const now = Date.now();
-        const { records } = await readUndoRecords(hash, now);
-        records.push({
-            token: undoToken,
-            ref,
-            sha: plan.sha,
-            deletedAt: new Date(now).toISOString(),
-            expiresAt: new Date(now + UNDO_TTL_MS).toISOString()
-        });
-        await writeJsonAtomic(undoFilePath(hash), records);
-
-        // 5. 可选删除实际追踪的远程分支（严禁拼接用户输入）
-        if (deleteRemote && plan.hasRemote && remoteName && remoteBranch) {
-            try {
-                await git(root, 'push', remoteName, '--delete', '--', remoteBranch);
-                deleted.push(`远程分支:${plan.remoteRef}`);
-            }
-            catch (error) {
-                await deps.onRepoMutated?.().catch(() => {});
-                const detail = formatGitError(error, '删除远程分支失败');
-                throw new HttpError(
-                    500,
-                    `本地分支已删除，但删除远程分支「${plan.remoteRef}」失败：${detail}`,
-                    {
-                        completed: deleted,
-                        failedStep: 'delete-remote-branch',
-                        undoToken
-                    }
-                );
-            }
+        // ⑧ 将撤销记录标记为 committed，并广播 repo:update；此步失败不改写删除成功结果
+        const warnings: string[] = [];
+        const commitUndo = hooks?.commitUndo ?? writeJsonAtomic;
+        try {
+            const { records: latestRecords } = await readUndoRecords(hash, Date.now());
+            const committedRecords = latestRecords.map(item =>
+                item.token === undoToken
+                    ? { ...item, status: 'committed' as const }
+                    : item
+            );
+            await commitUndo(undoFilePath(hash), committedRecords);
+        }
+        catch (error) {
+            const reason = formatGitError(error, '更新撤销记录状态失败');
+            warnings.push(`分支已删除，但提交撤销记录状态失败（仍可使用该 undoToken 恢复本地分支）：${reason}`);
         }
 
-        // 6. 清理关联缓存目录/文件（snapshots、cache、branch-analysis）
-        for (const targetPath of plan.cacheDirs) {
-            await fs.rm(targetPath, { recursive: true, force: true });
-            deleted.push(`缓存:${path.basename(targetPath)}`);
+        try {
+            await deps.onRepoMutated?.();
         }
-
-        // 7. 刷新分支树并通过事件总线广播 repo:update
-        await deps.onRepoMutated?.();
+        catch (error) {
+            console.error('广播 repo:update 失败：', error);
+        }
 
         return {
             ref,
             sha: plan.sha,
             deleted,
-            undoToken
+            undoToken,
+            ...(warnings.length > 0 ? { warnings } : {})
         };
     });
 }
@@ -629,7 +761,7 @@ export async function undoBranchDelete(
     repo: string,
     undoToken: unknown,
     deps: Pick<HygieneRuntimeDeps, 'onRepoMutated'>
-): Promise<UndoDeleteResult> {
+): Promise<BranchUndoDeleteResult> {
     if (typeof undoToken !== 'string' || !undoToken.trim()) {
         throw new HttpError(400, '请提供有效的撤销凭证');
     }
@@ -654,7 +786,7 @@ export async function undoBranchDelete(
             throw new HttpError(400, '撤销记录中的提交 SHA 无效');
         }
 
-        // 若同名本地分支已存在，返回 409，绝不覆盖
+        // 接受 pending 和 committed 两种状态；若分支其实仍在，返回 409 且绝不覆盖
         let exists = false;
         try {
             await git(root, 'show-ref', '--verify', '--quiet', `refs/heads/${record.ref}`);
@@ -664,7 +796,7 @@ export async function undoBranchDelete(
             exists = false;
         }
         if (exists) {
-            throw new HttpError(409, `本地分支「${record.ref}」已存在，无法撤销恢复`);
+            throw new HttpError(409, `分支仍存在，无需恢复（${record.ref}）`);
         }
 
         // 确认原提交对象仍存在
@@ -680,13 +812,30 @@ export async function undoBranchDelete(
         const remaining = records.filter((_, i) => i !== index);
         await writeJsonAtomic(undoFilePath(hash), remaining);
 
-        await deps.onRepoMutated?.();
+        try {
+            await deps.onRepoMutated?.();
+        }
+        catch (error) {
+            console.error('撤销后广播 repo:update 失败：', error);
+        }
 
-        return {
+        const result: BranchUndoDeleteResult = {
             ref: record.ref,
             sha: record.sha,
             restored: true
         };
+
+        if (record.remoteDeleted && record.remoteName && record.remoteBranch) {
+            const pushSpec = record.ref === record.remoteBranch
+                ? record.ref
+                : `${record.ref}:${record.remoteBranch}`;
+            result.remoteRef = record.remoteRef;
+            result.remoteSha = record.remoteSha;
+            result.suggestedPushCommand = `git push -u ${record.remoteName} ${pushSpec}`;
+            result.note = `已恢复本地分支「${record.ref}」；远程分支 ${record.remoteRef || record.remoteBranch}${record.remoteSha ? `（原 SHA ${record.remoteSha.slice(0, 7)}）` : ''} 不会自动恢复，如需重新推送请手动执行建议命令。`;
+        }
+
+        return result;
     });
 }
 

@@ -3,6 +3,7 @@ import type { AppContext } from '../../context.js';
 import {
     deleteBranch,
     listStaleBranches,
+    parseOptionalBoolean,
     planBranchDelete,
     undoBranchDelete,
     validateBranchRef
@@ -17,6 +18,20 @@ function parsePositiveNumberQuery(raw: string | undefined, defaultValue: number,
         throw new HttpError(400, integerOnly ? `${name} 参数必须为正整数` : `${name} 参数必须为大于 0 的数字`);
     }
     return value;
+}
+
+async function readJsonObjectBody(req: { json: () => Promise<unknown> }): Promise<Record<string, unknown>> {
+    let parsed: unknown;
+    try {
+        parsed = await req.json();
+    }
+    catch {
+        throw new HttpError(400, '请求体必须为合法的 JSON 对象');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new HttpError(400, '请求体必须为 JSON 对象');
+    }
+    return parsed as Record<string, unknown>;
 }
 
 export function register(app: Hono, ctx: AppContext): void {
@@ -49,16 +64,18 @@ export function register(app: Hono, ctx: AppContext): void {
     });
 
     app.post('/api/branches/delete', async (c) => {
-        const body = await c.req.json().catch(() => ({}));
+        const body = await readJsonObjectBody(c.req);
         const ref = validateBranchRef(body.ref);
+        const deleteRemote = parseOptionalBoolean(body.deleteRemote, 'deleteRemote');
+        const force = parseOptionalBoolean(body.force, 'force');
         const r = await ctx.repo();
         const cfg = (await ctx.store.public()).repoConfig;
         return c.json(await deleteBranch(
             r,
             {
                 ref,
-                deleteRemote: !!body.deleteRemote,
-                force: !!body.force
+                deleteRemote,
+                force
             },
             {
                 pool: ctx.pool,
@@ -69,7 +86,7 @@ export function register(app: Hono, ctx: AppContext): void {
     });
 
     app.post('/api/branches/undo-delete', async (c) => {
-        const body = await c.req.json().catch(() => ({}));
+        const body = await readJsonObjectBody(c.req);
         if (typeof body.undoToken !== 'string' || !body.undoToken.trim()) {
             throw new HttpError(400, '请提供有效的撤销凭证');
         }

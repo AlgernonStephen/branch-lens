@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import type { AppContext } from '../../context.js';
-import { cleanRepoWorktrees } from '../../git/worktree.js';
+import { cleanRepoWorktreesUnlocked } from '../../git/worktree.js';
 import { withRepoLock } from '../../core/repoLock.js';
 
 export function register(app: Hono, ctx: AppContext): void {
@@ -20,8 +20,8 @@ export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/worktrees/clean', async (c) => {
         const r = await ctx.repo();
         const cleaned = await withRepoLock(r, async () => {
-            await ctx.pool.stopAll();
-            return cleanRepoWorktrees(r);
+            await ctx.pool.stopAllUnlocked();
+            return cleanRepoWorktreesUnlocked(r);
         });
         return c.json({ cleaned });
     });

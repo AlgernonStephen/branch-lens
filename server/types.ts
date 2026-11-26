@@ -276,6 +276,17 @@ export interface BranchDeleteResult {
   sha: string;
   deleted: string[];
   undoToken: string;
+  warnings?: string[];
+}
+
+export interface BranchUndoDeleteResult {
+  ref: string;
+  sha: string;
+  restored: true;
+  remoteRef?: string;
+  remoteSha?: string;
+  suggestedPushCommand?: string;
+  note?: string;
 }
 
 export interface StaleBranchItem {
