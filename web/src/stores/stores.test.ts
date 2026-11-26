@@ -297,4 +297,126 @@ describe('R2 domain stores & SSE dispatch', () => {
     dispatchServerEvent({ type: 'repo:update', data: nextTree });
     expect(useRepoStore.getState().repo?.branches[0].subject).toBe('updated');
   });
+
+  it('selectBase / selectTarget 在 await ensureStart 之前捕获另一侧 ref，等待期间修改另一侧不影响请求参数', async () => {
+    let resolveBaseStart!: (inst: PreviewInstance) => void;
+    let resolveTargetStart!: (inst: PreviewInstance) => void;
+    const startSpy = vi
+      .spyOn(api, 'startInstance')
+      .mockImplementationOnce(
+        () =>
+          new Promise<PreviewInstance>((resolve) => {
+            resolveBaseStart = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<PreviewInstance>((resolve) => {
+            resolveTargetStart = resolve;
+          }),
+      );
+    const targetsSpy = vi.spyOn(api, 'getCompareTargets').mockResolvedValue({
+      baseRef: 'feat-a',
+      targetRef: 'feat-old',
+      recommendedRoute: '/a',
+      targets: [],
+      hasSavedSession: false,
+    });
+
+    // 1. selectBase：等待 ensureStart 期间另一侧 compareTargetRef 被改掉
+    useCompareStore.setState({ compareBaseRef: 'main', compareTargetRef: 'feat-old' });
+    const basePromise = useCompareStore.getState().selectBase('feat-a');
+    expect(useCompareStore.getState().compareBaseRef).toBe('feat-a');
+
+    useCompareStore.setState({ compareTargetRef: 'feat-changed-mid-flight' });
+    resolveBaseStart({
+      id: '1',
+      ref: 'feat-a',
+      sha: 'aaa',
+      label: 'feat-a',
+      status: 'ready',
+      statusMessage: '就绪',
+      upstreamPort: 4410,
+      proxyPort: 4411,
+      previewUrl: 'http://127.0.0.1:4411',
+      worktreePath: null,
+      startedAt: 1,
+      lastUsedAt: 1,
+      logs: [],
+    });
+    await basePromise;
+    expect(targetsSpy).toHaveBeenNthCalledWith(1, 'feat-a', 'feat-old');
+
+    // 2. selectTarget：等待 ensureStart 期间另一侧 compareBaseRef 被改掉
+    useCompareStore.setState({ compareBaseRef: 'base-old', compareTargetRef: 'feat-old' });
+    const targetPromise = useCompareStore.getState().selectTarget('feat-b');
+    expect(useCompareStore.getState().compareTargetRef).toBe('feat-b');
+
+    useCompareStore.setState({ compareBaseRef: 'base-changed-mid-flight' });
+    resolveTargetStart({
+      id: '2',
+      ref: 'feat-b',
+      sha: 'bbb',
+      label: 'feat-b',
+      status: 'ready',
+      statusMessage: '就绪',
+      upstreamPort: 4412,
+      proxyPort: 4413,
+      previewUrl: 'http://127.0.0.1:4413',
+      worktreePath: null,
+      startedAt: 1,
+      lastUsedAt: 1,
+      logs: [],
+    });
+    await targetPromise;
+    expect(targetsSpy).toHaveBeenNthCalledWith(2, 'base-old', 'feat-b');
+    expect(startSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolveTargetsForPair 在 await 之前捕获 route，返回无推荐路由或异常时返回调用时的 route', async () => {
+    let resolveTargets!: (v: {
+      baseRef: string;
+      targetRef: string;
+      recommendedRoute: string;
+      targets: [];
+      hasSavedSession: boolean;
+    }) => void;
+    vi.spyOn(api, 'getCompareTargets').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTargets = resolve;
+        }),
+    );
+
+    useCompareStore.setState({ route: '/initial' });
+    const p = useCompareStore.getState().resolveTargetsForPair('main', 'feat-a', false);
+    useCompareStore.setState({ route: '/mutated' });
+    resolveTargets({
+      baseRef: 'main',
+      targetRef: 'feat-a',
+      recommendedRoute: '/ignored-because-autoJump-false',
+      targets: [],
+      hasSavedSession: true,
+    });
+    expect(await p).toBe('/initial');
+  });
+
+  it('saveSettings 在 await 之前捕获 repo 是否存在', async () => {
+    let resolveUpdate!: (cfg: AppConfigResponse) => void;
+    vi.spyOn(api, 'updateConfig').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    const treeSpy = vi.spyOn(api, 'getRepoTree').mockResolvedValue(makeTree());
+
+    useRepoStore.setState({ repo: null });
+    const p = useRepoStore.getState().saveSettings({ ai: { provider: 'none' } });
+    useRepoStore.setState({ repo: makeTree() });
+    resolveUpdate(makeConfig());
+    await p;
+
+    expect(treeSpy).not.toHaveBeenCalled();
+  });
 });

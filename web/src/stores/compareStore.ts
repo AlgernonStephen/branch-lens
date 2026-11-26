@@ -77,6 +77,7 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     })),
 
   resolveTargetsForPair: async (base, target, autoJump = true) => {
+    const capturedRoute = get().route;
     try {
       const res = await api.getCompareTargets(base, target);
       set({
@@ -87,25 +88,25 @@ export const useCompareStore = create<CompareState>((set, get) => ({
         set({ route: res.recommendedRoute });
         return res.recommendedRoute;
       }
-      return get().route;
+      return capturedRoute;
     } catch {
-      return get().route;
+      return capturedRoute;
     }
   },
 
   selectBase: async (ref) => {
+    const target = get().compareTargetRef;
     set({ compareBaseRef: ref });
     await useRepoStore.getState().ensureStart(ref);
-    const target = get().compareTargetRef;
     if (target) {
       void get().resolveTargetsForPair(ref, target, true);
     }
   },
 
   selectTarget: async (ref) => {
+    const base = get().compareBaseRef;
     set({ compareTargetRef: ref });
     await useRepoStore.getState().ensureStart(ref);
-    const base = get().compareBaseRef;
     if (base) {
       void get().resolveTargetsForPair(base, ref, true);
     }

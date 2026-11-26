@@ -1,0 +1,266 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api, subscribeEvents } from '../api';
+import {
+  useAnalysisStore,
+  useAnnotationStore,
+  useRepoStore,
+  useSnapshotStore,
+} from '../stores';
+import type { BranchNode, PreviewInstance, RepoTreeResponse } from '../types';
+
+let capturedCleanup: (() => void) | void;
+
+vi.mock('react', () => ({
+  useEffect: (effect: () => void | (() => void)) => {
+    capturedCleanup = effect();
+  },
+}));
+
+import { useServerEvents } from './useServerEvents';
+
+type Listener = (ev: { data: string }) => void;
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  readonly url: string;
+  closed = false;
+  onmessage: Listener | null = null;
+  onerror: (() => void) | null = null;
+  private listeners = new Map<string, Listener[]>();
+
+  constructor(url: string) {
+    this.url = url;
+    MockEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, fn: Listener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+
+  emitNamed(type: string, payload: unknown): void {
+    const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    for (const fn of this.listeners.get(type) ?? []) {
+      fn({ data });
+    }
+  }
+
+  emitMessage(payload: unknown): void {
+    const data = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    this.onmessage?.({ data });
+  }
+
+  triggerError(): void {
+    this.onerror?.();
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
+function makeBranch(overrides: Partial<BranchNode> = {}): BranchNode {
+  return {
+    ref: 'main',
+    label: 'main',
+    sha: 'aaa111',
+    shortSha: 'aaa111',
+    subject: 'init',
+    author: 'dev',
+    date: '2026-01-01T00:00:00Z',
+    relativeDate: '刚刚',
+    isWorkingTree: false,
+    isCurrent: true,
+    isBase: true,
+    parentBranch: null,
+    mergeBaseSha: null,
+    mergeBaseShortSha: null,
+    ahead: 0,
+    behind: 0,
+    aheadOfParent: 0,
+    lane: 0,
+    colorIndex: 0,
+    changedFilesCount: 0,
+    changedFrontendFilesCount: 0,
+    changedFiles: [],
+    recentCommits: [],
+    ...overrides,
+  };
+}
+
+function makeTree(branches: BranchNode[] = [makeBranch()]): RepoTreeResponse {
+  return {
+    repoPath: '/tmp/demo',
+    repoHash: 'abc123',
+    repoName: 'demo',
+    baseBranch: 'main',
+    currentBranch: 'main',
+    framework: 'vite',
+    packageManager: 'npm',
+    detectedDevCommand: 'npm run dev',
+    branches,
+    instances: {},
+  };
+}
+
+describe('subscribeEvents & useServerEvents SSE 链路', () => {
+  const originalEventSource = globalThis.EventSource;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.restoreAllMocks();
+    MockEventSource.instances = [];
+    capturedCleanup = undefined;
+    (globalThis as unknown as { EventSource: typeof MockEventSource }).EventSource = MockEventSource;
+
+    useRepoStore.setState({
+      config: null,
+      repo: makeTree([makeBranch({ ref: 'main' }), makeBranch({ ref: 'feat-1', isBase: false })]),
+      booting: false,
+      instances: {},
+      refreshing: false,
+      cleaning: false,
+    });
+    useAnnotationStore.setState({
+      annotation: null,
+      annotating: false,
+      annotateProgress: '',
+      annotateError: null,
+    });
+    useSnapshotStore.setState({
+      batchSnapshotting: false,
+      snapshottingRef: null,
+      snapshotProgress: '',
+    });
+    useAnalysisStore.setState({
+      batchAnalyzing: false,
+      analyzingRefs: {},
+      analysisProgress: '',
+    });
+  });
+
+  afterEach(() => {
+    if (capturedCleanup) {
+      capturedCleanup();
+      capturedCleanup = undefined;
+    }
+    vi.useRealTimers();
+    globalThis.EventSource = originalEventSource;
+  });
+
+  it('useServerEvents 建立订阅并将事件经 subscribeEvents 分发到对应 store，包含 repo:update 无树数据重拉分支', async () => {
+    const reloadedTree = makeTree([makeBranch({ ref: 'main', subject: 'reloaded-via-api' })]);
+    const getTreeSpy = vi.spyOn(api, 'getRepoTree').mockResolvedValue(reloadedTree);
+
+    useServerEvents();
+
+    expect(MockEventSource.instances).toHaveLength(1);
+    const es = MockEventSource.instances[0];
+    expect(es.url).toBe('/api/events');
+
+    const inst: PreviewInstance = {
+      id: 'i1',
+      ref: 'feat-1',
+      sha: 'bbb',
+      label: 'feat-1',
+      status: 'ready',
+      statusMessage: '就绪',
+      upstreamPort: 4410,
+      proxyPort: 4411,
+      previewUrl: 'http://127.0.0.1:4411',
+      worktreePath: null,
+      startedAt: 1,
+      lastUsedAt: 1,
+      logs: ['boot'],
+    };
+    es.emitNamed('instance:update', inst);
+    expect(useRepoStore.getState().instances['feat-1']).toEqual(inst);
+
+    es.emitNamed('instance:log', { ref: 'feat-1', line: 'ready on 4410' });
+    expect(useRepoStore.getState().instances['feat-1'].logs).toEqual(['boot', 'ready on 4410']);
+
+    es.emitNamed('ai:progress', { message: '正在截图…' });
+    expect(useAnnotationStore.getState().annotateProgress).toBe('正在截图…');
+
+    es.emitNamed('snapshot:update', {
+      ref: 'feat-1',
+      thumbnailUrl: '/api/assets/snapshots/demo/thumb.png',
+      message: '已完成 feat-1',
+    });
+    expect(useSnapshotStore.getState().snapshotProgress).toBe('已完成 feat-1');
+    expect(useRepoStore.getState().repo?.branches.find((b) => b.ref === 'feat-1')?.thumbnailUrl).toBe(
+      '/api/assets/snapshots/demo/thumb.png',
+    );
+
+    es.emitNamed('analysis:update', { ref: 'feat-1', status: 'analyzing', message: '分析 feat-1 中' });
+    expect(useAnalysisStore.getState().analyzingRefs['feat-1']).toBe(true);
+    expect(useAnalysisStore.getState().analysisProgress).toBe('分析 feat-1 中');
+
+    // 无效 JSON 与心跳消息应被安全忽略
+    es.emitNamed('ai:progress', 'not-valid-json');
+    es.emitMessage(': heartbeat');
+    expect(useAnnotationStore.getState().annotateProgress).toBe('正在截图…');
+
+    // repo:update 不含 branches 时应触发 loadRepoTree 重新拉取
+    es.emitNamed('repo:update', { reason: 'external-change' });
+    await vi.waitFor(() => {
+      expect(getTreeSpy).toHaveBeenCalledWith(false);
+    });
+    expect(useRepoStore.getState().repo?.branches[0].subject).toBe('reloaded-via-api');
+  });
+
+  it('onerror 后立即关闭当前连接并在 2500ms 后重连，新连接继续正常分发事件', () => {
+    useServerEvents();
+
+    expect(MockEventSource.instances).toHaveLength(1);
+    const first = MockEventSource.instances[0];
+    expect(first.closed).toBe(false);
+
+    first.triggerError();
+    expect(first.closed).toBe(true);
+
+    // 2500ms 到期前不重连
+    vi.advanceTimersByTime(2499);
+    expect(MockEventSource.instances).toHaveLength(1);
+
+    // 满 2500ms 后建立新连接
+    vi.advanceTimersByTime(1);
+    expect(MockEventSource.instances).toHaveLength(2);
+    const second = MockEventSource.instances[1];
+    expect(second.closed).toBe(false);
+
+    second.emitMessage({ type: 'ai:progress', data: { message: '重连后收到进度' } });
+    expect(useAnnotationStore.getState().annotateProgress).toBe('重连后收到进度');
+  });
+
+  it('组件卸载（cleanup）与 subscribeEvents 取消订阅时关闭 EventSource 并取消待重连定时器', () => {
+    // 场景 A：useServerEvents 卸载时处于 onerror 等待重连状态
+    useServerEvents();
+    const first = MockEventSource.instances[0];
+    first.triggerError();
+    expect(first.closed).toBe(true);
+
+    // 卸载取消待重连 timer
+    capturedCleanup?.();
+    capturedCleanup = undefined;
+
+    vi.advanceTimersByTime(10000);
+    expect(MockEventSource.instances).toHaveLength(1);
+
+    // 场景 B：subscribeEvents 连接中直接取消订阅，关闭连接且不再重连
+    const received: unknown[] = [];
+    const unsubscribe = subscribeEvents((ev) => received.push(ev));
+    expect(MockEventSource.instances).toHaveLength(2);
+    const second = MockEventSource.instances[1];
+
+    unsubscribe();
+    expect(second.closed).toBe(true);
+
+    // 取消后再触发 onerror 也不应排程重连
+    second.triggerError();
+    vi.advanceTimersByTime(10000);
+    expect(MockEventSource.instances).toHaveLength(2);
+    expect(received).toHaveLength(0);
+  });
+});

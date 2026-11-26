@@ -216,9 +216,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
 
   saveSettings: async (payload) => {
+    const hasRepo = !!get().repo;
     const updated = await api.updateConfig(payload);
     set({ config: updated });
-    if (get().repo) await get().loadRepoTree();
+    if (hasRepo) await get().loadRepoTree();
   },
 
   clearSession: async () => {
