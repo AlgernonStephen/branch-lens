@@ -1,17 +1,15 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
 import { ToastStack } from '../ui/ToastStack';
 import { DiffModal } from '../components/DiffModal';
 import { LogDrawer } from '../components/LogDrawer';
-import { SettingsModal } from '../features/settings/SettingsModal';
 import { TopBar } from '../features/shell/TopBar';
 import { TaskComposer } from '../features/tasks/TaskComposer';
 import { TaskPanel } from '../features/tasks/TaskPanel';
-import { VerificationModal } from '../features/tasks/VerificationView';
 import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
 import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
 import { useServerEvents } from '../hooks/useServerEvents';
-import { useRepoStore, useUiStore } from '../stores';
+import { useRepoStore, useTaskStore, useUiStore } from '../stores';
 import { useBootstrap } from './useBootstrap';
 import {
   AiAnnotatorContainer,
@@ -20,12 +18,21 @@ import {
   EmptyRepoView,
 } from './WorkspaceViews';
 
+const LazySettingsModal = React.lazy(() =>
+  import('../features/settings/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const LazyVerificationModal = React.lazy(() =>
+  import('../features/tasks/VerificationView').then((m) => ({ default: m.VerificationModal })),
+);
+
 export default function App() {
   useBootstrap();
   useServerEvents();
 
   const visualStyle = useUiStore((s) => s.visualStyle);
   const mode = useUiStore((s) => s.mode);
+  const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const verificationTaskId = useTaskStore((s) => s.verificationTaskId);
   const globalError = useUiStore((s) => s.globalError);
   const setGlobalError = useUiStore((s) => s.setGlobalError);
   const staleBranchesOpen = useUiStore((s) => s.staleBranchesOpen);
@@ -84,7 +91,11 @@ export default function App() {
       )}
 
       <DiffModal />
-      <SettingsModal />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <LazySettingsModal />
+        </Suspense>
+      )}
       <StaleBranchesModal
         open={staleBranchesOpen}
         onClose={() => setStaleBranchesOpen(false)}
@@ -98,7 +109,11 @@ export default function App() {
       />
       <TaskComposer />
       <TaskPanel />
-      <VerificationModal />
+      {verificationTaskId && (
+        <Suspense fallback={null}>
+          <LazyVerificationModal />
+        </Suspense>
+      )}
       <ToastStack />
     </div>
   );

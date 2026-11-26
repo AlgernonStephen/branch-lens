@@ -24,7 +24,7 @@ import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { PlanCard } from './PlanCard';
 import { TaskActionBar } from './TaskActionBar';
-import { VerificationSummaryCard } from './VerificationView';
+import { VerificationSummaryCard } from './VerificationSummaryCard';
 import {
   getTaskStatusMeta,
   isModelUnsupportedError,
@@ -203,12 +203,21 @@ export const TaskPanel: React.FC = () => {
 
   const handleReject = async (taskId: string) => {
     const updated = await rejectTask(taskId);
-    pushToast({
-      tone: 'info',
-      title: '已拒绝任务',
-      detail: `任务 #${taskId} 对应的任务分支与临时工作区已清理。`,
-      durationMs: 4000,
-    });
+    if (updated.cleanupError) {
+      pushToast({
+        tone: 'warning',
+        title: `已拒绝，但清理残留失败：${updated.cleanupError}`,
+        detail: '请在任务面板中点击“重试清理”按钮，重新删除残留任务分支或临时工作区。',
+        durationMs: 7000,
+      });
+    } else {
+      pushToast({
+        tone: 'info',
+        title: '已拒绝任务',
+        detail: `任务 #${taskId} 对应的任务分支与临时工作区已清理。`,
+        durationMs: 4000,
+      });
+    }
     return updated;
   };
 

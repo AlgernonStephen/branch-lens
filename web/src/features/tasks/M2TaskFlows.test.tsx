@@ -183,6 +183,8 @@ describe('M2-F1 前端闭环：方案卡片 / 验收视图 / 结果操作栏', (
     });
 
     await act(async () => {
+      // 在 act 内预热并渲染 React.lazy 懒加载模块，消除未包裹 act 的挂起告警
+      await import('./SafeMarkdownBody');
       root.render(
         <PlanCard
           task={task}
@@ -191,6 +193,7 @@ describe('M2-F1 前端闭环：方案卡片 / 验收视图 / 结果操作栏', (
         />,
       );
     });
+    expect(container.querySelector('[data-markdown-ready="true"]')).not.toBeNull();
 
     // 1. 严格 XSS 防护断言：绝无 <img>、<script>、javascript: 链接，也绝不执行脚本
     expect(container.querySelector('img')).toBeNull();
@@ -563,5 +566,40 @@ describe('M2-F1 前端闭环：方案卡片 / 验收视图 / 结果操作栏', (
       retryCleanupBtn.click();
     });
     expect(cleanupSpy).toHaveBeenCalledWith('m2task1', { force: false });
+
+    // 4. 拒绝任务返回带有 cleanupError 时，Toast 提示“已拒绝，但清理残留失败：<原因>”并引导“重试清理”
+    const rejectWithErrTask = makeTask('done', { id: 'm2rejerr', version: 2 });
+    vi.spyOn(api, 'rejectTask').mockResolvedValue(
+      makeTask('rejected', {
+        id: 'm2rejerr',
+        version: 3,
+        cleanupError: '目录被占用',
+      }),
+    );
+    await act(async () => {
+      useUiStore.setState({ toasts: [] });
+      useTaskStore.setState({
+        tasks: [rejectWithErrTask],
+        selectedTaskId: 'm2rejerr',
+        eventsByTaskId: { m2rejerr: [] },
+        historyLoaded: { m2rejerr: true },
+      });
+    });
+    const rejTrigger = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('拒绝任务'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      rejTrigger.click();
+    });
+    const rejConfirm = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('确认拒绝并删除'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      rejConfirm.click();
+    });
+    const toasts = useUiStore.getState().toasts;
+    const warnToast = toasts.find((t) => t.title.includes('已拒绝，但清理残留失败：目录被占用'));
+    expect(warnToast).toBeDefined();
+    expect(warnToast?.detail).toContain('重试清理');
   });
 });

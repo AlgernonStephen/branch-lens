@@ -1,7 +1,10 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { Suspense, useCallback, useMemo } from 'react';
 import { BranchTree } from '../features/tree/BranchTree';
 import { CompareStage } from '../features/compare/CompareStage';
-import { AiAnnotator } from '../features/annotate/AiAnnotator';
+
+const LazyAiAnnotator = React.lazy(() =>
+  import('../features/annotate/AiAnnotator').then((m) => ({ default: m.AiAnnotator })),
+);
 import {
   useAnalysisStore,
   useAnnotationStore,
@@ -336,48 +339,59 @@ export const AiAnnotatorContainer: React.FC = () => {
   if (!repo) return null;
 
   return (
-    <AiAnnotator
-      branches={repo.branches}
-      baseRef={compareBaseRef}
-      targetRef={compareTargetRef}
-      route={route}
-      onRouteChange={applyRoute}
-      compareTargets={compareTargets}
-      result={annotation}
-      loading={annotating}
-      progressText={annotateProgress}
-      error={annotateError}
-      onBaseChange={selectAnnotateBase}
-      onTargetChange={selectAnnotateTarget}
-      onRunAnnotate={(force) => {
-        if (compareBaseRef && compareTargetRef) {
-          void runAnnotationPair(compareBaseRef, compareTargetRef, force, route);
-        }
-      }}
-      onOpenSettings={() => setSettingsOpen(true)}
-      onOpenFileDiff={(base, target, file) => void openFileDiff(base, target, file)}
-      onBackToLiveCompare={() => {
-        if (compareBaseRef && compareTargetRef) {
-          void enterCompare(compareBaseRef, compareTargetRef);
-        } else {
-          setMode('compare');
-        }
-      }}
-      onBackToTree={() => setMode('tree')}
-      onDispatchToCodex={(regions, ann) => {
-        const target =
-          ann.targetRef && ann.targetRef !== '__working__'
-            ? ann.targetRef
-            : repo.baseBranch;
-        openComposer({
-          sourceRef: target,
-          annotationCacheKey: ann.cacheKey,
-          regions,
-          route: ann.route,
-          viewport: ann.viewport,
-          compareWith: ann.baseRef !== target ? ann.baseRef : undefined,
-        });
-      }}
-    />
+    <Suspense
+      fallback={
+        <div className="flex-1 flex flex-col items-center justify-center gap-3">
+          <div className="bl-spinner" />
+          <span className="text-xs" style={{ color: 'var(--muted)' }}>
+            正在加载红框批注视图…
+          </span>
+        </div>
+      }
+    >
+      <LazyAiAnnotator
+        branches={repo.branches}
+        baseRef={compareBaseRef}
+        targetRef={compareTargetRef}
+        route={route}
+        onRouteChange={applyRoute}
+        compareTargets={compareTargets}
+        result={annotation}
+        loading={annotating}
+        progressText={annotateProgress}
+        error={annotateError}
+        onBaseChange={selectAnnotateBase}
+        onTargetChange={selectAnnotateTarget}
+        onRunAnnotate={(force) => {
+          if (compareBaseRef && compareTargetRef) {
+            void runAnnotationPair(compareBaseRef, compareTargetRef, force, route);
+          }
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenFileDiff={(base, target, file) => void openFileDiff(base, target, file)}
+        onBackToLiveCompare={() => {
+          if (compareBaseRef && compareTargetRef) {
+            void enterCompare(compareBaseRef, compareTargetRef);
+          } else {
+            setMode('compare');
+          }
+        }}
+        onBackToTree={() => setMode('tree')}
+        onDispatchToCodex={(regions, ann) => {
+          const target =
+            ann.targetRef && ann.targetRef !== '__working__'
+              ? ann.targetRef
+              : repo.baseBranch;
+          openComposer({
+            sourceRef: target,
+            annotationCacheKey: ann.cacheKey,
+            regions,
+            route: ann.route,
+            viewport: ann.viewport,
+            compareWith: ann.baseRef !== target ? ann.baseRef : undefined,
+          });
+        }}
+      />
+    </Suspense>
   );
 };
