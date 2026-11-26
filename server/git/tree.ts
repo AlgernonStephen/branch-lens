@@ -82,6 +82,19 @@ export async function getBranchDiff(repo: string, baseRef: string, targetRef: st
     };
 }
 
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+    const out = new Array<R>(items.length);
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (idx < items.length) {
+            const cur = idx++;
+            out[cur] = await fn(items[cur]);
+        }
+    });
+    await Promise.all(workers);
+    return out;
+}
+
 export async function inspectRepo(repoPath: string, overrideBaseBranch?: string, cacheMetaLookup?: (ref: string, sha: string) => unknown): Promise<RepoTreeResponse> {
     const root = await git(repoPath, 'rev-parse', '--show-toplevel');
     const raw = await git(root, 'for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(subject)%00%(authorname)%00%(committerdate:iso-strict)', 'refs/heads');
@@ -112,21 +125,17 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
         catch {
         }
     }
-    const nodes: BranchNode[] = await Promise.all(records.map(async ([ref, sha, subject, author, date]) => {
-        const mb = await git(root, 'merge-base', base, ref);
-        const [counts, changed, logs] = await Promise.all([git(root, 'rev-list', '--left-right', '--count', `${base}...${ref}`), files(root, [`${base}...${ref}`]), git(root, 'log', '-8', '--format=%H%x00%h%x00%s%x00%an%x00%aI', ref)]);
+    const nodes: BranchNode[] = await mapLimit(records, 6, async ([ref, sha, subject, author, date]) => {
+        const isBaseRef = ref === base;
+        const [mb, counts] = isBaseRef
+            ? [sha, '0\t0']
+            : await Promise.all([
+                git(root, 'merge-base', base, ref),
+                git(root, 'rev-list', '--left-right', '--count', `${base}...${ref}`)
+            ]);
         const [behind, ahead] = counts.split(/\s+/).map(Number);
-        const recentCommits: CommitBrief[] = logs.split('\n').filter(Boolean).map(l => {
-            const [sha, shortSha, subject, author, date] = l.split('\0');
-            return {
-                sha,
-                shortSha,
-                subject,
-                author,
-                date,
-                relativeDate: relative(date)
-            };
-        });
+        // 仅在相对主干存在增量提交时计算文件改动数，避免对已合并分支执行大量无意义的 git diff
+        const changed = !isBaseRef && ahead > 0 ? await files(root, [`${base}...${ref}`]) : [];
         const meta = cacheMetaLookup?.(ref, sha) as {
             thumbnailUrl?: string;
         } | undefined;
@@ -141,8 +150,8 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
             relativeDate: relative(date),
             isWorkingTree: false,
             isCurrent: ref === current,
-            isBase: ref === base,
-            parentBranch: ref === base ? null : base,
+            isBase: isBaseRef,
+            parentBranch: isBaseRef ? null : base,
             mergeBaseSha: mb,
             mergeBaseShortSha: mb.slice(0, 7),
             ahead,
@@ -153,14 +162,14 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
             changedFilesCount: changed.length,
             changedFrontendFilesCount: changed.filter(f => f.isFrontend).length,
             changedFiles: changed,
-            recentCommits,
+            recentCommits: [],
             ...meta
         };
-    }));
-    // Parallel ancestor detection using `for-each-ref --merged` (O(N) parallel vs O(N^2) sequential).
+    });
+    // Bounded parallel ancestor detection using `for-each-ref --merged` (O(N) without saturating macOS fork queue).
     const baseNode = nodes.find(x => x.isBase)!;
     const nodeByRef = new Map(nodes.map(x => [x.ref, x]));
-    await Promise.all(nodes.filter(n => !n.isBase).map(async (n) => {
+    await mapLimit(nodes.filter(n => !n.isBase), 6, async (n) => {
         const mergedRaw = await git(root, 'for-each-ref', `--merged=${n.sha}`, '--format=%(refname:short)', 'refs/heads');
         const candidates = mergedRaw
             .split('\n')
@@ -187,7 +196,7 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
             n.mergeBaseSha = best.sha;
             n.mergeBaseShortSha = best.sha.slice(0, 7);
         }
-    }));
+    });
     const sorted: BranchNode[] = [];
     let lane = 0;
     function visit(n: BranchNode) {

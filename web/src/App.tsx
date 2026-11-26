@@ -93,11 +93,11 @@ export default function App() {
     localStorage.setItem('branch-lens-style', visualStyle);
   }, [visualStyle]);
 
-  const loadRepoTree = useCallback(async () => {
+  const loadRepoTree = useCallback(async (forceRefresh = false) => {
     setRefreshing(true);
     setGlobalError(null);
     try {
-      const tree = await api.getRepoTree();
+      const tree = await api.getRepoTree(forceRefresh);
       setRepo(tree);
       setInstances(tree.instances || {});
       // 默认把主干预选为 A 原版，用户再点任意 1 个分支即可成对开启对比（也可点掉重选任意两分支）
@@ -575,7 +575,7 @@ export default function App() {
         logOpen={logOpen}
         onToggleLogs={() => setLogOpen((v) => !v)}
         onOpenSettings={() => setSettingsOpen(true)}
-        onRefreshRepo={() => void loadRepoTree()}
+        onRefreshRepo={() => void loadRepoTree(true)}
         onSelectRepo={handleSelectRepo}
         refreshing={refreshing}
         theme={theme}

@@ -77,6 +77,8 @@ export function createApp() {
     const app = new Hono(), store = new ConfigStore(), sessionStore = new RepoSessionStore(), pool = new InstancePool(sessionStore), events = new EventEmitter();
     let repoGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
+    const treeCache = new Map<string, { data: Awaited<ReturnType<typeof inspectRepo>>; ts: number }>();
+    const treeInFlight = new Map<string, Promise<Awaited<ReturnType<typeof inspectRepo>>>>();
     for (const type of ['instance:update', 'instance:log'])
         pool.on(type, data => events.emit('event', type, data));
     const emit = (type: string, data: unknown) => events.emit('event', type, data);
@@ -128,6 +130,8 @@ export function createApp() {
                     try {
                         const analysis = await analyzeBranchEvolution(repoPath, branch, t.branches, t.baseBranch, store, forceRefresh);
                         done++;
+                        branch.aiAnalysis = analysis;
+                        branch.aiSummary = analysis.summary;
                         emit('analysis:update', {
                             ref,
                             status: 'ok',
@@ -175,16 +179,13 @@ export function createApp() {
         if (pending.length === 0) return;
         void runAnalysisBatch(repoPath, t, pending, false, gen).catch(() => {});
     };
-    const tree = async (triggerAutoAnalyze = true) => {
-        const r = await repo(), c = await store.public(), t = await inspectRepo(r, c.repoConfig.baseBranch);
-        const recent = c.recentRepos.find(item => item.path === t.repoPath);
-        if (recent?.name) t.repoName = recent.name;
+    const hydrateTreeMeta = async (r: string, t: Awaited<ReturnType<typeof inspectRepo>>) => {
         t.instances = Object.fromEntries(pool.instances);
         const [summaries, analyses] = await Promise.all([
             latestSummaries(t.repoHash),
             loadCachedBranchAnalyses(t.repoHash)
         ]);
-        for (const b of t.branches) {
+        await Promise.all(t.branches.map(async (b) => {
             const sha = b.isWorkingTree ? await resolveRefToSha(r, b.ref) : b.sha;
             const folder = snapshotFolder(b.ref, sha);
             const key = JSON.stringify([b.ref, sha]);
@@ -197,11 +198,46 @@ export function createApp() {
             catch (e) {
                 if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
                     throw e;
+                b.thumbnailUrl = null;
             }
-        }
-        if (triggerAutoAnalyze)
-            void scheduleAutoAnalyze(r, t, repoGeneration);
+        }));
         return t;
+    };
+    const buildTreeFresh = async (r: string, triggerAutoAnalyze = true) => {
+        const existing = treeInFlight.get(r);
+        if (existing) {
+            return hydrateTreeMeta(r, await existing);
+        }
+        const task = (async () => {
+            const c = await store.public(), t = await inspectRepo(r, c.repoConfig.baseBranch);
+            const recent = c.recentRepos.find(item => item.path === t.repoPath);
+            if (recent?.name) t.repoName = recent.name;
+            await hydrateTreeMeta(r, t);
+            treeCache.set(r, { data: t, ts: Date.now() });
+            if (triggerAutoAnalyze)
+                void scheduleAutoAnalyze(r, t, repoGeneration);
+            return t;
+        })().finally(() => treeInFlight.delete(r));
+        treeInFlight.set(r, task);
+        return task;
+    };
+    const tree = async (triggerAutoAnalyze = true, forceRefresh = false) => {
+        const r = await repo();
+        const cached = treeCache.get(r);
+        if (!forceRefresh && cached && Date.now() - cached.ts < 5 * 60 * 1000) {
+            await hydrateTreeMeta(r, cached.data);
+            if (Date.now() - cached.ts > 15000) {
+                // 后台静默更新 Git 分支拓扑，首屏毫秒级响应绝不卡转圈
+                void buildTreeFresh(r, triggerAutoAnalyze)
+                    .then(fresh => emit('repo:update', fresh))
+                    .catch(() => {});
+            }
+            else if (triggerAutoAnalyze) {
+                void scheduleAutoAnalyze(r, cached.data, repoGeneration);
+            }
+            return cached.data;
+        }
+        return buildTreeFresh(r, triggerAutoAnalyze);
     };
     app.onError((e, c) => c.json({ error: e.message || '服务器发生错误' }, 400));
     app.get('/api/health', async (c) => c.json({
@@ -243,7 +279,7 @@ export function createApp() {
         emit('repo:update', full);
         return c.json(full);
     });
-    app.get('/api/repo/tree', async (c) => c.json(await tree()));
+    app.get('/api/repo/tree', async (c) => c.json(await tree(true, c.req.query('refresh') === '1')));
     app.get('/api/repo/diff', async (c) => c.json(await getBranchDiff(await repo(), c.req.query('base') || '', c.req.query('target') || '', c.req.query('file'))));
     app.get('/api/repo/compare-targets', async (c) => {
         const r = await repo();
@@ -350,11 +386,14 @@ export function createApp() {
                 const folder = snapshotFolder(ref, sha), dest = path.join(dataHome(), 'snapshots', repoHash(r), folder);
                 await fs.mkdir(dest, { recursive: true });
                 await fs.writeFile(path.join(dest, 'thumbnail.png'), png);
+                const thumbUrl = `/api/assets/snapshots/${t.repoHash}/${folder}/thumbnail.png`;
+                const cachedNode = treeCache.get(r)?.data.branches.find(b => b.ref === ref);
+                if (cachedNode) cachedNode.thumbnailUrl = thumbUrl;
                 result.push({
                     ref,
                     sha,
                     status: 'ok',
-                    thumbnailUrl: `/api/assets/snapshots/${t.repoHash}/${folder}/thumbnail.png`
+                    thumbnailUrl: thumbUrl
                 });
             }
             catch (e) {

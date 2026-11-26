@@ -53,7 +53,8 @@ export const api = {
       body: JSON.stringify({ repoPath }),
     }),
 
-  getRepoTree: () => request<RepoTreeResponse>('/api/repo/tree'),
+  getRepoTree: (refresh = false) =>
+    request<RepoTreeResponse>(refresh ? '/api/repo/tree?refresh=1' : '/api/repo/tree'),
 
   getBranchDiff: (baseRef: string, targetRef: string, file?: string) => {
     const params = new URLSearchParams({ base: baseRef, target: targetRef });
