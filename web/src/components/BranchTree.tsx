@@ -62,7 +62,25 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
   cleaning,
 }) => {
   const [keyword, setKeyword] = useState('');
-  const [showThumbs, setShowThumbs] = useState(false);
+  const [showThumbs, setShowThumbs] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('branch-lens-show-thumbs');
+      if (saved === 'false') return false;
+    }
+    return true;
+  });
+
+  const toggleThumbs = () => {
+    setShowThumbs((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('branch-lens-show-thumbs', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const isGlass = visualStyle === 'glass';
   const kw = keyword.trim().toLowerCase();
@@ -437,7 +455,7 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
               />
               <button
                 type="button"
-                onClick={() => setShowThumbs((v) => !v)}
+                onClick={toggleThumbs}
                 className="bl-pill-action"
                 style={{ fontWeight: showThumbs ? 600 : 500 }}
               >
@@ -447,6 +465,11 @@ export const BranchTree: React.FC<BranchTreeProps> = ({
                 type="button"
                 onClick={() => {
                   setShowThumbs(true);
+                  try {
+                    localStorage.setItem('branch-lens-show-thumbs', 'true');
+                  } catch {
+                    // ignore
+                  }
                   onBatchSnapshot();
                 }}
                 disabled={batchSnapshotting}
