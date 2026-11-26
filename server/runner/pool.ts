@@ -13,6 +13,13 @@ import { installDeps } from './deps.js';
 import { createProxy } from './proxy.js';
 import type { RepoSessionStore } from './sessionStore.js';
 
+export const BRANCH_DELETED_START_CANCEL_MSG = '分支已被删除，预览启动已取消';
+
+export interface StartInstanceHooks {
+    onBeforeLockAcquire?: () => void | Promise<void>;
+    onInstallStart?: () => void | Promise<void>;
+}
+
 export async function findFreePort(reserved: Set<number>) {
     for (let n = 4410; n <= 65535; n++) {
         if (reserved.has(n))
@@ -33,8 +40,12 @@ export async function findFreePort(reserved: Set<number>) {
 export class InstancePool extends EventEmitter {
     instances = new Map<string, PreviewInstance>();
     private children = new Map<string, ChildProcess>();
+    private childExits = new Map<string, Promise<void>>();
+    private installControllers = new Map<string, AbortController>();
+    private installTasks = new Map<string, Promise<void>>();
     private proxies = new Map<string, Awaited<ReturnType<typeof createProxy>>>();
     private pending = new Map<string, Promise<PreviewInstance>>();
+    private abortedIds = new Set<string>();
     private cancelReasons = new Map<string, string>();
     private reserved = new Set<number>();
     private sessionStore?: RepoSessionStore;
@@ -44,6 +55,8 @@ export class InstancePool extends EventEmitter {
         this.sessionStore = sessionStore;
         this.allowedParentOrigins = Object.freeze([...allowedParentOrigins]);
         const cleanup = () => {
+            for (const ac of this.installControllers.values())
+                ac.abort();
             for (const p of this.children.values())
                 if (p.pid)
                     try {
@@ -77,6 +90,7 @@ export class InstancePool extends EventEmitter {
         label?: string;
         waitReady?: boolean;
         config?: RepoOverrideConfig;
+        hooks?: StartInstanceHooks;
     } = {}) {
         const existing = this.instances.get(ref);
         if (existing && !['error', 'stopped'].includes(existing.status) && (!opts.sha || existing.sha === opts.sha)) {
@@ -103,20 +117,29 @@ export class InstancePool extends EventEmitter {
             logs: []
         };
         this.instances.set(ref, i);
-        const task = this.launch(repo, i, opts.config || {}, opts.sha).finally(() => {
+        const task = this.launch(repo, i, opts.config || {}, opts.sha, opts.hooks).finally(() => {
             this.pending.delete(ref);
+            this.abortedIds.delete(i.id);
             this.cancelReasons.delete(i.id);
         });
         this.pending.set(ref, task);
         return opts.waitReady ? task : i;
     }
-    private async launch(repo: string, i: PreviewInstance, config: RepoOverrideConfig, requestedSha?: string) {
-        const stopped = () => i.status === 'stopped' || this.cancelReasons.has(i.id);
-        const finishIfCancelled = () => {
+    private async launch(
+        repo: string,
+        i: PreviewInstance,
+        config: RepoOverrideConfig,
+        requestedSha?: string,
+        hooks?: StartInstanceHooks
+    ) {
+        const isAborted = () => i.status === 'stopped' || this.abortedIds.has(i.id);
+        const finishIfAborted = () => {
             const reason = this.cancelReasons.get(i.id);
             if (reason) {
                 i.error = reason;
-                this.update(i, 'error', reason);
+                if (i.status !== 'error' || i.statusMessage !== reason) {
+                    this.update(i, 'error', reason);
+                }
                 if (this.instances.get(i.ref) === i) {
                     this.instances.delete(i.ref);
                 }
@@ -128,15 +151,18 @@ export class InstancePool extends EventEmitter {
             while (active.length >= (config.maxConcurrentInstances || 4))
                 await this.stop(active.shift()!.ref);
 
+            await hooks?.onBeforeLockAcquire?.();
+            if (isAborted())
+                return finishIfAborted();
+
             // 锁策略：在仓库互斥锁内重新解析 ref 并准备 worktree，与分支删除串行执行；
-            // 锁内只做 git 校验与 worktree 准备，绝不把依赖安装与 dev server 启动放入锁内。
+            // 依赖安装与 dev server 启动不占仓库锁，通过 AbortController 与 stopUnlocked 安全联动取消。
             const cwd = await withRepoLock(repo, async () => {
-                if (stopped())
+                if (isAborted())
                     return null;
                 let resolvedSha: string;
                 try {
                     if (i.ref !== '__working__') {
-                        // 即使传入了 requestedSha，也必须确认分支 ref 在锁内仍然存在，防止与删除分支竞态残留 worktree
                         const currentRefSha = await resolveRefToSha(repo, i.ref);
                         resolvedSha = requestedSha ? await resolveRefToSha(repo, requestedSha) : currentRefSha;
                     }
@@ -145,10 +171,10 @@ export class InstancePool extends EventEmitter {
                     }
                 }
                 catch {
-                    throw new Error(`分支「${i.ref}」不存在或已被删除，无法启动预览`);
+                    throw new Error(BRANCH_DELETED_START_CANCEL_MSG);
                 }
                 i.sha = resolvedSha;
-                if (stopped())
+                if (isAborted())
                     return null;
                 if (i.ref === '__working__')
                     return repo;
@@ -156,19 +182,45 @@ export class InstancePool extends EventEmitter {
                 return prepareWorktreeUnlocked(repo, slot, i.sha, config.copyFiles);
             });
 
-            if (!cwd || stopped())
-                return finishIfCancelled();
+            if (!cwd || isAborted())
+                return finishIfAborted();
             i.worktreePath = cwd;
+
             if (i.ref !== '__working__') {
                 this.update(i, 'installing', '正在准备依赖');
-                await installDeps(repo, cwd, s => this.log(i, s), config.installCommand);
+                const ac = new AbortController();
+                this.installControllers.set(i.ref, ac);
+                if (isAborted()) {
+                    ac.abort();
+                    if (this.installControllers.get(i.ref) === ac)
+                        this.installControllers.delete(i.ref);
+                    return finishIfAborted();
+                }
+                const installPromise = (async () => {
+                    await hooks?.onInstallStart?.();
+                    if (ac.signal.aborted || isAborted())
+                        return;
+                    await installDeps(repo, cwd, s => this.log(i, s), config.installCommand, ac.signal);
+                })();
+                const settledInstall = installPromise.catch(() => {});
+                this.installTasks.set(i.ref, settledInstall);
+                try {
+                    await installPromise;
+                }
+                finally {
+                    if (this.installControllers.get(i.ref) === ac)
+                        this.installControllers.delete(i.ref);
+                    if (this.installTasks.get(i.ref) === settledInstall)
+                        this.installTasks.delete(i.ref);
+                }
             }
-            if (stopped())
-                return finishIfCancelled();
+
+            if (isAborted())
+                return finishIfAborted();
             const upstream = await findFreePort(this.reserved);
-            if (stopped()) {
+            if (isAborted()) {
                 this.reserved.delete(upstream);
-                return finishIfCancelled();
+                return finishIfAborted();
             }
             i.upstreamPort = upstream;
             const proxy = await createProxy(
@@ -177,10 +229,10 @@ export class InstancePool extends EventEmitter {
                 this.sessionStore ? { repoHash: repoHash(repo), sessionStore: this.sessionStore } : undefined,
                 this.allowedParentOrigins
             );
-            if (stopped()) {
+            if (isAborted()) {
                 await proxy.close();
                 this.reserved.delete(upstream);
-                return finishIfCancelled();
+                return finishIfAborted();
             }
             this.proxies.set(i.ref, proxy);
             i.proxyPort = proxy.port;
@@ -216,8 +268,8 @@ export class InstancePool extends EventEmitter {
                 command = 'npm';
                 args = ['run', 'dev', '--', '--port', String(upstream), '--host', '127.0.0.1'];
             }
-            if (stopped())
-                return finishIfCancelled();
+            if (isAborted())
+                return finishIfAborted();
             this.update(i, 'starting', '正在启动预览服务');
             const child = spawn(command, args, {
                 cwd,
@@ -231,21 +283,31 @@ export class InstancePool extends EventEmitter {
                 stdio: ['ignore', 'pipe', 'pipe']
             });
             this.children.set(i.ref, child);
+            const exitDone = new Promise<void>((resolve) => {
+                child.once('close', () => resolve());
+                child.once('error', () => resolve());
+            });
+            this.childExits.set(i.ref, exitDone);
             child.stdout?.on('data', d => this.log(i, String(d)));
             child.stderr?.on('data', d => this.log(i, String(d)));
             child.on('error', e => {
+                if (isAborted())
+                    return;
                 i.error = e.message;
                 this.update(i, 'error', '预览进程启动失败');
             });
             child.on('exit', () => {
-                this.children.delete(i.ref);
-                if (!['stopped', 'error'].includes(i.status)) {
+                if (this.children.get(i.ref) === child)
+                    this.children.delete(i.ref);
+                if (this.childExits.get(i.ref) === exitDone)
+                    this.childExits.delete(i.ref);
+                if (!isAborted() && !['stopped', 'error'].includes(i.status)) {
                     i.error = '预览进程已退出';
                     this.update(i, 'error', i.error);
                 }
             });
             const deadline = Date.now() + 45000;
-            while (Date.now() < deadline && i.status === 'starting') {
+            while (Date.now() < deadline && i.status === 'starting' && !isAborted()) {
                 const ready = await new Promise<boolean>(r => {
                     const req = http.get(`http://127.0.0.1:${upstream}/`, res => {
                         res.resume();
@@ -254,45 +316,59 @@ export class InstancePool extends EventEmitter {
                     req.on('error', () => r(false));
                     req.setTimeout(500, () => req.destroy());
                 });
-                if (ready && !stopped()) {
+                if (ready && !isAborted()) {
                     this.update(i, 'ready', '预览已就绪');
                     return i;
                 }
                 await new Promise(r => setTimeout(r, 250));
             }
+            if (isAborted())
+                return finishIfAborted();
             if (i.status === 'starting')
                 throw new Error('预览服务启动超时');
-            if (stopped())
-                return finishIfCancelled();
         }
         catch (e) {
-            if (stopped())
-                return finishIfCancelled();
+            if (isAborted())
+                return finishIfAborted();
             i.error = e instanceof Error ? e.message : String(e);
-            this.update(i, 'error', `启动失败：${i.error}`);
-            if (/不存在或已被删除/.test(i.error) && this.instances.get(i.ref) === i) {
+            this.update(i, 'error', i.error === BRANCH_DELETED_START_CANCEL_MSG ? i.error : `启动失败：${i.error}`);
+            if (i.error === BRANCH_DELETED_START_CANCEL_MSG && this.instances.get(i.ref) === i) {
                 this.instances.delete(i.ref);
             }
         }
         return i;
     }
     /**
-     * 锁策略说明：停止实例不涉及 git 仓库写操作，因此绝不获取 `withRepoLock`，
-     * 供已持有仓库锁的删除/清理流程安全调用，避免死锁。
+     * 锁策略说明：停止实例绝不获取 `withRepoLock`，供已持有仓库锁的删除/清理流程安全调用，避免死锁。
+     * 若存在正在运行的依赖安装或预览子进程，会立即中止并等待子进程退出后再返回，确保后续 worktree 清理安全。
      */
     async stopUnlocked(ref: string, cancelReason?: string) {
         const i = this.instances.get(ref);
-        if (!i)
-            return;
-        if (cancelReason) {
-            this.cancelReasons.set(i.id, cancelReason);
-            i.error = cancelReason;
-            this.update(i, 'stopped', cancelReason);
+        if (i) {
+            this.abortedIds.add(i.id);
+            if (cancelReason) {
+                this.cancelReasons.set(i.id, cancelReason);
+                i.error = cancelReason;
+                this.update(i, 'error', cancelReason);
+            }
+            else {
+                this.update(i, 'stopped', '预览已停止');
+            }
         }
-        else {
-            this.update(i, 'stopped', '预览已停止');
+
+        // 1. 若有进行中的依赖安装，立即 abort 并等待安装子进程彻底退出
+        const installAc = this.installControllers.get(ref);
+        const installTask = this.installTasks.get(ref);
+        if (installAc) {
+            installAc.abort();
         }
+        if (installTask) {
+            await installTask;
+        }
+
+        // 2. 若有运行中的预览子进程，终止进程组并等待退出
         const child = this.children.get(ref);
+        const childExit = this.childExits.get(ref);
         if (child?.pid) {
             try {
                 process.kill(-child.pid, 'SIGTERM');
@@ -310,12 +386,16 @@ export class InstancePool extends EventEmitter {
             timer.unref();
             child.once('exit', () => clearTimeout(timer));
         }
+        if (childExit) {
+            await childExit;
+        }
+
         const proxy = this.proxies.get(ref);
         if (proxy) {
             await proxy.close();
             this.proxies.delete(ref);
         }
-        if (i.upstreamPort)
+        if (i?.upstreamPort)
             this.reserved.delete(i.upstreamPort);
     }
     async stop(ref: string) {

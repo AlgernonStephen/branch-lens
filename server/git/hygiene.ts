@@ -6,7 +6,7 @@ import { git, repoHash, validRef } from './tree.js';
 import { removeWorktreeUnlocked } from './worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
 import { HttpError } from '../http/errors.js';
-import type { InstancePool } from '../runner/pool.js';
+import { BRANCH_DELETED_START_CANCEL_MSG, type InstancePool } from '../runner/pool.js';
 import type {
     BranchDeletePlan,
     BranchDeleteRequest,
@@ -52,7 +52,9 @@ export interface HygieneTestHooks {
     stopInstance?: (ref: string) => Promise<void>;
     removeWorktree?: (root: string, wtPath: string) => Promise<boolean>;
     removeCachePath?: (targetPath: string) => Promise<void>;
-    deleteRemoteBranch?: (root: string, remoteName: string, remoteBranch: string) => Promise<void>;
+    readRemoteSha?: (root: string, remoteName: string, remoteBranch: string) => Promise<string | null>;
+    afterReadRemoteSha?: (remoteSha: string | null) => Promise<void>;
+    deleteRemoteBranch?: (root: string, remoteName: string, remoteBranch: string, expectedSha: string) => Promise<void>;
     deleteLocalBranch?: (root: string, ref: string, flag: '-d' | '-D') => Promise<void>;
     onLockAcquired?: () => Promise<void>;
 }
@@ -540,14 +542,29 @@ function isRemoteRefMissingError(detail: string): boolean {
     return /remote ref does not exist|unable to delete .* remote ref does not exist/i.test(detail);
 }
 
+async function queryRemoteHeadSha(root: string, remoteName: string, remoteBranch: string): Promise<string | null> {
+    const fullRef = `refs/heads/${remoteBranch}`;
+    const raw = await git(root, 'ls-remote', '--', remoteName, fullRef);
+    for (const line of raw.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed)
+            continue;
+        const [sha, refName] = trimmed.split(/\s+/);
+        if (refName === fullRef && /^[0-9a-f]{40}$/i.test(sha)) {
+            return sha;
+        }
+    }
+    return null;
+}
+
 /**
  * 删除分支的 8 步安全流程（全程持有不可重入 `withRepoLock(root)`；内部所有清理动作均调用 `*Unlocked` 版本避免死锁）：
- * ① 生成只读删除计划并校验未合并拦截
- * ② 先原子写入 pending 撤销记录（含 ref / sha / upstream / remoteSha），失败则直接中止、什么都不删
- * ③ 停止预览实例（幂等）
- * ④ 移除明确归属该分支的 worktree（幂等）
+ * ① 生成只读删除计划并校验未合并拦截；若勾选删远程，通过 `git ls-remote` 读取远端真实 SHA
+ * ② 先原子写入 pending 撤销记录（含 ref / sha / upstream / 远端真实 SHA），失败则直接中止、什么都不删
+ * ③ 停止预览实例（含中止进行中的依赖安装并等待子进程退出，幂等）
+ * ④ 移除明确归属该分支的 worktree（幂等，权限/移除失败向上抛错）
  * ⑤ 清理缓存目录与分析文件（幂等）
- * ⑥ 可选删除实际追踪的远程分支（幂等，远程已不存在视为成功）
+ * ⑥ 可选带租约（--force-with-lease）删除实际追踪的远程分支（幂等，远端已更新则租约拒绝、本地分支保留）
  * ⑦ 最后删除本地分支（不可逆步骤放最后，前面任何一步失败本地分支仍在、可直接重试）
  * ⑧ 将撤销记录标记为 committed 并 emit `repo:update`（失败不改变删除成功结果，返回告警并保留可用 pending 撤销凭证）
  */
@@ -567,7 +584,7 @@ export async function deleteBranch(
 
         // ① 生成只读删除计划
         const info = await buildDeletePlanInternal(root, ref, deps);
-        const { plan, hash, baseBranch, currentBranch, unmergedCount, remoteName, remoteBranch, remoteSha } = info;
+        const { plan, hash, baseBranch, currentBranch, unmergedCount, remoteName, remoteBranch, remoteSha: localTrackedRemoteSha } = info;
 
         if (!plan.isMerged && !force) {
             throw new HttpError(
@@ -576,11 +593,33 @@ export async function deleteBranch(
             );
         }
 
+        // 若需要删除远程分支，在写入撤销记录前先通过 git ls-remote 获取远端真实 SHA
+        let realRemoteSha: string | null = null;
+        const shouldAttemptRemoteDelete = deleteRemote && plan.hasRemote && !!remoteName && !!remoteBranch;
+        if (shouldAttemptRemoteDelete && remoteName && remoteBranch) {
+            const readRemote = hooks?.readRemoteSha ?? queryRemoteHeadSha;
+            try {
+                realRemoteSha = await readRemote(root, remoteName, remoteBranch);
+            }
+            catch (error) {
+                const reason = formatGitError(error, '读取远端分支 SHA 失败');
+                throw new HttpError(500, `读取远端分支「${plan.remoteRef}」失败，已中止删除操作：${reason}`, {
+                    completed: [],
+                    failedStep: 'read-remote-sha',
+                    reason
+                });
+            }
+            await hooks?.afterReadRemoteSha?.(realRemoteSha);
+        }
+
         // ② 先原子写入 pending 撤销记录；失败则直接中止，绝不做任何破坏性操作
         const now = Date.now();
         const { records: existingRecords } = await readUndoRecords(hash, now);
-        // 若上一轮中途在删完远程后失败并重试，继承上次 pending 记录中的远程信息以保留撤销提示
+        // 若上一轮中途在删完远程后失败并重试，继承上次 pending 记录中的远端真实 SHA 以保留撤销提示
         const prevPending = existingRecords.find(r => r.status === 'pending' && r.ref === ref && r.sha === plan.sha);
+        const recordedRemoteSha = shouldAttemptRemoteDelete
+            ? (realRemoteSha ?? prevPending?.remoteSha)
+            : (localTrackedRemoteSha ?? prevPending?.remoteSha);
         const undoToken = randomUUID();
         const pendingRecord: UndoDeleteRecord = {
             token: undoToken,
@@ -590,8 +629,8 @@ export async function deleteBranch(
             remoteRef: plan.remoteRef || prevPending?.remoteRef,
             remoteName: remoteName || prevPending?.remoteName,
             remoteBranch: remoteBranch || prevPending?.remoteBranch,
-            remoteSha: remoteSha || prevPending?.remoteSha,
-            remoteDeleted: (deleteRemote && plan.hasRemote) || (deleteRemote && !!prevPending?.remoteDeleted) || false,
+            remoteSha: recordedRemoteSha,
+            remoteDeleted: (deleteRemote && (realRemoteSha !== null || !!prevPending?.remoteDeleted)) || false,
             deletedAt: new Date(now).toISOString(),
             expiresAt: new Date(now + UNDO_TTL_MS).toISOString()
         };
@@ -614,14 +653,14 @@ export async function deleteBranch(
 
         const deleted: string[] = [];
 
-        // ③ 停止预览实例（幂等；调用 stopUnlocked 避免死锁）
+        // ③ 停止预览实例（含中止进行中的依赖安装并等待子进程退出；调用 stopUnlocked 避免死锁）
         const hadInstance = deps.pool.instances.has(ref);
         try {
             if (hooks?.stopInstance) {
                 await hooks.stopInstance(ref);
             }
             else if (hadInstance) {
-                await deps.pool.stopUnlocked(ref, '分支正在被删除，已中止预览启动');
+                await deps.pool.stopUnlocked(ref, BRANCH_DELETED_START_CANCEL_MSG);
                 deps.pool.instances.delete(ref);
             }
             if (hadInstance) {
@@ -637,7 +676,7 @@ export async function deleteBranch(
             });
         }
 
-        // ④ 移除明确归属该分支的 worktree（幂等；调用 removeWorktreeUnlocked 避免死锁）
+        // ④ 移除明确归属该分支的 worktree（幂等；权限或移除失败直接抛出，保留本地分支）
         const removeWt = hooks?.removeWorktree ?? removeWorktreeUnlocked;
         for (const wt of plan.worktrees) {
             try {
@@ -675,27 +714,31 @@ export async function deleteBranch(
             }
         }
 
-        // ⑥ 可选删除实际追踪的远程分支（绝不拼接用户输入；远程已不存在视为幂等成功）
-        if (deleteRemote && plan.hasRemote && remoteName && remoteBranch) {
-            const deleteRemoteFn = hooks?.deleteRemoteBranch ?? (async (r: string, rn: string, rb: string) => {
-                await git(r, 'push', rn, '--delete', '--', rb);
-            });
-            try {
-                await deleteRemoteFn(root, remoteName, remoteBranch);
-                deleted.push(`远程分支:${plan.remoteRef}`);
+        // ⑥ 可选带租约删除实际追踪的远程分支（绝不拼接用户输入；远端已不存在视为幂等成功）
+        if (shouldAttemptRemoteDelete && remoteName && remoteBranch) {
+            if (!realRemoteSha) {
+                deleted.push(`远程分支:${plan.remoteRef}（已不存在）`);
             }
-            catch (error) {
-                const reason = formatGitError(error, '删除远程分支失败');
-                if (isRemoteRefMissingError(reason)) {
-                    // 远程分支已不存在（例如上一次尝试已删掉远程后重试），视为幂等成功
-                    deleted.push(`远程分支:${plan.remoteRef}（已不存在）`);
+            else {
+                const deleteRemoteFn = hooks?.deleteRemoteBranch ?? (async (r: string, rn: string, rb: string, expectedSha: string) => {
+                    await git(r, 'push', rn, '--delete', `--force-with-lease=refs/heads/${rb}:${expectedSha}`, '--', rb);
+                });
+                try {
+                    await deleteRemoteFn(root, remoteName, remoteBranch, realRemoteSha);
+                    deleted.push(`远程分支:${plan.remoteRef}`);
                 }
-                else {
-                    throw new HttpError(500, `删除远程分支「${plan.remoteRef}」失败（本地分支仍保留，可直接重试）：${reason}`, {
-                        completed: deleted,
-                        failedStep: 'delete-remote-branch',
-                        reason
-                    });
+                catch (error) {
+                    const reason = formatGitError(error, '删除远程分支失败');
+                    if (isRemoteRefMissingError(reason)) {
+                        deleted.push(`远程分支:${plan.remoteRef}（已不存在）`);
+                    }
+                    else {
+                        throw new HttpError(500, `删除远程分支「${plan.remoteRef}」失败（本地分支仍保留，可直接重试）：${reason}`, {
+                            completed: deleted,
+                            failedStep: 'delete-remote-branch',
+                            reason
+                        });
+                    }
                 }
             }
         }
@@ -826,13 +869,12 @@ export async function undoBranchDelete(
         };
 
         if (record.remoteDeleted && record.remoteName && record.remoteBranch) {
-            const pushSpec = record.ref === record.remoteBranch
-                ? record.ref
-                : `${record.ref}:${record.remoteBranch}`;
             result.remoteRef = record.remoteRef;
             result.remoteSha = record.remoteSha;
-            result.suggestedPushCommand = `git push -u ${record.remoteName} ${pushSpec}`;
-            result.note = `已恢复本地分支「${record.ref}」；远程分支 ${record.remoteRef || record.remoteBranch}${record.remoteSha ? `（原 SHA ${record.remoteSha.slice(0, 7)}）` : ''} 不会自动恢复，如需重新推送请手动执行建议命令。`;
+            result.suggestedPushCommand = record.remoteSha
+                ? `git push ${record.remoteName} ${record.remoteSha}:refs/heads/${record.remoteBranch}`
+                : `git push ${record.remoteName} ${record.sha}:refs/heads/${record.remoteBranch}`;
+            result.note = `已恢复本地分支「${record.ref}」；远程分支 ${record.remoteRef || record.remoteBranch}${record.remoteSha ? `（原远端 SHA ${record.remoteSha.slice(0, 7)}）` : ''} 不会自动恢复，如需重新推送请手动执行建议命令。`;
         }
 
         return result;
