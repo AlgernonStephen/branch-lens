@@ -182,6 +182,18 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
     }
     visit(nodes.find(n => n.isBase)!);
     const head = nodes.find(n => n.ref === current) || nodes[0];
+    const trunkLogs = await git(root, 'log', '--first-parent', '-40', '--format=%H%x00%h%x00%s%x00%an%x00%aI', base);
+    const trunkCommits: CommitBrief[] = trunkLogs.split('\n').filter(Boolean).map(l => {
+        const [sha, shortSha, subject, author, date] = l.split('\0');
+        return {
+            sha,
+            shortSha,
+            subject,
+            author,
+            date,
+            relativeDate: relative(date)
+        };
+    });
     const status = await git(root, 'status', '--porcelain=v1', '-z');
     const dirty = status ? status.split('\0').filter(Boolean).length : 0;
     const working: BranchNode = {
@@ -203,6 +215,7 @@ export async function inspectRepo(repoPath: string, overrideBaseBranch?: string,
         framework,
         packageManager: manager,
         detectedDevCommand: framework === 'vite' ? './node_modules/.bin/vite --port {port} --host 127.0.0.1 --strictPort' : 'npm run dev',
+        trunkCommits,
         branches: [working, ...sorted],
         instances: {}
     };

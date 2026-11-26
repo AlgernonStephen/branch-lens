@@ -86,6 +86,8 @@ export interface RepoTreeResponse {
   framework: 'vite' | 'nextjs' | 'nuxt' | 'unknown';
   packageManager: 'pnpm' | 'npm' | 'yarn' | 'bun';
   detectedDevCommand: string;
+  /** 主干分支的一级父提交列表（按时间由新到旧），用于竖向主线分叉段定位 */
+  trunkCommits?: CommitBrief[];
   branches: BranchNode[];
   instances: Record<string, PreviewInstance>;
 }

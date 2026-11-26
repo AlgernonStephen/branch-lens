@@ -433,6 +433,7 @@ export default function App() {
           <div className="flex-1 min-h-0 flex overflow-hidden">
             <BranchTree
               branches={repo.branches}
+              trunkCommits={repo.trunkCommits}
               baseBranch={repo.baseBranch}
               instances={instances}
               compareBaseRef={compareBaseRef}
