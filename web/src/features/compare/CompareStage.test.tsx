@@ -2,6 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../api';
 import { VIEWPORT_PRESETS } from '../../stores';
 import type { BranchNode, PreviewInstance } from '../../types';
 import { CompareStage } from './CompareStage';
@@ -204,10 +205,12 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     });
 
     const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
-    const postA = vi.fn();
-    const postB = vi.fn();
-    Object.defineProperty(iframeA, 'contentWindow', { value: { postMessage: postA }, configurable: true });
-    Object.defineProperty(iframeB, 'contentWindow', { value: { postMessage: postB }, configurable: true });
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+    const originA = 'http://127.0.0.1:4411';
+    const originB = 'http://127.0.0.1:4412';
 
     const blurSpyA = vi.spyOn(iframeA, 'blur');
     iframeA.focus();
@@ -228,12 +231,38 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
 
     // 隐藏的 A 侧上报 scroll、route、dom-snapshot，以及 B 侧上报 scroll/route：均不得产生同步或聚光灯副作用
     await act(async () => {
-      window.dispatchEvent(new MessageEvent('message', { data: { __bl: true, slot: 'a', type: 'bl:scroll', x: 0, y: 200 } }));
-      window.dispatchEvent(new MessageEvent('message', { data: { __bl: true, slot: 'a', type: 'bl:route', route: '/other' } }));
-      window.dispatchEvent(new MessageEvent('message', { data: { __bl: true, slot: 'b', type: 'bl:scroll', x: 0, y: 300 } }));
-      window.dispatchEvent(new MessageEvent('message', { data: { __bl: true, slot: 'b', type: 'bl:route', route: '/next' } }));
       window.dispatchEvent(
         new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: { __bl: true, slot: 'a', type: 'bl:scroll', x: 0, y: 200 },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: { __bl: true, slot: 'a', type: 'bl:route', route: '/other' },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: { __bl: true, slot: 'b', type: 'bl:scroll', x: 0, y: 300 },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: { __bl: true, slot: 'b', type: 'bl:route', route: '/next' },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
           data: {
             __bl: true,
             slot: 'a',
@@ -247,6 +276,8 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
       );
       window.dispatchEvent(
         new MessageEvent('message', {
+          source: winB,
+          origin: originB,
           data: {
             __bl: true,
             slot: 'b',
@@ -261,32 +292,37 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     });
 
     // 无滚动/导航转发，也无非空 bl:highlight 推送
-    expect(postA).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:scroll' }), '*');
-    expect(postB).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:scroll' }), '*');
-    expect(postA).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:navigate' }), '*');
-    expect(postB).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:navigate' }), '*');
-    const hasNonEmptyHighlight = (spy: ReturnType<typeof vi.fn>) =>
-      spy.mock.calls.some(
-        ([msg]) =>
-          msg &&
-          msg.type === 'bl:highlight' &&
-          Array.isArray(msg.highlights) &&
-          msg.highlights.length > 0,
-      );
+    expect(postA).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:scroll' }), expect.anything());
+    expect(postB).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:scroll' }), expect.anything());
+    expect(postA).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:navigate' }), expect.anything());
+    expect(postB).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:navigate' }), expect.anything());
+    const hasNonEmptyHighlight = (spy: { mock: { calls: unknown[][] } }) =>
+      spy.mock.calls.some(([msg]) => {
+        const payload = msg as { type?: string; highlights?: unknown[] } | undefined;
+        return payload?.type === 'bl:highlight' && Array.isArray(payload.highlights) && payload.highlights.length > 0;
+      });
     expect(hasNonEmptyHighlight(postA)).toBe(false);
     expect(hasNonEmptyHighlight(postB)).toBe(false);
     expect(container.textContent).not.toContain('发现 1 处页面差异');
 
-    // 切回并排模式后，滚动同步与差异聚光灯恢复正常工作，双侧收到非空 bl:highlight
+    // 切回并排模式后，滚动同步与差异聚光灯恢复正常工作，且 postMessage 使用精确 targetOrigin（绝非 '*'）
     await act(async () => {
       findButton(container, '并排').click();
     });
     postA.mockClear();
     postB.mockClear();
     await act(async () => {
-      window.dispatchEvent(new MessageEvent('message', { data: { __bl: true, slot: 'a', type: 'bl:scroll', x: 0, y: 420 } }));
       window.dispatchEvent(
         new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: { __bl: true, slot: 'a', type: 'bl:scroll', x: 0, y: 420 },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
           data: {
             __bl: true,
             slot: 'a',
@@ -299,14 +335,14 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
         }),
       );
     });
-    expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scroll', x: 0, y: 420 }, '*');
+    expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scroll', x: 0, y: 420 }, originB);
     expect(postA).toHaveBeenCalledWith(
       { __bl_cmd: true, type: 'bl:highlight', highlights: [{ id: 1, idx: 0 }], activeId: 1 },
-      '*',
+      originA,
     );
     expect(postB).toHaveBeenCalledWith(
       { __bl_cmd: true, type: 'bl:highlight', highlights: [{ id: 1, idx: 0 }], activeId: 1 },
-      '*',
+      originB,
     );
     expect(container.textContent).toContain('发现 1 处页面差异');
 
@@ -318,14 +354,123 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     });
     expect(postA).toHaveBeenCalledWith(
       { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
-      '*',
+      originA,
     );
     expect(postB).toHaveBeenCalledWith(
       { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
-      '*',
+      originB,
     );
     expect(hasNonEmptyHighlight(postA)).toBe(false);
     expect(hasNonEmptyHighlight(postB)).toBe(false);
     expect(container.textContent).not.toContain('发现 1 处页面差异');
+  });
+
+  it('伪造来源、slot 不一致或 origin 不匹配的 postMessage 会被所有监听方丢弃且绝不写入会话', async () => {
+    const saveSpy = vi.spyOn(api, 'saveRepoSession');
+    const instances: Record<string, PreviewInstance> = {
+      main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} instances={instances} />);
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+    postA.mockClear();
+    postB.mockClear();
+
+    const rogueIframe = document.createElement('iframe');
+    document.body.appendChild(rogueIframe);
+    const rogueWin = rogueIframe.contentWindow!;
+
+    try {
+      await act(async () => {
+        // 1. 伪造来源（其他 window）发送 scroll、dom-snapshot、storage
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: rogueWin,
+            origin: 'http://127.0.0.1:4411',
+            data: { __bl: true, slot: 'a', type: 'bl:scroll', x: 0, y: 500 },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: rogueWin,
+            origin: 'http://127.0.0.1:4411',
+            data: {
+              __bl: true,
+              slot: 'a',
+              type: 'bl:storage',
+              localStorage: { token: 'rogue' },
+              sessionStorage: {},
+            },
+          }),
+        );
+
+        // 2. source（winB）与声明的 slot（'a'）不一致
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: 'http://127.0.0.1:4412',
+            data: { __bl: true, slot: 'a', type: 'bl:scroll', x: 0, y: 600 },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: 'http://127.0.0.1:4412',
+            data: {
+              __bl: true,
+              slot: 'a',
+              type: 'bl:storage',
+              localStorage: { token: 'mismatch' },
+              sessionStorage: {},
+            },
+          }),
+        );
+
+        // 3. origin 不匹配
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: 'https://evil.example',
+            data: {
+              __bl: true,
+              slot: 'a',
+              type: 'bl:storage',
+              localStorage: { token: 'bad-origin' },
+              sessionStorage: {},
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: 'http://127.0.0.1:4412',
+            data: {
+              __bl: true,
+              slot: 'a',
+              type: 'bl:dom-snapshot',
+              route: '/',
+              isLoginLike: false,
+              scrollHeight: 900,
+              items: [{ idx: 0, tag: 'H1', text: '伪造标题', x: 0, y: 0, w: 100, h: 30, bg: '', color: '' }],
+            },
+          }),
+        );
+      });
+
+      expect(saveSpy).not.toHaveBeenCalled();
+      expect(postA).not.toHaveBeenCalled();
+      expect(postB).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('发现 1 处页面差异');
+    } finally {
+      rogueIframe.remove();
+    }
   });
 });

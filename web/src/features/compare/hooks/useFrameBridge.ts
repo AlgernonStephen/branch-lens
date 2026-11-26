@@ -1,24 +1,16 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import type { DomSnapshot } from '../lib/computeLiveDiffs';
+import {
+  extractFrameOrigin,
+  verifyFrameMessage,
+  type FrameSlot,
+} from '../lib/verifyFrameMessage';
 
-export type FrameSlot = 'a' | 'b';
+export type { FrameSlot };
 
 export interface HiddenSlots {
   a: boolean;
   b: boolean;
-}
-
-export function resolveMessageSlot(
-  ev: MessageEvent,
-  iframeARef: RefObject<HTMLIFrameElement | null>,
-  iframeBRef: RefObject<HTMLIFrameElement | null>,
-): FrameSlot | '' {
-  const data = ev.data;
-  if (!data || !data.__bl) return '';
-  if (data.slot === 'a' || data.slot === 'b') return data.slot;
-  if (ev.source != null && ev.source === iframeARef.current?.contentWindow) return 'a';
-  if (ev.source != null && ev.source === iframeBRef.current?.contentWindow) return 'b';
-  return '';
 }
 
 export interface FrameBridge {
@@ -31,6 +23,7 @@ export interface FrameBridge {
 export function useFrameBridge(
   iframeRef: RefObject<HTMLIFrameElement | null>,
   slot: FrameSlot,
+  previewUrl: string | null,
   route = '/',
   paused = false,
 ): FrameBridge {
@@ -38,14 +31,16 @@ export function useFrameBridge(
 
   const post = useCallback(
     (payload: Record<string, unknown>) => {
+      const targetOrigin = extractFrameOrigin(previewUrl);
+      if (!targetOrigin) return;
       const el = iframeRef.current;
       try {
-        el?.contentWindow?.postMessage({ __bl_cmd: true, ...payload }, '*');
+        el?.contentWindow?.postMessage({ __bl_cmd: true, ...payload }, targetOrigin);
       } catch {
         // ignore cross-origin transient errors
       }
     },
-    [iframeRef],
+    [iframeRef, previewUrl],
   );
 
   const rescan = useCallback(() => {
@@ -59,16 +54,12 @@ export function useFrameBridge(
   useEffect(() => {
     if (paused) return;
     const onMessage = (ev: MessageEvent) => {
-      const data = ev.data;
-      if (!data || !data.__bl || data.type !== 'bl:dom-snapshot') return;
-      const msgSlot: FrameSlot | '' =
-        data.slot === 'a' || data.slot === 'b'
-          ? data.slot
-          : ev.source != null && ev.source === iframeRef.current?.contentWindow
-            ? slot
-            : '';
-      if (msgSlot !== slot) return;
+      const verified = verifyFrameMessage(ev, {
+        [slot]: { iframeRef, previewUrl },
+      });
+      if (!verified || verified.slot !== slot || verified.data.type !== 'bl:dom-snapshot') return;
 
+      const data = verified.data;
       const snap: DomSnapshot = {
         route: String(data.route || route),
         isLoginLike: !!data.isLoginLike,
@@ -79,7 +70,7 @@ export function useFrameBridge(
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [iframeRef, slot, route, paused]);
+  }, [iframeRef, slot, previewUrl, route, paused]);
 
   return { snapshot, post, rescan, resetSnapshot };
 }

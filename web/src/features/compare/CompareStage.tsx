@@ -80,8 +80,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const hiddenSlots = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
   const anySlotHidden = hiddenSlots.a || hiddenSlots.b;
 
-  const bridgeA = useFrameBridge(iframeARef, 'a', route, hiddenSlots.a);
-  const bridgeB = useFrameBridge(iframeBRef, 'b', route, hiddenSlots.b);
+  const bridgeA = useFrameBridge(iframeARef, 'a', baseUrl, route, hiddenSlots.a);
+  const bridgeB = useFrameBridge(iframeBRef, 'b', targetUrl, route, hiddenSlots.b);
   const { post: postA, rescan: rescanA, resetSnapshot: resetSnapshotA } = bridgeA;
   const { post: postB, rescan: rescanB, resetSnapshot: resetSnapshotB } = bridgeB;
 
@@ -118,10 +118,20 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     if (hiddenSlots.b && document.activeElement === iframeBRef.current) iframeBRef.current?.blur();
   }, [hiddenSlots.a, hiddenSlots.b]);
 
-  useScrollSync(syncEnabled, { iframeARef, iframeBRef, postToFrame, rescanAll: triggerDomRescan, hiddenSlots });
+  useScrollSync(syncEnabled, {
+    iframeARef,
+    iframeBRef,
+    baseUrl,
+    targetUrl,
+    postToFrame,
+    rescanAll: triggerDomRescan,
+    hiddenSlots,
+  });
   useSessionCapture({
     iframeARef,
     iframeBRef,
+    baseUrl,
+    targetUrl,
     postToFrame,
     onSessionSaved,
     isLoginLikeA: bridgeA.snapshot?.isLoginLike,

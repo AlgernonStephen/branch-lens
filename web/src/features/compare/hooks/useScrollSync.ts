@@ -1,25 +1,31 @@
 import { useEffect, type RefObject } from 'react';
-import { resolveMessageSlot, type FrameSlot, type HiddenSlots } from './useFrameBridge';
+import { verifyFrameMessage, type FrameSlot } from '../lib/verifyFrameMessage';
+import type { HiddenSlots } from './useFrameBridge';
 
 export interface ScrollSyncFrames {
   iframeARef: RefObject<HTMLIFrameElement | null>;
   iframeBRef: RefObject<HTMLIFrameElement | null>;
+  baseUrl: string | null;
+  targetUrl: string | null;
   postToFrame: (slot: FrameSlot, payload: Record<string, unknown>) => void;
   rescanAll: () => void;
   hiddenSlots?: HiddenSlots;
 }
 
 export function useScrollSync(enabled: boolean, frames: ScrollSyncFrames): void {
-  const { iframeARef, iframeBRef, postToFrame, rescanAll, hiddenSlots } = frames;
+  const { iframeARef, iframeBRef, baseUrl, targetUrl, postToFrame, rescanAll, hiddenSlots } = frames;
   const hiddenA = !!hiddenSlots?.a;
   const hiddenB = !!hiddenSlots?.b;
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
-      const data = ev.data;
-      if (!data || !data.__bl) return;
-      const slot = resolveMessageSlot(ev, iframeARef, iframeBRef);
-      if (!slot) return;
+      const verified = verifyFrameMessage(ev, {
+        a: { iframeRef: iframeARef, previewUrl: baseUrl },
+        b: { iframeRef: iframeBRef, previewUrl: targetUrl },
+      });
+      if (!verified) return;
+
+      const { slot, data } = verified;
 
       // 隐藏态 iframe 保持惰性：忽略隐藏侧上报，且单侧隐藏（独览 / 闪看原版 / 单侧未就绪）时不向隐藏侧转发滚动与路由
       if ((slot === 'a' && hiddenA) || (slot === 'b' && hiddenB)) return;
@@ -40,5 +46,5 @@ export function useScrollSync(enabled: boolean, frames: ScrollSyncFrames): void 
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [enabled, iframeARef, iframeBRef, postToFrame, rescanAll, hiddenA, hiddenB]);
+  }, [enabled, iframeARef, iframeBRef, baseUrl, targetUrl, postToFrame, rescanAll, hiddenA, hiddenB]);
 }

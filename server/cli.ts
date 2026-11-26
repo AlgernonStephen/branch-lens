@@ -40,6 +40,10 @@ while (port <= 65535) {
 }
 if (port > 65535)
     throw new Error('没有可用端口');
+const devUiOrigins = import.meta.url.endsWith('.ts')
+    ? ['http://127.0.0.1:5179', 'http://localhost:5179']
+    : [];
+pool.configureServerPort(port, devUiOrigins);
 const server = serve({
     fetch: app.fetch,
     hostname: '127.0.0.1',

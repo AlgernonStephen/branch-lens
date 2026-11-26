@@ -1,10 +1,13 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { api } from '../../../api';
-import { resolveMessageSlot, type FrameSlot, type HiddenSlots } from './useFrameBridge';
+import { verifyFrameMessage, type FrameSlot } from '../lib/verifyFrameMessage';
+import type { HiddenSlots } from './useFrameBridge';
 
 export interface SessionCaptureOptions {
   iframeARef: RefObject<HTMLIFrameElement | null>;
   iframeBRef: RefObject<HTMLIFrameElement | null>;
+  baseUrl: string | null;
+  targetUrl: string | null;
   postToFrame: (slot: FrameSlot, payload: Record<string, unknown>) => void;
   onSessionSaved: () => void;
   isLoginLikeA?: boolean;
@@ -17,10 +20,13 @@ export function handleStorageMessage(
   options: SessionCaptureOptions,
   lastStorageHashRef: { current: string },
 ): void {
-  const data = ev.data;
-  if (!data || !data.__bl || data.type !== 'bl:storage') return;
-  const slot = resolveMessageSlot(ev, options.iframeARef, options.iframeBRef);
-  if (!slot) return;
+  const verified = verifyFrameMessage(ev, {
+    a: { iframeRef: options.iframeARef, previewUrl: options.baseUrl },
+    b: { iframeRef: options.iframeBRef, previewUrl: options.targetUrl },
+  });
+  if (!verified || verified.data.type !== 'bl:storage') return;
+
+  const { slot, data } = verified;
   if ((slot === 'a' && options.hiddenSlots?.a) || (slot === 'b' && options.hiddenSlots?.b)) return;
   const sibling: FrameSlot = slot === 'a' ? 'b' : 'a';
 
@@ -53,6 +59,8 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
   const {
     iframeARef,
     iframeBRef,
+    baseUrl,
+    targetUrl,
     postToFrame,
     onSessionSaved,
     isLoginLikeA,
@@ -69,6 +77,8 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
         {
           iframeARef,
           iframeBRef,
+          baseUrl,
+          targetUrl,
           postToFrame,
           onSessionSaved,
           isLoginLikeA,
@@ -80,5 +90,5 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [iframeARef, iframeBRef, postToFrame, onSessionSaved, isLoginLikeA, isLoginLikeB, hiddenA, hiddenB]);
+  }, [iframeARef, iframeBRef, baseUrl, targetUrl, postToFrame, onSessionSaved, isLoginLikeA, isLoginLikeB, hiddenA, hiddenB]);
 }

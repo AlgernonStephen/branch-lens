@@ -9,6 +9,7 @@ export function register(app: Hono, ctx: AppContext): void {
         const body = await c.req.json();
         if (typeof body.ref !== 'string')
             throw new Error('请输入分支');
+        ctx.pool.selectParentOrigin(c.req.header('origin'));
         return c.json(await ctx.pool.start(await ctx.repo(), body.ref, { ...body, config: (await ctx.store.public()).repoConfig }));
     });
     app.post('/api/instances/stop', async (c) => {

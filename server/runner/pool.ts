@@ -9,7 +9,7 @@ import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
 import { repoHash, resolveRefToSha } from '../git/tree.js';
 import { prepareWorktree } from '../git/worktree.js';
 import { installDeps } from './deps.js';
-import { createProxy } from './proxy.js';
+import { createProxy, normalizeLocalOrigin } from './proxy.js';
 import type { RepoSessionStore } from './sessionStore.js';
 export async function findFreePort(reserved: Set<number>) {
     for (let n = 4410; n <= 65535; n++) {
@@ -35,6 +35,8 @@ export class InstancePool extends EventEmitter {
     private pending = new Map<string, Promise<PreviewInstance>>();
     private reserved = new Set<number>();
     private sessionStore?: RepoSessionStore;
+    private parentOrigin = 'http://127.0.0.1:4950';
+    private allowedParentOrigins = new Set<string>(['http://127.0.0.1:4950', 'http://localhost:4950']);
     constructor(sessionStore?: RepoSessionStore) {
         super();
         this.sessionStore = sessionStore;
@@ -50,6 +52,34 @@ export class InstancePool extends EventEmitter {
                 void p.close();
         };
         process.once('exit', cleanup);
+    }
+    configureServerPort(port: number, extraOrigins: string[] = []) {
+        const primary = normalizeLocalOrigin(`http://127.0.0.1:${port}`);
+        const localhost = normalizeLocalOrigin(`http://localhost:${port}`);
+        const nextAllowed = new Set<string>();
+        if (primary)
+            nextAllowed.add(primary);
+        if (localhost)
+            nextAllowed.add(localhost);
+        for (const extra of extraOrigins) {
+            const normalized = normalizeLocalOrigin(extra);
+            if (normalized)
+                nextAllowed.add(normalized);
+        }
+        if (nextAllowed.size > 0) {
+            this.allowedParentOrigins = nextAllowed;
+            if (primary)
+                this.parentOrigin = primary;
+        }
+    }
+    selectParentOrigin(origin: string | null | undefined) {
+        const normalized = normalizeLocalOrigin(origin);
+        if (normalized && this.allowedParentOrigins.has(normalized)) {
+            this.parentOrigin = normalized;
+        }
+    }
+    getParentOrigin(): string {
+        return this.parentOrigin;
     }
     private update(i: PreviewInstance, status: PreviewInstance['status'], message: string) {
         i.status = status;
@@ -125,7 +155,8 @@ export class InstancePool extends EventEmitter {
             const proxy = await createProxy(
                 upstream,
                 0,
-                this.sessionStore ? { repoHash: repoHash(repo), sessionStore: this.sessionStore } : undefined
+                this.sessionStore ? { repoHash: repoHash(repo), sessionStore: this.sessionStore } : undefined,
+                () => this.parentOrigin
             );
             if (stopped()) {
                 await proxy.close();
