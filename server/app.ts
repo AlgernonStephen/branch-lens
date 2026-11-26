@@ -7,8 +7,10 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { ConfigStore, dataHome } from './store/configStore.js';
 import { inspectRepo, getBranchDiff, resolveRefToSha, repoHash, git } from './git/tree.js';
+import { discoverCompareTargets } from './git/routeFinder.js';
 import { cleanRepoWorktrees } from './git/worktree.js';
 import { InstancePool } from './runner/pool.js';
+import { RepoSessionStore } from './runner/sessionStore.js';
 import { capturePage } from './ai/capture.js';
 import { annotate } from './ai/annotate.js';
 import { analyzeBranchEvolution, loadCachedBranchAnalyses } from './ai/branchAnalysis.js';
@@ -72,7 +74,7 @@ async function webRoot(): Promise<string> {
 }
 
 export function createApp() {
-    const app = new Hono(), store = new ConfigStore(), pool = new InstancePool(), events = new EventEmitter();
+    const app = new Hono(), store = new ConfigStore(), sessionStore = new RepoSessionStore(), pool = new InstancePool(sessionStore), events = new EventEmitter();
     let repoGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
     for (const type of ['instance:update', 'instance:log'])
@@ -243,6 +245,47 @@ export function createApp() {
     });
     app.get('/api/repo/tree', async (c) => c.json(await tree()));
     app.get('/api/repo/diff', async (c) => c.json(await getBranchDiff(await repo(), c.req.query('base') || '', c.req.query('target') || '', c.req.query('file'))));
+    app.get('/api/repo/compare-targets', async (c) => {
+        const r = await repo();
+        const cfg = (await store.public()).repoConfig;
+        const baseRef = c.req.query('base') || cfg.baseBranch || 'main';
+        const targetRef = c.req.query('target') || '__working__';
+        const [found, hasSavedSession] = await Promise.all([
+            discoverCompareTargets(r, baseRef, targetRef, cfg.devCommand),
+            sessionStore.hasSession(repoHash(r))
+        ]);
+        return c.json({
+            baseRef,
+            targetRef,
+            ...found,
+            hasSavedSession
+        });
+    });
+    app.get('/api/repo/session', async (c) => {
+        const r = await repo();
+        const hash = repoHash(r);
+        const [hasSession, session] = await Promise.all([
+            sessionStore.hasSession(hash),
+            sessionStore.get(hash)
+        ]);
+        return c.json({ hasSession, session });
+    });
+    app.post('/api/repo/session', async (c) => {
+        const r = await repo();
+        const body = await c.req.json().catch(() => ({}));
+        const hash = repoHash(r);
+        const session = await sessionStore.mergeStorage(hash, {
+            localStorage: body.localStorage,
+            sessionStorage: body.sessionStorage,
+            cookies: body.cookies
+        });
+        return c.json({ hasSession: await sessionStore.hasSession(hash), session });
+    });
+    app.delete('/api/repo/session', async (c) => {
+        const r = await repo();
+        await sessionStore.clear(repoHash(r));
+        return c.json({ hasSession: false });
+    });
     app.get('/api/instances', c => c.json(Object.fromEntries(pool.instances)));
     app.post('/api/instances/start', async (c) => {
         const body = await c.req.json();
@@ -262,7 +305,9 @@ export function createApp() {
     });
     app.post('/api/annotate', async (c) => {
         const input = await c.req.json();
-        return c.json(await annotate(await repo(), pool, store, input, message => emit('ai:progress', { message })));
+        const r = await repo();
+        const session = await sessionStore.get(repoHash(r));
+        return c.json(await annotate(r, pool, store, input, message => emit('ai:progress', { message }), session));
     });
     app.post('/api/ai/test', async (c) => {
         const body = await c.req.json().catch(() => ({}));
@@ -300,7 +345,8 @@ export function createApp() {
                 const instance = await pool.start(r, ref, { waitReady: true, config: cfg });
                 if (instance.status !== 'ready' || !instance.previewUrl)
                     throw new Error(instance.error || '预览启动失败');
-                const { png } = await capturePage(instance.previewUrl, input.route || cfg.defaultRoute || '/', { width: input.width || 1280, height: input.height || 800 });
+                const session = await sessionStore.get(repoHash(r));
+                const { png } = await capturePage(instance.previewUrl, input.route || cfg.defaultRoute || '/', { width: input.width || 1280, height: input.height || 800 }, session);
                 const folder = snapshotFolder(ref, sha), dest = path.join(dataHome(), 'snapshots', repoHash(r), folder);
                 await fs.mkdir(dest, { recursive: true });
                 await fs.writeFile(path.join(dest, 'thumbnail.png'), png);

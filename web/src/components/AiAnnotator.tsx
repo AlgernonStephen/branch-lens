@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AnnotatedRegion, AnnotationResult, BranchNode } from '../types';
+import type { AnnotatedRegion, AnnotationResult, BranchNode, CompareTarget } from '../types';
 
 type CanvasSubMode = 'annotated' | 'original' | 'slider' | 'heatmap';
 
@@ -8,6 +8,8 @@ interface AiAnnotatorProps {
   baseRef: string | null;
   targetRef: string | null;
   route: string;
+  onRouteChange: (route: string) => void;
+  compareTargets: CompareTarget[];
   result: AnnotationResult | null;
   loading: boolean;
   progressText: string;
@@ -26,6 +28,8 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   baseRef,
   targetRef,
   route,
+  onRouteChange,
+  compareTargets,
   result,
   loading,
   progressText,
@@ -336,6 +340,48 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           </div>
         )}
       </div>
+
+      {/* 改动页面直达切换条 */}
+      {compareTargets.length > 0 && (
+        <div
+          className="px-6 py-2 shrink-0 flex items-center gap-2 flex-wrap text-xs z-10"
+          style={{
+            borderBottom: '1px solid var(--hair)',
+            background: 'var(--surface)',
+          }}
+        >
+          <span className="caps shrink-0">改动页面</span>
+          {compareTargets.slice(0, 6).map((t) => {
+            const active = route === t.route;
+            return (
+              <button
+                key={t.route}
+                type="button"
+                onClick={() => onRouteChange(t.route)}
+                title={`${t.route} · ${t.reason}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors text-[12px]"
+                style={{
+                  background: active ? 'var(--accent-soft)' : 'transparent',
+                  color: active ? 'var(--accent)' : 'var(--ink)',
+                  border: `1px solid ${active ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                  fontWeight: active ? 600 : 480,
+                }}
+              >
+                <span>{t.label}</span>
+                <span className="mono text-[10.5px] opacity-70">{t.route}</span>
+                {t.noLogin && /\/design-review\//i.test(t.route) && (
+                  <span
+                    className="text-[10px] px-1 rounded"
+                    style={{ background: 'var(--accent)', color: '#fff' }}
+                  >
+                    免登录
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* 主体：左校图画布 + 右编号索引栏 */}
       <div className="flex-1 min-h-0 flex overflow-hidden">

@@ -6,10 +6,11 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { randomUUID, createHash } from 'node:crypto';
 import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
-import { resolveRefToSha } from '../git/tree.js';
+import { repoHash, resolveRefToSha } from '../git/tree.js';
 import { prepareWorktree } from '../git/worktree.js';
 import { installDeps } from './deps.js';
 import { createProxy } from './proxy.js';
+import type { RepoSessionStore } from './sessionStore.js';
 export async function findFreePort(reserved: Set<number>) {
     for (let n = 4410; n <= 65535; n++) {
         if (reserved.has(n))
@@ -33,8 +34,10 @@ export class InstancePool extends EventEmitter {
     private proxies = new Map<string, Awaited<ReturnType<typeof createProxy>>>();
     private pending = new Map<string, Promise<PreviewInstance>>();
     private reserved = new Set<number>();
-    constructor() {
+    private sessionStore?: RepoSessionStore;
+    constructor(sessionStore?: RepoSessionStore) {
         super();
+        this.sessionStore = sessionStore;
         const cleanup = () => {
             for (const p of this.children.values())
                 if (p.pid)
@@ -119,7 +122,11 @@ export class InstancePool extends EventEmitter {
                 return i;
             }
             i.upstreamPort = upstream;
-            const proxy = await createProxy(upstream);
+            const proxy = await createProxy(
+                upstream,
+                0,
+                this.sessionStore ? { repoHash: repoHash(repo), sessionStore: this.sessionStore } : undefined
+            );
             if (stopped()) {
                 await proxy.close();
                 this.reserved.delete(upstream);

@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { chromium, type Browser } from 'playwright-core';
+import type { RepoSessionData } from '../types.js';
 let browser: Promise<Browser> | undefined;
 export async function findChrome() {
     for (const p of [process.env.BRANCH_LENS_CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Chromium.app/Contents/MacOS/Chromium']) {
@@ -38,7 +39,7 @@ export async function closeBrowser() {
 export async function capturePage(url: string, route: string, viewport: {
     width: number;
     height: number;
-}) {
+}, session?: RepoSessionData | null) {
     const executablePath = await findChrome();
     if (!executablePath)
         throw new Error('未找到 Chrome 或 Chromium，请设置 BRANCH_LENS_CHROME_PATH');
@@ -47,11 +48,32 @@ export async function capturePage(url: string, route: string, viewport: {
         throw e;
     });
     const b = await browser;
-    const page = await b.newPage({ viewport });
+    const context = await b.newContext({ viewport });
+    const target = new URL(route.startsWith('/') ? route : `/${route}`, url);
+    if (target.origin !== new URL(url).origin) {
+        await context.close();
+        throw new Error('页面路径无效');
+    }
+    if (session) {
+        const cookieEntries = Object.entries(session.cookies || {});
+        if (cookieEntries.length > 0) {
+            await context.addCookies(cookieEntries.map(([name, value]) => ({
+                name,
+                value,
+                url: target.origin
+            })));
+        }
+        const local = session.localStorage || {};
+        const sess = session.sessionStorage || {};
+        if (Object.keys(local).length > 0 || Object.keys(sess).length > 0) {
+            await context.addInitScript(({ l, s }) => {
+                for (const [k, v] of Object.entries(l)) window.localStorage.setItem(k, v);
+                for (const [k, v] of Object.entries(s)) window.sessionStorage.setItem(k, v);
+            }, { l: local, s: sess });
+        }
+    }
+    const page = await context.newPage();
     try {
-        const target = new URL(route.startsWith('/') ? route : `/${route}`, url);
-        if (target.origin !== new URL(url).origin)
-            throw new Error('页面路径无效');
         await page.goto(target.href, { waitUntil: 'load', timeout: 30000 });
         await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {
         });
@@ -78,6 +100,6 @@ export async function capturePage(url: string, route: string, viewport: {
         return { png, dom };
     }
     finally {
-        await page.close();
+        await context.close();
     }
 }

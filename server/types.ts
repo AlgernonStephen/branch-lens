@@ -216,6 +216,30 @@ export interface BranchDiffResponse {
   patch: string;
 }
 
+export interface CompareTarget {
+  route: string;
+  label: string;
+  reason: string;
+  noLogin: boolean;
+  changedFiles: string[];
+  score: number;
+}
+
+export interface CompareTargetsResponse {
+  baseRef: string;
+  targetRef: string;
+  recommendedRoute: string;
+  targets: CompareTarget[];
+  hasSavedSession: boolean;
+}
+
+export interface RepoSessionData {
+  cookies: Record<string, string>;
+  localStorage: Record<string, string>;
+  sessionStorage: Record<string, string>;
+  updatedAt: string;
+}
+
 export interface BatchSnapshotItem {
   ref: string;
   sha: string;

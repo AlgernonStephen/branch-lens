@@ -7,7 +7,7 @@ import { InstancePool } from '../runner/pool.js';
 import { capturePage } from './capture.js';
 import { diffRegions } from './diffRegions.js';
 import { describeChanges } from './providers.js';
-import type { AnnotatedRegion, AnnotationResult, ChangedFileStat } from '../types.js';
+import type { AnnotatedRegion, AnnotationResult, ChangedFileStat, RepoSessionData } from '../types.js';
 
 interface ParsedDomHint {
     tag: string;
@@ -99,7 +99,7 @@ export async function annotate(repo: string, pool: InstancePool, store: ConfigSt
     width?: number;
     height?: number;
     forceRefresh?: boolean;
-}, progress: (s: string) => void): Promise<AnnotationResult> {
+}, progress: (s: string) => void, session?: RepoSessionData | null): Promise<AnnotationResult> {
     const config = await store.public(), ai = await store.effectiveAi();
     const route = input.route || config.repoConfig.defaultRoute || '/', width = input.width || 1280, height = input.height || 800;
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 100 || height < 100 || width > 4096 || height > 4096)
@@ -119,13 +119,13 @@ export async function annotate(repo: string, pool: InstancePool, store: ConfigSt
     if (base.status !== 'ready' || !base.previewUrl)
         throw new Error(base.error || '基础版本启动失败');
     progress('正在采集基础版本');
-    const a = await capturePage(base.previewUrl, route, { width, height });
+    const a = await capturePage(base.previewUrl, route, { width, height }, session);
     progress('正在启动目标版本');
     const target = await pool.start(repo, input.targetRef, { waitReady: true, config: config.repoConfig });
     if (target.status !== 'ready' || !target.previewUrl)
         throw new Error(target.error || '目标版本启动失败');
     progress('正在采集目标版本');
-    const b = await capturePage(target.previewUrl, route, { width, height });
+    const b = await capturePage(target.previewUrl, route, { width, height }, session);
     progress('正在分析页面差异');
     const diff = diffRegions(a.png, b.png, a.dom, b.dom);
     const gitDiff = await getBranchDiff(repo, input.baseRef, input.targetRef);

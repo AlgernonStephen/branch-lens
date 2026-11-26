@@ -7,6 +7,7 @@ import type {
   BranchAnalysis,
   BranchDiffResponse,
   BranchNode,
+  CompareTarget,
   PreviewInstance,
   RepoOverrideConfig,
   RepoTreeResponse,
@@ -53,6 +54,8 @@ export default function App() {
 
   const [compareBaseRef, setCompareBaseRef] = useState<string | null>(null);
   const [compareTargetRef, setCompareTargetRef] = useState<string | null>(null);
+  const [compareTargets, setCompareTargets] = useState<CompareTarget[]>([]);
+  const [hasSavedSession, setHasSavedSession] = useState(false);
 
   const [annotation, setAnnotation] = useState<AnnotationResult | null>(null);
   const [annotating, setAnnotating] = useState(false);
@@ -331,8 +334,24 @@ export default function App() {
     }
   };
 
+  const resolveTargetsForPair = useCallback(async (base: string, target: string, autoJump = true): Promise<string> => {
+    try {
+      const res = await api.getCompareTargets(base, target);
+      setCompareTargets(res.targets || []);
+      setHasSavedSession(!!res.hasSavedSession);
+      if (autoJump && res.recommendedRoute) {
+        setRoute(res.recommendedRoute);
+        return res.recommendedRoute;
+      }
+      return route;
+    } catch {
+      return route;
+    }
+  }, [route]);
+
   const runAnnotationPair = useCallback(
-    async (baseRef: string, targetRef: string, forceRefresh = false) => {
+    async (baseRef: string, targetRef: string, forceRefresh = false, routeOverride?: string) => {
+      const activeRoute = routeOverride ?? route;
       setMode('annotate');
       setAnnotating(true);
       setAnnotateError(null);
@@ -341,7 +360,7 @@ export default function App() {
         const res = await api.runAnnotation({
           baseRef,
           targetRef,
-          route,
+          route: activeRoute,
           width: viewport.width,
           height: viewport.height,
           forceRefresh,
@@ -353,7 +372,7 @@ export default function App() {
             ...prev,
             branches: prev.branches.map((b) =>
               b.ref === targetRef
-                ? { ...b, thumbnailUrl: res.targetImageUrl, aiSummary: res.summary }
+                ? { ...b, thumbnailUrl: res.targetImageUrl, aiSummary: b.aiAnalysis?.summary || res.summary }
                 : b.ref === baseRef
                   ? { ...b, thumbnailUrl: b.thumbnailUrl || res.baseImageUrl }
                   : b,
@@ -377,7 +396,11 @@ export default function App() {
     setCompareBaseRef(base);
     setCompareTargetRef(target);
     setMode('compare');
-    await Promise.all([ensureStart(base), ensureStart(target)]);
+    await Promise.all([
+      resolveTargetsForPair(base, target, true),
+      ensureStart(base),
+      ensureStart(target),
+    ]);
   };
 
   const handleEnterAnnotate = async (baseOverride?: string, targetOverride?: string) => {
@@ -386,12 +409,17 @@ export default function App() {
     if (!base || !target) return;
     setCompareBaseRef(base);
     setCompareTargetRef(target);
-    await runAnnotationPair(base, target, false);
+    const bestRoute = await resolveTargetsForPair(base, target, true);
+    await runAnnotationPair(base, target, false, bestRoute);
   };
 
   const handleQuickCompareWithBase = async (branch: BranchNode, openAnnotate = false) => {
     if (!repo) return;
-    const base = repo.baseBranch;
+    // 若分支已并入主干或有明确前置对比版本，优先对比其前置版本以直接呈现改动差异
+    const base =
+      branch.aiAnalysis?.comparedToRef && branch.aiAnalysis.comparedToRef !== branch.ref
+        ? branch.aiAnalysis.comparedToRef
+        : repo.baseBranch;
     if (openAnnotate) {
       await handleEnterAnnotate(base, branch.ref);
     } else {
@@ -402,11 +430,17 @@ export default function App() {
   const handleSelectBase = async (ref: string) => {
     setCompareBaseRef(ref);
     await ensureStart(ref);
+    if (compareTargetRef) {
+      void resolveTargetsForPair(ref, compareTargetRef, true);
+    }
   };
 
   const handleSelectTarget = async (ref: string) => {
     setCompareTargetRef(ref);
     await ensureStart(ref);
+    if (compareBaseRef) {
+      void resolveTargetsForPair(compareBaseRef, ref, true);
+    }
   };
 
   const handleStopBranch = async (ref: string) => {
@@ -518,8 +552,13 @@ export default function App() {
   const handleRouteApply = (nextRoute: string) => {
     setRoute(nextRoute);
     if (mode === 'annotate' && compareBaseRef && compareTargetRef) {
-      void runAnnotationPair(compareBaseRef, compareTargetRef, false);
+      void runAnnotationPair(compareBaseRef, compareTargetRef, false, nextRoute);
     }
+  };
+
+  const handleClearSession = async () => {
+    await api.clearRepoSession();
+    setHasSavedSession(false);
   };
 
   return (
@@ -692,6 +731,11 @@ export default function App() {
               baseRef={compareBaseRef}
               targetRef={compareTargetRef}
               route={route}
+              onRouteChange={handleRouteApply}
+              compareTargets={compareTargets}
+              hasSavedSession={hasSavedSession}
+              onSessionSaved={() => setHasSavedSession(true)}
+              onClearSession={() => void handleClearSession()}
               viewport={viewport}
               onViewportChange={setViewport}
               onBaseChange={(ref) => void handleSelectBase(ref)}
@@ -705,7 +749,7 @@ export default function App() {
               onRetryStart={(ref) => void ensureStart(ref)}
               onGoAnnotate={() => {
                 if (compareBaseRef && compareTargetRef) {
-                  void runAnnotationPair(compareBaseRef, compareTargetRef, false);
+                  void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
                 }
               }}
               onBackToTree={() => setMode('tree')}
@@ -719,6 +763,8 @@ export default function App() {
               baseRef={compareBaseRef}
               targetRef={compareTargetRef}
               route={route}
+              onRouteChange={handleRouteApply}
+              compareTargets={compareTargets}
               result={annotation}
               loading={annotating}
               progressText={annotateProgress}
@@ -726,18 +772,22 @@ export default function App() {
               onBaseChange={(newBase) => {
                 setCompareBaseRef(newBase);
                 if (newBase && compareTargetRef) {
-                  void runAnnotationPair(newBase, compareTargetRef, false);
+                  void resolveTargetsForPair(newBase, compareTargetRef, true).then((r) =>
+                    runAnnotationPair(newBase, compareTargetRef, false, r),
+                  );
                 }
               }}
               onTargetChange={(newTarget) => {
                 setCompareTargetRef(newTarget);
                 if (compareBaseRef && newTarget) {
-                  void runAnnotationPair(compareBaseRef, newTarget, false);
+                  void resolveTargetsForPair(compareBaseRef, newTarget, true).then((r) =>
+                    runAnnotationPair(compareBaseRef, newTarget, false, r),
+                  );
                 }
               }}
               onRunAnnotate={(force) => {
                 if (compareBaseRef && compareTargetRef) {
-                  void runAnnotationPair(compareBaseRef, compareTargetRef, force);
+                  void runAnnotationPair(compareBaseRef, compareTargetRef, force, route);
                 }
               }}
               onOpenSettings={() => setSettingsOpen(true)}

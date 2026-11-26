@@ -1,8 +1,37 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { BranchNode, PreviewInstance } from '../types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../api';
+import type { BranchNode, CompareTarget, PreviewInstance } from '../types';
 import { VIEWPORT_PRESETS, type ViewportPreset } from './TopBar';
 
 export type CompareViewMode = 'split' | 'slider' | 'blend' | 'onion' | 'single';
+
+interface DomItem {
+  idx: number;
+  tag: string;
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  bg: string;
+  color: string;
+}
+
+interface DomSnapshot {
+  route: string;
+  isLoginLike: boolean;
+  scrollHeight: number;
+  items: DomItem[];
+}
+
+interface LiveDiffSpot {
+  id: number;
+  kind: 'added' | 'removed' | 'changed' | 'style';
+  label: string;
+  idxA?: number;
+  idxB?: number;
+  y: number;
+}
 
 interface CompareStageProps {
   branches: BranchNode[];
@@ -10,6 +39,11 @@ interface CompareStageProps {
   baseRef: string | null;
   targetRef: string | null;
   route: string;
+  onRouteChange: (route: string) => void;
+  compareTargets: CompareTarget[];
+  hasSavedSession: boolean;
+  onSessionSaved: () => void;
+  onClearSession: () => void;
   viewport: ViewportPreset;
   onViewportChange: (v: ViewportPreset) => void;
   onBaseChange: (ref: string) => void;
@@ -21,11 +55,106 @@ interface CompareStageProps {
   onOpenLogs: () => void;
 }
 
-function buildFrameUrl(previewUrl: string | null, route: string, reloadNonce: number): string | null {
+function buildFrameUrl(
+  previewUrl: string | null,
+  route: string,
+  reloadNonce: number,
+  slot: 'a' | 'b',
+): string | null {
   if (!previewUrl) return null;
   const cleanRoute = route.startsWith('/') ? route : `/${route}`;
-  const sep = cleanRoute.includes('?') ? '&' : '?';
-  return reloadNonce > 0 ? `${previewUrl}${cleanRoute}${sep}_bl=${reloadNonce}` : `${previewUrl}${cleanRoute}`;
+  const url = new URL(cleanRoute, previewUrl);
+  url.searchParams.set('_bl_slot', slot);
+  if (reloadNonce > 0) url.searchParams.set('_bl', String(reloadNonce));
+  return url.toString();
+}
+
+function computeLiveDiffs(snapA: DomSnapshot | null, snapB: DomSnapshot | null): LiveDiffSpot[] {
+  if (!snapA || !snapB) return [];
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const keyOf = (item: DomItem) => `${item.tag}::${norm(item.text)}`;
+
+  const mapA = new Map<string, DomItem[]>();
+  for (const item of snapA.items) {
+    const k = keyOf(item);
+    const arr = mapA.get(k) || [];
+    arr.push(item);
+    mapA.set(k, arr);
+  }
+  const mapB = new Map<string, DomItem[]>();
+  for (const item of snapB.items) {
+    const k = keyOf(item);
+    const arr = mapB.get(k) || [];
+    arr.push(item);
+    mapB.set(k, arr);
+  }
+
+  const rawSpots: Omit<LiveDiffSpot, 'id'>[] = [];
+  const usedB = new Set<number>();
+
+  // 1. Items present in B but not A (added / changed text)
+  for (const b of snapB.items) {
+    const k = keyOf(b);
+    if (!mapA.has(k)) {
+      // Check if an item in A sits at nearly the same position (modified text/element)
+      const nearA = snapA.items.find(
+        (a) =>
+          !mapB.has(keyOf(a)) &&
+          Math.abs(a.y - b.y) < 36 &&
+          Math.abs(a.x - b.x) < 120,
+      );
+      usedB.add(b.idx);
+      rawSpots.push({
+        kind: nearA ? 'changed' : 'added',
+        label: nearA
+          ? `「${nearA.text.slice(0, 12)}」→「${b.text.slice(0, 14)}」`
+          : `新增「${b.text.slice(0, 16)}」`,
+        idxA: nearA?.idx,
+        idxB: b.idx,
+        y: b.y,
+      });
+    } else {
+      // Same text — check visual style change (bg or text color)
+      const matchA = mapA.get(k)![0];
+      if (matchA && (matchA.bg !== b.bg || matchA.color !== b.color)) {
+        usedB.add(b.idx);
+        rawSpots.push({
+          kind: 'style',
+          label: `样式调整「${b.text.slice(0, 16)}」`,
+          idxA: matchA.idx,
+          idxB: b.idx,
+          y: b.y,
+        });
+      }
+    }
+  }
+
+  // 2. Items present in A but completely removed in B
+  for (const a of snapA.items) {
+    const k = keyOf(a);
+    if (!mapB.has(k)) {
+      const alreadyPaired = rawSpots.some((s) => s.idxA === a.idx);
+      if (!alreadyPaired) {
+        rawSpots.push({
+          kind: 'removed',
+          label: `移除「${a.text.slice(0, 16)}」`,
+          idxA: a.idx,
+          y: a.y,
+        });
+      }
+    }
+  }
+
+  // Deduplicate spatially close spots (keep most descriptive within 28px vertically)
+  rawSpots.sort((x, y) => x.y - y.y);
+  const compact: LiveDiffSpot[] = [];
+  for (const spot of rawSpots) {
+    const duplicate = compact.some((c) => Math.abs(c.y - spot.y) < 22 && c.kind === spot.kind);
+    if (duplicate) continue;
+    compact.push({ ...spot, id: compact.length + 1 });
+    if (compact.length >= 16) break;
+  }
+  return compact;
 }
 
 export const CompareStage: React.FC<CompareStageProps> = ({
@@ -34,6 +163,11 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   baseRef,
   targetRef,
   route,
+  onRouteChange,
+  compareTargets,
+  hasSavedSession,
+  onSessionSaved,
+  onClearSession,
   viewport,
   onViewportChange,
   onBaseChange,
@@ -50,7 +184,16 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const [draggingSlider, setDraggingSlider] = useState(false);
   const [holdingOriginal, setHoldingOriginal] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [syncEnabled, setSyncEnabled] = useState(true);
+  const [spotlightEnabled, setSpotlightEnabled] = useState(true);
+  const [snapA, setSnapA] = useState<DomSnapshot | null>(null);
+  const [snapB, setSnapB] = useState<DomSnapshot | null>(null);
+  const [activeDiffIdx, setActiveDiffIdx] = useState<number>(0);
+
   const sliderContainerRef = useRef<HTMLDivElement>(null);
+  const iframeARef = useRef<HTMLIFrameElement>(null);
+  const iframeBRef = useRef<HTMLIFrameElement>(null);
+  const lastStorageHashRef = useRef<string>('');
 
   const baseInst = baseRef ? instances[baseRef] : undefined;
   const targetInst = targetRef ? instances[targetRef] : undefined;
@@ -58,8 +201,137 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const baseBranchNode = branches.find((b) => b.ref === baseRef);
   const targetBranchNode = branches.find((b) => b.ref === targetRef);
 
-  const baseUrl = buildFrameUrl(baseInst?.status === 'ready' ? baseInst.previewUrl : null, route, reloadNonce);
-  const targetUrl = buildFrameUrl(targetInst?.status === 'ready' ? targetInst.previewUrl : null, route, reloadNonce);
+  const baseUrl = buildFrameUrl(baseInst?.status === 'ready' ? baseInst.previewUrl : null, route, reloadNonce, 'a');
+  const targetUrl = buildFrameUrl(targetInst?.status === 'ready' ? targetInst.previewUrl : null, route, reloadNonce, 'b');
+
+  const liveDiffs = useMemo(() => computeLiveDiffs(snapA, snapB), [snapA, snapB]);
+  const isOnLoginScreen = !!(snapA?.isLoginLike || snapB?.isLoginLike);
+
+  // Reset DOM snapshots when route or refs change
+  useEffect(() => {
+    setSnapA(null);
+    setSnapB(null);
+    setActiveDiffIdx(0);
+  }, [route, baseRef, targetRef, reloadNonce]);
+
+  const postToFrame = useCallback((slot: 'a' | 'b', payload: Record<string, unknown>) => {
+    const el = slot === 'a' ? iframeARef.current : iframeBRef.current;
+    try {
+      el?.contentWindow?.postMessage({ __bl_cmd: true, ...payload }, '*');
+    } catch {
+      // ignore cross-origin transient errors
+    }
+  }, []);
+
+  const triggerDomRescan = useCallback(() => {
+    postToFrame('a', { type: 'bl:scan-dom' });
+    postToFrame('b', { type: 'bl:scan-dom' });
+  }, [postToFrame]);
+
+  // Push highlight boxes to both live iframes whenever liveDiffs / activeDiffIdx / toggle updates
+  useEffect(() => {
+    if (!spotlightEnabled || liveDiffs.length === 0) {
+      postToFrame('a', { type: 'bl:highlight', highlights: [], activeId: null });
+      postToFrame('b', { type: 'bl:highlight', highlights: [], activeId: null });
+      return;
+    }
+    const active = liveDiffs[activeDiffIdx] ?? liveDiffs[0];
+    const highlightsA = liveDiffs
+      .filter((d) => typeof d.idxA === 'number')
+      .map((d) => ({ id: d.id, idx: d.idxA }));
+    const highlightsB = liveDiffs
+      .filter((d) => typeof d.idxB === 'number')
+      .map((d) => ({ id: d.id, idx: d.idxB }));
+    postToFrame('a', { type: 'bl:highlight', highlights: highlightsA, activeId: active?.id ?? null });
+    postToFrame('b', { type: 'bl:highlight', highlights: highlightsB, activeId: active?.id ?? null });
+  }, [liveDiffs, activeDiffIdx, spotlightEnabled, postToFrame]);
+
+  const focusDiffSpot = useCallback(
+    (nextIndex: number) => {
+      if (liveDiffs.length === 0) return;
+      const wrapped = ((nextIndex % liveDiffs.length) + liveDiffs.length) % liveDiffs.length;
+      setActiveDiffIdx(wrapped);
+      const spot = liveDiffs[wrapped];
+      const highlightsA = liveDiffs
+        .filter((d) => typeof d.idxA === 'number')
+        .map((d) => ({ id: d.id, idx: d.idxA }));
+      const highlightsB = liveDiffs
+        .filter((d) => typeof d.idxB === 'number')
+        .map((d) => ({ id: d.id, idx: d.idxB }));
+      if (typeof spot.idxA === 'number') {
+        postToFrame('a', { type: 'bl:focus', idx: spot.idxA, highlights: highlightsA, activeId: spot.id });
+      } else {
+        postToFrame('a', { type: 'bl:scroll', x: 0, y: Math.max(0, spot.y - 160) });
+      }
+      if (typeof spot.idxB === 'number') {
+        postToFrame('b', { type: 'bl:focus', idx: spot.idxB, highlights: highlightsB, activeId: spot.id });
+      } else {
+        postToFrame('b', { type: 'bl:scroll', x: 0, y: Math.max(0, spot.y - 160) });
+      }
+    },
+    [liveDiffs, postToFrame],
+  );
+
+  // Listen to bridge messages from iframe A & iframe B
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      const data = ev.data;
+      if (!data || !data.__bl) return;
+      const slot: 'a' | 'b' | '' =
+        data.slot === 'a' || data.slot === 'b'
+          ? data.slot
+          : ev.source === iframeARef.current?.contentWindow
+            ? 'a'
+            : ev.source === iframeBRef.current?.contentWindow
+              ? 'b'
+              : '';
+      if (!slot) return;
+      const sibling: 'a' | 'b' = slot === 'a' ? 'b' : 'a';
+
+      if (data.type === 'bl:scroll' && syncEnabled) {
+        postToFrame(sibling, { type: 'bl:scroll', x: data.x, y: data.y });
+      } else if (data.type === 'bl:route' && typeof data.route === 'string') {
+        if (syncEnabled) {
+          postToFrame(sibling, { type: 'bl:navigate', route: data.route });
+        }
+        setTimeout(() => {
+          postToFrame('a', { type: 'bl:scan-dom' });
+          postToFrame('b', { type: 'bl:scan-dom' });
+        }, 700);
+      } else if (data.type === 'bl:storage') {
+        const local = (data.localStorage || {}) as Record<string, string>;
+        const sess = (data.sessionStorage || {}) as Record<string, string>;
+        const count = Object.keys(local).length + Object.keys(sess).length;
+        if (count > 0) {
+          const sig = JSON.stringify([local, sess]);
+          if (sig !== lastStorageHashRef.current) {
+            lastStorageHashRef.current = sig;
+            void api.saveRepoSession({ localStorage: local, sessionStorage: sess }).then((r) => {
+              if (r.hasSession) onSessionSaved();
+            }).catch(() => {});
+            const siblingIsLogin = sibling === 'a' ? snapA?.isLoginLike : snapB?.isLoginLike;
+            postToFrame(sibling, {
+              type: 'bl:apply-storage',
+              localStorage: local,
+              sessionStorage: sess,
+              reload: !!siblingIsLogin,
+            });
+          }
+        }
+      } else if (data.type === 'bl:dom-snapshot') {
+        const snap: DomSnapshot = {
+          route: String(data.route || route),
+          isLoginLike: !!data.isLoginLike,
+          scrollHeight: Number(data.scrollHeight || 0),
+          items: Array.isArray(data.items) ? data.items : [],
+        };
+        if (slot === 'a') setSnapA(snap);
+        else setSnapB(snap);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [syncEnabled, postToFrame, onSessionSaved, route, snapA?.isLoginLike, snapB?.isLoginLike]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -338,6 +610,136 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         </div>
       </div>
 
+      {/* 改动直达 + 实时差异聚焦 + 登录态同步条 */}
+      {(compareTargets.length > 0 || liveDiffs.length > 0 || hasSavedSession || isOnLoginScreen) && (
+        <div
+          className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-10"
+          style={{
+            borderBottom: '1px solid var(--hair)',
+            background: 'var(--surface)',
+          }}
+        >
+          {/* 左：自动检测的改动页面直达胶囊 */}
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <span className="caps shrink-0">改动直达</span>
+            {compareTargets.slice(0, 5).map((t) => {
+              const active = route === t.route;
+              return (
+                <button
+                  key={t.route}
+                  type="button"
+                  onClick={() => onRouteChange(t.route)}
+                  title={`${t.route} · ${t.reason}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors text-[12px]"
+                  style={{
+                    background: active ? 'var(--accent-soft)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--ink)',
+                    border: `1px solid ${active ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                    fontWeight: active ? 600 : 480,
+                  }}
+                >
+                  <span>{t.label}</span>
+                  <span className="mono text-[10.5px] opacity-70">{t.route}</span>
+                  {t.noLogin && /\/design-review\//i.test(t.route) && (
+                    <span
+                      className="text-[10px] px-1 rounded"
+                      style={{ background: 'var(--accent)', color: '#fff' }}
+                    >
+                      免登录
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 右：实时页面差异跳转器 + 同步操作 + 登录态 */}
+          <div className="flex items-center gap-3 shrink-0 flex-wrap">
+            {baseUrl && targetUrl && (
+              <div className="flex items-center gap-1.5">
+                {liveDiffs.length > 0 ? (
+                  <>
+                    <span
+                      className="mono font-semibold text-[11.5px] px-2 py-0.5 rounded-full"
+                      style={{
+                        background: 'var(--redline-soft, var(--accent-soft))',
+                        color: 'var(--redline, var(--accent))',
+                      }}
+                      title={liveDiffs[activeDiffIdx]?.label}
+                    >
+                      ✦ 发现 {liveDiffs.length} 处页面差异
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => focusDiffSpot(activeDiffIdx - 1)}
+                      className="bl-card-action mono"
+                      title="跳到上一处差异"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => focusDiffSpot(activeDiffIdx + 1)}
+                      className="bl-card-action font-medium"
+                      style={{ color: 'var(--redline, var(--accent))' }}
+                      title={liveDiffs[activeDiffIdx]?.label || '定位到下一处差异'}
+                    >
+                      定位差异 ({activeDiffIdx + 1}/{liveDiffs.length}) ↓
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpotlightEnabled((v) => !v)}
+                      className="hover:underline underline-offset-4"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      {spotlightEnabled ? '高亮:开' : '高亮:关'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={triggerDomRescan}
+                    className="hover:underline underline-offset-4"
+                    style={{ color: 'var(--muted)' }}
+                    title="重新扫描当前双端页面找出差异元素"
+                  >
+                    ↻ 扫描页面差异
+                  </button>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSyncEnabled((v) => !v)}
+              className="hover:underline underline-offset-4"
+              style={{ color: syncEnabled ? 'var(--accent)' : 'var(--muted)', fontWeight: syncEnabled ? 600 : 450 }}
+              title="开启后，在一侧滚动或切换页面将自动同步到另一侧"
+            >
+              同步联动：{syncEnabled ? '开' : '关'}
+            </button>
+
+            {hasSavedSession ? (
+              <span className="inline-flex items-center gap-1.5" style={{ color: '#15803d' }}>
+                <span>✓ 已同步登录态</span>
+                <button
+                  type="button"
+                  onClick={onClearSession}
+                  className="hover:underline underline-offset-4"
+                  style={{ color: 'var(--faint)' }}
+                >
+                  清除
+                </button>
+              </span>
+            ) : isOnLoginScreen ? (
+              <span style={{ color: 'var(--muted)' }}>
+                一侧登录后另一侧自动同步免登
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
+
       {/* 主画布 */}
       <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">
         {holdingOriginal && baseUrl ? (
@@ -384,6 +786,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
               >
                 {baseUrl ? (
                   <iframe
+                    ref={iframeARef}
                     src={baseUrl}
                     title={`原版-${baseRef}`}
                     style={{
@@ -425,6 +828,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
               >
                 {targetUrl ? (
                   <iframe
+                    ref={iframeBRef}
                     src={targetUrl}
                     title={`新版-${targetRef}`}
                     style={{
@@ -531,6 +935,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                     }`}
                   >
                     <iframe
+                      ref={iframeARef}
                       src={baseUrl}
                       title="叠加原版"
                       className={`absolute inset-0 w-full h-full border-0 bg-white ${draggingSlider ? 'pointer-events-none' : ''}`}
@@ -544,7 +949,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                         pointerEvents: draggingSlider || viewMode !== 'slider' ? 'none' : 'auto',
                       }}
                     >
-                      <iframe src={targetUrl} title="叠加新版" className="w-full h-full border-0 bg-white" />
+                      <iframe ref={iframeBRef} src={targetUrl} title="叠加新版" className="w-full h-full border-0 bg-white" />
                     </div>
 
                     {viewMode === 'slider' && (
