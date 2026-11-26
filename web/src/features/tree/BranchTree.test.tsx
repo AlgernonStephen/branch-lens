@@ -6,7 +6,7 @@ import type { BranchNode } from '../../types';
 
 const tiltRenderCounts = new Map<string, number>();
 
-vi.mock('../../components/TiltGlass', () => ({
+vi.mock('../../ui/TiltGlass', () => ({
   TiltGlass: ({ children, className, ...rest }: React.HTMLAttributes<HTMLDivElement> & { enabled?: boolean; maxTilt?: number }) => {
     // Track per-card renders by reading branch label text from children when rendered inside BranchNodeCard
     const key = (rest as Record<string, unknown>)['data-card-ref'] as string | undefined;

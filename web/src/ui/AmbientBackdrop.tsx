@@ -53,10 +53,7 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({ active }) => {
       className="pointer-events-none fixed inset-0 overflow-hidden z-0 select-none"
     >
       {/* 视差柔光云团层 */}
-      <div
-        ref={parallaxRef}
-        className="absolute -inset-16 will-change-transform"
-      >
+      <div ref={parallaxRef} className="absolute -inset-16 will-change-transform">
         <div className="bl-orb bl-orb-1" />
         <div className="bl-orb bl-orb-2" />
         <div className="bl-orb bl-orb-3" />

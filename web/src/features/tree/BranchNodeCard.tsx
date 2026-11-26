@@ -1,5 +1,5 @@
 import React from 'react';
-import { TiltGlass } from '../../components/TiltGlass';
+import { TiltGlass } from '../../ui/TiltGlass';
 import type { BranchNode, PreviewInstance } from '../../types';
 import { BranchAnalysisPanel } from './BranchAnalysisPanel';
 

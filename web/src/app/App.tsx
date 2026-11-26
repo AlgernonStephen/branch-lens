@@ -1,9 +1,9 @@
 import React from 'react';
-import { AmbientBackdrop } from '../components/AmbientBackdrop';
+import { AmbientBackdrop } from '../ui/AmbientBackdrop';
 import { DiffModal } from '../components/DiffModal';
 import { LogDrawer } from '../components/LogDrawer';
 import { SettingsModal } from '../features/settings/SettingsModal';
-import { TopBar } from '../components/TopBar';
+import { TopBar } from '../features/shell/TopBar';
 import { useServerEvents } from '../hooks/useServerEvents';
 import { useRepoStore, useUiStore } from '../stores';
 import { useBootstrap } from './useBootstrap';

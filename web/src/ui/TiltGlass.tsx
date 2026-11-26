@@ -7,6 +7,7 @@ interface TiltGlassProps {
   children: React.ReactNode;
   'data-pick'?: string;
   'data-head'?: string;
+  'data-card-ref'?: string;
 }
 
 /**
