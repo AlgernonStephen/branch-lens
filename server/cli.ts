@@ -19,15 +19,6 @@ for (let i = 0; i < args.length; i++) {
 }
 if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('端口无效');
-const { app, store, pool } = createApp();
-try {
-    const t = await inspectRepo(path.resolve(repo || process.cwd()));
-    await store.select(t.repoPath);
-}
-catch (e) {
-    if (repo)
-        console.error(`无法选择仓库：${e instanceof Error ? e.message : String(e)}`);
-}
 while (port <= 65535) {
     const free = await new Promise<boolean>(r => {
         const s = net.createServer();
@@ -40,10 +31,15 @@ while (port <= 65535) {
 }
 if (port > 65535)
     throw new Error('没有可用端口');
-const devUiOrigins = import.meta.url.endsWith('.ts')
-    ? ['http://127.0.0.1:5179', 'http://localhost:5179']
-    : [];
-pool.configureServerPort(port, devUiOrigins);
+const { app, store, pool } = createApp({ serverPort: port });
+try {
+    const t = await inspectRepo(path.resolve(repo || process.cwd()));
+    await store.select(t.repoPath);
+}
+catch (e) {
+    if (repo)
+        console.error(`无法选择仓库：${e instanceof Error ? e.message : String(e)}`);
+}
 const server = serve({
     fetch: app.fetch,
     hostname: '127.0.0.1',

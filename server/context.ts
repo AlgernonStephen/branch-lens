@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { ConfigStore, dataHome } from './store/configStore.js';
 import { inspectRepo, resolveRefToSha } from './git/tree.js';
 import { InstancePool } from './runner/pool.js';
+import { buildAllowedParentOrigins } from './runner/proxy.js';
 import { RepoSessionStore } from './runner/sessionStore.js';
 import { analyzeBranchEvolution, loadCachedBranchAnalyses } from './ai/branchAnalysis.js';
 import { createEventBus, type BusEvent, type EventBus } from './events/bus.js';
@@ -54,6 +55,7 @@ async function latestSummaries(hash: string): Promise<Map<string, string>> {
 
 export interface AppContextOptions {
     webRootDir?: string;
+    serverPort?: number;
 }
 
 export interface AppContext {
@@ -80,7 +82,7 @@ export interface AppContext {
 export function createAppContext(options?: AppContextOptions): AppContext {
     const store = new ConfigStore();
     const sessionStore = new RepoSessionStore();
-    const pool = new InstancePool(sessionStore);
+    const pool = new InstancePool(sessionStore, buildAllowedParentOrigins(options?.serverPort));
     const bus = createEventBus();
     let repoGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();

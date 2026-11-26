@@ -3,7 +3,10 @@ import net from 'node:net';
 import type { Socket } from 'node:net';
 import type { RepoSessionStore } from './sessionStore.js';
 
-const DEFAULT_PARENT_ORIGIN = 'http://127.0.0.1:4950';
+export function buildAllowedParentOrigins(port = 4950): readonly string[] {
+    const validPort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 4950;
+    return [`http://127.0.0.1:${validPort}`, `http://localhost:${validPort}`];
+}
 
 export function normalizeLocalOrigin(raw?: string | null): string | null {
     if (!raw)
@@ -27,13 +30,15 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
   if (window.__BL_BRIDGE_INSTALLED__) return;
   window.__BL_BRIDGE_INSTALLED__ = true;
   const SLOT = new URLSearchParams(location.search).get('_bl_slot') || '';
-  const PARENT_ORIGIN = __BL_PARENT_ORIGIN__;
+  const PARENT_ORIGINS = __BL_PARENT_ORIGINS__;
   const post = (type, payload) => {
-    try {
-      if (PARENT_ORIGIN && window.parent && window.parent !== window) {
-        window.parent.postMessage({ __bl: true, slot: SLOT, type, ...payload }, PARENT_ORIGIN);
-      }
-    } catch {}
+    if (!window.parent || window.parent === window) return;
+    const msg = { __bl: true, slot: SLOT, type, ...payload };
+    for (const origin of PARENT_ORIGINS) {
+      try {
+        window.parent.postMessage(msg, origin);
+      } catch {}
+    }
   };
 
   // 1. Storage snapshot & sync
@@ -212,7 +217,7 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
   };
 
   window.addEventListener('message', (ev) => {
-    if (!PARENT_ORIGIN || ev.source !== window.parent || ev.origin !== PARENT_ORIGIN) return;
+    if (ev.source !== window.parent || !PARENT_ORIGINS.includes(ev.origin)) return;
     const d = ev.data;
     if (!d || !d.__bl_cmd) return;
     if (d.type === 'bl:scroll') {
@@ -306,26 +311,30 @@ function buildSessionBootstrapScript(local: Record<string, string>, session: Rec
     return `<script>(function(){try{var d=${payload};for(var k in d.local){if(localStorage.getItem(k)===null)localStorage.setItem(k,d.local[k]);}for(var j in d.session){if(sessionStorage.getItem(j)===null)sessionStorage.setItem(j,d.session[j]);}}catch(e){}})();</script><script src="/__branch_lens_bridge.js"></script>`;
 }
 
-export function buildBridgeScript(parentOrigin: string): string {
-    const safeOrigin = normalizeLocalOrigin(parentOrigin) ?? '';
-    return BRIDGE_SCRIPT_TEMPLATE.replace('__BL_PARENT_ORIGIN__', JSON.stringify(safeOrigin));
+export function buildBridgeScript(allowedParentOrigins: readonly string[] = buildAllowedParentOrigins()): string {
+    const safeOrigins = [...new Set(
+        allowedParentOrigins
+            .map(origin => normalizeLocalOrigin(origin))
+            .filter((origin): origin is string => origin !== null)
+    )];
+    return BRIDGE_SCRIPT_TEMPLATE.replace('__BL_PARENT_ORIGINS__', JSON.stringify(safeOrigins));
 }
 
 export async function createProxy(
     upstreamPort: number,
     port = 0,
     sessionCtx?: { repoHash: string; sessionStore: RepoSessionStore },
-    parentOrigin: string | (() => string) = DEFAULT_PARENT_ORIGIN
+    allowedParentOrigins: readonly string[] = buildAllowedParentOrigins()
 ) {
+    const bridgeScript = buildBridgeScript(allowedParentOrigins);
     const sockets = new Set<Socket>();
     const server = http.createServer(async (req, res) => {
         if (req.url === '/__branch_lens_bridge.js') {
-            const origin = typeof parentOrigin === 'function' ? parentOrigin() : parentOrigin;
             res.writeHead(200, {
                 'content-type': 'application/javascript; charset=utf-8',
                 'cache-control': 'no-store'
             });
-            res.end(buildBridgeScript(origin));
+            res.end(bridgeScript);
             return;
         }
 
