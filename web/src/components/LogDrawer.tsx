@@ -1,21 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { PreviewInstance } from '../types';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useRepoStore, useUiStore } from '../stores';
 
-interface LogDrawerProps {
-  open: boolean;
-  instances: Record<string, PreviewInstance>;
-  onClose: () => void;
-  onStopInstance: (ref: string) => void;
-  onStopAll: () => void;
-}
+export const LogDrawer: React.FC = () => {
+  const open = useUiStore((s) => s.logOpen);
+  const setLogOpen = useUiStore((s) => s.setLogOpen);
+  const instances = useRepoStore((s) => s.instances);
+  const stopBranch = useRepoStore((s) => s.stopBranch);
+  const stopAll = useRepoStore((s) => s.stopAll);
 
-export const LogDrawer: React.FC<LogDrawerProps> = ({
-  open,
-  instances,
-  onClose,
-  onStopInstance,
-  onStopAll,
-}) => {
+  const onClose = useCallback(() => setLogOpen(false), [setLogOpen]);
+  const onStopInstance = (ref: string) => void stopBranch(ref);
+  const onStopAll = () => void stopAll();
   const list = Object.values(instances).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
   const [activeRef, setActiveRef] = useState<string>('');
   const logEndRef = useRef<HTMLDivElement>(null);

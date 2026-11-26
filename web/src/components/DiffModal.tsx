@@ -1,23 +1,13 @@
 import React, { useEffect } from 'react';
-import type { BranchDiffResponse } from '../types';
+import { useDiffStore } from '../stores';
 
-interface DiffModalProps {
-  open: boolean;
-  loading: boolean;
-  diff: BranchDiffResponse | null;
-  error: string | null;
-  onSelectFile: (filePath: string) => void;
-  onClose: () => void;
-}
-
-export const DiffModal: React.FC<DiffModalProps> = ({
-  open,
-  loading,
-  diff,
-  error,
-  onSelectFile,
-  onClose,
-}) => {
+export const DiffModal: React.FC = () => {
+  const open = useDiffStore((s) => s.diffOpen);
+  const loading = useDiffStore((s) => s.diffLoading);
+  const diff = useDiffStore((s) => s.diffData);
+  const error = useDiffStore((s) => s.diffError);
+  const onSelectFile = useDiffStore((s) => s.selectFile);
+  const onClose = useDiffStore((s) => s.closeDiff);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {

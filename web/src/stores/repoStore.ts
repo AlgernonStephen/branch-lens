@@ -1,0 +1,228 @@
+import { create } from 'zustand';
+import { api } from '../api';
+import type {
+  AiConfigInput,
+  AnnotationResult,
+  AppConfigResponse,
+  BranchAnalysis,
+  PreviewInstance,
+  RepoOverrideConfig,
+  RepoTreeResponse,
+} from '../types';
+import { storeBridge } from './shared';
+import { useUiStore } from './uiStore';
+
+export interface RepoState {
+  config: AppConfigResponse | null;
+  repo: RepoTreeResponse | null;
+  booting: boolean;
+  instances: Record<string, PreviewInstance>;
+  refreshing: boolean;
+  cleaning: boolean;
+
+  setConfig: (config: AppConfigResponse | null) => void;
+  applyRepoTreeSnapshot: (tree: RepoTreeResponse) => void;
+  upsertInstance: (inst: PreviewInstance) => void;
+  appendInstanceLog: (ref: string, line: string) => void;
+  updateBranchThumbnail: (ref: string, thumbnailUrl: string) => void;
+  updateBranchAnalysis: (ref: string, analysis: BranchAnalysis) => void;
+  applyAnnotationToBranches: (baseRef: string, targetRef: string, res: AnnotationResult) => void;
+
+  loadRepoTree: (forceRefresh?: boolean) => Promise<void>;
+  loadInitial: () => Promise<void>;
+  selectRepo: (repoPath: string) => Promise<void>;
+  ensureStart: (ref: string, shaOverride?: string, labelOverride?: string) => Promise<void>;
+  stopBranch: (ref: string) => Promise<void>;
+  stopAll: () => Promise<void>;
+  cleanWorktrees: () => Promise<void>;
+  saveSettings: (payload: { ai?: AiConfigInput; repoConfig?: RepoOverrideConfig }) => Promise<void>;
+  clearSession: () => Promise<void>;
+}
+
+export const useRepoStore = create<RepoState>((set, get) => ({
+  config: null,
+  repo: null,
+  booting: true,
+  instances: {},
+  refreshing: false,
+  cleaning: false,
+
+  setConfig: (config) => set({ config }),
+
+  applyRepoTreeSnapshot: (tree) =>
+    set({
+      repo: tree,
+      instances: tree.instances || {},
+    }),
+
+  upsertInstance: (inst) =>
+    set((state) => ({
+      instances: { ...state.instances, [inst.ref]: inst },
+    })),
+
+  appendInstanceLog: (ref, line) =>
+    set((state) => {
+      const cur = state.instances[ref];
+      if (!cur) return state;
+      return {
+        instances: {
+          ...state.instances,
+          [ref]: { ...cur, logs: [...cur.logs.slice(-249), line] },
+        },
+      };
+    }),
+
+  updateBranchThumbnail: (ref, thumbnailUrl) =>
+    set((state) => {
+      if (!state.repo) return state;
+      return {
+        repo: {
+          ...state.repo,
+          branches: state.repo.branches.map((b) =>
+            b.ref === ref ? { ...b, thumbnailUrl } : b,
+          ),
+        },
+      };
+    }),
+
+  updateBranchAnalysis: (ref, analysis) =>
+    set((state) => {
+      if (!state.repo) return state;
+      return {
+        repo: {
+          ...state.repo,
+          branches: state.repo.branches.map((b) =>
+            b.ref === ref ? { ...b, aiAnalysis: analysis, aiSummary: analysis.summary } : b,
+          ),
+        },
+      };
+    }),
+
+  applyAnnotationToBranches: (baseRef, targetRef, res) =>
+    set((state) => {
+      if (!state.repo) return state;
+      return {
+        repo: {
+          ...state.repo,
+          branches: state.repo.branches.map((b) =>
+            b.ref === targetRef
+              ? { ...b, thumbnailUrl: res.targetImageUrl, aiSummary: b.aiAnalysis?.summary || res.summary }
+              : b.ref === baseRef
+                ? { ...b, thumbnailUrl: b.thumbnailUrl || res.baseImageUrl }
+                : b,
+          ),
+        },
+      };
+    }),
+
+  loadRepoTree: async (forceRefresh = false) => {
+    set({ refreshing: true });
+    useUiStore.getState().setGlobalError(null);
+    try {
+      const tree = await api.getRepoTree(forceRefresh);
+      set({
+        repo: tree,
+        instances: tree.instances || {},
+      });
+      // 默认把主干预选为 A 原版，用户再点任意 1 个分支即可成对开启对比（也可点掉重选任意两分支）
+      storeBridge.syncCompareWithTree?.(tree);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.includes('尚未选择')) {
+        useUiStore.getState().setGlobalError(message);
+      }
+    } finally {
+      set({ refreshing: false });
+    }
+  },
+
+  loadInitial: async () => {
+    try {
+      const cfg = await api.getConfig();
+      set({ config: cfg });
+      if (cfg.repoConfig?.defaultRoute) {
+        storeBridge.setDefaultRoute?.(cfg.repoConfig.defaultRoute);
+      }
+      if (cfg.activeRepoPath) {
+        await get().loadRepoTree();
+      }
+    } catch (err) {
+      useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      set({ booting: false });
+    }
+  },
+
+  selectRepo: async (repoPath) => {
+    useUiStore.getState().setGlobalError(null);
+    storeBridge.resetSnapshotState?.();
+    storeBridge.resetAnalysisState?.();
+    const tree = await api.selectRepo(repoPath);
+    set({
+      repo: tree,
+      instances: tree.instances || {},
+    });
+    storeBridge.resetCompareSelection?.(tree.baseBranch);
+    storeBridge.clearAnnotation?.();
+    useUiStore.getState().setMode('tree');
+    const cfg = await api.getConfig();
+    set({ config: cfg });
+  },
+
+  ensureStart: async (ref, shaOverride, labelOverride) => {
+    const node = get().repo?.branches.find((b) => b.ref === ref);
+    try {
+      const inst = await api.startInstance({
+        ref,
+        sha: shaOverride ?? node?.sha,
+        label: labelOverride ?? node?.label ?? ref,
+      });
+      set((state) => ({
+        instances: { ...state.instances, [inst.ref]: inst },
+      }));
+    } catch (err) {
+      useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
+    }
+  },
+
+  stopBranch: async (ref) => {
+    try {
+      await api.stopInstance({ ref });
+      set({ instances: await api.getInstances() });
+    } catch (err) {
+      useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
+    }
+  },
+
+  stopAll: async () => {
+    try {
+      await api.stopInstance({ all: true });
+      set({ instances: await api.getInstances() });
+    } catch (err) {
+      useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
+    }
+  },
+
+  cleanWorktrees: async () => {
+    set({ cleaning: true });
+    try {
+      await api.cleanWorktrees();
+      set({ instances: await api.getInstances() });
+    } catch (err) {
+      useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      set({ cleaning: false });
+    }
+  },
+
+  saveSettings: async (payload) => {
+    const updated = await api.updateConfig(payload);
+    set({ config: updated });
+    if (get().repo) await get().loadRepoTree();
+  },
+
+  clearSession: async () => {
+    await api.clearRepoSession();
+    storeBridge.clearSavedSessionFlag?.();
+  },
+}));

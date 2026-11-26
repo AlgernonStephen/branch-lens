@@ -1,0 +1,277 @@
+import React from 'react';
+import { BranchTree } from '../components/BranchTree';
+import { CompareStage } from '../components/CompareStage';
+import { AiAnnotator } from '../components/AiAnnotator';
+import {
+  useAnalysisStore,
+  useAnnotationStore,
+  useCompareStore,
+  useDiffStore,
+  useRepoStore,
+  useSnapshotStore,
+  useUiStore,
+} from '../stores';
+
+export const EmptyRepoView: React.FC = () => {
+  const config = useRepoStore((s) => s.config);
+  const selectRepo = useRepoStore((s) => s.selectRepo);
+  const initRepoInput = useUiStore((s) => s.initRepoInput);
+  const setInitRepoInput = useUiStore((s) => s.setInitRepoInput);
+
+  return (
+    <div className="flex-1 flex items-center justify-center p-8 relative z-10">
+      <div className="bl-empty-card w-full max-w-lg">
+        <div className="caps mb-2">BRANCHLENS · 前端多分支视觉校图工作台</div>
+        <h1 className="text-[32px] font-semibold tracking-tight leading-tight">
+          打开一个前端仓库
+        </h1>
+        <p className="text-xs leading-relaxed mt-3 mb-6" style={{ color: 'var(--muted)' }}>
+          输入本地 Vite Git 仓库绝对路径，即可在居中分支树中挑选任意两个版本开启全屏对比与红框批注。
+        </p>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (initRepoInput.trim()) void selectRepo(initRepoInput.trim());
+          }}
+          className="flex items-end gap-3 mb-8"
+        >
+          <input
+            type="text"
+            value={initRepoInput}
+            onChange={(e) => setInitRepoInput(e.target.value)}
+            placeholder="/Users/you/my-vite-app"
+            className="sheet-input flex-1 h-9 text-xs mono"
+          />
+          <button
+            type="submit"
+            disabled={!initRepoInput.trim()}
+            className="sheet-btn sheet-btn-primary"
+          >
+            打开 →
+          </button>
+        </form>
+
+        {config && config.recentRepos.length > 0 && (
+          <div>
+            <div className="caps mb-2">最近打开</div>
+            <div style={{ borderTop: '1px solid var(--hair)' }}>
+              {config.recentRepos.slice(0, 5).map((item, idx) => (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => void selectRepo(item.path)}
+                  className="w-full text-left py-2.5 flex items-baseline justify-between gap-4 group"
+                  style={{ borderBottom: '1px solid var(--hair)' }}
+                >
+                  <div className="flex items-baseline gap-3 min-w-0">
+                    <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <span className="text-sm font-medium group-hover:underline underline-offset-4 truncate">
+                      {item.name}
+                    </span>
+                  </div>
+                  <span
+                    className="mono text-[11px] truncate max-w-[240px]"
+                    style={{ color: 'var(--faint)' }}
+                  >
+                    {item.path}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const BranchTreeContainer: React.FC = () => {
+  const repo = useRepoStore((s) => s.repo);
+  const config = useRepoStore((s) => s.config);
+  const instances = useRepoStore((s) => s.instances);
+  const cleaning = useRepoStore((s) => s.cleaning);
+  const cleanWorktrees = useRepoStore((s) => s.cleanWorktrees);
+
+  const visualStyle = useUiStore((s) => s.visualStyle);
+
+  const compareBaseRef = useCompareStore((s) => s.compareBaseRef);
+  const compareTargetRef = useCompareStore((s) => s.compareTargetRef);
+  const togglePick = useCompareStore((s) => s.togglePick);
+  const clearSelection = useCompareStore((s) => s.clearSelection);
+  const swapSelection = useCompareStore((s) => s.swapSelection);
+  const enterCompare = useCompareStore((s) => s.enterCompare);
+  const quickCompareWithBase = useCompareStore((s) => s.quickCompareWithBase);
+
+  const enterAnnotate = useAnnotationStore((s) => s.enterAnnotate);
+  const openFileDiff = useDiffStore((s) => s.openFileDiff);
+
+  const batchSnapshotting = useSnapshotStore((s) => s.batchSnapshotting);
+  const snapshottingRef = useSnapshotStore((s) => s.snapshottingRef);
+  const snapshotProgress = useSnapshotStore((s) => s.snapshotProgress);
+  const batchSnapshot = useSnapshotStore((s) => s.batchSnapshot);
+  const snapshotSingle = useSnapshotStore((s) => s.snapshotSingle);
+
+  const analyzingRefs = useAnalysisStore((s) => s.analyzingRefs);
+  const batchAnalyzing = useAnalysisStore((s) => s.batchAnalyzing);
+  const analysisProgress = useAnalysisStore((s) => s.analysisProgress);
+  const analyzeBranch = useAnalysisStore((s) => s.analyzeBranch);
+  const analyzeAllBranches = useAnalysisStore((s) => s.analyzeAllBranches);
+  const toggleAutoAnalyze = useAnalysisStore((s) => s.toggleAutoAnalyze);
+
+  if (!repo) return null;
+
+  return (
+    <BranchTree
+      repoName={repo.repoName}
+      visualStyle={visualStyle}
+      branches={repo.branches}
+      trunkCommits={repo.trunkCommits}
+      baseBranch={repo.baseBranch}
+      instances={instances}
+      selectedA={compareBaseRef}
+      selectedB={compareTargetRef}
+      onTogglePick={togglePick}
+      onClearSelection={clearSelection}
+      onSwapSelection={swapSelection}
+      onEnterCompare={() => void enterCompare()}
+      onEnterAnnotate={() => void enterAnnotate()}
+      onQuickCompareWithBase={(branch, openAnnotate) =>
+        void quickCompareWithBase(branch, openAnnotate)
+      }
+      onComparePair={(base, target) => void enterCompare(base, target)}
+      onOpenFileDiff={(base, target, file) => void openFileDiff(base, target, file)}
+      onBatchSnapshot={() => void batchSnapshot()}
+      onSnapshotSingle={(ref) => void snapshotSingle(ref)}
+      snapshottingRef={snapshottingRef}
+      batchSnapshotting={batchSnapshotting}
+      snapshotProgress={snapshotProgress}
+      aiHasKey={!!config?.ai.hasApiKey}
+      aiModel={config?.ai.model || 'gemini-2.5-flash'}
+      autoAnalyze={config?.ai.autoAnalyzeNewBranches !== false}
+      onToggleAutoAnalyze={() => void toggleAutoAnalyze()}
+      analyzingRefs={analyzingRefs}
+      batchAnalyzing={batchAnalyzing}
+      analysisProgress={analysisProgress}
+      onAnalyzeBranch={(ref, force) => void analyzeBranch(ref, force)}
+      onAnalyzeAll={(force) => void analyzeAllBranches(force)}
+      onCleanWorktrees={() => void cleanWorktrees()}
+      cleaning={cleaning}
+    />
+  );
+};
+
+export const CompareStageContainer: React.FC = () => {
+  const repo = useRepoStore((s) => s.repo);
+  const instances = useRepoStore((s) => s.instances);
+  const ensureStart = useRepoStore((s) => s.ensureStart);
+  const clearSession = useRepoStore((s) => s.clearSession);
+
+  const setMode = useUiStore((s) => s.setMode);
+  const setLogOpen = useUiStore((s) => s.setLogOpen);
+
+  const compareBaseRef = useCompareStore((s) => s.compareBaseRef);
+  const compareTargetRef = useCompareStore((s) => s.compareTargetRef);
+  const route = useCompareStore((s) => s.route);
+  const applyRoute = useCompareStore((s) => s.applyRoute);
+  const compareTargets = useCompareStore((s) => s.compareTargets);
+  const hasSavedSession = useCompareStore((s) => s.hasSavedSession);
+  const setHasSavedSession = useCompareStore((s) => s.setHasSavedSession);
+  const viewport = useCompareStore((s) => s.viewport);
+  const setViewport = useCompareStore((s) => s.setViewport);
+  const selectBase = useCompareStore((s) => s.selectBase);
+  const selectTarget = useCompareStore((s) => s.selectTarget);
+  const swapSelection = useCompareStore((s) => s.swapSelection);
+
+  const runAnnotationPair = useAnnotationStore((s) => s.runAnnotationPair);
+
+  if (!repo) return null;
+
+  return (
+    <CompareStage
+      branches={repo.branches}
+      instances={instances}
+      baseRef={compareBaseRef}
+      targetRef={compareTargetRef}
+      route={route}
+      onRouteChange={applyRoute}
+      compareTargets={compareTargets}
+      hasSavedSession={hasSavedSession}
+      onSessionSaved={() => setHasSavedSession(true)}
+      onClearSession={() => void clearSession()}
+      viewport={viewport}
+      onViewportChange={setViewport}
+      onBaseChange={(ref) => void selectBase(ref)}
+      onTargetChange={(ref) => void selectTarget(ref)}
+      onSwap={swapSelection}
+      onRetryStart={(ref) => void ensureStart(ref)}
+      onGoAnnotate={() => {
+        if (compareBaseRef && compareTargetRef) {
+          void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
+        }
+      }}
+      onBackToTree={() => setMode('tree')}
+      onOpenLogs={() => setLogOpen(true)}
+    />
+  );
+};
+
+export const AiAnnotatorContainer: React.FC = () => {
+  const repo = useRepoStore((s) => s.repo);
+
+  const setMode = useUiStore((s) => s.setMode);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+
+  const compareBaseRef = useCompareStore((s) => s.compareBaseRef);
+  const compareTargetRef = useCompareStore((s) => s.compareTargetRef);
+  const route = useCompareStore((s) => s.route);
+  const applyRoute = useCompareStore((s) => s.applyRoute);
+  const compareTargets = useCompareStore((s) => s.compareTargets);
+  const enterCompare = useCompareStore((s) => s.enterCompare);
+
+  const annotation = useAnnotationStore((s) => s.annotation);
+  const annotating = useAnnotationStore((s) => s.annotating);
+  const annotateProgress = useAnnotationStore((s) => s.annotateProgress);
+  const annotateError = useAnnotationStore((s) => s.annotateError);
+  const runAnnotationPair = useAnnotationStore((s) => s.runAnnotationPair);
+  const selectAnnotateBase = useAnnotationStore((s) => s.selectAnnotateBase);
+  const selectAnnotateTarget = useAnnotationStore((s) => s.selectAnnotateTarget);
+
+  const openFileDiff = useDiffStore((s) => s.openFileDiff);
+
+  if (!repo) return null;
+
+  return (
+    <AiAnnotator
+      branches={repo.branches}
+      baseRef={compareBaseRef}
+      targetRef={compareTargetRef}
+      route={route}
+      onRouteChange={applyRoute}
+      compareTargets={compareTargets}
+      result={annotation}
+      loading={annotating}
+      progressText={annotateProgress}
+      error={annotateError}
+      onBaseChange={selectAnnotateBase}
+      onTargetChange={selectAnnotateTarget}
+      onRunAnnotate={(force) => {
+        if (compareBaseRef && compareTargetRef) {
+          void runAnnotationPair(compareBaseRef, compareTargetRef, force, route);
+        }
+      }}
+      onOpenSettings={() => setSettingsOpen(true)}
+      onOpenFileDiff={(base, target, file) => void openFileDiff(base, target, file)}
+      onBackToLiveCompare={() => {
+        if (compareBaseRef && compareTargetRef) {
+          void enterCompare(compareBaseRef, compareTargetRef);
+        } else {
+          setMode('compare');
+        }
+      }}
+      onBackToTree={() => setMode('tree')}
+    />
+  );
+};

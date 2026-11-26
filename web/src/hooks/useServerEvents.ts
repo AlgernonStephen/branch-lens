@@ -1,0 +1,64 @@
+import { useEffect } from 'react';
+import { subscribeEvents } from '../api';
+import {
+  useAnalysisStore,
+  useAnnotationStore,
+  useRepoStore,
+  useSnapshotStore,
+} from '../stores';
+import type {
+  BranchAnalysis,
+  PreviewInstance,
+  RepoTreeResponse,
+  SseEventPayload,
+} from '../types';
+
+export function dispatchServerEvent(ev: SseEventPayload): void {
+  if (ev.type === 'instance:update' && ev.data && typeof ev.data === 'object') {
+    const inst = ev.data as PreviewInstance;
+    useRepoStore.getState().upsertInstance(inst);
+  } else if (ev.type === 'instance:log' && ev.data && typeof ev.data === 'object') {
+    const { ref, line } = ev.data as { ref: string; line: string };
+    useRepoStore.getState().appendInstanceLog(ref, line);
+  } else if (ev.type === 'ai:progress' && ev.data && typeof ev.data === 'object') {
+    const { message } = ev.data as { message?: string };
+    if (message) useAnnotationStore.getState().setAnnotateProgress(message);
+  } else if (ev.type === 'snapshot:update' && ev.data && typeof ev.data === 'object') {
+    const { ref, thumbnailUrl, message } = ev.data as {
+      ref?: string;
+      thumbnailUrl?: string;
+      message?: string;
+    };
+    if (message) useSnapshotStore.getState().setSnapshotProgress(message);
+    if (ref && thumbnailUrl) {
+      useRepoStore.getState().updateBranchThumbnail(ref, thumbnailUrl);
+    }
+  } else if (ev.type === 'analysis:update' && ev.data && typeof ev.data === 'object') {
+    const { ref, status, analysis, message } = ev.data as {
+      ref?: string;
+      status?: 'analyzing' | 'ok' | 'error';
+      analysis?: BranchAnalysis;
+      message?: string;
+    };
+    if (message !== undefined) useAnalysisStore.getState().setAnalysisProgress(message);
+    if (ref) {
+      useAnalysisStore.getState().setRefAnalyzing(ref, status === 'analyzing');
+    }
+    if (ref && analysis) {
+      useRepoStore.getState().updateBranchAnalysis(ref, analysis);
+    }
+  } else if (ev.type === 'repo:update') {
+    if (ev.data && typeof ev.data === 'object' && 'branches' in ev.data) {
+      const nextTree = ev.data as RepoTreeResponse;
+      useRepoStore.getState().applyRepoTreeSnapshot(nextTree);
+    } else {
+      void useRepoStore.getState().loadRepoTree();
+    }
+  }
+}
+
+export function useServerEvents(): void {
+  useEffect(() => {
+    return subscribeEvents(dispatchServerEvent);
+  }, []);
+}

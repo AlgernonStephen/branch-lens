@@ -1,65 +1,42 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { AppConfigResponse, PreviewInstance, RepoTreeResponse } from '../types';
+import {
+  VIEWPORT_PRESETS,
+  useAnnotationStore,
+  useCompareStore,
+  useRepoStore,
+  useUiStore,
+  type ViewportPreset,
+  type VisualStyle,
+  type WorkspaceMode,
+} from '../stores';
 
-export type WorkspaceMode = 'tree' | 'compare' | 'annotate';
-export type VisualStyle = 'glass' | 'sheet';
+export { VIEWPORT_PRESETS, type ViewportPreset, type VisualStyle, type WorkspaceMode };
 
-export interface ViewportPreset {
-  id: 'auto' | 'desktop' | 'laptop' | 'tablet' | 'mobile';
-  label: string;
-  width: number;
-  height: number;
-}
+export const TopBar: React.FC = () => {
+  const repo = useRepoStore((s) => s.repo);
+  const config = useRepoStore((s) => s.config);
+  const instances = useRepoStore((s) => s.instances);
+  const refreshing = useRepoStore((s) => s.refreshing);
+  const loadRepoTree = useRepoStore((s) => s.loadRepoTree);
+  const onSelectRepo = useRepoStore((s) => s.selectRepo);
 
-export const VIEWPORT_PRESETS: ViewportPreset[] = [
-  { id: 'auto', label: '满屏', width: 1280, height: 800 },
-  { id: 'desktop', label: '1440', width: 1440, height: 900 },
-  { id: 'laptop', label: '1280', width: 1280, height: 800 },
-  { id: 'tablet', label: '768', width: 768, height: 1024 },
-  { id: 'mobile', label: '375', width: 375, height: 812 },
-];
+  const mode = useUiStore((s) => s.mode);
+  const logOpen = useUiStore((s) => s.logOpen);
+  const onToggleLogs = useUiStore((s) => s.toggleLogs);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const theme = useUiStore((s) => s.theme);
+  const onToggleTheme = useUiStore((s) => s.toggleTheme);
+  const visualStyle = useUiStore((s) => s.visualStyle);
+  const onToggleStyle = useUiStore((s) => s.toggleStyle);
 
-interface TopBarProps {
-  repo: RepoTreeResponse | null;
-  config: AppConfigResponse | null;
-  mode: WorkspaceMode;
-  onModeChange: (m: WorkspaceMode) => void;
-  route: string;
-  onRouteApply: (r: string) => void;
-  instances: Record<string, PreviewInstance>;
-  logOpen: boolean;
-  onToggleLogs: () => void;
-  onOpenSettings: () => void;
-  onRefreshRepo: () => void;
-  onSelectRepo: (repoPath: string) => Promise<void>;
-  refreshing: boolean;
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
-  visualStyle: VisualStyle;
-  onToggleStyle: () => void;
-  annotationCount: number;
-}
+  const route = useCompareStore((s) => s.route);
+  const onModeChange = useCompareStore((s) => s.changeMode);
+  const onRouteApply = useCompareStore((s) => s.applyRoute);
 
-export const TopBar: React.FC<TopBarProps> = ({
-  repo,
-  config,
-  mode,
-  onModeChange,
-  route,
-  onRouteApply,
-  instances,
-  logOpen,
-  onToggleLogs,
-  onOpenSettings,
-  onRefreshRepo,
-  onSelectRepo,
-  refreshing,
-  theme,
-  onToggleTheme,
-  visualStyle,
-  onToggleStyle,
-  annotationCount,
-}) => {
+  const annotationCount = useAnnotationStore((s) => s.annotation?.regions.length ?? 0);
+
+  const onOpenSettings = () => setSettingsOpen(true);
+  const onRefreshRepo = () => void loadRepoTree(true);
   const [routeInput, setRouteInput] = useState(route);
   const [repoMenuOpen, setRepoMenuOpen] = useState(false);
   const [customRepoPath, setCustomRepoPath] = useState('');

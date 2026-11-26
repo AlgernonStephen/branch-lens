@@ -1,23 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import type { AiProviderType, AppConfigResponse, RepoOverrideConfig } from '../types';
-
-interface SettingsModalProps {
-  open: boolean;
-  config: AppConfigResponse | null;
-  onSave: (payload: {
-    ai?: {
-      provider: AiProviderType;
-      apiKey?: string;
-      baseUrl?: string;
-      model?: string;
-      autoAnalyzeNewBranches?: boolean;
-    };
-    repoConfig?: RepoOverrideConfig;
-  }) => Promise<void>;
-  onCleanWorktrees: () => Promise<void>;
-  onClose: () => void;
-}
+import { useRepoStore, useUiStore } from '../stores';
+import type { AiProviderType } from '../types';
 
 const PROVIDER_DEFAULTS: Record<AiProviderType, { baseUrl: string; model: string; hint: string }> = {
   gemini: {
@@ -54,13 +38,13 @@ const OPENAI_MODEL_PRESETS = [
   { id: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', label: 'gpt-4o-mini' },
 ];
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({
-  open,
-  config,
-  onSave,
-  onCleanWorktrees,
-  onClose,
-}) => {
+export const SettingsModal: React.FC = () => {
+  const open = useUiStore((s) => s.settingsOpen);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const config = useRepoStore((s) => s.config);
+  const onSave = useRepoStore((s) => s.saveSettings);
+  const onCleanWorktrees = useRepoStore((s) => s.cleanWorktrees);
+  const onClose = useCallback(() => setSettingsOpen(false), [setSettingsOpen]);
   const [tab, setTab] = useState<'ai' | 'repo' | 'env'>('ai');
   const [provider, setProvider] = useState<AiProviderType>('gemini');
   const [baseUrl, setBaseUrl] = useState('');

@@ -1,0 +1,192 @@
+import { create } from 'zustand';
+import { api } from '../api';
+import type { BranchNode, CompareTarget, RepoTreeResponse } from '../types';
+import {
+  VIEWPORT_PRESETS,
+  registerStoreBridge,
+  storeBridge,
+  type ViewportPreset,
+  type WorkspaceMode,
+} from './shared';
+import { useRepoStore } from './repoStore';
+import { useUiStore } from './uiStore';
+
+export interface CompareState {
+  compareBaseRef: string | null;
+  compareTargetRef: string | null;
+  route: string;
+  viewport: ViewportPreset;
+  compareTargets: CompareTarget[];
+  hasSavedSession: boolean;
+
+  setCompareBaseRef: (ref: string | null) => void;
+  setCompareTargetRef: (ref: string | null) => void;
+  setRoute: (route: string) => void;
+  setViewport: (viewport: ViewportPreset) => void;
+  setHasSavedSession: (hasSavedSession: boolean) => void;
+  clearSelection: () => void;
+  swapSelection: () => void;
+  syncSelectionWithTree: (tree: RepoTreeResponse) => void;
+
+  resolveTargetsForPair: (base: string, target: string, autoJump?: boolean) => Promise<string>;
+  selectBase: (ref: string) => Promise<void>;
+  selectTarget: (ref: string) => Promise<void>;
+  togglePick: (ref: string) => void;
+  enterCompare: (baseOverride?: string, targetOverride?: string) => Promise<void>;
+  quickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => Promise<void>;
+  changeMode: (next: WorkspaceMode) => void;
+  applyRoute: (nextRoute: string) => void;
+}
+
+export const useCompareStore = create<CompareState>((set, get) => ({
+  compareBaseRef: null,
+  compareTargetRef: null,
+  route: '/',
+  viewport: VIEWPORT_PRESETS[0],
+  compareTargets: [],
+  hasSavedSession: false,
+
+  setCompareBaseRef: (compareBaseRef) => set({ compareBaseRef }),
+  setCompareTargetRef: (compareTargetRef) => set({ compareTargetRef }),
+  setRoute: (route) => set({ route }),
+  setViewport: (viewport) => set({ viewport }),
+  setHasSavedSession: (hasSavedSession) => set({ hasSavedSession }),
+
+  clearSelection: () => set({ compareBaseRef: null, compareTargetRef: null }),
+
+  swapSelection: () =>
+    set((state) => ({
+      compareBaseRef: state.compareTargetRef,
+      compareTargetRef: state.compareBaseRef,
+    })),
+
+  syncSelectionWithTree: (tree) =>
+    set((state) => ({
+      compareBaseRef:
+        state.compareBaseRef &&
+        (tree.branches.some((b) => b.ref === state.compareBaseRef) ||
+          tree.trunkCommits?.some((c) => c.sha === state.compareBaseRef))
+          ? state.compareBaseRef
+          : tree.baseBranch,
+      compareTargetRef:
+        state.compareTargetRef &&
+        (tree.branches.some((b) => b.ref === state.compareTargetRef) ||
+          tree.trunkCommits?.some((c) => c.sha === state.compareTargetRef))
+          ? state.compareTargetRef
+          : null,
+    })),
+
+  resolveTargetsForPair: async (base, target, autoJump = true) => {
+    try {
+      const res = await api.getCompareTargets(base, target);
+      set({
+        compareTargets: res.targets || [],
+        hasSavedSession: !!res.hasSavedSession,
+      });
+      if (autoJump && res.recommendedRoute) {
+        set({ route: res.recommendedRoute });
+        return res.recommendedRoute;
+      }
+      return get().route;
+    } catch {
+      return get().route;
+    }
+  },
+
+  selectBase: async (ref) => {
+    set({ compareBaseRef: ref });
+    await useRepoStore.getState().ensureStart(ref);
+    const target = get().compareTargetRef;
+    if (target) {
+      void get().resolveTargetsForPair(ref, target, true);
+    }
+  },
+
+  selectTarget: async (ref) => {
+    set({ compareTargetRef: ref });
+    await useRepoStore.getState().ensureStart(ref);
+    const base = get().compareBaseRef;
+    if (base) {
+      void get().resolveTargetsForPair(base, ref, true);
+    }
+  },
+
+  // 在全屏分支树上点选两个节点（A & B）
+  togglePick: (ref) =>
+    set((state) => {
+      if (state.compareBaseRef === ref) {
+        return { compareBaseRef: null };
+      }
+      if (state.compareTargetRef === ref) {
+        return { compareTargetRef: null };
+      }
+      if (!state.compareBaseRef) {
+        return { compareBaseRef: ref };
+      }
+      if (!state.compareTargetRef) {
+        return { compareTargetRef: ref };
+      }
+      // A 与 B 都已选时，点第三个节点直接替换 B
+      return { compareTargetRef: ref };
+    }),
+
+  enterCompare: async (baseOverride, targetOverride) => {
+    const base = baseOverride ?? get().compareBaseRef;
+    const target = targetOverride ?? get().compareTargetRef;
+    if (!base || !target) return;
+    set({ compareBaseRef: base, compareTargetRef: target });
+    useUiStore.getState().setMode('compare');
+    const { ensureStart } = useRepoStore.getState();
+    await Promise.all([
+      get().resolveTargetsForPair(base, target, true),
+      ensureStart(base),
+      ensureStart(target),
+    ]);
+  },
+
+  quickCompareWithBase: async (branch, openAnnotate = false) => {
+    const repo = useRepoStore.getState().repo;
+    if (!repo) return;
+    // 若分支已并入主干或有明确前置对比版本，优先对比其前置版本以直接呈现改动差异
+    const base =
+      branch.aiAnalysis?.comparedToRef && branch.aiAnalysis.comparedToRef !== branch.ref
+        ? branch.aiAnalysis.comparedToRef
+        : repo.baseBranch;
+    if (openAnnotate) {
+      await storeBridge.enterAnnotate?.(base, branch.ref);
+    } else {
+      await get().enterCompare(base, branch.ref);
+    }
+  },
+
+  changeMode: (next) => {
+    if (next === 'compare') {
+      const { compareBaseRef, compareTargetRef } = get();
+      if (compareBaseRef && compareTargetRef) {
+        void get().enterCompare(compareBaseRef, compareTargetRef);
+        return;
+      }
+      if (compareBaseRef) {
+        void useRepoStore.getState().ensureStart(compareBaseRef);
+      }
+    }
+    useUiStore.getState().setMode(next);
+  },
+
+  applyRoute: (nextRoute) => {
+    set({ route: nextRoute });
+    const mode = useUiStore.getState().mode;
+    const { compareBaseRef, compareTargetRef } = get();
+    if (mode === 'annotate' && compareBaseRef && compareTargetRef) {
+      void storeBridge.runAnnotationPair?.(compareBaseRef, compareTargetRef, false, nextRoute);
+    }
+  },
+}));
+
+registerStoreBridge({
+  syncCompareWithTree: (tree) => useCompareStore.getState().syncSelectionWithTree(tree),
+  setDefaultRoute: (route) => useCompareStore.getState().setRoute(route),
+  resetCompareSelection: (baseBranch) =>
+    useCompareStore.setState({ compareBaseRef: baseBranch, compareTargetRef: null }),
+  clearSavedSessionFlag: () => useCompareStore.getState().setHasSavedSession(false),
+});
