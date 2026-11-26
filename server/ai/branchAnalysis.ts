@@ -123,7 +123,19 @@ export async function analyzeBranchEvolution(
         if (!comparedToSha) {
             comparedToSha = parentNode?.sha || await resolveRefToSha(repo, comparedToRef);
         }
-        if (comparedToRef === baseBranch && parentNode && comparedToSha !== parentNode.sha) {
+        if (comparedToSha === sha && !branch.isWorkingTree) {
+            // 该分支已并入主干（merge-base 等于分支自身提交），自动回退到其前一个父提交对比，避免空 Diff
+            try {
+                const prevSha = await git(repo, 'rev-parse', '--verify', `${branch.sha}~1`);
+                comparedToSha = prevSha;
+                comparedToRef = prevSha;
+                comparedToLabel = `上一版本 @ ${prevSha.slice(0, 7)}`;
+            }
+            catch {
+                comparedToLabel = `${baseBranch} @ ${comparedToSha.slice(0, 7)}`;
+            }
+        }
+        else if (comparedToRef === baseBranch && parentNode && comparedToSha !== parentNode.sha) {
             comparedToLabel = `${baseBranch} @ ${comparedToSha.slice(0, 7)}`;
         }
         else {

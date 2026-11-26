@@ -48,6 +48,12 @@ const GEMINI_MODEL_PRESETS = [
   { id: 'gemini-2.0-flash', label: 'gemini-2.0-flash（极速）' },
 ];
 
+const OPENAI_MODEL_PRESETS = [
+  { id: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', label: 'DeepSeek-V4.1-Flash（多模态）' },
+  { id: 'deepseek-v4-pro', baseUrl: 'https://api.deepseek.com/v1', label: 'DeepSeek-V4-Pro' },
+  { id: 'gpt-4o-mini', baseUrl: 'https://api.openai.com/v1', label: 'gpt-4o-mini' },
+];
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   config,
@@ -265,6 +271,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             key={p.id}
                             type="button"
                             onClick={() => setModel(p.id)}
+                            className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
+                            style={{
+                              border: `1px solid ${model === p.id ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                              color: model === p.id ? 'var(--accent)' : 'var(--muted)',
+                              background: model === p.id ? 'var(--accent-soft)' : 'transparent',
+                            }}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {provider === 'openai' && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {OPENAI_MODEL_PRESETS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setModel(p.id);
+                              setBaseUrl(p.baseUrl);
+                            }}
                             className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
                             style={{
                               border: `1px solid ${model === p.id ? 'var(--accent)' : 'var(--hair-strong)'}`,
