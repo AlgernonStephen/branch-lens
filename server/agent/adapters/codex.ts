@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { promisify } from 'node:util';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../../core/processTree.js';
 import { buildCodexMcpConfigArgs } from '../../mcp/codexArgs.js';
+import { isCurrentProcessRuntimeLive } from '../../mcp/runtime.js';
 import type { AgentEventBrief, TaskPlan } from '../../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -375,20 +376,31 @@ export class CodexAdapter implements AgentAdapter {
         return true;
     }
 
-    private resolveMcpArgs(options: CodexRunOptions): string[] {
+    private async resolveMcpArgs(options: CodexRunOptions): Promise<string[]> {
         if (options.enableMcp === false) {
             return [];
         }
-        return options.mcpConfigArgs ?? buildCodexMcpConfigArgs();
+        if (options.mcpConfigArgs !== undefined) {
+            return options.mcpConfigArgs;
+        }
+        const runtimeLive = await isCurrentProcessRuntimeLive();
+        if (!runtimeLive) {
+            await options.onEvent?.(
+                JSON.stringify({ type: 'branch_lens.mcp_skipped', reason: 'runtime_not_listening' }),
+                { ts: new Date().toISOString(), kind: 'status', text: 'MCP 未启用：主服务未监听' }
+            );
+            return [];
+        }
+        return buildCodexMcpConfigArgs();
     }
 
     private buildFreshArgs(
         model: string,
         options: CodexRunOptions,
         prompt: string,
-        images: string[]
+        images: string[],
+        mcpArgs: string[]
     ): string[] {
-        const mcpArgs = this.resolveMcpArgs(options);
         return [
             'exec',
             '--json',
@@ -406,11 +418,11 @@ export class CodexAdapter implements AgentAdapter {
     private buildResumeArgs(
         model: string,
         options: CodexRunOptions,
-        sessionId: string
+        sessionId: string,
+        mcpArgs: string[]
     ): string[] {
         // 注意：codex exec resume 不支持 -s 与 -C；工作目录通过 spawn 的 cwd 传入，沙箱通过 -c sandbox_mode="..." 传入；
         // 将 --output-schema 与 -o 放在 -i 之后，避免 CLI 解析多值参数时误吞位置参数 sessionId。
-        const mcpArgs = this.resolveMcpArgs(options);
         return [
             'exec',
             'resume',
@@ -435,9 +447,10 @@ export class CodexAdapter implements AgentAdapter {
             throw new Error(`无效的 Codex 模型名称：${options.model}`);
         }
 
+        const mcpArgs = await this.resolveMcpArgs(options);
         const safeResumeId = options.resumeSessionId ? validateSafeSessionId(options.resumeSessionId) : undefined;
         if (safeResumeId) {
-            const resumeArgs = this.buildResumeArgs(model, options, safeResumeId);
+            const resumeArgs = this.buildResumeArgs(model, options, safeResumeId, mcpArgs);
             const attempt = await this.executeOnce(options, resumeArgs, true);
             if (
                 attempt.outcome.status === 'failed'
@@ -459,7 +472,8 @@ export class CodexAdapter implements AgentAdapter {
                     model,
                     options,
                     options.fallbackPrompt,
-                    options.fallbackImages ?? options.images
+                    options.fallbackImages ?? options.images,
+                    mcpArgs
                 );
                 const fallbackAttempt = await this.executeOnce(options, freshArgs, false);
                 return {
@@ -475,7 +489,7 @@ export class CodexAdapter implements AgentAdapter {
         const images = options.fallbackPrompt && options.resumeSessionId
             ? (options.fallbackImages ?? options.images)
             : options.images;
-        const freshArgs = this.buildFreshArgs(model, options, prompt, images);
+        const freshArgs = this.buildFreshArgs(model, options, prompt, images, mcpArgs);
         const attempt = await this.executeOnce(options, freshArgs, false);
         return attempt.outcome;
     }

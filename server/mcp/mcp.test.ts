@@ -6,17 +6,19 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { PNG } from 'pngjs';
+import { parse as parseToml } from 'smol-toml';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
 import { InstancePool, validateTaskWorktreeDirectory } from '../runner/pool.js';
-import { createTaskWorktree } from '../agent/taskWorkspace.js';
+import { createTaskWorktree, removeTaskWorktree } from '../agent/taskWorkspace.js';
 import type { TaskRunner } from '../agent/taskRunner.js';
 import type { AgentTask, AnnotationResult } from '../types.js';
 import {
     BRANCH_LENS_MCP_TOOL_NAMES,
     CODEX_MCP_PROMPT_ADDON,
+    buildCodexMcpConfigArgs,
     resolveMcpSpawnEntry
 } from './codexArgs.js';
 import {
@@ -170,16 +172,19 @@ import { readFileSync } from 'node:fs';
 const port = Number(process.env.PORT || 4410);
 const server = http.createServer((req, res) => {
   if (req.url === '/__pid') {
-    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' });
     res.end(String(process.pid));
     return;
   }
   const txt = readFileSync(new URL('./src/App.tsx', import.meta.url), 'utf8');
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', connection: 'close' });
   res.end('<html><body>' + txt + '</body></html>');
 });
 server.listen(port, '127.0.0.1');
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
+process.on('SIGTERM', () => {
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+  server.close(() => process.exit(0));
+});
 `
     );
     await writeFile(
@@ -730,7 +735,7 @@ test('pool.startFromDirectory 路径穿越防护（含软链接逃逸）与 MCP 
     }
 });
 
-test('CodexAdapter 自动注入 BranchLens MCP 配置（仅逐个放行 7 个工具）、prompt 提示语与 agent.enableMcp=false 开关', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('CodexAdapter 自动注入 MCP（含 runtime.json 监听门禁、7 工具逐项放行、TOML 转义往返、prompt 提示语与 enableMcp=false）', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupMcpFixture({ withFakeCodex: true });
     try {
         // 1. 单元测试 resolveMcpSpawnEntry：覆盖开发模式（tsx）与生产模式（dist/cli.js）
@@ -748,7 +753,52 @@ test('CodexAdapter 自动注入 BranchLens MCP 配置（仅逐个放行 7 个工
         assert.equal(prodEntry.command, process.execPath);
         assert.deepEqual(prodEntry.args, [prodCliPath, 'mcp']);
 
-        // 2. 通过 fake-codex 记录 plan（exec）、execute（exec resume）、follow-up（exec resume）与 enableMcp=false 的全部 argv
+        // 2. TOML 转义往返测试（smol-toml）：command / args / BRANCH_LENS_HOME 包含双引号与反斜杠时须精确还原，工具白名单不变
+        const trickyCommand = 'C:\\Program Files\\Node "dev"\\node.exe';
+        const trickyArgs = ['--import', 'C:\\tools\\tsx "quoted"\\index.mjs', 'C:\\repo\\branch "lens"\\server\\cli.ts', 'mcp'];
+        const trickyHome = 'C:\\Users\\Alice "A"\\AppData\\.branch-lens\\home';
+        const generatedArgs = buildCodexMcpConfigArgs({
+            command: trickyCommand,
+            args: trickyArgs,
+            homeDir: trickyHome
+        });
+        const tomlLines: string[] = [];
+        for (let i = 0; i < generatedArgs.length; i += 2) {
+            assert.equal(generatedArgs[i], '-c');
+            tomlLines.push(generatedArgs[i + 1]);
+        }
+        const parsedToml = parseToml(tomlLines.join('\n')) as {
+            approval_policy?: unknown;
+            default_tools_approval_mode?: unknown;
+            mcp_servers: {
+                'branch-lens': {
+                    command: string;
+                    args: string[];
+                    env: { BRANCH_LENS_HOME: string };
+                    tools: Record<string, { approval_mode: string }>;
+                };
+            };
+        };
+        assert.equal(parsedToml.approval_policy, undefined);
+        assert.equal(parsedToml.default_tools_approval_mode, undefined);
+        assert.equal(parsedToml.mcp_servers['branch-lens'].command, trickyCommand);
+        assert.deepEqual(parsedToml.mcp_servers['branch-lens'].args, trickyArgs);
+        assert.equal(parsedToml.mcp_servers['branch-lens'].env.BRANCH_LENS_HOME, trickyHome);
+        assert.deepEqual(
+            Object.keys(parsedToml.mcp_servers['branch-lens'].tools).sort(),
+            [...BRANCH_LENS_MCP_TOOL_NAMES].sort()
+        );
+        for (const toolName of BRANCH_LENS_MCP_TOOL_NAMES) {
+            assert.equal(parsedToml.mcp_servers['branch-lens'].tools[toolName]?.approval_mode, 'approve');
+        }
+
+        // 3. 通过 fake-codex 记录 6 次调用：
+        //    [0] plan（runtime.json 存活且 pid===process.pid）
+        //    [1] execute resume（同上）
+        //    [2] follow-up resume（同上）
+        //    [3] direct（agent.enableMcp=false）
+        //    [4] direct（无 runtime.json，即使 enableMcp=true 也跳过注入并写 status 日志）
+        //    [5] direct（runtime.json 存在但 pid !== process.pid，即使 enableMcp=true 也跳过注入并写 status 日志）
         const logFile = path.join(fx.root, 'codex-mcp-calls.jsonl');
         const scriptFile = path.join(fx.root, 'codex-steps.json');
         await writeFile(scriptFile, JSON.stringify([
@@ -783,13 +833,34 @@ test('CodexAdapter 自动注入 BranchLens MCP 配置（仅逐个放行 7 个工
                 editFile: 'src/App.tsx',
                 editContent: 'export const App = () => <h1>关闭 MCP 后修改</h1>;\n',
                 resultJson: { summary: '关闭 MCP 模式执行完成', changedFiles: ['src/App.tsx'], deviations: [], checks: [], needsHuman: null, notes: null }
+            },
+            {
+                jsonl: [{ type: 'turn.completed' }],
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1>无 runtime.json 修改</h1>;\n',
+                resultJson: { summary: '无 runtime.json 执行完成', changedFiles: ['src/App.tsx'], deviations: [], checks: [], needsHuman: null, notes: null }
+            },
+            {
+                jsonl: [{ type: 'turn.completed' }],
+                editFile: 'src/App.tsx',
+                editContent: 'export const App = () => <h1>PID 不匹配修改</h1>;\n',
+                resultJson: { summary: 'PID 不匹配执行完成', changedFiles: ['src/App.tsx'], deviations: [], checks: [], needsHuman: null, notes: null }
             }
         ]));
         process.env.FAKE_CODEX_LOG_FILE = logFile;
         process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
 
-        const { app, store, pool, taskRunner } = createApp({
+        const token = generateMcpToken();
+        await writeRuntimeInfo({
+            port: 4950,
+            pid: process.pid,
+            token,
+            startedAt: new Date().toISOString()
+        });
+
+        const { app, store, pool, taskStore, taskRunner } = createApp({
             serverPort: 4950,
+            mcpToken: token,
             taskVerifyCheckOtherRoutes: false
         });
         activePools.add(pool);
@@ -854,6 +925,59 @@ test('CodexAdapter 自动注入 BranchLens MCP 配置（仅逐个放行 7 个工
         assert.equal(directRes.status, 201);
         await taskRunner.waitForIdle();
 
+        // 重新开启 agent.enableMcp=true，测试门禁场景 1：无 runtime.json → 跳过注入且记录「MCP 未启用：主服务未监听」
+        const reEnableRes = await app.request('/api/config', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent: { enableMcp: true } })
+        });
+        assert.equal(reEnableRes.status, 200);
+        await removeRuntimeInfo(process.pid);
+
+        const noRuntimeTask = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'No Runtime JSON',
+                instruction: '无 runtime.json 时执行任务',
+                sourceRef: 'main',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+        const noRuntimeEvents = await taskStore.readEvents(fx.hash, noRuntimeTask.id);
+        assert.ok(
+            noRuntimeEvents.some(e => e.kind === 'status' && e.text === 'MCP 未启用：主服务未监听'),
+            '无 runtime.json 时应写入 status 日志「MCP 未启用：主服务未监听」'
+        );
+
+        // 测试门禁场景 2：runtime.json 存在且指向另一个存活 PID（process.ppid !== process.pid）→ 同样跳过注入并记录 status 日志
+        const otherPid = process.ppid > 0 && process.ppid !== process.pid ? process.ppid : process.pid + 99999;
+        await writeRuntimeInfo({
+            port: 4950,
+            pid: otherPid,
+            token,
+            startedAt: new Date().toISOString()
+        });
+        const wrongPidTask = await (await app.request('/api/tasks', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                kind: 'code-change',
+                title: 'Wrong Runtime PID',
+                instruction: 'runtime PID 不匹配时执行任务',
+                sourceRef: 'main',
+                mode: 'direct'
+            })
+        })).json() as AgentTask;
+        await taskRunner.waitForIdle();
+        const wrongPidEvents = await taskStore.readEvents(fx.hash, wrongPidTask.id);
+        assert.ok(
+            wrongPidEvents.some(e => e.kind === 'status' && e.text === 'MCP 未启用：主服务未监听'),
+            'runtime.json PID 不匹配时应写入 status 日志「MCP 未启用：主服务未监听」'
+        );
+
         const calls = (await readFile(logFile, 'utf8'))
             .trim()
             .split('\n')
@@ -863,11 +987,13 @@ test('CodexAdapter 自动注入 BranchLens MCP 配置（仅逐个放行 7 个工
                 configOverrides: string[];
                 prompt: string;
             });
-        assert.equal(calls.length, 4);
+        assert.equal(calls.length, 6);
         assert.equal(calls[0].isResume, false);
         assert.equal(calls[1].isResume, true);
         assert.equal(calls[2].isResume, true);
         assert.equal(calls[3].isResume, false);
+        assert.equal(calls[4].isResume, false);
+        assert.equal(calls[5].isResume, false);
 
         const expectedTools = [...BRANCH_LENS_MCP_TOOL_NAMES].sort();
         for (const call of calls.slice(0, 3)) {
@@ -896,13 +1022,19 @@ test('CodexAdapter 自动注入 BranchLens MCP 配置（仅逐个放行 7 个工
         assert.ok(calls[1].prompt.includes(CODEX_MCP_PROMPT_ADDON), 'execute 提示词在 enableMcp=true 时应包含 MCP 自查说明');
         assert.ok(calls[2].prompt.includes(CODEX_MCP_PROMPT_ADDON), 'followup 提示词在 enableMcp=true 时应包含 MCP 自查说明');
 
-        // enableMcp=false 时不应注入任何 mcp_servers.branch-lens.* 配置或提示词
-        assert.equal(
-            calls[3].configOverrides.filter(c => c.startsWith('mcp_servers.branch-lens.')).length,
-            0,
-            'agent.enableMcp=false 时不应注入 MCP -c 参数'
-        );
-        assert.ok(!calls[3].prompt.includes(CODEX_MCP_PROMPT_ADDON), 'agent.enableMcp=false 时提示词不应包含 MCP 自查说明');
+        // enableMcp=false、无 runtime.json、PID 不匹配三种场景均不得注入任何 mcp_servers 参数或提示词
+        for (const [label, call] of [
+            ['enableMcp=false', calls[3]],
+            ['无 runtime.json', calls[4]],
+            ['runtime PID 不匹配', calls[5]]
+        ] as const) {
+            assert.equal(
+                call.configOverrides.filter(c => c.startsWith('mcp_servers.')).length,
+                0,
+                `${label} 时不应注入任何 mcp_servers -c 参数`
+            );
+            assert.ok(!call.prompt.includes(CODEX_MCP_PROMPT_ADDON), `${label} 时提示词不应包含 MCP 自查说明`);
+        }
     }
     finally {
         await fx.cleanup();
@@ -916,7 +1048,7 @@ test('运行中调用 complete_task 仅写入 completionIntent、保持 running 
         const now = new Date().toISOString();
         await writeRuntimeInfo({ port: 4950, pid: process.pid, token, startedAt: now });
 
-        const { app, store, pool, taskStore, taskRunner } = createApp({
+        const { app, store, pool, taskStore, taskRunner, bus } = createApp({
             serverPort: 4950,
             mcpToken: token,
             taskVerifyCheckOtherRoutes: false
@@ -924,6 +1056,26 @@ test('运行中调用 complete_task 仅写入 completionIntent、保持 running 
         activePools.add(pool);
         activeRunners.add(taskRunner);
         await store.select(fx.repoDir);
+
+        // 事件驱动屏障：等待 fake-codex 输出 thread.started（在阻塞于 FAKE_CODEX_WAIT_FILE 之前立即发出）
+        const waitForFakeCodexStarted = (taskId: string) => new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                unsub();
+                reject(new Error(`等待任务 ${taskId} 的 fake-codex 启动超时`));
+            }, 15000);
+            const unsub = bus.subscribe((ev) => {
+                const payload = ev.data as { taskId?: string; event?: { text?: string } } | undefined;
+                if (ev.type === 'task:log' && payload?.taskId === taskId && payload?.event?.text?.includes('Codex 会话已启动')) {
+                    clearTimeout(timer);
+                    unsub();
+                    resolve();
+                }
+            });
+        });
+
+        const startJsonlFile = path.join(fx.root, 'started.jsonl');
+        await writeFile(startJsonlFile, `${JSON.stringify({ type: 'thread.started', thread_id: 'thr_defer_01' })}\n`);
+        process.env.FAKE_CODEX_JSONL_FILE = startJsonlFile;
 
         const { client, close } = await connectInMemoryMcp({
             fetchFn: makeAppFetch(app)
@@ -958,22 +1110,10 @@ test('运行中调用 complete_task 仅写入 completionIntent、保持 running 
                 })
             })).json() as AgentTask;
 
-            // 等待 fake-codex 启动并阻塞在 gateA，同时任务已进入 running 且创建了 worktree
-            let pidA = 0;
-            let runningTaskA: AgentTask | null = null;
-            const deadlineA = Date.now() + 15000;
-            while (Date.now() < deadlineA) {
-                const cur = await taskStore.get(fx.hash, taskA.id);
-                if (cur?.status === 'running' && cur.worktreePath && await pathExists(pidFileA)) {
-                    pidA = Number((await readFile(pidFileA, 'utf8')).trim());
-                    if (pidA > 0) {
-                        runningTaskA = cur;
-                        break;
-                    }
-                }
-                await new Promise(r => setTimeout(r, 30));
-            }
-            assert.ok(runningTaskA && pidA > 0, 'fake-codex 应在运行中阻塞等待');
+            await waitForFakeCodexStarted(taskA.id);
+            const runningTaskA = await taskStore.get(fx.hash, taskA.id);
+            const pidA = Number((await readFile(pidFileA, 'utf8')).trim());
+            assert.ok(runningTaskA?.worktreePath && pidA > 0, 'fake-codex 应在运行中阻塞等待');
             trackedPids.add(pidA);
             assert.equal(isPidAlive(pidA), true);
 
@@ -1043,17 +1183,8 @@ test('运行中调用 complete_task 仅写入 completionIntent、保持 running 
                 })
             })).json() as AgentTask;
 
-            let pidB = 0;
-            const deadlineB = Date.now() + 15000;
-            while (Date.now() < deadlineB) {
-                const cur = await taskStore.get(fx.hash, taskB.id);
-                if (cur?.status === 'running' && cur.worktreePath && await pathExists(pidFileB)) {
-                    pidB = Number((await readFile(pidFileB, 'utf8')).trim());
-                    if (pidB > 0)
-                        break;
-                }
-                await new Promise(r => setTimeout(r, 30));
-            }
+            await waitForFakeCodexStarted(taskB.id);
+            const pidB = Number((await readFile(pidFileB, 'utf8')).trim());
             assert.ok(pidB > 0);
             trackedPids.add(pidB);
 
@@ -1150,7 +1281,9 @@ test('采纳、拒绝、重试清理统一先停止任务预览并释放端口�
             assert.equal(inst.status, 'ready', inst.error || undefined);
             assert.ok(inst.upstreamPort && inst.proxyPort);
 
-            const pidResp = await fetch(`http://127.0.0.1:${inst.upstreamPort}/__pid`);
+            const pidResp = await fetch(`http://127.0.0.1:${inst.upstreamPort}/__pid`, {
+                headers: { connection: 'close' }
+            });
             const previewPid = Number((await pidResp.text()).trim());
             assert.ok(Number.isInteger(previewPid) && previewPid > 0);
             trackedPids.add(previewPid);
@@ -1252,6 +1385,148 @@ test('采纳、拒绝、重试清理统一先停止任务预览并释放端口�
     }
     finally {
         failTerminate = false;
+        await fx.cleanup();
+    }
+});
+
+test('预览主进程立即退出但孙进程仍存活（忽略 SIGTERM）时：pendingGroups 保留 pgid，确认整组 SIGKILL 退出前绝不删除 worktree', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupMcpFixture();
+    const savedEnv = {
+        GRANDCHILD_PID_FILE: process.env.GRANDCHILD_PID_FILE,
+        GRANDCHILD_SIGTERM_FILE: process.env.GRANDCHILD_SIGTERM_FILE,
+        GRANDCHILD_SCRIPT: process.env.GRANDCHILD_SCRIPT
+    };
+    try {
+        const grandchildPidFile = path.join(fx.root, 'grandchild.pid');
+        const sigtermSeenFile = path.join(fx.root, 'grandchild.sigterm');
+        const grandchildScript = path.join(fx.root, 'grandchild.mjs');
+        await writeFile(
+            grandchildScript,
+            `import { writeFileSync } from 'node:fs';
+const pidFile = process.env.GRANDCHILD_PID_FILE;
+const sigtermFile = process.env.GRANDCHILD_SIGTERM_FILE;
+process.on('SIGTERM', () => {
+  writeFileSync(sigtermFile, 'ignored\\n');
+});
+writeFileSync(pidFile, String(process.pid));
+setInterval(() => {}, 60000);
+`
+        );
+        const orphanLauncherScript = path.join(fx.repoDir, 'orphan-preview.mjs');
+        await writeFile(
+            orphanLauncherScript,
+            `import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+const grandchildPidFile = process.env.GRANDCHILD_PID_FILE;
+const grandchildScript = process.env.GRANDCHILD_SCRIPT;
+// 留在主进程的 detached 进程组内，主进程随即退出以模拟子孙进程逃逸主进程生命周期的场景
+const child = spawn(process.execPath, [grandchildScript], {
+  detached: false,
+  stdio: 'ignore',
+  env: process.env
+});
+child.unref();
+const deadline = Date.now() + 5000;
+while (!existsSync(grandchildPidFile) && Date.now() < deadline) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+}
+process.exit(0);
+`
+        );
+        gitSync(fx.repoDir, ['add', 'orphan-preview.mjs']);
+        gitSync(fx.repoDir, ['commit', '-m', 'add orphan preview launcher']);
+
+        process.env.GRANDCHILD_PID_FILE = grandchildPidFile;
+        process.env.GRANDCHILD_SIGTERM_FILE = sigtermSeenFile;
+        process.env.GRANDCHILD_SCRIPT = grandchildScript;
+
+        let grandchildPid = 0;
+        let removeCalled = false;
+        let grandchildAliveAtRemoveTime: boolean | null = null;
+        let sigtermSeenAtRemoveTime = false;
+        let pendingGroupAtRemoveTime: boolean | null = null;
+        let dirKey = '';
+
+        const { app, store, pool, taskStore, taskRunner } = createApp({
+            serverPort: 4950,
+            poolTerminateOptions: { graceMs: 300 },
+            taskRemoveWorktreeFn: async (repo, wtPath) => {
+                removeCalled = true;
+                grandchildAliveAtRemoveTime = grandchildPid > 0 ? isPidAlive(grandchildPid) : null;
+                sigtermSeenAtRemoveTime = await pathExists(sigtermSeenFile);
+                pendingGroupAtRemoveTime = pool.hasPendingGroup(dirKey);
+                await removeTaskWorktree(repo, wtPath);
+            }
+        });
+        activePools.add(pool);
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const id = 'pgid01';
+        dirKey = `dir:${fx.hash}:${id}`;
+        const wt = await createTaskWorktree(fx.repoDir, id, 'main');
+        await writeFile(path.join(wt.worktreePath, 'src', 'App.tsx'), 'export const App = () => <h1>PGID 测试</h1>;\n');
+        const branchName = `bl/task-${id}-pgid`;
+        gitSync(wt.worktreePath, ['add', 'src/App.tsx']);
+        gitSync(wt.worktreePath, ['commit', '-m', 'bl: pgid test']);
+        const commitSha = gitSync(wt.worktreePath, ['rev-parse', 'HEAD']);
+        gitSync(fx.repoDir, ['branch', '-f', branchName, commitSha]);
+
+        const now = new Date().toISOString();
+        await taskStore.create({
+            id,
+            repoHash: fx.hash,
+            kind: 'code-change',
+            title: 'PGID 孤儿孙进程清理测试',
+            instruction: '测试 pendingGroups',
+            sourceRef: 'main',
+            taskBranch: branchName,
+            taskBranchSha: commitSha,
+            worktreePath: wt.worktreePath,
+            context: { route: '/' },
+            mode: 'direct',
+            agent: 'codex',
+            status: 'done',
+            processExitConfirmed: true,
+            createdAt: now,
+            updatedAt: now
+        });
+
+        // 启动假预览：主进程立即退出（实例变为 error 且 children 已清空），但孙进程仍留在进程组中并忽略 SIGTERM
+        const inst = await pool.startFromDirectory(wt.worktreePath, '孤儿孙进程预览', {
+            repo: fx.repoDir,
+            waitReady: true,
+            config: { devCommand: 'node orphan-preview.mjs' }
+        });
+        assert.equal(inst.status, 'error', '主进程立即退出后实例状态应为 error');
+        assert.equal(pool.hasPendingGroup(dirKey), true, '主进程退出后但孙进程存活时，pendingGroups 必须保留 pgid');
+
+        grandchildPid = Number((await readFile(grandchildPidFile, 'utf8')).trim());
+        assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+        trackedPids.add(grandchildPid);
+        assert.equal(isPidAlive(grandchildPid), true, '孙进程此时必须仍在运行');
+
+        // 触发拒绝清理：必须先通过 pendingGroups 终止整组（SIGTERM 被忽略 → 升级 SIGKILL → 确认 ESRCH），随后才调用 removeWorktreeFn
+        const rejectRes = await app.request(`/api/tasks/${id}/reject`, { method: 'POST' });
+        assert.equal(rejectRes.status, 200);
+        const rejected = await rejectRes.json() as AgentTask;
+        assert.equal(rejected.status, 'rejected');
+        assert.equal(rejected.worktreePath, null);
+        assert.equal(rejected.cleanupError, null);
+        assert.equal(removeCalled, true, '确认整组退出后应调用 removeWorktreeFn 删除 worktree');
+        assert.equal(grandchildAliveAtRemoveTime, false, '进入 removeWorktreeFn 前孙进程必须已被 SIGKILL 并确认退出');
+        assert.equal(sigtermSeenAtRemoveTime, true, '孙进程应先收到并忽略了 SIGTERM，再被升级为 SIGKILL');
+        assert.equal(pendingGroupAtRemoveTime, false, '确认 ESRCH 后 pendingGroups 必须已清理');
+        assert.equal(isPidAlive(grandchildPid), false);
+        assert.equal(await pathExists(wt.worktreePath), false);
+    }
+    finally {
+        for (const [k, v] of Object.entries(savedEnv)) {
+            if (v === undefined)
+                delete process.env[k];
+            else
+                process.env[k] = v;
+        }
         await fx.cleanup();
     }
 });

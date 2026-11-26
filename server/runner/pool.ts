@@ -98,6 +98,22 @@ export interface StartInstanceHooks {
 }
 
 export async function findFreePort(reserved: Set<number>) {
+    // 优先向内核申请临时空闲端口，避免并发进程同时扫描固定起始端口（4410）造成跨进程端口竞争
+    for (let attempt = 0; attempt < 32; attempt++) {
+        const port = await new Promise<number | null>(resolve => {
+            const server = net.createServer();
+            server.once('error', () => resolve(null));
+            server.listen(0, '127.0.0.1', () => {
+                const addr = server.address();
+                const picked = addr && typeof addr === 'object' ? addr.port : null;
+                server.close(() => resolve(picked));
+            });
+        });
+        if (port && !reserved.has(port)) {
+            reserved.add(port);
+            return port;
+        }
+    }
     for (let n = 4410; n <= 65535; n++) {
         if (reserved.has(n))
             continue;
@@ -118,6 +134,12 @@ export class InstancePool extends EventEmitter {
     instances = new Map<string, PreviewInstance>();
     private children = new Map<string, ChildProcess>();
     private childExits = new Map<string, Promise<void>>();
+    /**
+     * 预览进程组映射（ref → { pgid, worktreePath }）：
+     * 主进程退出时若同组子孙进程尚未退出（`kill(-pgid, 0)` 未返回 ESRCH），仍保留该 pgid，
+     * 直到确认整组彻底退出（ESRCH）后才移除。
+     */
+    private pendingGroups = new Map<string, { pgid: number; worktreePath: string | null }>();
     private installControllers = new Map<string, AbortController>();
     private installTasks = new Map<string, Promise<void>>();
     private proxies = new Map<string, Awaited<ReturnType<typeof createProxy>>>();
@@ -127,11 +149,11 @@ export class InstancePool extends EventEmitter {
     private reserved = new Set<number>();
     private sessionStore?: RepoSessionStore;
     private readonly allowedParentOrigins: readonly string[];
-    private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
+    private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>;
     constructor(
         sessionStore?: RepoSessionStore,
         allowedParentOrigins: readonly string[] = [],
-        terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>
+        terminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>
     ) {
         super();
         this.sessionStore = sessionStore;
@@ -140,13 +162,18 @@ export class InstancePool extends EventEmitter {
         const cleanup = () => {
             for (const ac of this.installControllers.values())
                 ac.abort();
+            const pgids = new Set<number>();
             for (const p of this.children.values())
                 if (p.pid)
-                    try {
-                        process.kill(-p.pid, 'SIGTERM');
-                    }
-                    catch {
-                    }
+                    pgids.add(p.pid);
+            for (const g of this.pendingGroups.values())
+                pgids.add(g.pgid);
+            for (const pgid of pgids)
+                try {
+                    process.kill(-pgid, 'SIGTERM');
+                }
+                catch {
+                }
             for (const p of this.proxies.values())
                 void p.close();
         };
@@ -154,6 +181,22 @@ export class InstancePool extends EventEmitter {
     }
     getAllowedParentOrigins(): readonly string[] {
         return this.allowedParentOrigins;
+    }
+    hasPendingGroup(ref: string): boolean {
+        return this.pendingGroups.has(ref);
+    }
+    private isProcessGroupGone(pgid: number): boolean {
+        if (process.platform === 'win32' && !this.terminateOptions?.killFn) {
+            return false;
+        }
+        const killFn = this.terminateOptions?.killFn ?? ((p: number, sig: NodeJS.Signals | 0) => process.kill(p, sig));
+        try {
+            killFn(-pgid, 0);
+            return false;
+        }
+        catch (err) {
+            return (err as NodeJS.ErrnoException).code === 'ESRCH';
+        }
     }
     private update(i: PreviewInstance, status: PreviewInstance['status'], message: string) {
         i.status = status;
@@ -182,7 +225,7 @@ export class InstancePool extends EventEmitter {
                 return this.pending.get(ref)!;
             return existing;
         }
-        if (existing)
+        if (existing || this.pendingGroups.has(ref))
             await this.stop(ref);
         const i: PreviewInstance = {
             id: randomUUID(),
@@ -240,7 +283,7 @@ export class InstancePool extends EventEmitter {
                 return this.pending.get(key)!;
             return existing;
         }
-        if (existing)
+        if (existing || this.pendingGroups.has(key))
             await this.stop(key);
 
         const i: PreviewInstance = {
@@ -437,6 +480,9 @@ export class InstancePool extends EventEmitter {
             stdio: ['ignore', 'pipe', 'pipe']
         });
         this.children.set(i.ref, child);
+        if (child.pid && child.pid > 0) {
+            this.pendingGroups.set(i.ref, { pgid: child.pid, worktreePath: cwd });
+        }
         const exitDone = new Promise<void>((resolve) => {
             child.once('close', () => resolve());
             child.once('error', () => resolve());
@@ -455,6 +501,10 @@ export class InstancePool extends EventEmitter {
                 this.children.delete(i.ref);
             if (this.childExits.get(i.ref) === exitDone)
                 this.childExits.delete(i.ref);
+            // 仅当整个进程组返回 ESRCH 时才移除 pendingGroups，否则保留 pgid 供 stopUnlocked/stopByWorktreePath 清理残留子孙进程
+            if (child.pid && this.pendingGroups.get(i.ref)?.pgid === child.pid && this.isProcessGroupGone(child.pid)) {
+                this.pendingGroups.delete(i.ref);
+            }
             if (!isAborted() && !['stopped', 'error'].includes(i.status)) {
                 i.error = '预览进程已退出';
                 this.update(i, 'error', i.error);
@@ -463,10 +513,14 @@ export class InstancePool extends EventEmitter {
         const deadline = Date.now() + 45000;
         while (Date.now() < deadline && i.status === 'starting' && !isAborted()) {
             const ready = await new Promise<boolean>(r => {
-                const req = http.get(`http://127.0.0.1:${upstream}/`, res => {
-                    res.resume();
-                    r(true);
-                });
+                const req = http.get(
+                    `http://127.0.0.1:${upstream}/`,
+                    { agent: false, headers: { connection: 'close' } },
+                    res => {
+                        res.resume();
+                        r(true);
+                    }
+                );
                 req.on('error', () => r(false));
                 req.setTimeout(500, () => req.destroy());
             });
@@ -482,16 +536,24 @@ export class InstancePool extends EventEmitter {
             throw new Error('预览服务启动超时');
     }
 
-    /** 停止绑定到指定工作区路径的全部预览实例（供工作区清理前调用，不获取仓库锁） */
+    /** 停止绑定到指定工作区路径的全部预览实例与残留进程组（供工作区清理前调用，不获取仓库锁） */
     async stopByWorktreePath(worktreePath: string): Promise<void> {
         const resolved = await fs.realpath(worktreePath).catch(() => path.resolve(worktreePath));
-        const targets: string[] = [];
+        const targets = new Set<string>();
         for (const [ref, inst] of this.instances.entries()) {
             if (!inst.worktreePath)
                 continue;
             const instPath = await fs.realpath(inst.worktreePath).catch(() => path.resolve(inst.worktreePath!));
             if (instPath === resolved) {
-                targets.push(ref);
+                targets.add(ref);
+            }
+        }
+        for (const [ref, group] of this.pendingGroups.entries()) {
+            if (!group.worktreePath)
+                continue;
+            const groupPath = await fs.realpath(group.worktreePath).catch(() => path.resolve(group.worktreePath!));
+            if (groupPath === resolved) {
+                targets.add(ref);
             }
         }
         for (const ref of targets) {
@@ -662,6 +724,9 @@ export class InstancePool extends EventEmitter {
                 stdio: ['ignore', 'pipe', 'pipe']
             });
             this.children.set(i.ref, child);
+            if (child.pid && child.pid > 0) {
+                this.pendingGroups.set(i.ref, { pgid: child.pid, worktreePath: cwd });
+            }
             const exitDone = new Promise<void>((resolve) => {
                 child.once('close', () => resolve());
                 child.once('error', () => resolve());
@@ -680,6 +745,9 @@ export class InstancePool extends EventEmitter {
                     this.children.delete(i.ref);
                 if (this.childExits.get(i.ref) === exitDone)
                     this.childExits.delete(i.ref);
+                if (child.pid && this.pendingGroups.get(i.ref)?.pgid === child.pid && this.isProcessGroupGone(child.pid)) {
+                    this.pendingGroups.delete(i.ref);
+                }
                 if (!isAborted() && !['stopped', 'error'].includes(i.status)) {
                     i.error = '预览进程已退出';
                     this.update(i, 'error', i.error);
@@ -688,10 +756,14 @@ export class InstancePool extends EventEmitter {
             const deadline = Date.now() + 45000;
             while (Date.now() < deadline && i.status === 'starting' && !isAborted()) {
                 const ready = await new Promise<boolean>(r => {
-                    const req = http.get(`http://127.0.0.1:${upstream}/`, res => {
-                        res.resume();
-                        r(true);
-                    });
+                    const req = http.get(
+                        `http://127.0.0.1:${upstream}/`,
+                        { agent: false, headers: { connection: 'close' } },
+                        res => {
+                            res.resume();
+                            r(true);
+                        }
+                    );
                     req.on('error', () => r(false));
                     req.setTimeout(500, () => req.destroy());
                 });
@@ -742,14 +814,17 @@ export class InstancePool extends EventEmitter {
             await installTask;
         }
 
-        // 2. 若有运行中的预览子进程，可靠终止整个进程树并等待退出（终止失败时直接抛出，阻止上层删除 worktree）
+        // 2. 若有运行中的预览子进程或已退出主进程但仍存活的子孙进程组，可靠终止整个进程树并确认整组退出（ESRCH）；
+        //    终止失败时保留 pendingGroups 并直接抛出，阻止上层删除 worktree。
         const child = this.children.get(ref);
         const childExit = this.childExits.get(ref);
-        if (child?.pid) {
+        const pendingGroup = this.pendingGroups.get(ref);
+        const targetPid = child?.pid ?? pendingGroup?.pgid;
+        if (targetPid) {
             try {
-                await terminateProcessTree(child.pid, {
-                    ...this.terminateOptions,
+                await terminateProcessTree(targetPid, {
                     graceMs: 2500,
+                    ...this.terminateOptions,
                     initialSignal: 'SIGTERM'
                 });
             }
@@ -761,6 +836,9 @@ export class InstancePool extends EventEmitter {
                     this.update(i, 'error', `停止预览进程失败：${detail}`);
                 }
                 throw err;
+            }
+            if (this.pendingGroups.get(ref)?.pgid === targetPid) {
+                this.pendingGroups.delete(ref);
             }
         }
         if (childExit) {
@@ -785,7 +863,8 @@ export class InstancePool extends EventEmitter {
         return this.stopUnlocked(ref);
     }
     async stopAllUnlocked() {
-        await Promise.all([...this.instances.keys()].map(r => this.stopUnlocked(r)));
+        const allRefs = new Set<string>([...this.instances.keys(), ...this.pendingGroups.keys()]);
+        await Promise.all([...allRefs].map(r => this.stopUnlocked(r)));
     }
     async stopAll() {
         return this.stopAllUnlocked();

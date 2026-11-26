@@ -84,8 +84,8 @@ export interface AppContextOptions {
     mcpToken?: string;
     /** 测试注入钩子：替代真实 Playwright 截图 */
     mcpCapturePageFn?: typeof capturePage;
-    /** 测试注入钩子：覆盖 InstancePool 进程树终止实现（如注入预览进程终止失败） */
-    poolTerminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
+    /** 测试注入钩子：覆盖 InstancePool 进程树终止实现（如注入预览进程终止失败或调整宽限期） */
+    poolTerminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>;
 }
 
 export interface AppContext {

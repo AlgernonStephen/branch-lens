@@ -125,3 +125,16 @@ export async function readLiveRuntimeInfo(opts: {
         startedAt: typeof obj.startedAt === 'string' ? obj.startedAt : ''
     };
 }
+
+/**
+ * 判断当前进程是否已作为主服务监听并写入了有效的 `runtime.json`（`pid === process.pid`）。
+ * 仅当返回 `true` 时，才允许向 Codex 注入 BranchLens MCP Server 与提示词，避免进程内测试/未监听场景误报「请先启动 BranchLens」。
+ */
+export async function isCurrentProcessRuntimeLive(opts: {
+    expectedPid?: number;
+    checkPid?: (pid: number) => boolean;
+} = {}): Promise<boolean> {
+    const expectedPid = opts.expectedPid ?? process.pid;
+    const info = await readLiveRuntimeInfo({ checkPid: opts.checkPid });
+    return info !== null && info.pid === expectedPid;
+}

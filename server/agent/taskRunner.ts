@@ -48,6 +48,7 @@ import {
 import { getPromptFilePath, loadPromptTemplate, renderTemplate } from './prompts/loader.js';
 import type { AgentAdapter, CodexSandboxMode, CodexStructuredResult } from './adapters/codex.js';
 import { CODEX_MCP_PROMPT_ADDON } from '../mcp/codexArgs.js';
+import { isCurrentProcessRuntimeLive } from '../mcp/runtime.js';
 import {
     normalizeVerification,
     type AcceptTaskRequest,
@@ -1511,7 +1512,19 @@ export class TaskRunner {
                 this.store.public(),
                 this.store.effectiveAgent()
             ]);
-            const enableMcp = agentConfig.enableMcp !== false;
+            const configEnableMcp = agentConfig.enableMcp !== false;
+            let enableMcp = false;
+            if (configEnableMcp) {
+                if (await isCurrentProcessRuntimeLive()) {
+                    enableMcp = true;
+                }
+                else {
+                    await emitEvent(
+                        JSON.stringify({ type: 'branch_lens.mcp_skipped', reason: 'runtime_not_listening' }),
+                        { ts: new Date().toISOString(), kind: 'status', text: 'MCP 未启用：主服务未监听' }
+                    );
+                }
+            }
             const mcpAddon = enableMcp ? CODEX_MCP_PROMPT_ADDON : '';
 
             // 2. 确保独立 detached worktree 存在（plan/direct 创建，approve/reject-plan/follow-up 复用）
