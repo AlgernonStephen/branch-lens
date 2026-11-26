@@ -190,4 +190,44 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     );
     expect(keyInput.value).toBe('');
   });
+
+  it('隐藏 Tab 中存在无效输入时，点击保存按钮自动切回对应 Tab 并聚焦该字段且不调用保存接口', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const repoTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '项目启动参数',
+    )!;
+    const aiTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'AI 批注模型',
+    )!;
+
+    // 切到项目启动参数 Tab 填入超出 max=8 的值 9
+    await act(async () => {
+      repoTabBtn.click();
+    });
+    const maxInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(maxInput, '9');
+    });
+
+    // 切回 AI Tab 并真实点击“保存配置”提交按钮
+    await act(async () => {
+      aiTabBtn.click();
+    });
+    expect(aiTabBtn.getAttribute('aria-selected')).toBe('true');
+
+    const saveBtn = Array.from(container.querySelectorAll('button[type="submit"]'))[0] as HTMLButtonElement;
+    await act(async () => {
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(repoTabBtn.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(maxInput);
+  });
 });

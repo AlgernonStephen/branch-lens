@@ -26,6 +26,7 @@ export const SettingsModal: React.FC = () => {
 
   const aiTabRef = useRef<AiSettingsTabHandle>(null);
   const repoTabRef = useRef<RepoSettingsTabHandle>(null);
+  const invalidHandledRef = useRef(false);
 
   useEffect(() => {
     if (!config || !open) return;
@@ -42,6 +43,28 @@ export const SettingsModal: React.FC = () => {
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const handleInvalidCapture = (e: React.FormEvent<HTMLFormElement>) => {
+    if (invalidHandledRef.current) return;
+    const target = e.target as HTMLElement | null;
+    const tabContainer = target?.closest?.('[data-settings-tab]') as HTMLElement | null;
+    const ownerTab = tabContainer?.getAttribute('data-settings-tab') as SettingsTabId | null;
+    if (ownerTab && ownerTab !== tab) {
+      invalidHandledRef.current = true;
+      setTab(ownerTab);
+      setTimeout(() => {
+        invalidHandledRef.current = false;
+        target?.focus();
+        if (
+          target &&
+          'reportValidity' in target &&
+          typeof (target as HTMLInputElement).reportValidity === 'function'
+        ) {
+          (target as HTMLInputElement).reportValidity();
+        }
+      }, 0);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,7 +119,11 @@ export const SettingsModal: React.FC = () => {
           ))}
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 space-y-4">
+        <form
+          onInvalidCapture={handleInvalidCapture}
+          onSubmit={(e) => void handleSubmit(e)}
+          className="p-5 space-y-4"
+        >
           {/* 三个 Tab 在弹窗打开期间均保持挂载，切换 Tab 不丢失未保存表单输入 */}
           <AiSettingsTab ref={aiTabRef} open={open} hidden={tab !== 'ai'} config={config} />
           <RepoSettingsTab ref={repoTabRef} open={open} hidden={tab !== 'repo'} config={config} />

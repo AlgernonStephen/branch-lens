@@ -8,7 +8,11 @@ interface EnvTabProps {
 }
 
 export const EnvTab: React.FC<EnvTabProps> = ({ hidden, config, onCleanWorktrees }) => (
-  <div className={hidden ? 'hidden' : 'space-y-4 text-xs'} aria-hidden={hidden || undefined}>
+  <div
+    data-settings-tab="env"
+    className={hidden ? 'hidden' : 'space-y-4 text-xs'}
+    aria-hidden={hidden || undefined}
+  >
     <div className="pb-3" style={{ borderBottom: '1px solid var(--hair)' }}>
       <div className="caps mb-1">当前工作仓库</div>
       <div className="mono break-all">{config?.activeRepoPath || '尚未选择'}</div>

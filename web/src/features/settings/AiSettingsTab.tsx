@@ -86,7 +86,11 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
     };
 
     return (
-      <div className={hidden ? 'hidden' : 'space-y-4'} aria-hidden={hidden || undefined}>
+      <div
+        data-settings-tab="ai"
+        className={hidden ? 'hidden' : 'space-y-4'}
+        aria-hidden={hidden || undefined}
+      >
         <div>
           <div className="caps mb-2">服务商</div>
           <div className="grid grid-cols-2 gap-2">

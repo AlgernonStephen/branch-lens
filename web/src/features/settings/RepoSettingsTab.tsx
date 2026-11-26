@@ -49,7 +49,11 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
     );
 
     return (
-      <div className={hidden ? 'hidden' : 'space-y-4'} aria-hidden={hidden || undefined}>
+      <div
+        data-settings-tab="repo"
+        className={hidden ? 'hidden' : 'space-y-4'}
+        aria-hidden={hidden || undefined}
+      >
         <div>
           <label className="caps block mb-1">自定义启动命令（留空自动识别 Vite）</label>
           <input
