@@ -10,7 +10,8 @@ import {
     buildBridgeScript,
     createProxy,
     normalizeLocalOrigin,
-    parseExtraParentOrigins
+    parseExtraParentOrigins,
+    resolveDevMode
 } from './proxy.js';
 import { createApp } from '../app.js';
 import type { AppContextOptions } from '../context.js';
@@ -21,6 +22,14 @@ function extractInjectedOrigins(script: string): string[] {
     assert.ok(match, '注入脚本应包含 PARENT_ORIGINS 常量定义');
     return JSON.parse(match[1]) as string[];
 }
+
+test('resolveDevMode：覆盖 .ts 源码入口、dist/cli.js 入口与显式环境变量三种场景', () => {
+    assert.equal(resolveDevMode('file:///workspace/branch-lens/server/cli.ts', {}), true);
+    assert.equal(resolveDevMode('/workspace/branch-lens/server/cli.ts', {}), true);
+    assert.equal(resolveDevMode('file:///workspace/branch-lens/dist/cli.js', {}), false);
+    assert.equal(resolveDevMode('file:///workspace/branch-lens/dist/cli.js', { BRANCH_LENS_DEV: '0' }), false);
+    assert.equal(resolveDevMode('file:///workspace/branch-lens/dist/cli.js', { BRANCH_LENS_DEV: '1' }), true);
+});
 
 test('createApp 端口契约：未传端口或端口为 0/非法时直接抛出中文错误，不静默回退', () => {
     assert.throws(

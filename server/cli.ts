@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createApp } from './app.js';
 import { inspectRepo } from './git/tree.js';
 import { closeBrowser } from './ai/capture.js';
+import { resolveDevMode } from './runner/proxy.js';
 const args = process.argv.slice(2);
 let port = 4950, open = true, repo: string | undefined;
 for (let i = 0; i < args.length; i++) {
@@ -31,7 +32,7 @@ while (port <= 65535) {
 }
 if (port > 65535)
     throw new Error('没有可用端口');
-const devMode = import.meta.url.endsWith('.ts') || process.env.BRANCH_LENS_DEV === '1';
+const devMode = resolveDevMode(import.meta.url, process.env);
 const { app, store, pool } = createApp({ serverPort: port, devMode });
 try {
     const t = await inspectRepo(path.resolve(repo || process.cwd()));

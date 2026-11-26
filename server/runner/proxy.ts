@@ -10,6 +10,16 @@ const DEV_UI_ORIGINS: readonly string[] = [
 
 const EXTRA_ORIGIN_PATTERN = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/;
 
+export function resolveDevMode(
+    entryPath: string,
+    env: Record<string, string | undefined> = process.env
+): boolean {
+    if (env.BRANCH_LENS_DEV === '1')
+        return true;
+    const cleanPath = entryPath.split(/[?#]/, 1)[0];
+    return cleanPath.endsWith('.ts');
+}
+
 export function parseExtraParentOrigins(raw?: string): string[] {
     if (raw === undefined || raw.trim() === '')
         return [];
