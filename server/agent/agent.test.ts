@@ -1532,15 +1532,208 @@ test('重启恢复旧任务（无 PID 但有 worktreePath）：processExitConfir
         const badForce = await app.request('/api/tasks/legacy1/cleanup?force=yes', { method: 'POST' });
         assert.equal(badForce.status, 400);
 
-        // 3. 显式 ?force=1 → 跳过探测并彻底清理工作区
+        // 3. 显式 ?force=1 → 跳过探测并彻底清理工作区，但绝不持久化 processExitConfirmed = true
         const forceCleanup = await app.request('/api/tasks/legacy1/cleanup?force=1', { method: 'POST' });
         assert.equal(forceCleanup.status, 200);
         const cleaned = await forceCleanup.json() as AgentTask;
         assert.equal(cleaned.worktreePath, null);
         assert.equal(cleaned.cleanupError, null);
-        assert.equal(cleaned.processExitConfirmed, true);
+        assert.equal(cleaned.processExitConfirmed, false, 'force 清理不得伪造持久化 processExitConfirmed=true');
+        assert.ok((cleaned.version ?? 0) > (recovered.version ?? 0), '任务版本号必须单调递增');
         assert.equal(await pathExists(ws.worktreePath), false);
         assert.doesNotMatch(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), /legacy1/);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('强制清理失败不持久化 processExitConfirmed=true：后续普通 /cleanup 重新走 PID 探测并返回 409', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupAgentFixture();
+    try {
+        const ws = await createTaskWorktree(fx.repoDir, 'forcefail1', 'main', []);
+        assert.equal(await pathExists(ws.worktreePath), true);
+
+        const seedStore = new TaskStore();
+        const now = new Date().toISOString();
+        await seedStore.create({
+            id: 'forcefail1',
+            repoHash: fx.hash,
+            kind: 'code-change',
+            title: 'Force Cleanup Failure Safety',
+            instruction: '测试强制清理失败后的安全边界',
+            sourceRef: 'main',
+            taskBranch: 'bl/task-forcefail1-test',
+            worktreePath: ws.worktreePath,
+            context: {},
+            mode: 'direct',
+            agent: 'codex',
+            status: 'interrupted',
+            codexPid: 43210,
+            processExitConfirmed: false,
+            createdAt: now,
+            updatedAt: now
+        });
+
+        let shouldFailRemove = true;
+        let probeResult: ProcessProbeState = 'alive';
+        let probeCalls = 0;
+
+        const { app, store } = createApp({
+            serverPort: 4950,
+            taskProbeProcessFn: async () => {
+                probeCalls++;
+                return probeResult;
+            },
+            taskRemoveWorktreeFn: async (repo, wtPath) => {
+                if (shouldFailRemove) {
+                    throw new Error('模拟目录被占用（EBUSY）');
+                }
+                await removeTaskWorktree(repo, wtPath);
+            }
+        });
+        await store.select(fx.repoDir);
+
+        // 1. 强制清理过程中删除失败 → 返回 500，但磁盘上 processExitConfirmed 必须仍为 false
+        const failForceRes = await app.request('/api/tasks/forcefail1/cleanup?force=1', { method: 'POST' });
+        assert.equal(failForceRes.status, 500);
+        assert.equal(probeCalls, 0, 'force=1 仅对本次请求跳过探测');
+
+        const afterFail = await (await app.request('/api/tasks/forcefail1')).json() as AgentTask;
+        assert.equal(afterFail.processExitConfirmed, false, '强制清理失败后绝不能持久化 processExitConfirmed=true');
+        assert.equal(afterFail.worktreePath, ws.worktreePath);
+        assert.match(afterFail.cleanupError || '', /EBUSY/);
+
+        // 2. 随后普通 /cleanup 必须重新走 PID 探测，探测为 alive 时返回 409 且不删除目录
+        shouldFailRemove = false;
+        const normalRes = await app.request('/api/tasks/forcefail1/cleanup', { method: 'POST' });
+        assert.equal(normalRes.status, 409);
+        assert.equal(probeCalls, 1, '普通 /cleanup 必须重新探测 PID');
+        assert.equal(await pathExists(ws.worktreePath), true);
+
+        // 3. 只有当 PID 探测真实确认进程已退出（exited）时，才持久化 processExitConfirmed=true 并清理
+        probeResult = 'exited';
+        const okRes = await app.request('/api/tasks/forcefail1/cleanup', { method: 'POST' });
+        assert.equal(okRes.status, 200);
+        assert.equal(probeCalls, 2);
+        const doneTask = await okRes.json() as AgentTask;
+        assert.equal(doneTask.processExitConfirmed, true);
+        assert.equal(doneTask.worktreePath, null);
+        assert.equal(doneTask.cleanupError, null);
+        assert.equal(await pathExists(ws.worktreePath), false);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('AgentTask.version 与 AgentEventBrief.seq 单调递增（含 SSE 与持久化一致、兼容旧数据）', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupAgentFixture();
+    try {
+        const jsonlFile = path.join(fx.root, 'seq.jsonl');
+        await writeFile(jsonlFile, [
+            JSON.stringify({ type: 'turn.started' }),
+            JSON.stringify({ type: 'item.completed', item: { type: 'reasoning', text: '步骤一' } }),
+            JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '步骤二' } }),
+            JSON.stringify({ type: 'turn.completed' })
+        ].join('\n'));
+        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
+
+        const { app, store, bus, taskRunner } = createApp({ serverPort: 4950 });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const taskUpdateVersions: number[] = [];
+        const sseEventSeqs: number[] = [];
+        const unsub = bus.subscribe(ev => {
+            if (ev.type === 'task:update') {
+                const t = ev.data as AgentTask;
+                if (typeof t.version === 'number') taskUpdateVersions.push(t.version);
+            }
+            if (ev.type === 'task:log') {
+                const payload = ev.data as { taskId: string; event: AgentEventBrief };
+                if (typeof payload.event.seq === 'number') sseEventSeqs.push(payload.event.seq);
+            }
+        });
+
+        try {
+            const createRes = await app.request('/api/tasks', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    kind: 'review',
+                    title: 'Seq & Version Check',
+                    instruction: '检查版本号与事件序号',
+                    sourceRef: 'main'
+                })
+            });
+            assert.equal(createRes.status, 201);
+            const created = await createRes.json() as AgentTask;
+            assert.equal(created.version, 1);
+
+            await taskRunner.waitForIdle();
+
+            // 1. 每次 task:update 的 version 严格单调递增
+            assert.ok(taskUpdateVersions.length >= 3, `应至少收到 3 次 task:update，实际 ${taskUpdateVersions.length}`);
+            for (let i = 1; i < taskUpdateVersions.length; i++) {
+                assert.ok(
+                    taskUpdateVersions[i] > taskUpdateVersions[i - 1],
+                    `version 必须严格递增：${taskUpdateVersions.join(', ')}`
+                );
+            }
+
+            // 2. SSE task:log 的 seq 与 /events 返回的持久化历史完全一致且从 1 严格递增
+            const history = await (await app.request(`/api/tasks/${created.id}/events`)).json() as AgentEventBrief[];
+            assert.ok(history.length >= 3);
+            assert.deepEqual(
+                history.map(e => e.seq),
+                history.map((_, idx) => idx + 1)
+            );
+            assert.deepEqual(sseEventSeqs, history.map(e => e.seq));
+
+            // 3. 兼容旧版无 version/seq 磁盘文件
+            const legacyStore = new TaskStore();
+            const legacyDir = legacyStore.taskDir(fx.hash, 'oldver1');
+            await mkdir(legacyDir, { recursive: true });
+            await writeFile(path.join(legacyDir, 'task.json'), JSON.stringify({
+                id: 'oldver1',
+                repoHash: fx.hash,
+                kind: 'review',
+                title: 'Legacy No Version',
+                instruction: '旧数据',
+                sourceRef: 'main',
+                taskBranch: '',
+                worktreePath: null,
+                context: {},
+                mode: 'direct',
+                agent: 'codex',
+                status: 'done',
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+            }));
+            await writeFile(path.join(legacyDir, 'events.jsonl'), `${JSON.stringify({
+                ts: new Date().toISOString(),
+                brief: { ts: new Date().toISOString(), kind: 'status', text: '旧事件' },
+                raw: '{}'
+            })}\n`);
+
+            const legacyTask = await legacyStore.get(fx.hash, 'oldver1');
+            assert.equal(legacyTask?.version, 0);
+            const bumped = await legacyStore.update(fx.hash, 'oldver1', { notes: '已升级' });
+            assert.equal(bumped.version, 1);
+
+            const legacyEvents = await legacyStore.readEvents(fx.hash, 'oldver1');
+            assert.equal(legacyEvents[0]?.seq, 1);
+            const appended = await legacyStore.appendEvent(fx.hash, 'oldver1', '{}', {
+                ts: new Date().toISOString(),
+                kind: 'message',
+                text: '新事件'
+            });
+            assert.equal(appended.seq, 2);
+        }
+        finally {
+            unsub();
+        }
     }
     finally {
         await fx.cleanup();

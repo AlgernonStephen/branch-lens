@@ -254,8 +254,11 @@ export class TaskRunner {
             updatedAt: now
         };
 
-        await this.taskStore.create(task);
-        this.bus.emit({ type: 'task:update', data: task });
+        const saved = await this.withTaskLock(`task:${id}`, async () => {
+            const created = await this.taskStore.create(task);
+            this.bus.emit({ type: 'task:update', data: created });
+            return created;
+        });
 
         this.queue.push({
             repoPath: root,
@@ -265,7 +268,7 @@ export class TaskRunner {
         });
         void this.drainQueue();
 
-        return task;
+        return saved;
     }
 
     /**
@@ -409,9 +412,11 @@ export class TaskRunner {
                     if (probe !== 'exited') {
                         throw new HttpError(409, 'Codex 进程仍可能在运行，已拒绝清理工作区；请确认 Codex 进程已经退出后，使用强制清理');
                     }
+                    // 仅当 PID 探测真实确认进程已退出时，才持久化 processExitConfirmed = true
+                    const confirmed = await this.taskStore.update(hash, id, { processExitConfirmed: true });
+                    this.bus.emit({ type: 'task:update', data: confirmed });
                 }
-                const confirmed = await this.taskStore.update(hash, id, { processExitConfirmed: true });
-                this.bus.emit({ type: 'task:update', data: confirmed });
+                // opts.force 仅对当前这一次请求跳过探测，绝不持久化 processExitConfirmed = true
             }
 
             return { doneTask: null as AgentTask | null, wtPath: current.worktreePath };
@@ -438,8 +443,7 @@ export class TaskRunner {
         return this.withTaskLock(`task:${id}`, async () => {
             const updated = await this.taskStore.update(hash, id, {
                 worktreePath: null,
-                cleanupError: null,
-                processExitConfirmed: true
+                cleanupError: null
             });
             this.bus.emit({ type: 'task:update', data: updated });
             return updated;
@@ -691,10 +695,10 @@ export class TaskRunner {
                     await lockedUpdate({ codexSessionId: sessionId });
                 },
                 onEvent: async (rawLine, brief) => {
-                    await this.taskStore.appendEvent(hash, taskId, rawLine, brief);
+                    const stored = await this.taskStore.appendEvent(hash, taskId, rawLine, brief);
                     this.bus.emit({
                         type: 'task:log',
-                        data: { taskId, event: brief }
+                        data: { taskId, event: stored }
                     });
                 }
             });

@@ -377,11 +377,15 @@ export interface AgentTask {
   cleanupError?: string | null;
   notes?: string | null;
   needsHuman?: string | null;
+  /** 单调递增持久化版本号，每次落盘 +1（向后兼容旧数据） */
+  version?: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface AgentEventBrief {
+  /** 单任务内单调递增事件序号，写入 events.jsonl 时分配（向后兼容旧数据） */
+  seq?: number;
   ts: string;
   kind: 'thinking' | 'command' | 'file_change' | 'message' | 'error' | 'status';
   text: string;

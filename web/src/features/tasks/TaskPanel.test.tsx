@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../../api';
 import { dispatchServerEvent } from '../../hooks/useServerEvents';
 import { MAX_TASK_EVENTS, useRepoStore, useTaskStore, useUiStore } from '../../stores';
-import type { AgentTask, TaskStatus } from '../../types';
+import type { AgentEventBrief, AgentTask, TaskStatus } from '../../types';
 import { TopBar } from '../shell/TopBar';
 import { TaskComposer } from './TaskComposer';
 import { TaskPanel } from './TaskPanel';
@@ -27,13 +27,24 @@ function makeTask(id: string, status: TaskStatus | 'queued', overrides: Partial<
     agent: 'codex',
     status: status as TaskStatus,
     processExitConfirmed: true,
+    version: 1,
     createdAt: '2026-11-27T01:00:00.000Z',
     updatedAt: '2026-11-27T01:00:00.000Z',
     ...overrides,
   };
 }
 
-describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态', () => {
   let container: HTMLDivElement;
   let root: Root;
   const originalResizeObserver = globalThis.ResizeObserver;
@@ -61,15 +72,9 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
       mode: 'tree',
       toasts: [],
     });
+    useTaskStore.getState().resetTaskState();
     useTaskStore.setState({
-      tasks: [],
-      selectedTaskId: null,
-      eventsByTaskId: {},
-      truncatedByTaskId: {},
-      loadingTasks: false,
-      loadingEvents: {},
       agentStatus: { codex: { installed: true, version: 'codex-cli 0.165.0', model: 'gpt-6.1-terra' } },
-      composerDraft: null,
     });
   });
 
@@ -98,6 +103,7 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
       tasks,
       selectedTaskId: tasks[0].id,
       eventsByTaskId: Object.fromEntries(tasks.map((t) => [t.id, []])),
+      historyLoaded: Object.fromEntries(tasks.map((t) => [t.id, true])),
     });
 
     await act(async () => {
@@ -112,12 +118,13 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
   });
 
   it('committing 状态下“取消任务”按钮置灰并提示原因，点击不调用 cancelTask', async () => {
-    const cancelSpy = vi.spyOn(api, 'cancelTask').mockResolvedValue(makeTask('tc1', 'cancelled'));
-    const committingTask = makeTask('tc1', 'committing');
+    const cancelSpy = vi.spyOn(api, 'cancelTask').mockResolvedValue(makeTask('tc1', 'cancelled', { version: 2 }));
+    const committingTask = makeTask('tc1', 'committing', { version: 2 });
     useTaskStore.setState({
       tasks: [committingTask],
       selectedTaskId: 'tc1',
       eventsByTaskId: { tc1: [] },
+      historyLoaded: { tc1: true },
     });
 
     await act(async () => {
@@ -144,6 +151,7 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
       tasks: [t],
       selectedTaskId: 'txss',
       eventsByTaskId: { txss: [] },
+      historyLoaded: { txss: true },
     });
 
     await act(async () => {
@@ -156,11 +164,11 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
     await act(async () => {
       dispatchServerEvent({
         type: 'task:log',
-        data: { taskId: 'txss', event: { ts: '2026-11-27T01:01:00Z', kind: 'command', text: xssImg } },
+        data: { taskId: 'txss', event: { seq: 1, ts: '2026-11-27T01:01:00Z', kind: 'command', text: xssImg } },
       });
       dispatchServerEvent({
         type: 'task:log',
-        data: { taskId: 'txss', event: { ts: '2026-11-27T01:01:01Z', kind: 'message', text: xssScript } },
+        data: { taskId: 'txss', event: { seq: 2, ts: '2026-11-27T01:01:01Z', kind: 'message', text: xssScript } },
       });
     });
 
@@ -179,7 +187,7 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
           type: 'task:log',
           data: {
             taskId: 'txss',
-            event: { ts: '2026-11-27T01:02:00Z', kind: 'status', text: `line-${i}` },
+            event: { seq: 3 + i, ts: '2026-11-27T01:02:00Z', kind: 'status', text: `line-${i}` },
           },
         });
       }
@@ -194,11 +202,13 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
       worktreePath: '/tmp/wt/tclean',
       processExitConfirmed: false,
       cleanupError: '服务重启，残留工作区待清理',
+      version: 2,
     });
     useTaskStore.setState({
       tasks: [residualTask],
       selectedTaskId: 'tclean',
       eventsByTaskId: { tclean: [] },
+      historyLoaded: { tclean: true },
     });
 
     const cleanupSpy = vi
@@ -210,7 +220,8 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
         ...residualTask,
         worktreePath: null,
         cleanupError: null,
-        processExitConfirmed: true,
+        processExitConfirmed: false,
+        version: 3,
       });
 
     await act(async () => {
@@ -248,7 +259,150 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
     expect(useTaskStore.getState().tasks[0].worktreePath).toBeNull();
   });
 
-  it('TopBar 正确展示 Codex 未安装、已安装及模型不可用（跳转 Agent 设置），TaskComposer 预填区域并派发任务', async () => {
+  it('事件流一致性 (a)：打开面板前已收到 SSE 日志，打开后仍拉取完整历史并按 seq 补全排序去重', async () => {
+    const task = makeTask('tpre', 'running', { version: 2 });
+    const getEventsSpy = vi.spyOn(api, 'getTaskEvents').mockResolvedValue([
+      { seq: 1, ts: '2026-11-27T01:00:01Z', kind: 'status', text: 'hist-1' },
+      { seq: 2, ts: '2026-11-27T01:00:02Z', kind: 'thinking', text: 'hist-2' },
+      { seq: 3, ts: '2026-11-27T01:00:03Z', kind: 'command', text: 'hist-3' },
+      { seq: 4, ts: '2026-11-27T01:00:04Z', kind: 'message', text: 'live-4' },
+    ]);
+
+    // 面板关闭状态下先收到实时 SSE（seq 4、5）
+    useUiStore.setState({ taskPanelOpen: false });
+    useTaskStore.setState({ tasks: [task], selectedTaskId: 'tpre' });
+    dispatchServerEvent({
+      type: 'task:log',
+      data: { taskId: 'tpre', event: { seq: 4, ts: '2026-11-27T01:00:04Z', kind: 'message', text: 'live-4' } },
+    });
+    dispatchServerEvent({
+      type: 'task:log',
+      data: { taskId: 'tpre', event: { seq: 5, ts: '2026-11-27T01:00:05Z', kind: 'message', text: 'live-5' } },
+    });
+    expect(useTaskStore.getState().historyLoaded.tpre).toBeFalsy();
+    expect(useTaskStore.getState().eventsByTaskId.tpre.map((e) => e.seq)).toEqual([4, 5]);
+
+    await act(async () => {
+      root.render(<TaskPanel />);
+    });
+    expect(getEventsSpy).not.toHaveBeenCalled();
+
+    // 打开面板：尽管 eventsByTaskId['tpre'] 已有 SSE 日志，仍必须拉取历史
+    await act(async () => {
+      useUiStore.getState().setTaskPanelOpen(true);
+    });
+
+    expect(getEventsSpy).toHaveBeenCalledTimes(1);
+    expect(getEventsSpy).toHaveBeenCalledWith('tpre');
+    expect(useTaskStore.getState().historyLoaded.tpre).toBe(true);
+    expect(useTaskStore.getState().eventsByTaskId.tpre.map((e) => e.text)).toEqual([
+      'hist-1',
+      'hist-2',
+      'hist-3',
+      'live-4',
+      'live-5',
+    ]);
+    expect(container.textContent).toContain('hist-1');
+    expect(container.textContent).toContain('live-5');
+  });
+
+  it('事件流一致性 (b)：拉取历史请求进行中收到重叠 SSE 事件，结果不重复且严格按 seq 排序', async () => {
+    const task = makeTask('tinflight', 'running', { version: 2 });
+    const historyReq = deferred<AgentEventBrief[]>();
+    vi.spyOn(api, 'getTaskEvents').mockReturnValue(historyReq.promise);
+    useTaskStore.setState({ tasks: [task], selectedTaskId: 'tinflight' });
+
+    // 开始拉取历史（尚未返回）
+    const selectPromise = useTaskStore.getState().selectTask('tinflight');
+
+    // 请求进行中连续收到重叠 + 新增 SSE 事件（含乱序 seq 5 -> seq 3 -> seq 4）
+    dispatchServerEvent({
+      type: 'task:log',
+      data: { taskId: 'tinflight', event: { seq: 5, ts: '2026-11-27T01:00:05Z', kind: 'message', text: 'ev-5' } },
+    });
+    dispatchServerEvent({
+      type: 'task:log',
+      data: { taskId: 'tinflight', event: { seq: 3, ts: '2026-11-27T01:00:03Z', kind: 'command', text: 'ev-3' } },
+    });
+    dispatchServerEvent({
+      type: 'task:log',
+      data: { taskId: 'tinflight', event: { seq: 4, ts: '2026-11-27T01:00:04Z', kind: 'file_change', text: 'ev-4' } },
+    });
+
+    // 历史响应返回 seq 1..4（与 SSE 的 3、4 重叠）
+    historyReq.resolve([
+      { seq: 1, ts: '2026-11-27T01:00:01Z', kind: 'status', text: 'ev-1' },
+      { seq: 2, ts: '2026-11-27T01:00:02Z', kind: 'thinking', text: 'ev-2' },
+      { seq: 3, ts: '2026-11-27T01:00:03Z', kind: 'command', text: 'ev-3' },
+      { seq: 4, ts: '2026-11-27T01:00:04Z', kind: 'file_change', text: 'ev-4' },
+    ]);
+    await selectPromise;
+
+    const merged = useTaskStore.getState().eventsByTaskId.tinflight;
+    expect(merged.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(merged.map((e) => e.text)).toEqual(['ev-1', 'ev-2', 'ev-3', 'ev-4', 'ev-5']);
+    expect(useTaskStore.getState().historyLoaded.tinflight).toBe(true);
+  });
+
+  it('版本号一致性 (c)：先收到 version=5 的 SSE，后返回 version=3 的列表或操作响应时，状态仍保持 version=5', async () => {
+    const staleListReq = deferred<AgentTask[]>();
+    vi.spyOn(api, 'listTasks').mockReturnValue(staleListReq.promise);
+    vi.spyOn(api, 'cancelTask').mockResolvedValue(
+      makeTask('tver', 'running', { version: 3, resultSummary: '旧响应 v3' }),
+    );
+    vi.spyOn(api, 'cleanupTask').mockResolvedValue(
+      makeTask('tver', 'running', { version: 4, resultSummary: '旧清理响应 v4' }),
+    );
+
+    // 发起较慢的 loadTasks 请求
+    const loadPromise = useTaskStore.getState().loadTasks();
+
+    // 在列表返回之前，SSE 先推送了 version=5 的终态，并推送了一个新创建的任务 tnew
+    dispatchServerEvent({
+      type: 'task:update',
+      data: makeTask('tver', 'done', {
+        version: 5,
+        taskBranch: 'bl/task-tver-ok',
+        resultSummary: '最新完成状态 v5',
+      }),
+    });
+    dispatchServerEvent({
+      type: 'task:update',
+      data: makeTask('tnew', 'running', { version: 1, title: '请求期间新建任务' }),
+    });
+
+    // 较旧的 listTasks 响应返回 version=3 的 tver（且尚未包含 tnew）
+    staleListReq.resolve([
+      makeTask('tver', 'running', { version: 3, taskBranch: '', resultSummary: '过期列表 v3' }),
+    ]);
+    await loadPromise;
+
+    const afterLoad = useTaskStore.getState().tasks.find((t) => t.id === 'tver');
+    expect(afterLoad?.version).toBe(5);
+    expect(afterLoad?.status).toBe('done');
+    expect(afterLoad?.resultSummary).toBe('最新完成状态 v5');
+    // 请求期间通过 SSE 新到的任务不被过期列表误删
+    expect(useTaskStore.getState().tasks.some((t) => t.id === 'tnew')).toBe(true);
+
+    // 较旧的操作响应（cancelTask v3 / cleanupTask v4）同样不得回滚 version=5
+    await useTaskStore.getState().cancelTask('tver');
+    await useTaskStore.getState().cleanupTask('tver');
+    const afterOps = useTaskStore.getState().tasks.find((t) => t.id === 'tver');
+    expect(afterOps?.version).toBe(5);
+    expect(afterOps?.status).toBe('done');
+    expect(afterOps?.resultSummary).toBe('最新完成状态 v5');
+
+    // 更高版本 version=6 才允许覆盖
+    dispatchServerEvent({
+      type: 'task:update',
+      data: makeTask('tver', 'accepted', { version: 6, resultSummary: '已合入 v6' }),
+    });
+    const afterV6 = useTaskStore.getState().tasks.find((t) => t.id === 'tver');
+    expect(afterV6?.version).toBe(6);
+    expect(afterV6?.status).toBe('accepted');
+  });
+
+  it('TopBar 正确展示 Codex 未安装、已安装（含版本和模型）及模型不可用（跳转 Agent 设置），TaskComposer 预填区域并派发任务', async () => {
     useRepoStore.setState({
       repo: {
         repoPath: '/tmp/demo',
@@ -301,21 +455,19 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
     expect(container.textContent).toContain('Codex 未安装');
 
     // 2. 已安装且正常（同时显示版本与模型）
-    useTaskStore.setState({
-      agentStatus: { codex: { installed: true, version: 'codex-cli 0.165.0', model: 'gpt-6.1-terra' } },
-      tasks: [],
-    });
     await act(async () => {
-      root.render(<TopBar />);
+      useTaskStore.setState({
+        agentStatus: { codex: { installed: true, version: 'codex-cli 0.165.0', model: 'gpt-6.1-terra' } },
+        tasks: [],
+      });
     });
     expect(container.textContent).toContain('Codex 0.165.0 · gpt-6.1-terra');
 
     // 3. 最近失败任务报错含 "not supported" → 提示模型不可用，点击跳转 Agent 设置页
-    useTaskStore.setState({
-      tasks: [makeTask('tmodel', 'failed', { error: 'Model is not supported for this account' })],
-    });
     await act(async () => {
-      root.render(<TopBar />);
+      useTaskStore.setState({
+        tasks: [makeTask('tmodel', 'failed', { error: 'Model is not supported for this account' })],
+      });
     });
     const modelErrBtn = container.querySelector('[data-codex-state="model-error"]') as HTMLButtonElement;
     expect(modelErrBtn).not.toBeNull();
@@ -326,28 +478,28 @@ describe('TaskPanel、TaskComposer 与 TopBar Codex 状态', () => {
     expect(useUiStore.getState().settingsTab).toBe('agent');
 
     // 4. TaskComposer 预填区域并派发
-    const createSpy = vi.spyOn(api, 'createTask').mockResolvedValue(makeTask('tnew', 'draft'));
-    useTaskStore.getState().openComposer({
-      sourceRef: 'main',
-      annotationCacheKey: '0123456789abcdef',
-      route: '/dashboard',
-      viewport: { width: 1280, height: 800 },
-      regions: [
-        {
-          id: 1,
-          box: { x: 10, y: 10, width: 80, height: 40 },
-          normBox: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-          diffPixels: 100,
-          diffRatio: 0.02,
-          category: '样式调整',
-          title: '顶部导航按钮',
-          description: '按钮间距偏窄',
-          relatedFiles: ['src/Nav.tsx'],
-          domHints: ['button.nav'],
-        },
-      ],
-    });
+    const createSpy = vi.spyOn(api, 'createTask').mockResolvedValue(makeTask('tnew', 'draft', { version: 1 }));
     await act(async () => {
+      useTaskStore.getState().openComposer({
+        sourceRef: 'main',
+        annotationCacheKey: '0123456789abcdef',
+        route: '/dashboard',
+        viewport: { width: 1280, height: 800 },
+        regions: [
+          {
+            id: 1,
+            box: { x: 10, y: 10, width: 80, height: 40 },
+            normBox: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+            diffPixels: 100,
+            diffRatio: 0.02,
+            category: '样式调整',
+            title: '顶部导航按钮',
+            description: '按钮间距偏窄',
+            relatedFiles: ['src/Nav.tsx'],
+            domHints: ['button.nav'],
+          },
+        ],
+      });
       root.render(<TaskComposer />);
     });
     const textarea = container.querySelector('textarea') as HTMLTextAreaElement;

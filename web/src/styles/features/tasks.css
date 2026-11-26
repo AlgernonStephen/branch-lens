@@ -51,7 +51,7 @@
   background: rgba(41, 151, 255, 0.2);
 }
 
-/* ---------- 右侧任务抽屉 ---------- */
+/* ---------- 右侧任务抽屉（参照浮岛 Dock 消除透字方案：高不透明度磨砂渐变） ---------- */
 .bl-task-drawer {
   top: 52px;
   background: var(--bg);
@@ -61,20 +61,22 @@
 
 [data-style="glass"] .bl-task-drawer {
   top: 64px;
-  border-left: 1px solid var(--glass-border);
-  background: rgba(246, 249, 255, 0.92);
-  backdrop-filter: blur(42px) saturate(210%);
-  -webkit-backdrop-filter: blur(42px) saturate(210%);
+  border-left: 1px solid rgba(255, 255, 255, 0.94);
+  background: linear-gradient(180deg, rgba(252, 253, 255, 0.985) 0%, rgba(244, 248, 254, 0.98) 100%);
+  backdrop-filter: blur(48px) saturate(180%);
+  -webkit-backdrop-filter: blur(48px) saturate(180%);
   box-shadow:
-    -12px 0 42px -10px rgba(15, 23, 42, 0.18),
-    inset 1px 0 0 rgba(255, 255, 255, 0.85);
+    -1px 0 0 rgba(15, 23, 42, 0.06),
+    -14px 0 44px -10px rgba(15, 23, 42, 0.18),
+    inset 1px 0 0 rgba(255, 255, 255, 0.98);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-task-drawer {
-  background: rgba(20, 23, 32, 0.92);
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(26, 30, 40, 0.985) 0%, rgba(18, 21, 29, 0.98) 100%);
   box-shadow:
-    -14px 0 48px rgba(0, 0, 0, 0.65),
-    inset 1px 0 0 rgba(255, 255, 255, 0.18);
+    -16px 0 52px rgba(0, 0, 0, 0.74),
+    inset 1px 0 0 rgba(255, 255, 255, 0.16);
 }
 
 /* ---------- 任务卡片 ---------- */
@@ -96,21 +98,22 @@
 
 [data-style="glass"] .bl-task-card {
   border-radius: 14px;
-  border-color: transparent;
-  background: rgba(255, 255, 255, 0.36);
+  border-color: rgba(15, 23, 42, 0.07);
+  background: rgba(15, 23, 42, 0.028);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-task-card {
+  border-color: rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.05);
 }
 
 [data-style="glass"] .bl-task-card:hover {
-  background: rgba(255, 255, 255, 0.68);
-  border-color: rgba(255, 255, 255, 0.8);
+  background: rgba(15, 23, 42, 0.055);
+  border-color: rgba(15, 23, 42, 0.12);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-task-card:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.09);
   border-color: rgba(255, 255, 255, 0.16);
 }
 

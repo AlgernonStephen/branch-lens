@@ -38,8 +38,21 @@ interface StoredEventLine {
     raw: string;
 }
 
+function normalizeVersion(value: unknown): number {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? Math.floor(value)
+        : 0;
+}
+
+function normalizeSeq(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 1
+        ? Math.floor(value)
+        : undefined;
+}
+
 export class TaskStore {
     private writeChains = new Map<string, Promise<unknown>>();
+    private eventSeqs = new Map<string, number>();
 
     private enqueueWrite<T>(key: string, fn: () => Promise<T>): Promise<T> {
         const prev = this.writeChains.get(key) ?? Promise.resolve();
@@ -100,7 +113,11 @@ export class TaskStore {
     async get(repoHash: string, id: string): Promise<AgentTask | null> {
         const file = this.taskFilePath(repoHash, id);
         try {
-            return JSON.parse(await fs.readFile(file, 'utf8')) as AgentTask;
+            const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as AgentTask;
+            return {
+                ...parsed,
+                version: normalizeVersion(parsed.version)
+            };
         }
         catch (error) {
             const code = (error as NodeJS.ErrnoException).code;
@@ -111,10 +128,16 @@ export class TaskStore {
     }
 
     async create(task: AgentTask): Promise<AgentTask> {
-        validateRepoHash(task.repoHash);
-        validateTaskId(task.id);
-        await writeJsonAtomic(this.taskFilePath(task.repoHash, task.id), task);
-        return task;
+        const validHash = validateRepoHash(task.repoHash);
+        const validId = validateTaskId(task.id);
+        return this.enqueueWrite(`${validHash}:${validId}`, async () => {
+            const saved: AgentTask = {
+                ...task,
+                version: Math.max(1, normalizeVersion(task.version))
+            };
+            await writeJsonAtomic(this.taskFilePath(validHash, validId), saved);
+            return saved;
+        });
     }
 
     async update(
@@ -129,27 +152,50 @@ export class TaskStore {
             if (!current) {
                 throw new HttpError(404, `任务「${validId}」不存在`);
             }
-            const next: AgentTask = typeof patch === 'function'
+            const nextVersion = normalizeVersion(current.version) + 1;
+            const nextBase: AgentTask = typeof patch === 'function'
                 ? patch(current)
                 : {
                     ...current,
                     ...patch,
                     updatedAt: new Date().toISOString()
                 };
+            const next: AgentTask = {
+                ...nextBase,
+                version: nextVersion
+            };
             await writeJsonAtomic(this.taskFilePath(validHash, validId), next);
             return next;
         });
     }
 
-    async appendEvent(repoHash: string, id: string, rawLine: string, brief: AgentEventBrief): Promise<void> {
-        const file = this.eventsFilePath(repoHash, id);
-        await fs.mkdir(path.dirname(file), { recursive: true });
-        const record: StoredEventLine = {
-            ts: brief.ts,
-            brief,
-            raw: rawLine
-        };
-        await fs.appendFile(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+    async appendEvent(repoHash: string, id: string, rawLine: string, brief: AgentEventBrief): Promise<AgentEventBrief> {
+        const validHash = validateRepoHash(repoHash);
+        const validId = validateTaskId(id);
+        const seqKey = `${validHash}:${validId}`;
+        return this.enqueueWrite(`events:${seqKey}`, async () => {
+            const file = this.eventsFilePath(validHash, validId);
+            let currentSeq = this.eventSeqs.get(seqKey);
+            if (currentSeq === undefined) {
+                const existing = await this.readEvents(validHash, validId);
+                currentSeq = existing.reduce((max, ev) => Math.max(max, normalizeSeq(ev.seq) ?? 0), 0);
+            }
+            const seq = currentSeq + 1;
+            this.eventSeqs.set(seqKey, seq);
+
+            const sequencedBrief: AgentEventBrief = {
+                ...brief,
+                seq
+            };
+            await fs.mkdir(path.dirname(file), { recursive: true });
+            const record: StoredEventLine = {
+                ts: sequencedBrief.ts,
+                brief: sequencedBrief,
+                raw: rawLine
+            };
+            await fs.appendFile(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+            return sequencedBrief;
+        });
     }
 
     async readEvents(repoHash: string, id: string): Promise<AgentEventBrief[]> {
@@ -164,17 +210,25 @@ export class TaskStore {
             throw error;
         }
         const events: AgentEventBrief[] = [];
+        let fallbackSeq = 0;
         for (const line of raw.split('\n')) {
             const trimmed = line.trim();
             if (!trimmed)
                 continue;
+            fallbackSeq++;
             try {
                 const parsed = JSON.parse(trimmed) as Partial<StoredEventLine>;
                 if (parsed.brief && typeof parsed.brief.kind === 'string' && typeof parsed.brief.text === 'string') {
-                    events.push(parsed.brief);
+                    const seq = normalizeSeq(parsed.brief.seq) ?? fallbackSeq;
+                    fallbackSeq = Math.max(fallbackSeq, seq);
+                    events.push({
+                        ...parsed.brief,
+                        seq
+                    });
                 }
                 else {
                     events.push({
+                        seq: fallbackSeq,
                         ts: typeof parsed.ts === 'string' ? parsed.ts : new Date().toISOString(),
                         kind: 'status',
                         text: trimmed
@@ -183,6 +237,7 @@ export class TaskStore {
             }
             catch {
                 events.push({
+                    seq: fallbackSeq,
                     ts: new Date().toISOString(),
                     kind: 'status',
                     text: trimmed
@@ -229,6 +284,7 @@ export class TaskStore {
                             // 安全底线：重启恢复时只要 worktreePath 存在，一律设为 false（无论是否记录 codexPid）
                             processExitConfirmed: latest.worktreePath ? false : true,
                             error: '服务重启，任务已中断',
+                            version: normalizeVersion(latest.version) + 1,
                             updatedAt: now
                         } satisfies AgentTask);
                         recovered++;

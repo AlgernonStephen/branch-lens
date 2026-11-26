@@ -102,11 +102,12 @@ export const TaskPanel: React.FC = () => {
   const isTruncated = selectedTask ? !!truncatedByTaskId[selectedTask.id] : false;
 
   useEffect(() => {
-    if (!open) return;
-    if (selectedTask && eventsByTaskId[selectedTask.id] === undefined) {
+    if (!open || !selectedTask) return;
+    const { historyLoaded, loadingEvents } = useTaskStore.getState();
+    if (!historyLoaded[selectedTask.id] && !loadingEvents[selectedTask.id]) {
       void selectTask(selectedTask.id);
     }
-  }, [open, selectedTask?.id, eventsByTaskId, selectTask]);
+  }, [open, selectedTask?.id, selectTask]);
 
   useEffect(() => {
     setActionError(null);
@@ -422,7 +423,7 @@ export const TaskPanel: React.FC = () => {
                 ) : (
                   selectedEvents.map((ev, idx) => (
                     <div
-                      key={`${ev.ts}-${idx}`}
+                      key={ev.seq !== undefined ? `seq-${ev.seq}` : `${ev.ts}-${idx}`}
                       className="bl-event-row flex items-start gap-2 leading-relaxed"
                       data-event-kind={ev.kind}
                     >
