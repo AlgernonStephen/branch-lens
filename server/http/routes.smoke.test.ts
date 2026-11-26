@@ -1,0 +1,298 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm, realpath } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import os from 'node:os';
+import { createApp } from '../app.js';
+import type { BusEvent } from '../events/bus.js';
+
+const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
+    { method: 'GET', path: '/api/health' },
+    { method: 'GET', path: '/api/config' },
+    { method: 'PUT', path: '/api/config' },
+    { method: 'GET', path: '/api/events' },
+    { method: 'POST', path: '/api/repo/select' },
+    { method: 'GET', path: '/api/repo/tree' },
+    { method: 'GET', path: '/api/repo/diff' },
+    { method: 'GET', path: '/api/repo/compare-targets' },
+    { method: 'GET', path: '/api/repo/session' },
+    { method: 'POST', path: '/api/repo/session' },
+    { method: 'DELETE', path: '/api/repo/session' },
+    { method: 'GET', path: '/api/instances' },
+    { method: 'POST', path: '/api/instances/start' },
+    { method: 'POST', path: '/api/instances/stop' },
+    { method: 'POST', path: '/api/worktrees/clean' },
+    { method: 'POST', path: '/api/annotate' },
+    { method: 'POST', path: '/api/ai/test' },
+    { method: 'POST', path: '/api/branches/analyze' },
+    { method: 'POST', path: '/api/snapshots/batch' },
+    { method: 'GET', path: '/api/assets/:kind/:hash/:folder/:filename' },
+    { method: 'GET', path: '/*' }
+];
+
+test('路由表注册顺序与重构前完全一致，兜底路由 /* 排在最后', () => {
+    const { app } = createApp();
+    const actual = app.routes.map(route => ({ method: route.method, path: route.path }));
+    assert.deepEqual(actual, EXPECTED_ROUTES);
+    assert.deepEqual(actual[actual.length - 1], { method: 'GET', path: '/*' });
+});
+
+test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下覆盖全部 GET 与安全写接口', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-smoke-'));
+    const previousHome = process.env.BRANCH_LENS_HOME;
+    const tempHome = path.join(root, 'home');
+    process.env.BRANCH_LENS_HOME = tempHome;
+
+    const repoDir = path.join(root, 'demo-repo');
+    await mkdir(path.join(repoDir, 'src'), { recursive: true });
+    const runGit = (...args: string[]) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8' }).trim();
+
+    try {
+        runGit('init', '-b', 'main');
+        runGit('config', 'user.email', 'smoke@example.com');
+        runGit('config', 'user.name', '冒烟测试');
+        await writeFile(path.join(repoDir, 'package.json'), JSON.stringify({
+            name: 'demo-repo',
+            scripts: { dev: 'vite' },
+            devDependencies: { vite: '^6.0.0' }
+        }, null, 2));
+        await writeFile(path.join(repoDir, 'src', 'App.tsx'), 'export function App() { return <div>首页</div>; }\n');
+        runGit('add', '.');
+        runGit('commit', '-m', '初始化页面');
+
+        runGit('checkout', '-b', 'feature/hero');
+        await writeFile(path.join(repoDir, 'src', 'App.tsx'), 'export function App() { return <div>新版首页</div>; }\n');
+        runGit('add', '.');
+        runGit('commit', '-m', '更新首页标题');
+
+        runGit('checkout', 'main');
+
+        const { app, bus } = createApp();
+        const events: BusEvent[] = [];
+        const unsubscribe = bus.subscribe(event => events.push(event));
+
+        try {
+            // 1. 未选仓库时的健康检查、配置与错误提示
+            const health0 = await app.request('/api/health');
+            assert.equal(health0.status, 200);
+            assert.deepEqual(await health0.json(), {
+                ok: true,
+                version: '0.1.0',
+                activeRepoPath: null
+            });
+
+            const config0 = await app.request('/api/config');
+            assert.equal(config0.status, 200);
+            const config0Data = await config0.json() as {
+                activeRepoPath: string | null;
+                recentRepos: unknown[];
+                repoConfig: Record<string, unknown>;
+                ai: { provider: string };
+            };
+            assert.equal(config0Data.activeRepoPath, null);
+            assert.ok(Array.isArray(config0Data.recentRepos));
+            assert.equal(typeof config0Data.ai.provider, 'string');
+
+            const treeNoRepo = await app.request('/api/repo/tree');
+            assert.equal(treeNoRepo.status, 400);
+            assert.match((await treeNoRepo.json() as { error: string }).error, /尚未选择仓库/);
+
+            const badSelect = await app.request('/api/repo/select', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ repoPath: '' })
+            });
+            assert.equal(badSelect.status, 400);
+            assert.match((await badSelect.json() as { error: string }).error, /请输入仓库路径/);
+
+            // 2. 选择临时仓库并验证 repo:update 事件
+            const selectRes = await app.request('/api/repo/select', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ repoPath: repoDir })
+            });
+            assert.equal(selectRes.status, 200);
+            const selectedTree = await selectRes.json() as {
+                repoPath: string;
+                repoHash: string;
+                baseBranch: string;
+                branches: Array<{ ref: string; sha: string }>;
+            };
+            const realRepo = await realpath(repoDir);
+            assert.equal(selectedTree.repoPath, realRepo);
+            assert.equal(selectedTree.baseBranch, 'main');
+            assert.ok(selectedTree.branches.some(b => b.ref === 'main'));
+            assert.ok(selectedTree.branches.some(b => b.ref === 'feature/hero'));
+            assert.ok(events.some(e => e.type === 'repo:update'));
+
+            const health1 = await app.request('/api/health');
+            assert.equal(health1.status, 200);
+            assert.equal((await health1.json() as { activeRepoPath: string }).activeRepoPath, realRepo);
+
+            // 3. PUT /api/config
+            const putConfig = await app.request('/api/config', {
+                method: 'PUT',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    ai: { provider: 'none', autoAnalyzeNewBranches: false },
+                    repoConfig: { defaultRoute: '/' }
+                })
+            });
+            assert.equal(putConfig.status, 200);
+            const updatedConfig = await putConfig.json() as {
+                ai: { provider: string };
+                repoConfig: { defaultRoute?: string };
+            };
+            assert.equal(updatedConfig.ai.provider, 'none');
+            assert.equal(updatedConfig.repoConfig.defaultRoute, '/');
+
+            // 4. GET /api/repo/tree（缓存与强制刷新）
+            const treeRes = await app.request('/api/repo/tree?refresh=1');
+            assert.equal(treeRes.status, 200);
+            const treeData = await treeRes.json() as { branches: Array<{ ref: string }> };
+            assert.ok(treeData.branches.length >= 2);
+
+            // 5. GET /api/repo/diff
+            const diffRes = await app.request('/api/repo/diff?base=main&target=feature/hero');
+            assert.equal(diffRes.status, 200);
+            const diffData = await diffRes.json() as {
+                baseRef: string;
+                targetRef: string;
+                files: Array<{ path: string }>;
+                patch: string;
+            };
+            assert.equal(diffData.baseRef, 'main');
+            assert.equal(diffData.targetRef, 'feature/hero');
+            assert.ok(diffData.files.some(f => f.path === 'src/App.tsx'));
+            assert.match(diffData.patch, /新版首页/);
+
+            // 6. GET /api/repo/compare-targets
+            const targetsRes = await app.request('/api/repo/compare-targets?base=main&target=feature/hero');
+            assert.equal(targetsRes.status, 200);
+            const targetsData = await targetsRes.json() as {
+                baseRef: string;
+                targetRef: string;
+                recommendedRoute: string;
+                targets: unknown[];
+                hasSavedSession: boolean;
+            };
+            assert.equal(targetsData.baseRef, 'main');
+            assert.equal(targetsData.targetRef, 'feature/hero');
+            assert.equal(typeof targetsData.recommendedRoute, 'string');
+            assert.ok(Array.isArray(targetsData.targets));
+            assert.equal(targetsData.hasSavedSession, false);
+
+            // 7. GET / POST / DELETE /api/repo/session
+            const session0 = await app.request('/api/repo/session');
+            assert.equal(session0.status, 200);
+            assert.equal((await session0.json() as { hasSession: boolean }).hasSession, false);
+
+            const sessionPost = await app.request('/api/repo/session', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    localStorage: { token: 'demo-token' },
+                    sessionStorage: { tab: 'home' }
+                })
+            });
+            assert.equal(sessionPost.status, 200);
+            const sessionSaved = await sessionPost.json() as {
+                hasSession: boolean;
+                session: { localStorage: Record<string, string> };
+            };
+            assert.equal(sessionSaved.hasSession, true);
+            assert.equal(sessionSaved.session.localStorage.token, 'demo-token');
+
+            const sessionDelete = await app.request('/api/repo/session', { method: 'DELETE' });
+            assert.equal(sessionDelete.status, 200);
+            assert.deepEqual(await sessionDelete.json(), { hasSession: false });
+
+            // 8. GET /api/instances、POST /api/instances/start（校验）、POST /api/instances/stop、POST /api/worktrees/clean
+            const instancesRes = await app.request('/api/instances');
+            assert.equal(instancesRes.status, 200);
+            assert.deepEqual(await instancesRes.json(), {});
+
+            const badStart = await app.request('/api/instances/start', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({})
+            });
+            assert.equal(badStart.status, 400);
+            assert.match((await badStart.json() as { error: string }).error, /请输入分支/);
+
+            const stopRes = await app.request('/api/instances/stop', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ all: true })
+            });
+            assert.equal(stopRes.status, 200);
+            assert.deepEqual(await stopRes.json(), { stopped: [] });
+
+            const cleanRes = await app.request('/api/worktrees/clean', { method: 'POST' });
+            assert.equal(cleanRes.status, 200);
+            assert.deepEqual(await cleanRes.json(), { cleaned: 0 });
+
+            // 9. POST /api/ai/test（未配置密钥时返回中文报错）
+            const aiTestRes = await app.request('/api/ai/test', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ provider: 'none' })
+            });
+            assert.equal(aiTestRes.status, 400);
+            assert.match((await aiTestRes.json() as { error: string }).error, /未配置 AI 密钥/);
+
+            // 10. POST /api/branches/analyze（provider=none 走本地回退分析，不发外网请求）
+            const analyzeRes = await app.request('/api/branches/analyze', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ refs: ['feature/hero'] })
+            });
+            assert.equal(analyzeRes.status, 200);
+            const analyses = await analyzeRes.json() as Array<{ ref: string; summary: string; aiPowered: boolean }>;
+            assert.equal(analyses.length, 1);
+            assert.equal(analyses[0].ref, 'feature/hero');
+            assert.equal(analyses[0].aiPowered, false);
+            assert.ok(analyses[0].summary.length > 0);
+            assert.ok(events.some(e => e.type === 'analysis:update'));
+
+            // 11. GET /api/assets/:kind/:hash/:folder/:filename（有效与非法路径）
+            const hash = createHash('sha1').update(realRepo).digest('hex').slice(0, 12);
+            const assetDir = path.join(tempHome, 'snapshots', hash, 'smoke_folder');
+            await mkdir(assetDir, { recursive: true });
+            await writeFile(path.join(assetDir, 'thumbnail.png'), Buffer.from('fake-png'));
+
+            const assetOk = await app.request(`/api/assets/snapshots/${hash}/smoke_folder/thumbnail.png`);
+            assert.equal(assetOk.status, 200);
+            assert.equal(assetOk.headers.get('content-type'), 'image/png');
+
+            const assetInvalid = await app.request(`/api/assets/other/${hash}/smoke_folder/thumbnail.png`);
+            assert.equal(assetInvalid.status, 404);
+
+            // 12. 未知 /api/* 路径应由兜底路由返回 404
+            const apiNotFound = await app.request('/api/unknown-route');
+            assert.equal(apiNotFound.status, 404);
+
+            // 13. GET /api/events 冒烟并验证断开清理
+            const sseRes = await app.request('/api/events');
+            assert.equal(sseRes.status, 200);
+            assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+            const reader = sseRes.body!.getReader();
+            const firstChunk = await reader.read();
+            assert.equal(firstChunk.done, false);
+            await reader.cancel();
+        }
+        finally {
+            unsubscribe();
+        }
+        assert.equal(bus.subscriberCount, 0);
+    }
+    finally {
+        if (previousHome === undefined)
+            delete process.env.BRANCH_LENS_HOME;
+        else
+            process.env.BRANCH_LENS_HOME = previousHome;
+        await rm(root, { recursive: true, force: true });
+    }
+});
