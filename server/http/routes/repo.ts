@@ -48,13 +48,36 @@ export function register(app: Hono, ctx: AppContext): void {
             throw new HttpError(400, 'elements 必须为数组');
         }
         const ref = typeof record.ref === 'string' ? record.ref.trim() : '';
+        const instanceId = typeof record.instanceId === 'string' ? record.instanceId.trim() : '';
         const root = await git(await ctx.repo(), 'rev-parse', '--show-toplevel');
+
+        if (ref === '__working__') {
+            const elements = await sanitizePickedElements(record.elements, [root]);
+            return c.json({ elements });
+        }
+
+        // 非工作树分支严格绑定对应预览实例身份（status=ready、worktreePath 存在、若传 instanceId 必须一致）；
+        // 若实例已停止/被替换或无 worktreePath，绝不回退主仓库 repoPath，直接剥离 source 仅保留选择器与样式
         const inst = ref ? ctx.pool.instances.get(ref) : undefined;
-        // 优先使用对应分支已就绪预览实例的 worktree 作为单一校验根，无实例时回退仓库根目录
-        const validationRoot = inst?.status === 'ready' && inst.worktreePath
+        const matchedWorktree = inst
+            && inst.status === 'ready'
+            && inst.worktreePath
+            && (!instanceId || inst.id === instanceId)
             ? inst.worktreePath
-            : root;
-        const elements = await sanitizePickedElements(record.elements, [validationRoot]);
+            : null;
+        if (!matchedWorktree) {
+            const stripped = record.elements.map((entry) => {
+                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+                    return entry;
+                }
+                const { source: _dropped, ...rest } = entry as Record<string, unknown>;
+                return rest;
+            });
+            const elements = await sanitizePickedElements(stripped, []);
+            return c.json({ elements });
+        }
+
+        const elements = await sanitizePickedElements(record.elements, [matchedWorktree]);
         return c.json({ elements });
     });
 }

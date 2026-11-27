@@ -335,6 +335,18 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     });
 
     expect(sanitizeSpy).toHaveBeenCalledTimes(2);
+    expect(sanitizeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ref: 'feat-ui',
+        instanceId: 'feat-ui',
+      }),
+    );
+    expect(sanitizeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ref: 'main',
+        instanceId: 'main',
+      }),
+    );
     expect(container.textContent).toContain('src/components/HeroBanner.tsx:24:5');
     expect(container.textContent).toContain('未能定位源码，将以选择器描述');
     expect(container.textContent).not.toContain('EscapeLink.tsx');
@@ -539,5 +551,217 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     expect(container.textContent).not.toContain('点选模式已开启');
     expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originA);
     expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originB);
+  });
+
+  it('校验中禁用派发、SPA bl:route 清理对应槽位并携带最新路由，以及 __working__ 槽位分支映射绝不回退对比分支', async () => {
+    let resolvePendingSanitize!: (value: { elements: PickedElement[] }) => void;
+    const sanitizeSpy = vi.spyOn(api, 'sanitizePickedElements').mockImplementation(({ elements }) => {
+      if (elements[0]?.selector === '#slow-el') {
+        return new Promise<{ elements: PickedElement[] }>((resolve) => {
+          resolvePendingSanitize = resolve;
+        });
+      }
+      return Promise.resolve({ elements });
+    });
+
+    const workingBranch: BranchNode = {
+      ...makeBranch('__working__'),
+      isWorkingTree: true,
+      isCurrent: false,
+      label: '当前工作区',
+    };
+    const currentFeature: BranchNode = {
+      ...makeBranch('feat-ui'),
+      isCurrent: true,
+    };
+    const mainNonCurrent: BranchNode = {
+      ...makeBranch('main', true),
+      isCurrent: false,
+    };
+    const workingProps = {
+      ...baseProps,
+      branches: [mainNonCurrent, currentFeature, workingBranch],
+      instances: {
+        main: makeInstance('main', 'http://127.0.0.1:4411'),
+        __working__: makeInstance('__working__', 'http://127.0.0.1:4412'),
+      },
+      baseRef: 'main',
+      targetRef: '__working__',
+    };
+    useRepoStore.setState({
+      repo: {
+        repoPath: '/repo',
+        repoName: 'demo',
+        repoHash: '0123456789abcdef',
+        baseBranch: 'main',
+        currentBranch: 'feat-ui',
+        framework: 'vite',
+        packageManager: 'npm',
+        detectedDevCommand: 'npm run dev',
+        branches: workingProps.branches,
+        instances: workingProps.instances,
+      },
+    });
+
+    await act(async () => {
+      root.render(
+        <>
+          <CompareStage {...workingProps} />
+          <TaskComposer />
+        </>,
+      );
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+
+    const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('点选元素'),
+    )!;
+    await act(async () => {
+      pickBtn.click();
+    });
+
+    // 1. 点选 __working__ 槽位元素（源码校验挂起中）：校验期间按钮必须禁用并提示“校验中…”
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: 'http://127.0.0.1:4412',
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#slow-el',
+              domPath: 'div#slow-el',
+              tag: 'div',
+              text: '待校验元素',
+              rect: { x: 0, y: 0, width: 100, height: 30 },
+              styles: { display: 'block' },
+              source: { file: 'src/Working.tsx', line: 15 },
+            },
+          },
+        }),
+      );
+    });
+
+    // __working__ 请求省略 instanceId
+    expect(sanitizeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: '__working__' }),
+    );
+    expect((sanitizeSpy.mock.calls[0][0] as { instanceId?: string }).instanceId).toBeUndefined();
+
+    const verifyingBatchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('校验中…'),
+    ) as HTMLButtonElement | undefined;
+    expect(verifyingBatchBtn).toBeTruthy();
+    expect(verifyingBatchBtn?.disabled).toBe(true);
+
+    // 2. 预览 B 内部发生 SPA 路由跳转（bl:route -> /pricing）：清空 B 槽位旧卡片并使在途校验响应失效
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: 'http://127.0.0.1:4412',
+          data: { __bl: true, slot: 'b', type: 'bl:route', route: '/pricing' },
+        }),
+      );
+    });
+    expect(container.querySelectorAll('.bl-picker-card')).toHaveLength(0);
+
+    // 即使先前挂起的校验此时返回，也绝不能回填已过期的旧路由卡片
+    await act(async () => {
+      resolvePendingSanitize({
+        elements: [
+          {
+            selector: '#slow-el',
+            domPath: 'div#slow-el',
+            tag: 'div',
+            text: '待校验元素',
+            rect: { x: 0, y: 0, width: 100, height: 30 },
+            styles: { display: 'block' },
+            source: { file: 'src/Working.tsx', line: 15 },
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+    expect(container.querySelectorAll('.bl-picker-card')).toHaveLength(0);
+
+    // 3. 在 /pricing 新路由下点选 __working__ 槽位元素并派发：应映射到当前非工作树分支 feat-ui 并携带 /pricing
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: 'http://127.0.0.1:4412',
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#pricing-cta',
+              domPath: 'button#pricing-cta',
+              tag: 'button',
+              text: '订阅方案',
+              rect: { x: 0, y: 0, width: 120, height: 36 },
+              styles: { display: 'inline-flex' },
+              source: { file: 'src/Pricing.tsx', line: 33 },
+            },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    const sendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '交给 Codex',
+    ) as HTMLButtonElement;
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => {
+      sendBtn.click();
+    });
+    expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('feat-ui');
+    expect(useTaskStore.getState().composerDraft?.route).toBe('/pricing');
+    expect(useTaskStore.getState().composerDraft?.compareWith).toBe('main');
+
+    // 4. detached HEAD（无任何非工作树 isCurrent 分支）下点选 __working__：绝不回退另一侧对比分支 main，交由 TaskComposer 提示选择
+    const detachedBranches: BranchNode[] = [
+      mainNonCurrent,
+      { ...makeBranch('feat-ui'), isCurrent: false },
+      workingBranch,
+    ];
+    await act(async () => {
+      useTaskStore.getState().closeComposer();
+      useRepoStore.setState({
+        repo: {
+          ...useRepoStore.getState().repo!,
+          currentBranch: 'HEAD',
+          branches: detachedBranches,
+        },
+      });
+    });
+    await act(async () => {
+      root.render(
+        <>
+          <CompareStage {...workingProps} branches={detachedBranches} />
+          <TaskComposer />
+        </>,
+      );
+    });
+    const sendBtnDetached = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '交给 Codex',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      sendBtnDetached.click();
+    });
+    expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('');
+    expect(useTaskStore.getState().composerDraft?.requireExplicitSourceRef).toBe(true);
+    const branchSelect = container.querySelector('select[aria-label="基准源分支"]') as HTMLSelectElement;
+    expect(branchSelect.value).toBe('');
+    expect(branchSelect.textContent).toContain('请选择源分支');
   });
 });

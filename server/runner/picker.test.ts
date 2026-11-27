@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -68,20 +69,22 @@ function createBridgeDom(html: string, allowedOrigins: readonly string[] = ['htt
     return { dom, win, posted, mockParent, dispatchFromParent };
 }
 
-async function listFilesRecursive(dir: string, prefix = ''): Promise<string[]> {
+async function snapshotProjectHashes(dir: string, prefix = ''): Promise<Record<string, string>> {
     const entries = await readdir(dir, { withFileTypes: true });
-    const out: string[] = [];
+    const out: Record<string, string> = {};
     for (const entry of entries) {
         if (entry.name === '.git') continue;
         const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const full = path.join(dir, entry.name);
         if (entry.isDirectory()) {
-            out.push(...(await listFilesRecursive(path.join(dir, entry.name), rel)));
+            Object.assign(out, await snapshotProjectHashes(full, rel));
         }
         else {
-            out.push(rel);
+            const buf = await readFile(full);
+            out[rel] = createHash('sha256').update(buf).digest('hex');
         }
     }
-    return out.sort();
+    return Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b)));
 }
 
 test('注入脚本点选模式：捕获阶段阻断页面点击、悬停高亮、Esc 与 bl:pick:stop 干净退出并恢复点击', () => {
@@ -198,6 +201,13 @@ test('注入脚本点选模式：捕获阶段阻断页面点击、悬停高亮�
 
         btn.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
         assert.equal(pageClickCount, 3, 'bl:pick:stop 退出后页面 click 必须恢复正常');
+
+        // 7. bl:navigate 跨源同源校验：拒绝 //evil.example 与 https://evil.example 跨源跳转
+        const hrefBefore = win.location.href;
+        dispatchFromParent({ __bl_cmd: true, type: 'bl:navigate', route: '//evil.example/hijack' });
+        assert.equal(win.location.href, hrefBefore, '协议相对跨源 //evil.example 必须被 bl:navigate 拒绝');
+        dispatchFromParent({ __bl_cmd: true, type: 'bl:navigate', route: 'https://evil.example/phish' });
+        assert.equal(win.location.href, hrefBefore, '显式跨源 https://evil.example 必须被 bl:navigate 拒绝');
     }
     finally {
         dom.window.close();
@@ -530,7 +540,7 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
         assert.doesNotMatch(md, /box-shadow/);
         assert.equal(bundle.pickedElements[1].source, undefined);
 
-        // 3. 验证 POST /api/repo/sanitize-picked-elements 优先使用对应分支预览实例的 worktreePath
+        // 3. 验证 POST /api/repo/sanitize-picked-elements 严格绑定预览实例身份，实例缺失/不匹配绝不回退主仓
         const { app, store, pool } = createApp({ serverPort: 4950 });
         try {
             await store.select(repoDir);
@@ -551,11 +561,13 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
             };
             pool.instances.set('feat-ui', mockInst);
 
+            // (a) 实例 ID 匹配：按 feat-ui 预览 worktree 校验（Button 放行、worktree 软链 Trap.tsx 拦截）
             const res = await app.request('/api/repo/sanitize-picked-elements', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
                     ref: 'feat-ui',
+                    instanceId: 'inst-feat',
                     elements: [rawPicked[0], rawPicked[1]]
                 })
             });
@@ -564,6 +576,48 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
             assert.equal(payload.elements.length, 2);
             assert.equal(payload.elements[0].source?.file, 'src/components/Button.tsx');
             assert.equal(payload.elements[1].source, undefined, '应按 feat-ui 预览 worktree 拦截软链 Trap.tsx');
+
+            // (b) 实例 ID 不匹配（旧实例已被替换）：绝不回退主仓库，直接剥离 source、保留 selector
+            const staleRes = await app.request('/api/repo/sanitize-picked-elements', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    ref: 'feat-ui',
+                    instanceId: 'stale-inst-id',
+                    elements: [rawPicked[0]]
+                })
+            });
+            assert.equal(staleRes.status, 200);
+            const stalePayload = (await staleRes.json()) as { elements: PickedElement[] };
+            assert.equal(stalePayload.elements[0].selector, '#ok-btn');
+            assert.equal(stalePayload.elements[0].source, undefined, 'instanceId 不匹配时绝不能回退 repoPath');
+
+            // (c) 目标分支无已就绪预览实例：同样不回退主仓库，剥离 source 保留 selector
+            const missingInstRes = await app.request('/api/repo/sanitize-picked-elements', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    ref: 'stopped-branch',
+                    elements: [rawPicked[1]]
+                })
+            });
+            assert.equal(missingInstRes.status, 200);
+            const missingPayload = (await missingInstRes.json()) as { elements: PickedElement[] };
+            assert.equal(missingPayload.elements[0].selector, '#wt-trap-normal-in-main');
+            assert.equal(missingPayload.elements[0].source, undefined, '无预览实例时绝不能回退主仓放行同名普通文件');
+
+            // (d) ref === '__working__'：固定按主仓库 repoDir 校验（主仓内 Button.tsx 放行）
+            const workingRes = await app.request('/api/repo/sanitize-picked-elements', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    ref: '__working__',
+                    elements: [rawPicked[0]]
+                })
+            });
+            assert.equal(workingRes.status, 200);
+            const workingPayload = (await workingRes.json()) as { elements: PickedElement[] };
+            assert.equal(workingPayload.elements[0].source?.file, 'src/components/Button.tsx');
         }
         finally {
             await pool.dispose();
@@ -576,7 +630,7 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
     }
 });
 
-test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号与 esbuild 真实 TSX 编译 + 用户项目零改动快照', async () => {
+test('可选 Vite 插件 branch-lens/vite（TS AST）：覆盖正则/位运算/紧邻展开属性/块注释/嵌套 JSX/三换行 + esbuild 编译与全量哈希快照', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-vite-plugin-'));
     const prevHome = process.env.BRANCH_LENS_HOME;
     process.env.BRANCH_LENS_HOME = path.join(tmpRoot, 'home');
@@ -597,11 +651,14 @@ test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号
             'import React, { Fragment, useState } from "react";',
             'export const re = /<button>/;',
             'export const charClassRe = /[<div/>]/g;',
+            'export function checkRegex(ok: boolean, text: string) { if (ok) /<button>/.test(text); return (1 << 2) > 0; }',
+            'export function shiftCompare(a: number, b: number, c: number) { return a<<b>c; }',
             'const identity = <T,>(v: T): T => v;',
             'function pick<T extends { id: string }>(item: T) { return item.id; }',
             'const Badge = () => <span>NEW</span>;',
+            'function Select<T>({ value }: { value: T }) { return <div>{String(value)}</div>; }',
             'const Card = ({ extra, footer, children }: { extra?: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode }) => <div>{extra}{children}{footer}</div>;',
-            'export function Demo({ a, b, count }: { a: number; b: number; count: number }) {',
+            'export function Demo({ a, b, count, props }: { a: number; b: number; count: number; props: Record<string, unknown> }) {',
             '  const ratio = a / b;',
             '  const [items] = useState<Array<string>>([]);',
             '  const flag = count < 10 && ratio > 0 && items.length >= 0;',
@@ -609,7 +666,9 @@ test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号
             '    <>',
             '      <React.Fragment>',
             '        <Fragment>',
-            '          <Card extra={<Badge />} footer={flag ? <button type="button">保存</button> : <em />}>',
+            '          <Card extra={<Badge />} footer={flag ? <button{...props}>保存</button> : <em />}>',
+            '            <button /* comment */ className="x" />',
+            '            <Select<Array<string>> value={items} />',
             '            <p>Don\'t divide 1 / 2 <b>now</b></p>',
             '            <h2 data-bl-source="existing:1:1">已有属性不重复</h2>',
             '          </Card>',
@@ -625,9 +684,8 @@ test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号
         execFileSync('git', ['-C', projectDir, 'add', '.']);
         execFileSync('git', ['-C', projectDir, 'commit', '-m', 'init']);
 
-        // 拍摄用户项目目录与 vite.config.ts 字节级快照
-        const filesBefore = await listFilesRecursive(projectDir);
-        const viteConfigBytesBefore = await readFile(viteConfigPath);
+        // 拍摄用户项目内全部非 .git 文件的 SHA-256 哈希快照
+        const hashesBefore = await snapshotProjectHashes(projectDir);
 
         const plugin = branchLensSourcePlugin();
         assert.equal(plugin.apply, 'serve', 'Vite 插件必须仅在开发模式 apply=serve 下运行');
@@ -638,17 +696,20 @@ test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号
         assert.ok(res, '项目内 .tsx 应返回转换后的代码');
         assert.equal(res.code.split('\n').length, sampleTsx.split('\n').length, '注入属性不得改变原始行号');
 
-        // 1. 正则字面量（含字符类内 /）与除法表达式原样保留，绝不误注入属性
+        // 1. 正则字面量（含 if (ok) /<button>/.test(text)）、位运算比较 a<<b>c、除法原样保留
         assert.match(res.code, /export const re = \/<button>\/;/);
         assert.match(res.code, /export const charClassRe = \/\[<div\/>\]\/g;/);
+        assert.match(res.code, /if \(ok\) \/<button>\/\.test\(text\);/);
+        assert.match(res.code, /return a<<b>c;/);
         assert.match(res.code, /const ratio = a \/ b;/);
 
-        // 2. 属性内嵌套 JSX（<Badge />、<button>、<em />）与 JSX 文本中的单引号/斜杠后的 <b> 全部精确注入
-        assert.match(res.code, /<Card data-bl-source="src\/Demo\.tsx:16:11"/);
-        assert.match(res.code, /extra=\{<Badge data-bl-source="src\/Demo\.tsx:16:24" \/>\}/);
-        assert.match(res.code, /<button data-bl-source="src\/Demo\.tsx:16:50" type="button">保存<\/button>/);
-        assert.match(res.code, /<em data-bl-source="src\/Demo\.tsx:16:86" \/>/);
-        assert.match(res.code, /<p data-bl-source="src\/Demo\.tsx:17:13">Don't divide 1 \/ 2 <b data-bl-source="src\/Demo\.tsx:17:35">now<\/b><\/p>/);
+        // 2. 属性内嵌套 JSX、<button{...props}>、属性间块注释、嵌套泛型组件 <Select<Array<string>>> 均精确注入
+        assert.match(res.code, /<Card data-bl-source="src\/Demo\.tsx:19:11"/);
+        assert.match(res.code, /extra=\{<Badge data-bl-source="src\/Demo\.tsx:19:24" \/>\}/);
+        assert.match(res.code, /<button data-bl-source="src\/Demo\.tsx:19:50" \{\.\.\.props\}>保存<\/button>/);
+        assert.match(res.code, /<button data-bl-source="src\/Demo\.tsx:20:13" \/\* comment \*\/ className="x" \/>/);
+        assert.match(res.code, /<Select<Array<string>> data-bl-source="src\/Demo\.tsx:21:13" value=\{items\} \/>/);
+        assert.match(res.code, /<p data-bl-source="src\/Demo\.tsx:22:13">Don't divide 1 \/ 2 <b data-bl-source="src\/Demo\.tsx:22:35">now<\/b><\/p>/);
         assert.match(res.code, /<h2 data-bl-source="existing:1:1">已有属性不重复<\/h2>/);
         assert.equal((res.code.match(/data-bl-source="existing:1:1"/g) || []).length, 1);
 
@@ -658,19 +719,24 @@ test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号
         assert.match(res.code, /useState<Array<string>>\(\[\]\);/);
         assert.match(res.code, /<>\n      <React\.Fragment>\n        <Fragment>/);
 
-        // 4. 用真实 esbuild 编译转换后的 TSX，断言零语法错误
+        // 4. 用真实 esbuild 编译转换后的 TSX，断言零语法错误且零警告
         const compiled = await esbuildTransform(res.code, {
             loader: 'tsx',
             jsx: 'automatic',
             sourcefile: 'src/Demo.tsx'
         });
         assert.equal(compiled.warnings.length, 0);
-        assert.match(compiled.code, /"data-bl-source": "src\/Demo\.tsx:16:24"/);
+        assert.match(compiled.code, /"data-bl-source": "src\/Demo\.tsx:19:24"/);
+        assert.match(compiled.code, /"data-bl-source": "src\/Demo\.tsx:19:50"/);
+        assert.match(compiled.code, /"data-bl-source": "src\/Demo\.tsx:20:13"/);
+        assert.match(compiled.code, /"data-bl-source": "src\/Demo\.tsx:21:13"/);
 
         // 5. 单独 \r 与 \r\n 换行符行号精度验证 + esbuild 编译验证
-        const crCode = 'const r = /<a>/;\rconst x = a / b;\rexport const El = () => <div />;';
+        const crCode = 'if (ok) /<button>/.test(s);\rconst x = a<<b>c;\rexport const El = () => <div />;';
         const crOut = transformJsxSource(crCode, 'src/Cr.tsx');
         assert.ok(crOut);
+        assert.match(crOut.code, /if \(ok\) \/<button>\/\.test\(s\);/);
+        assert.match(crOut.code, /const x = a<<b>c;/);
         assert.match(crOut.code, /<div data-bl-source="src\/Cr\.tsx:3:25" \/>/);
         await esbuildTransform(crOut.code, { loader: 'tsx', jsx: 'automatic' });
 
@@ -688,7 +754,7 @@ test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号
         assert.equal(transformJsxSource('<div />', '../outside.tsx'), null);
         assert.equal(transformJsxSource('<div />', '/abs/path.tsx'), null);
 
-        // 7. 真实主服务接入用户项目后，断言项目文件列表与 vite.config.ts 字节级未发生任何改动
+        // 7. 真实主服务接入用户项目后，全量对比所有非 .git 文件的 SHA-256 哈希快照，确认零改动
         const { app, store, pool } = createApp({ serverPort: 4950 });
         try {
             await store.select(projectDir);
@@ -699,10 +765,8 @@ test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号
             await pool.dispose();
         }
 
-        const filesAfter = await listFilesRecursive(projectDir);
-        const viteConfigBytesAfter = await readFile(viteConfigPath);
-        assert.deepEqual(filesAfter, filesBefore, 'BranchLens 绝不能向用户项目新增或删除任何文件');
-        assert.equal(Buffer.compare(viteConfigBytesAfter, viteConfigBytesBefore), 0, 'BranchLens 绝不能修改用户的 vite.config.ts');
+        const hashesAfter = await snapshotProjectHashes(projectDir);
+        assert.deepEqual(hashesAfter, hashesBefore, 'BranchLens 绝不能改动用户项目内任何非 .git 文件');
     }
     finally {
         if (prevHome === undefined) delete process.env.BRANCH_LENS_HOME;

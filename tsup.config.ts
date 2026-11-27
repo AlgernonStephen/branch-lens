@@ -31,6 +31,7 @@ export default defineConfig([
     outDir: 'dist',
     splitting: false,
     clean: false,
+    external: ['typescript'],
     dts: true,
   },
 ]);

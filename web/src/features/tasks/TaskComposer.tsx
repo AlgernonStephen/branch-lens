@@ -74,7 +74,9 @@ export const TaskComposer: React.FC = () => {
     const safeSource =
       draft.sourceRef && draft.sourceRef !== '__working__'
         ? draft.sourceRef
-        : repo?.baseBranch || branchOptions[0]?.ref || 'main';
+        : draft.requireExplicitSourceRef
+          ? ''
+          : repo?.baseBranch || branchOptions[0]?.ref || 'main';
     setSourceRef(safeSource);
     const picked = draft.pickedElements ?? [];
     setTitle(
@@ -234,6 +236,11 @@ export const TaskComposer: React.FC = () => {
               aria-label="基准源分支"
               className="sheet-select w-full h-8 text-xs mono"
             >
+              {!sourceRef && (
+                <option value="" disabled>
+                  请选择源分支
+                </option>
+              )}
               {sourceRef && !branchOptions.some((b) => b.ref === sourceRef) && (
                 <option value={sourceRef}>{sourceRef}</option>
               )}

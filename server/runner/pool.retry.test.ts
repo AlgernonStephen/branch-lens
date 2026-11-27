@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { InstancePool, findFreePort } from './pool.js';
+import { InstancePool, findFreePort, isUpstreamAddrInUseLine } from './pool.js';
 
 const TEST_TIMEOUT_MS = 40_000;
 
@@ -98,7 +98,7 @@ test('InstancePool 并发双实例原子端口预留：相同候选端口绝不�
     }
 });
 
-test('InstancePool 外部 HTTP 抢占端口防假 ready：外部先返回 200、子进程稍后报 EADDRINUSE 退出时自动换口重试至 ready', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('InstancePool 外部 HTTP 抢占端口防假 ready：外部先返回 200、子进程延迟 420ms 报 EADDRINUSE 退出时不发假 ready 且换口重试至 ready', { timeout: TEST_TIMEOUT_MS }, async () => {
     const tmp = await mkdtemp(path.join(os.tmpdir(), 'bl-pool-hijack-'));
     const prevHome = process.env.BRANCH_LENS_HOME;
     process.env.BRANCH_LENS_HOME = path.join(tmp, 'home');
@@ -116,14 +116,14 @@ test('InstancePool 外部 HTTP 抢占端口防假 ready：外部先返回 200、
     const delayedBindServer = `
 import http from 'node:http';
 const port = Number(process.env.PORT);
-// 故意延迟 90ms 再绑定，确保外部抢占 HTTP 服务先响应探活 200
+// 故意延迟 420ms（超过稳定窗口）再绑定，验证基于进程组归属检查绝不向外部抢占 HTTP 服务误报 ready
 setTimeout(() => {
   const srv = http.createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end('real-preview:' + port);
   });
   srv.on('error', (err) => {
-    console.error('listen failed:', err.code || err.message);
+    console.error('listen failed EADDRINUSE 127.0.0.1:' + port, err.code || err.message);
     process.exit(1);
   });
   srv.listen(port, '127.0.0.1', () => {
@@ -133,9 +133,10 @@ setTimeout(() => {
     srv.closeAllConnections?.();
     srv.close(() => process.exit(0));
   });
-}, 90);
+}, 420);
 `;
 
+    let sawFalseReadyOnPort1 = false;
     const pool = new InstancePool(undefined, ['http://127.0.0.1:4950'], undefined, async (exclude) => {
         allocSeq++;
         if (allocSeq === 1) return port1;
@@ -143,11 +144,14 @@ setTimeout(() => {
         return findFreePort(exclude);
     });
 
-    // 在 probePortBindable(port1) 通过后、刚进入 starting 瞬间由外部服务抢占 port1
+    // 在 probePortBindable(port1) 通过后、刚进入 starting 瞬间由外部服务抢占 port1，并断言绝不在 port1 触发 ready
     pool.on('instance:update', (inst) => {
         if (inst.status === 'starting' && inst.upstreamPort === port1 && !rogueListening) {
             rogueListening = true;
             rogueServer.listen(port1, '127.0.0.1');
+        }
+        if (inst.status === 'ready' && inst.upstreamPort === port1) {
+            sawFalseReadyOnPort1 = true;
         }
     });
 
@@ -158,6 +162,7 @@ setTimeout(() => {
             config: { devCommand: 'node delayed.mjs' }
         });
 
+        assert.equal(sawFalseReadyOnPort1, false, '外部占口服务先返回 200 时绝不能在 port1 上发布错误 ready');
         assert.equal(inst.status, 'ready', '外部抢占端口后应检测到子进程 EADDRINUSE 并换口重试成功');
         assert.equal(inst.upstreamPort, port2, '最终应切换到空闲端口 port2');
         assert.ok(inst.previewUrl);
@@ -337,7 +342,6 @@ process.exit(1);
     }
     finally {
         await poolA.dispose().catch(() => {});
-        // 用真实信号清理场景 B 中故意保留的测试孙进程
         const pgidB = poolB.getPendingGroupPgid('main');
         if (pgidB) {
             try { process.kill(-pgidB, 'SIGKILL'); } catch {}
@@ -345,6 +349,92 @@ process.exit(1);
         if (leakedGcPidB) {
             try { process.kill(leakedGcPidB, 'SIGKILL'); } catch {}
         }
+        if (prevHome === undefined) delete process.env.BRANCH_LENS_HOME;
+        else process.env.BRANCH_LENS_HOME = prevHome;
+        await rm(tmp, { recursive: true, force: true });
+    }
+});
+
+test('InstancePool 独立 HMR 端口报错不误杀预览，且停止实例 A 时仍在准备中的实例 B 不丢失退出监听', { timeout: TEST_TIMEOUT_MS }, async () => {
+    // 1. 端口行匹配纯函数验证
+    assert.equal(isUpstreamAddrInUseLine('Error: Port 24678 is already in use', 4411), false);
+    assert.equal(isUpstreamAddrInUseLine('Error: listen EADDRINUSE: address already in use 127.0.0.1:24678', 4411), false);
+    assert.equal(isUpstreamAddrInUseLine('Error: Port 4411 is already in use', 4411), true);
+    assert.equal(isUpstreamAddrInUseLine('Error: listen EADDRINUSE: address already in use 127.0.0.1:4411', 4411), true);
+    assert.equal(isUpstreamAddrInUseLine('Error: listen EADDRINUSE', 4411), true);
+
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'bl-pool-hmr-exit-'));
+    const prevHome = process.env.BRANCH_LENS_HOME;
+    process.env.BRANCH_LENS_HOME = path.join(tmp, 'home');
+
+    // 打印无关 HMR 端口（24678）占用警告，但自身正常监听分配的 upstream 端口
+    const hmrWarnServer = `
+import http from 'node:http';
+const port = Number(process.env.PORT);
+console.error('WebSocket HMR warning: Port 24678 is already in use, retrying HMR only');
+const srv = http.createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('hmr-ok:' + port);
+});
+srv.listen(port, '127.0.0.1', () => console.log('preview listening on', port));
+process.on('SIGTERM', () => {
+  srv.closeAllConnections?.();
+  srv.close(() => process.exit(0));
+});
+`;
+
+    let allocCalls = 0;
+    const pool = new InstancePool(undefined, ['http://127.0.0.1:4950'], undefined, async (exclude) => {
+        allocCalls++;
+        return findFreePort(exclude);
+    });
+
+    try {
+        const repo = await setupTinyRepo(tmp, 'hmr.mjs', hmrWarnServer);
+        const cfg = { devCommand: 'node hmr.mjs' };
+
+        // (a) 独立 HMR 端口报错绝不能导致 upstream 被误判 EADDRINUSE 重试
+        const instA = await pool.start(repo, 'main', { waitReady: true, config: cfg });
+        assert.equal(instA.status, 'ready');
+        assert.equal(allocCalls, 1, '无关 HMR 端口报错不应触发端口重试');
+        assert.equal(pool.hasExitListener, true);
+
+        // (b) 启动实例 B 并将其暂停在 preparing 阶段（onBeforeLockAcquire），随后停止实例 A：
+        //     由于 B 仍在 pending 启动全周期内，process.once('exit') 监听绝不能提前卸载
+        let releaseB!: () => void;
+        let bEnteredHook!: () => void;
+        const bEnteredPromise = new Promise<void>(r => {
+            bEnteredHook = r;
+        });
+        const bGate = new Promise<void>(r => {
+            releaseB = r;
+        });
+
+        const startBPromise = pool.start(repo, 'feat-b', {
+            waitReady: true,
+            config: cfg,
+            hooks: {
+                onBeforeLockAcquire: async () => {
+                    bEnteredHook();
+                    await bGate;
+                }
+            }
+        });
+        await bEnteredPromise;
+
+        await pool.stop('main');
+        assert.equal(pool.hasExitListener, true, '停止 A 时 B 仍在 preparing，退出监听器绝不能提前卸载');
+
+        releaseB();
+        const instB = await startBPromise;
+        assert.equal(instB.status, 'ready');
+        assert.equal(pool.hasExitListener, true);
+
+        await pool.stop('feat-b');
+        assert.equal(pool.hasExitListener, false, '全部实例与启动任务均空闲后应干净卸载退出监听');
+    }
+    finally {
+        await pool.dispose().catch(() => {});
         if (prevHome === undefined) delete process.env.BRANCH_LENS_HOME;
         else process.env.BRANCH_LENS_HOME = prevHome;
         await rm(tmp, { recursive: true, force: true });

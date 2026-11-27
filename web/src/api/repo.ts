@@ -46,7 +46,11 @@ export const repoApi = {
       method: 'DELETE',
     }),
 
-  sanitizePickedElements: (payload: { ref?: string; elements: PickedElement[] }) =>
+  sanitizePickedElements: (payload: {
+    ref?: string;
+    instanceId?: string;
+    elements: PickedElement[];
+  }) =>
     request<{ elements: PickedElement[] }>('/api/repo/sanitize-picked-elements', {
       method: 'POST',
       body: JSON.stringify(payload),

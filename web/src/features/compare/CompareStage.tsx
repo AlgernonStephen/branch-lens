@@ -79,6 +79,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
 
   const trustedBasePreviewUrl = baseInst?.status === 'ready' ? baseInst.previewUrl : null;
   const trustedTargetPreviewUrl = targetInst?.status === 'ready' ? targetInst.previewUrl : null;
+  const baseInstanceId = baseInst?.status === 'ready' ? baseInst.id : null;
+  const targetInstanceId = targetInst?.status === 'ready' ? targetInst.id : null;
   const baseUrl = buildFrameUrl(trustedBasePreviewUrl, route, reloadNonce, 'a');
   const targetUrl = buildFrameUrl(trustedTargetPreviewUrl, route, reloadNonce, 'b');
   const hiddenSlots = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
@@ -124,6 +126,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     iframeBRef,
     basePreviewUrl: trustedBasePreviewUrl,
     targetPreviewUrl: trustedTargetPreviewUrl,
+    baseInstanceId,
+    targetInstanceId,
     baseRef,
     targetRef,
     route,
@@ -134,39 +138,69 @@ export const CompareStage: React.FC<CompareStageProps> = ({
 
   const handleSendPickedToCodex = useCallback(
     (entries: PickedElementEntry[]) => {
-      if (entries.length === 0) return;
+      if (entries.length === 0 || entries.some((e) => e.sourceVerifying)) return;
       stopPicking();
-      const repoBase = useRepoStore.getState().repo?.baseBranch;
+      const repoBranches = useRepoStore.getState().repo?.branches ?? [];
+      const currentNonWorkingBranch =
+        branches.find((b) => b.isCurrent && !b.isWorkingTree)?.ref ||
+        repoBranches.find((b) => b.isCurrent && !b.isWorkingTree)?.ref ||
+        '';
       const nonWorking = (ref: string | null | undefined) =>
         ref && ref !== '__working__' ? ref : null;
 
-      // 若待派发元素全部来自同一具体分支槽位（含单卡“单独派发”），优先以该槽位分支作为源分支
       const uniqueSlots = new Set(entries.map((e) => e.slot));
-      const uniformSlotRef =
-        uniqueSlots.size === 1
-          ? nonWorking(entries[0]?.slot === 'a' ? baseRef : targetRef) || nonWorking(entries[0]?.ref)
-          : null;
+      let sourceRef = '';
+      let requireExplicitSourceRef = false;
+      let compareWith: string | undefined;
 
-      const sourceRef =
-        uniformSlotRef ||
-        nonWorking(targetRef) ||
-        nonWorking(baseRef) ||
-        repoBase ||
-        'main';
-      const otherRef =
-        sourceRef === nonWorking(targetRef) ? nonWorking(baseRef) : nonWorking(targetRef);
-      const compareWith = otherRef && otherRef !== sourceRef ? otherRef : undefined;
+      if (uniqueSlots.size === 1) {
+        const onlySlot = entries[0].slot;
+        const rawSlotRef = (onlySlot === 'a' ? baseRef : targetRef) || entries[0].ref;
+        const otherSlotRef = onlySlot === 'a' ? targetRef : baseRef;
+        if (rawSlotRef === '__working__') {
+          // 仅点选 __working__ 工作区槽位：优先映射当前检出的非工作树分支；不存在时交由 TaskComposer 提示选择，绝不回退另一侧对比分支
+          if (currentNonWorkingBranch) {
+            sourceRef = currentNonWorkingBranch;
+          } else {
+            sourceRef = '';
+            requireExplicitSourceRef = true;
+          }
+        } else {
+          sourceRef = rawSlotRef || '';
+        }
+        const safeOther = nonWorking(otherSlotRef);
+        if (safeOther && safeOther !== sourceRef) {
+          compareWith = safeOther;
+        }
+      } else {
+        const resolvedTarget = targetRef === '__working__' ? currentNonWorkingBranch : targetRef || '';
+        const resolvedBase = baseRef === '__working__' ? currentNonWorkingBranch : baseRef || '';
+        sourceRef =
+          nonWorking(resolvedTarget) ||
+          nonWorking(resolvedBase) ||
+          useRepoStore.getState().repo?.baseBranch ||
+          'main';
+        const other = sourceRef === nonWorking(resolvedTarget)
+          ? nonWorking(resolvedBase)
+          : nonWorking(resolvedTarget);
+        if (other && other !== sourceRef) {
+          compareWith = other;
+        }
+      }
+
+      const effectiveRoute = entries[entries.length - 1]?.route || route;
 
       useTaskStore.getState().openComposer({
         sourceRef,
+        ...(requireExplicitSourceRef ? { requireExplicitSourceRef: true } : {}),
         regions: [],
         pickedElements: entries.map((e) => e.element),
-        route,
+        route: effectiveRoute,
         viewport: { width: viewport.width, height: viewport.height },
         compareWith,
       });
     },
-    [stopPicking, targetRef, baseRef, route, viewport.width, viewport.height],
+    [stopPicking, branches, targetRef, baseRef, route, viewport.width, viewport.height],
   );
 
   useEffect(() => {

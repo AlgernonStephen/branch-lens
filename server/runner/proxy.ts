@@ -740,9 +740,12 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
       window.scrollTo({ left: d.x || 0, top: d.y || 0, behavior: 'auto' });
     } else if (d.type === 'bl:navigate' && typeof d.route === 'string') {
       if (cleanRoute() !== d.route) {
-        const u = new URL(d.route, location.origin);
-        if (SLOT) u.searchParams.set('_bl_slot', SLOT);
-        location.href = u.href;
+        try {
+          const u = new URL(d.route, location.origin);
+          if (u.origin !== location.origin) return;
+          if (SLOT) u.searchParams.set('_bl_slot', SLOT);
+          location.href = u.href;
+        } catch {}
       }
     } else if (d.type === 'bl:apply-storage') {
       let changed = false;

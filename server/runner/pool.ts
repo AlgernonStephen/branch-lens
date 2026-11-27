@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
 import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
@@ -16,9 +17,87 @@ import { installDeps } from './deps.js';
 import { createProxy } from './proxy.js';
 import type { RepoSessionStore } from './sessionStore.js';
 
+const execFileAsync = promisify(execFile);
+
 export const BRANCH_DELETED_START_CANCEL_MSG = '分支已被删除，预览启动已取消';
 const MAX_PORT_RETRIES = 5;
 const ADDR_IN_USE_PATTERN = /EADDRINUSE|address already in use|port\s+\d+\s+is already in use/i;
+
+/**
+ * 精确判断子进程单行输出是否表示本次分配的 `upstreamPort` 发生端口占用冲突：
+ * - 若该行明确提及一个或多个端口号（如 Vite HMR 报错 `Port 24678 is already in use` 或 `127.0.0.1:24678`），
+ *   仅当其中包含 `upstreamPort` 时才视为冲突，避免独立 HMR 端口报错误杀已正常监听的预览实例；
+ * - 若该行未显式包含任何端口号（如纯 `Error: listen EADDRINUSE`），则按冲突处理。
+ */
+export function isUpstreamAddrInUseLine(line: string, upstreamPort: number): boolean {
+    if (!ADDR_IN_USE_PATTERN.test(line)) {
+        return false;
+    }
+    const mentionedPorts = new Set<number>();
+    for (const m of line.matchAll(/(?:\bport\s+|:)(\d{2,5})\b/gi)) {
+        const p = Number(m[1]);
+        if (Number.isInteger(p) && p >= 1 && p <= 65535) {
+            mentionedPorts.add(p);
+        }
+    }
+    if (mentionedPorts.size > 0) {
+        return mentionedPorts.has(upstreamPort);
+    }
+    return true;
+}
+
+/**
+ * 在 Unix/macOS 环境下辅助核验监听 `port` 的进程是否归属于 `expectedPgid` 进程组：
+ * - 返回 `true`：确认为当前子进程组监听该端口；
+ * - 返回 `false`：确认监听进程属于外部其他进程组（端口被外部服务抢占，绝不发布假 ready）；
+ * - 返回 `null`：平台不支持或命令不可用/无结果（自动放行交由稳定窗口判断）。
+ */
+async function checkPortOwnedByProcessGroup(port: number, expectedPgid: number): Promise<boolean | null> {
+    if (process.platform === 'win32') {
+        return null;
+    }
+    let lsofStdout = '';
+    try {
+        const res = await execFileAsync('lsof', ['-Pan', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'], {
+            timeout: 1000
+        });
+        lsofStdout = res.stdout || '';
+    }
+    catch {
+        return null;
+    }
+
+    const pids: number[] = [];
+    for (const m of lsofStdout.matchAll(/^p(\d+)$/gm)) {
+        const pid = Number(m[1]);
+        if (Number.isInteger(pid) && pid > 0) {
+            pids.push(pid);
+        }
+    }
+    if (pids.length === 0) {
+        return null;
+    }
+
+    let resolvedAnyPgid = false;
+    for (const pid of pids) {
+        if (pid === expectedPgid) {
+            return true;
+        }
+        try {
+            const psRes = await execFileAsync('ps', ['-o', 'pgid=', '-p', String(pid)], { timeout: 1000 });
+            const pgid = Number.parseInt((psRes.stdout || '').trim(), 10);
+            if (Number.isInteger(pgid) && pgid > 0) {
+                resolvedAnyPgid = true;
+                if (pgid === expectedPgid) {
+                    return true;
+                }
+            }
+        }
+        catch {
+        }
+    }
+    return resolvedAnyPgid ? false : null;
+}
 
 function probePortBindable(port: number): Promise<boolean> {
     return new Promise<boolean>(resolve => {
@@ -207,6 +286,25 @@ export class InstancePool extends EventEmitter {
             process.off('exit', this.exitCleanup);
         }
     }
+    /**
+     * 仅在没有任何活跃启动/依赖安装/子进程/残留进程组/代理时才卸载退出监听器，
+     * 避免停止实例 A 时因实例 B 仍处于 preparing/installing 而丢失退出清理保障。
+     */
+    private detachExitHandlerIfIdle() {
+        if (
+            this.pending.size === 0
+            && this.installTasks.size === 0
+            && this.installControllers.size === 0
+            && this.children.size === 0
+            && this.pendingGroups.size === 0
+            && this.proxies.size === 0
+        ) {
+            this.detachExitListener();
+        }
+    }
+    get hasExitListener(): boolean {
+        return this.exitListenerAttached;
+    }
     get reservedCount(): number {
         return this.reserved.size;
     }
@@ -313,6 +411,7 @@ export class InstancePool extends EventEmitter {
             this.pending.delete(ref);
             this.abortedIds.delete(i.id);
             this.cancelReasons.delete(i.id);
+            this.detachExitHandlerIfIdle();
         });
         this.pending.set(ref, task);
         return opts.waitReady ? task : i;
@@ -375,6 +474,7 @@ export class InstancePool extends EventEmitter {
             this.pending.delete(key);
             this.abortedIds.delete(i.id);
             this.cancelReasons.delete(i.id);
+            this.detachExitHandlerIfIdle();
         });
         this.pending.set(key, task);
         return opts.waitReady ? task : i;
@@ -592,7 +692,7 @@ export class InstancePool extends EventEmitter {
                 }
 
                 let sawAddrInUse = false;
-                let hasChildOutput = false;
+                let hasNonConflictOutput = false;
                 let exitedDuringStart = false;
                 let exitSettled = false;
                 let spawnError: Error | null = null;
@@ -608,9 +708,14 @@ export class InstancePool extends EventEmitter {
                 this.childExits.set(i.ref, exitDone);
                 const onOutput = (d: unknown) => {
                     const text = String(d);
-                    hasChildOutput = true;
-                    if (ADDR_IN_USE_PATTERN.test(text)) {
-                        sawAddrInUse = true;
+                    for (const line of text.split(/\r?\n/)) {
+                        if (!line.trim()) continue;
+                        if (isUpstreamAddrInUseLine(line, upstream)) {
+                            sawAddrInUse = true;
+                        }
+                        else if (!ADDR_IN_USE_PATTERN.test(line)) {
+                            hasNonConflictOutput = true;
+                        }
                     }
                     this.log(i, text);
                 };
@@ -658,22 +763,35 @@ export class InstancePool extends EventEmitter {
                         req.setTimeout(500, () => req.destroy());
                     });
                     if (ready && !exitedDuringStart && !sawAddrInUse && child.exitCode === null && !isAborted()) {
-                        // 防止端口被外部 HTTP 服务抢占时产生假 ready：等待短暂稳定窗口并复核子进程未报 EADDRINUSE 且存活
-                        const stabilizeMs = hasChildOutput ? 120 : 260;
-                        let stabTimer: ReturnType<typeof setTimeout> | undefined;
-                        await Promise.race([
-                            exitDone,
-                            new Promise<void>(r => {
-                                stabTimer = setTimeout(r, stabilizeMs);
-                            })
-                        ]);
-                        if (stabTimer) clearTimeout(stabTimer);
-                        if (!exitedDuringStart && !sawAddrInUse && child.exitCode === null && !isAborted()) {
-                            inStartupWindow = false;
-                            this.update(i, 'ready', '预览已就绪');
-                            return;
+                        // 先在 Unix/macOS 上辅助核验监听端口的进程是否归属当前子进程组；若确认为外部进程抢占则绝不误报 ready
+                        const owned = child.pid ? await checkPortOwnedByProcessGroup(upstream, child.pid) : null;
+                        if (owned !== false) {
+                            // 结合首条非冲突日志与稳定窗口复核无冲突存活后再置 ready
+                            const stabilizeMs = owned === true && hasNonConflictOutput
+                                ? 80
+                                : (hasNonConflictOutput ? 150 : 300);
+                            let stabTimer: ReturnType<typeof setTimeout> | undefined;
+                            await Promise.race([
+                                exitDone,
+                                new Promise<void>(r => {
+                                    stabTimer = setTimeout(r, stabilizeMs);
+                                })
+                            ]);
+                            if (stabTimer) clearTimeout(stabTimer);
+                            if (!exitedDuringStart && !sawAddrInUse && child.exitCode === null && !isAborted()) {
+                                const ownedAfter = owned === null && child.pid
+                                    ? await checkPortOwnedByProcessGroup(upstream, child.pid)
+                                    : owned;
+                                if (ownedAfter !== false) {
+                                    inStartupWindow = false;
+                                    this.update(i, 'ready', '预览已就绪');
+                                    return;
+                                }
+                            }
+                            if (exitedDuringStart || sawAddrInUse || child.exitCode !== null) {
+                                break;
+                            }
                         }
-                        break;
                     }
                     if (exitedDuringStart || sawAddrInUse || isAborted())
                         break;
@@ -975,9 +1093,7 @@ export class InstancePool extends EventEmitter {
         if (i && ref.startsWith('dir:')) {
             this.instances.delete(ref);
         }
-        if (this.children.size === 0 && this.pendingGroups.size === 0 && this.proxies.size === 0) {
-            this.detachExitListener();
-        }
+        this.detachExitHandlerIfIdle();
     }
     async stop(ref: string) {
         return this.stopUnlocked(ref);
@@ -985,9 +1101,7 @@ export class InstancePool extends EventEmitter {
     async stopAllUnlocked() {
         const allRefs = new Set<string>([...this.instances.keys(), ...this.pendingGroups.keys()]);
         await Promise.all([...allRefs].map(r => this.stopUnlocked(r)));
-        if (this.children.size === 0 && this.pendingGroups.size === 0 && this.proxies.size === 0) {
-            this.detachExitListener();
-        }
+        this.detachExitHandlerIfIdle();
     }
     async stopAll() {
         return this.stopAllUnlocked();

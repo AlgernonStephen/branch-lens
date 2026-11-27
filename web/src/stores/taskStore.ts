@@ -17,6 +17,8 @@ export const MAX_TASK_EVENTS = 500;
 
 export interface TaskComposerDraft {
   sourceRef: string;
+  /** 为 true 且 sourceRef 为空时，强制由用户在弹窗中显式选择源分支，绝不自动回退到默认/对比分支 */
+  requireExplicitSourceRef?: boolean;
   annotationCacheKey?: string;
   regions: AnnotatedRegion[];
   pickedElements?: PickedElement[];

@@ -26,6 +26,8 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
 
   if (!picking && items.length === 0) return null;
 
+  const anyVerifying = items.some((item) => item.sourceVerifying);
+
   const handleCopySource = async (entryId: string, locationText: string) => {
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
       pushToast({
@@ -120,10 +122,12 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
               <button
                 type="button"
                 onClick={() => onSendToCodex(items)}
-                className="sheet-btn sheet-btn-primary text-xs py-1 px-3"
+                disabled={anyVerifying}
+                className="sheet-btn sheet-btn-primary text-xs py-1 px-3 disabled:opacity-45"
+                title={anyVerifying ? '正在完成服务端源码路径校验，请稍候' : '携带全部已点选元素打开任务派发弹窗'}
               >
                 <Sparkles size={12} />
-                <span>交给 Codex</span>
+                <span>{anyVerifying ? '校验中…' : '交给 Codex'}</span>
               </button>
             </div>
           </div>
@@ -255,11 +259,12 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
                       <button
                         type="button"
                         onClick={() => onSendToCodex([entry])}
-                        className="text-[11px] shrink-0 hover:underline underline-offset-4"
+                        disabled={Boolean(entry.sourceVerifying)}
+                        className="text-[11px] shrink-0 hover:underline underline-offset-4 disabled:opacity-45 disabled:no-underline"
                         style={{ color: 'var(--accent)' }}
-                        title="仅携带这一项元素打开任务派发弹窗"
+                        title={entry.sourceVerifying ? '正在校验该元素源码路径，请稍候' : '仅携带这一项元素打开任务派发弹窗'}
                       >
-                        单独派发
+                        {entry.sourceVerifying ? '校验中…' : '单独派发'}
                       </button>
                     )}
                   </div>
