@@ -22,6 +22,7 @@ import type {
   DiffFileExplanation,
   FileCategory,
 } from '../../types';
+import { resolveExplainOriginBadge } from '../../ui/explainSource';
 import { PlainDiffSummaryView } from './PlainDiffSummaryView';
 import { parseUnifiedDiff } from './lib/parseUnifiedDiff';
 
@@ -313,6 +314,10 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
     () => parseUnifiedDiff(currentPatch?.patch || ''),
     [currentPatch?.patch],
   );
+  const topOriginBadge = useMemo(
+    () => (explanation ? resolveExplainOriginBadge(explanation, '本地静态总结') : null),
+    [explanation],
+  );
 
   if (!baseRef || !targetRef) {
     return (
@@ -379,21 +384,36 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
               已命中缓存
             </span>
           )}
-          {explanation && (
-            <span
-              className="mono text-[10.5px] px-2 py-0.5 rounded-full"
-              style={
-                explanation.aiPowered
-                  ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
-                  : {
-                      background: 'var(--bg)',
-                      color: 'var(--muted)',
-                      border: '1px solid var(--hair)',
-                    }
-              }
-            >
-              {explanation.aiPowered ? 'AI 总结' : '本地静态总结'}
-            </span>
+          {explanation && topOriginBadge && (
+            <>
+              <span
+                className="mono text-[10.5px] px-2 py-0.5 rounded-full"
+                data-explain-source-badge={topOriginBadge.origin}
+                style={
+                  topOriginBadge.isAi
+                    ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
+                    : {
+                        background: 'var(--bg)',
+                        color: 'var(--muted)',
+                        border: '1px solid var(--hair)',
+                      }
+                }
+              >
+                {topOriginBadge.label}
+              </span>
+              {topOriginBadge.sourceChannel && (
+                <span
+                  className="mono text-[10px] px-1.5 py-0.5 rounded"
+                  style={{
+                    background: 'var(--bg)',
+                    color: 'var(--muted)',
+                    border: '1px solid var(--hair)',
+                  }}
+                >
+                  {topOriginBadge.sourceChannel}
+                </span>
+              )}
+            </>
           )}
           <button
             type="button"

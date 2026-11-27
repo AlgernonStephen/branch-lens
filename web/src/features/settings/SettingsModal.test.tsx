@@ -378,4 +378,145 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       storageKey: 'auth_token',
     });
   });
+
+  it('REQ-005 差异说明来源策略、本机 codex-agent 免 Key 连通测试、一键复制联动规范与重开回显', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const savedCfg = makeConfig({
+      ai: {
+        provider: 'codex-agent',
+        baseUrl: '',
+        model: '',
+        hasApiKey: false,
+        apiKeyMasked: '',
+        autoAnalyzeNewBranches: true,
+        explainSourceMode: 'agent-only',
+      },
+      agent: {
+        codexModel: 'gpt-6.2-astra',
+        codexReasoningEffort: 'high',
+        maxConcurrentTasks: 2,
+        timeoutMinutes: 15,
+      },
+    });
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(savedCfg);
+    const testAiSpy = vi.spyOn(api, 'testAi').mockResolvedValue({
+      ok: true,
+      provider: 'codex-agent',
+      model: 'gpt-6.2-astra',
+      latencyMs: 88,
+    });
+
+    useRepoStore.setState({
+      config: makeConfig({
+        ai: {
+          provider: 'gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com',
+          model: 'gemini-2.5-flash',
+          hasApiKey: false,
+          apiKeyMasked: '',
+          autoAnalyzeNewBranches: true,
+        },
+        agent: {
+          codexModel: 'gpt-6.2-astra',
+          codexReasoningEffort: 'high',
+          maxConcurrentTasks: 2,
+          timeoutMinutes: 15,
+        },
+      }),
+    });
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'ai', toasts: [] });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    // 1. 默认选中 agent-first，支持切换到 agent-only 与 builtin
+    const agentFirstBtn = container.querySelector('[data-explain-source-mode="agent-first"]') as HTMLButtonElement;
+    const agentOnlyBtn = container.querySelector('[data-explain-source-mode="agent-only"]') as HTMLButtonElement;
+    const builtinBtn = container.querySelector('[data-explain-source-mode="builtin"]') as HTMLButtonElement;
+    expect(agentFirstBtn.getAttribute('aria-checked')).toBe('true');
+
+    await act(async () => {
+      builtinBtn.click();
+    });
+    expect(builtinBtn.getAttribute('aria-checked')).toBe('true');
+
+    await act(async () => {
+      agentOnlyBtn.click();
+    });
+    expect(agentOnlyBtn.getAttribute('aria-checked')).toBe('true');
+
+    // 2. 选择本机 Codex Agent：隐藏 Base URL 与 API Key 输入框，免 Key 直接测试连通
+    const codexProviderBtn = container.querySelector('[data-ai-provider="codex-agent"]') as HTMLButtonElement;
+    await act(async () => {
+      codexProviderBtn.click();
+    });
+    expect(container.querySelector('[data-codex-agent-panel="true"]')).not.toBeNull();
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+
+    const testBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '测试连通',
+    ) as HTMLButtonElement;
+    expect(testBtn).toBeDefined();
+    expect(testBtn.disabled).toBe(false);
+
+    await act(async () => {
+      testBtn.click();
+      await Promise.resolve();
+    });
+    expect(testAiSpy).toHaveBeenCalledWith({
+      provider: 'codex-agent',
+      model: 'gpt-6.2-astra',
+    });
+    expect(container.textContent).toContain('✓ 连通成功 · gpt-6.2-astra (88ms)');
+
+    // 3. 点击「一键复制 Agent 联动规范」写入剪贴板并弹出 Toast
+    const copyGuideBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('一键复制 Agent 联动规范'),
+    ) as HTMLButtonElement;
+    expect(copyGuideBtn).toBeDefined();
+    await act(async () => {
+      copyGuideBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledTimes(1);
+    expect(writeTextMock.mock.calls[0][0]).toContain('submit_branch_report');
+    expect(writeTextMock.mock.calls[0][0]).toContain('branch-lens report submit');
+    expect(useUiStore.getState().toasts.some((t) => t.title.includes('已复制 Agent 联动规范'))).toBe(true);
+
+    // 4. 保存提交包含 provider: 'codex-agent' 与 explainSourceMode: 'agent-only'
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ai: expect.objectContaining({
+          provider: 'codex-agent',
+          explainSourceMode: 'agent-only',
+        }),
+      }),
+    );
+
+    // 5. 关闭并重新打开弹窗，验证 codex-agent 与 agent-only 准确回显不丢失
+    await act(async () => {
+      useUiStore.setState({ settingsOpen: false });
+    });
+    await act(async () => {
+      useRepoStore.setState({ config: savedCfg });
+      useUiStore.setState({ settingsOpen: true, settingsTab: 'ai' });
+    });
+    expect(
+      container.querySelector('[data-ai-provider="codex-agent"]')?.getAttribute('data-active'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-explain-source-mode="agent-only"]')?.getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+  });
 });

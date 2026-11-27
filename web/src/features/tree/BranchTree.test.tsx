@@ -441,4 +441,130 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
     expect(container.textContent).toContain('前后端');
     expect(container.textContent).toContain('2 前端 · 3 后端');
   });
+
+  it('REQ-005 展示 branch.agentReport 新鲜/过期状态徽标，BranchAnalysisPanel 显示来源、旧提交提醒并经 SafeMarkdown 安全展开文档', async () => {
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    const freshBranch = makeBranch({
+      ref: 'feat/fresh-report',
+      label: 'feat/fresh-report',
+      agentReport: {
+        agentName: 'Claude Code',
+        source: 'mcp',
+        headSha: '1122334455',
+        stale: false,
+        headline: '新增订单导出异步队列',
+        createdAt: '2026-11-27T11:00:00Z',
+      },
+      aiAnalysis: {
+        ref: 'feat/fresh-report',
+        sha: '1122334455',
+        comparedToRef: 'main',
+        comparedToSha: 'aaa11111111',
+        comparedToLabel: 'main',
+        summary: '新增订单导出异步队列',
+        highlights: ['大数据导出不再阻塞页面'],
+        tags: ['后端'],
+        aiPowered: true,
+        usedScreenshots: false,
+        sourceKind: 'external-agent',
+        agentName: 'Claude Code',
+        reportSource: 'mcp',
+        reportStale: true,
+        reportSha: 'deadbeef1234',
+        reportMarkdown:
+          '## 详尽文档\n\n<script>window.__treeXss=1</script>\n[危险](javascript:alert(1))\n\n导出任务现走后台队列。',
+        createdAt: '2026-11-27T11:00:00Z',
+      },
+    });
+    const staleBranch = makeBranch({
+      ref: 'feat/stale-report',
+      label: 'feat/stale-report',
+      agentReport: {
+        agentName: 'Codex',
+        source: 'cli',
+        headSha: 'deadbeef1234',
+        stale: true,
+        headline: '旧版说明',
+        createdAt: '2026-11-27T10:00:00Z',
+      },
+    });
+
+    await act(async () => {
+      await import('../tasks/SafeMarkdownBody');
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, freshBranch, staleBranch]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={vi.fn()}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef={null}
+          batchSnapshotting={false}
+          snapshotProgress=""
+          aiHasKey={true}
+          aiModel="Codex Agent (gpt-6.2-astra)"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+        />,
+      );
+    });
+
+    // 1. 卡片头部展示新鲜与过期 agentReport 胶囊
+    const freshBadge = container.querySelector('[data-agent-report-badge="fresh"]');
+    const staleBadge = container.querySelector('[data-agent-report-badge="stale"]');
+    expect(freshBadge?.textContent).toContain('✦ Claude Code');
+    expect(staleBadge?.textContent).toContain('旧说明 deadbee');
+
+    // 2. 点击「✦ 解读」展开 BranchAnalysisPanel
+    const analyzeBtns = Array.from(container.querySelectorAll('[role="button"]')).filter((el) =>
+      el.textContent?.includes('✦ 解读'),
+    );
+    await act(async () => {
+      (analyzeBtns[0] as HTMLElement).click();
+    });
+
+    expect(
+      container.querySelector('[data-analysis-source-badge="external-agent"]')?.textContent,
+    ).toContain('✦ 开发 Agent 说明 · Claude Code');
+    expect(container.querySelector('[data-analysis-stale="true"]')?.textContent).toContain(
+      '此说明基于旧提交 deadbee',
+    );
+
+    // 3. 点击「查看详尽说明文档」经 SafeMarkdown 安全渲染，防 XSS
+    const toggleDocBtn = container.querySelector(
+      '[data-toggle-report-markdown="true"]',
+    ) as HTMLButtonElement;
+    expect(toggleDocBtn).not.toBeNull();
+    await act(async () => {
+      toggleDocBtn.click();
+      await Promise.resolve();
+    });
+
+    const docEl = container.querySelector('[data-analysis-report-markdown="true"]')!;
+    expect(docEl).not.toBeNull();
+    expect(docEl.querySelector('[data-markdown-ready="true"]')).not.toBeNull();
+    expect(docEl.querySelector('script')).toBeNull();
+    expect(docEl.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect((window as unknown as { __treeXss?: unknown }).__treeXss).toBeUndefined();
+    expect(docEl.textContent).toContain('导出任务现走后台队列');
+  });
 });

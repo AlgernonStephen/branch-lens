@@ -240,8 +240,12 @@ export const BranchTreeContainer: React.FC = () => {
       snapshottingRef={snapshottingRef}
       batchSnapshotting={batchSnapshotting}
       snapshotProgress={snapshotProgress}
-      aiHasKey={!!config?.ai.hasApiKey}
-      aiModel={config?.ai.model || 'gemini-2.5-flash'}
+      aiHasKey={!!config?.ai.hasApiKey || config?.ai.provider === 'codex-agent'}
+      aiModel={
+        config?.ai.provider === 'codex-agent'
+          ? `Codex Agent (${config.agent?.codexModel || 'gpt-6.2-astra'})`
+          : config?.ai.model || 'gemini-2.5-flash'
+      }
       autoAnalyze={config?.ai.autoAnalyzeNewBranches !== false}
       onToggleAutoAnalyze={handleToggleAutoAnalyze}
       analyzingRefs={analyzingRefs}

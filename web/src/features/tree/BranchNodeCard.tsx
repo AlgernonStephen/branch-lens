@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Clock, MoreHorizontal, Server, Sparkles, Trash2 } from 'lucide-react';
 import { TiltGlass } from '../../ui/TiltGlass';
+import { REPORT_SOURCE_LABELS } from '../../ui/explainSource';
 import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
 import { BranchAnalysisPanel } from './BranchAnalysisPanel';
 import { BranchTaskTimeline } from './BranchTaskTimeline';
@@ -196,6 +197,33 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
                 前后端
               </span>
             )}
+            {branch.agentReport && (
+              <span
+                data-agent-report-badge={branch.agentReport.stale ? 'stale' : 'fresh'}
+                className="mono text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                style={
+                  branch.agentReport.stale
+                    ? {
+                        background: 'rgba(217, 119, 6, 0.14)',
+                        color: '#b45309',
+                        border: '1px solid rgba(217, 119, 6, 0.35)',
+                      }
+                    : {
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                      }
+                }
+                title={
+                  branch.agentReport.stale
+                    ? `外部 Agent 说明基于旧提交 ${branch.agentReport.headSha.slice(0, 7)}（${branch.agentReport.agentName}），已落后当前分支`
+                    : `开发 Agent 说明（${REPORT_SOURCE_LABELS[branch.agentReport.source] ?? branch.agentReport.source} · ${branch.agentReport.headSha.slice(0, 7)}）：${branch.agentReport.headline}`
+                }
+              >
+                {branch.agentReport.stale
+                  ? `旧说明 ${branch.agentReport.headSha.slice(0, 7)}`
+                  : `✦ ${branch.agentReport.agentName}`}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -228,7 +256,11 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               </span>
             )}
             <p className="bl-node-subject truncate min-w-0">
-              {analysis?.summary || branch.aiSummary || branch.subject || '无提交说明'}
+              {analysis?.summary ||
+                branch.aiSummary ||
+                (!branch.agentReport?.stale ? branch.agentReport?.headline : '') ||
+                branch.subject ||
+                '无提交说明'}
             </p>
           </div>
           {!branch.isBase && (

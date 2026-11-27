@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
-import { CODE_DIFF_MODE_STORAGE_KEY, VIEWPORT_PRESETS } from '../../stores';
+import { CODE_DIFF_MODE_STORAGE_KEY, VIEWPORT_PRESETS, useUiStore } from '../../stores';
 import type {
   BranchDiffResponse,
   BranchNode,
@@ -262,7 +262,7 @@ describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异�
     expect(container.querySelector('[data-diff-file]')).toBeNull();
 
     // 2. 正确渲染大白话结论、分类胶囊、原来 vs 现在、业务影响、注意事项与来源徽标，且零 XSS
-    expect(container.textContent).toContain('AI 总结');
+    expect(container.textContent).toContain('AI API 解读');
     expect(container.textContent).toContain('已命中缓存');
     expect(container.textContent).toContain('订单列表现在每次只加载 50 条记录');
     expect(container.textContent).toContain('性能与稳定性');
@@ -575,5 +575,117 @@ describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异�
     expect(container.querySelectorAll('iframe')).toHaveLength(0);
     expect(container.querySelector('[data-plain-summary-view="true"]')).not.toBeNull();
     expect(container.textContent).toContain('订单列表现在每次只加载 50 条记录');
+  });
+
+  it('REQ-005 外部 Agent 新鲜报告展示来源徽标与 MCP 渠道，并通过 SafeMarkdown 安全渲染详尽文档防 XSS', async () => {
+    mockDiffApi();
+    vi.spyOn(api, 'explainBranchDiff').mockResolvedValue({
+      ...SAMPLE_EXPLAIN,
+      sourceKind: 'external-agent',
+      agentName: 'Claude Code',
+      reportSource: 'mcp',
+      reportStale: false,
+      reportMarkdown: [
+        '## 外部 Agent 详尽说明',
+        '',
+        '<script>window.__agentXss=1</script>',
+        '[危险链接](javascript:alert(1))',
+        '<img src="x" onerror="window.__agentXss=2" />',
+        '',
+        '该接口已添加默认分页保护与边界校验。',
+      ].join('\n'),
+    });
+
+    await act(async () => {
+      await import('../tasks/SafeMarkdownBody');
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/orders" />);
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('✦ 开发 Agent 说明 · Claude Code');
+    expect(container.textContent).toContain('MCP');
+
+    const reportDoc = container.querySelector('[data-agent-report-markdown="true"]')!;
+    expect(reportDoc).not.toBeNull();
+    expect(reportDoc.querySelector('[data-markdown-ready="true"]')).not.toBeNull();
+    expect(reportDoc.querySelector('script')).toBeNull();
+    expect(reportDoc.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(reportDoc.querySelector('img[onerror]')).toBeNull();
+    expect((window as unknown as { __agentXss?: unknown }).__agentXss).toBeUndefined();
+    expect(reportDoc.textContent).toContain('该接口已添加默认分页保护与边界校验');
+  });
+
+  it('REQ-005 过期报告展示旧提交 SHA 提醒与 SafeMarkdown 对照，agent-only 缺报告提供一键复制联动规范', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    useUiStore.setState({ toasts: [] });
+
+    mockDiffApi();
+    vi.spyOn(api, 'explainBranchDiff').mockResolvedValue({
+      ...SAMPLE_EXPLAIN,
+      aiPowered: false,
+      sourceKind: 'static',
+      explainSourceMode: 'agent-only',
+      reportStale: true,
+      reportSha: 'abc123456789',
+      staleReport: {
+        id: 'rep-1',
+        repoHash: 'h1',
+        ref: 'feat/orders',
+        headSha: 'abc123456789',
+        agentName: 'Claude Code',
+        source: 'cli',
+        headline: '旧版分页实现说明',
+        overview: '旧版说明概述',
+        plainChanges: [],
+        contractChanges: [],
+        risks: [],
+        attentionPoints: [],
+        markdown: '### 旧版说明\n\n<script>window.__staleXss=1</script>\n旧提交时的实现细节。',
+        createdAt: '2026-11-27T07:00:00Z',
+        stale: true,
+      },
+    });
+
+    await act(async () => {
+      await import('../tasks/SafeMarkdownBody');
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/orders" />);
+      await Promise.resolve();
+    });
+
+    // 1. 过期提醒横幅 + 对照展开安全渲染
+    const staleBanner = container.querySelector('[data-testid="stale-report-banner"]')!;
+    expect(staleBanner).not.toBeNull();
+    expect(staleBanner.textContent).toContain('此外部 Agent 说明基于旧提交 abc1234');
+
+    const toggleStaleBtn = container.querySelector(
+      '[data-toggle-stale-report="true"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      toggleStaleBtn.click();
+      await Promise.resolve();
+    });
+    const staleDoc = container.querySelector('[data-stale-report-markdown="true"]')!;
+    expect(staleDoc).not.toBeNull();
+    expect(staleDoc.querySelector('script')).toBeNull();
+    expect((window as unknown as { __staleXss?: unknown }).__staleXss).toBeUndefined();
+    expect(staleDoc.textContent).toContain('旧提交时的实现细节');
+
+    // 2. agent-only 缺报告引导与一键复制联动规范
+    const emptyGuide = container.querySelector('[data-testid="agent-only-empty-guide"]')!;
+    expect(emptyGuide).not.toBeNull();
+    const copyBtn = Array.from(emptyGuide.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('一键复制 Agent 联动规范'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      copyBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledTimes(1);
+    expect(writeTextMock.mock.calls[0][0]).toContain('submit_branch_report');
+    expect(useUiStore.getState().toasts.some((t) => t.title.includes('已复制 Agent 联动规范'))).toBe(true);
   });
 });

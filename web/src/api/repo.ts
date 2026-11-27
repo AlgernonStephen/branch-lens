@@ -1,4 +1,5 @@
 import type {
+  BranchChangeReport,
   BranchDiffResponse,
   CompareTargetsResponse,
   DiffExplanationResult,
@@ -77,4 +78,37 @@ export const repoApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getBranchReports: ((ref?: string) => {
+    if (ref) {
+      const params = new URLSearchParams({ ref });
+      return request<BranchChangeReport | null>(`/api/repo/branch-reports?${params.toString()}`);
+    }
+    return request<{ reports: BranchChangeReport[] }>('/api/repo/branch-reports');
+  }) as {
+    (ref: string): Promise<BranchChangeReport | null>;
+    (): Promise<{ reports: BranchChangeReport[] }>;
+    (ref?: string): Promise<BranchChangeReport | null | { reports: BranchChangeReport[] }>;
+  },
+
+  submitBranchReport: (payload: {
+    ref: string;
+    baseRef?: string;
+    agentName?: string;
+    headline?: string;
+    markdown?: string;
+    [key: string]: unknown;
+  }) =>
+    request<BranchChangeReport>('/api/repo/branch-reports', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteBranchReport: (ref: string) => {
+    const params = new URLSearchParams({ ref });
+    return request<{ ok: boolean; deleted?: boolean }>(
+      `/api/repo/branch-reports?${params.toString()}`,
+      { method: 'DELETE' },
+    );
+  },
 };

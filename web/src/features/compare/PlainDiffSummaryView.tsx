@@ -1,20 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Code2,
+  Copy,
   FileCode2,
+  FileText,
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
+import { useUiStore } from '../../stores';
 import type {
   ChangedFileStat,
   DiffExplanationResult,
   DiffPlainHighlightCategory,
   FileCategory,
 } from '../../types';
+import { copyText } from '../../ui/clipboard';
+import { resolveExplainOriginBadge } from '../../ui/explainSource';
+import { AGENT_INTEGRATION_GUIDE_MARKDOWN } from '../settings/presets';
+import { SafeMarkdown } from '../tasks/SafeMarkdown';
 
 export interface PlainDiffSummaryViewProps {
   baseLabel: string;
@@ -91,12 +100,21 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
   onJumpToFileCode,
   onSwitchToCode,
 }) => {
+  const pushToast = useUiStore((s) => s.pushToast);
   const [filesExpanded, setFilesExpanded] = useState(false);
+  const [staleMarkdownOpen, setStaleMarkdownOpen] = useState(false);
+  const [reportDocOpen, setReportDocOpen] = useState(true);
+  const [copiedGuide, setCopiedGuide] = useState(false);
 
   const plainSummary = explanation?.plainSummary;
   const headline = plainSummary?.headline?.trim() || explanation?.overview?.trim() || '';
   const highlights = plainSummary?.highlights ?? [];
   const attentionPoints = plainSummary?.attentionPoints ?? [];
+
+  const originBadge = useMemo(
+    () => (explanation ? resolveExplainOriginBadge(explanation, '本地静态总结') : null),
+    [explanation],
+  );
 
   // 反查每个技术文件对应的业务变化标题，展开折叠区时方便非技术人员对照跳转
   const highlightTitleByFile = useMemo(() => {
@@ -115,6 +133,38 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
     if (plainSummary || !explanation) return [];
     return [...explanation.contractChanges, ...explanation.risks];
   }, [plainSummary, explanation]);
+
+  const handleCopyAgentGuide = async () => {
+    const ok = await copyText(AGENT_INTEGRATION_GUIDE_MARKDOWN);
+    if (ok) {
+      setCopiedGuide(true);
+      setTimeout(() => setCopiedGuide(false), 2000);
+      pushToast({
+        tone: 'success',
+        title: '已复制 Agent 联动规范',
+        detail: '可粘贴到业务仓库的 AGENTS.md、CLAUDE.md 或 Cursor Rules 中。',
+        durationMs: 4500,
+      });
+    } else {
+      pushToast({
+        tone: 'warning',
+        title: '复制失败',
+        detail: '当前环境不支持自动写入剪贴板，请前往设置页展开模板手动复制。',
+        durationMs: 4000,
+      });
+    }
+  };
+
+  const staleShortSha = (
+    explanation?.reportSha ||
+    explanation?.staleReport?.headSha ||
+    ''
+  ).slice(0, 7);
+  const showAgentOnlyGuide =
+    explanation?.explainSourceMode === 'agent-only' && originBadge?.origin === 'static';
+  const showFreshReportMarkdown = Boolean(
+    explanation?.reportMarkdown && !explanation.reportStale,
+  );
 
   return (
     <div
@@ -155,8 +205,94 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
               <span>重试</span>
             </button>
           </div>
-        ) : explanation ? (
+        ) : explanation && originBadge ? (
           <>
+            {/* SHA 过期提示横幅与旧版 Agent 说明对照 */}
+            {explanation.reportStale && (
+              <section
+                role="status"
+                data-testid="stale-report-banner"
+                className="bl-plain-card p-4 space-y-2.5"
+                style={{
+                  borderColor: '#d97706',
+                  background: 'rgba(217, 119, 6, 0.09)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <AlertTriangle size={14} className="shrink-0 mt-0.5" style={{ color: '#b45309' }} />
+                    <div className="text-[12px] leading-relaxed" style={{ color: 'var(--ink)' }}>
+                      此外部 Agent 说明基于旧提交{' '}
+                      <span className="mono font-semibold">{staleShortSha || '未知版本'}</span>
+                      ，已落后于当前最新代码
+                      {explanation.explainSourceMode !== 'agent-only' &&
+                        originBadge.origin !== 'external-agent' && (
+                          <span>（已自动回退展示当前最新版本解读）</span>
+                        )}
+                      。
+                    </div>
+                  </div>
+
+                  {explanation.staleReport?.markdown && (
+                    <button
+                      type="button"
+                      aria-expanded={staleMarkdownOpen}
+                      data-toggle-stale-report="true"
+                      onClick={() => setStaleMarkdownOpen((v) => !v)}
+                      className="sheet-btn text-[11.5px] shrink-0"
+                      style={{ height: 28, padding: '0 10px' }}
+                    >
+                      {staleMarkdownOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      <span>对照查看旧版 Agent 说明</span>
+                    </button>
+                  )}
+                </div>
+
+                {staleMarkdownOpen && explanation.staleReport?.markdown && (
+                  <div
+                    data-stale-report-markdown="true"
+                    className="p-3 rounded-lg max-h-[320px] overflow-y-auto"
+                    style={{
+                      background: 'var(--bg)',
+                      border: '1px solid var(--hair-strong)',
+                    }}
+                  >
+                    <SafeMarkdown content={explanation.staleReport.markdown} />
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* agent-only 模式下无新鲜报告的零消耗引导 */}
+            {showAgentOnlyGuide && (
+              <section
+                role="status"
+                data-testid="agent-only-empty-guide"
+                className="bl-plain-card p-4 flex items-center justify-between gap-3 flex-wrap"
+                style={{ background: 'var(--surface)' }}
+              >
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <BookOpen size={14} className="shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
+                  <div className="space-y-0.5 text-[12px] leading-relaxed">
+                    <div className="font-medium" style={{ color: 'var(--ink)' }}>
+                      当前策略为「仅外部 Agent（零 API）」，尚无匹配最新提交的 Agent 说明
+                    </div>
+                    <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
+                      可将联动规范粘贴至仓库 AGENTS.md / CLAUDE.md，让开发 Agent 提交后自动上报通俗说明。
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAgentGuide()}
+                  className="sheet-btn sheet-btn-primary text-xs shrink-0"
+                >
+                  {copiedGuide ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{copiedGuide ? '已复制规范' : '一键复制 Agent 联动规范'}</span>
+                </button>
+              </section>
+            )}
+
             {/* 1. 核心大白话结论横幅 */}
             <section
               className="bl-plain-card p-5 space-y-3"
@@ -171,9 +307,10 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
                   </span>
                   <span
                     className="mono text-[10.5px] px-2 py-0.5 rounded-full font-medium"
-                    data-plain-source={explanation.aiPowered ? 'ai' : 'static'}
+                    data-explain-source-badge={originBadge.origin}
+                    data-plain-source={originBadge.isAi ? 'ai' : 'static'}
                     style={
-                      explanation.aiPowered
+                      originBadge.isAi
                         ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
                         : {
                             background: 'var(--surface)',
@@ -182,8 +319,32 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
                           }
                     }
                   >
-                    {explanation.aiPowered ? 'AI 总结' : '本地静态总结'}
+                    {originBadge.label}
                   </span>
+                  {originBadge.sourceChannel && (
+                    <span
+                      className="mono text-[10px] px-1.5 py-0.5 rounded"
+                      style={{
+                        background: 'var(--surface)',
+                        color: 'var(--muted)',
+                        border: '1px solid var(--hair-strong)',
+                      }}
+                    >
+                      {originBadge.sourceChannel}
+                    </span>
+                  )}
+                  {originBadge.origin === 'builtin-agent' && explanation.aiModel && (
+                    <span
+                      className="mono text-[10px] px-1.5 py-0.5 rounded"
+                      style={{
+                        background: 'var(--surface)',
+                        color: 'var(--muted)',
+                        border: '1px solid var(--hair)',
+                      }}
+                    >
+                      {explanation.aiModel}
+                    </span>
+                  )}
                   {explanation.cached && (
                     <span
                       className="mono text-[10.5px] px-2 py-0.5 rounded-full"
@@ -330,6 +491,48 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
                 </ul>
               </section>
             )}
+
+            {/* 4. Agent 详尽说明文档（严格经 SafeMarkdown 消毒渲染） */}
+            {showFreshReportMarkdown && explanation.reportMarkdown && (
+              <section
+                className="bl-plain-card overflow-hidden"
+                data-agent-report-markdown="true"
+                aria-label="Agent 详尽说明文档"
+              >
+                <button
+                  type="button"
+                  aria-expanded={reportDocOpen}
+                  onClick={() => setReportDocOpen((v) => !v)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left"
+                  style={{ background: 'var(--surface)' }}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {reportDocOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <FileText size={13} style={{ color: 'var(--accent)' }} />
+                    <span className="font-semibold text-[12.5px]" style={{ color: 'var(--ink)' }}>
+                      Agent 详尽说明文档
+                    </span>
+                    {explanation.agentName && (
+                      <span className="mono text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                        · {explanation.agentName}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] shrink-0" style={{ color: 'var(--faint)' }}>
+                    {reportDocOpen ? '收起文档' : '展开阅读'}
+                  </span>
+                </button>
+
+                {reportDocOpen && (
+                  <div
+                    className="p-4"
+                    style={{ borderTop: '1px solid var(--hair)', background: 'var(--bg)' }}
+                  >
+                    <SafeMarkdown content={explanation.reportMarkdown} />
+                  </div>
+                )}
+              </section>
+            )}
           </>
         ) : !filesLoading && files.length === 0 ? (
           <div className="bl-plain-card py-12 text-center text-xs" style={{ color: 'var(--faint)' }}>
@@ -337,7 +540,7 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
           </div>
         ) : null}
 
-        {/* 4. 底部默认折叠的技术改动文件列表（点击直达代码差异视图并定位对应文件） */}
+        {/* 5. 底部默认折叠的技术改动文件列表（点击直达代码差异视图并定位对应文件） */}
         <section
           className="bl-plain-card overflow-hidden"
           data-plain-files-drawer="true"
