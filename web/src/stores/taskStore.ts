@@ -7,6 +7,8 @@ import {
   type AgentStatusResponse,
   type AgentTask,
   type AnnotatedRegion,
+  type CreateRaceRequest,
+  type CreateRaceResponse,
   type CreateTaskRequest,
   type PickedElement,
 } from '../types';
@@ -49,10 +51,11 @@ export interface TaskState {
   loadTasks: () => Promise<void>;
   selectTask: (id: string | null) => Promise<void>;
   createTask: (req: CreateTaskRequest) => Promise<AgentTask>;
+  createRace: (req: CreateRaceRequest) => Promise<CreateRaceResponse>;
   approveTask: (id: string, editedPlan?: string) => Promise<AgentTask>;
   rejectTaskPlan: (id: string, feedback: string) => Promise<AgentTask>;
   followUpTask: (id: string, message: string, attachVerification?: boolean) => Promise<AgentTask>;
-  acceptTask: (id: string) => Promise<AcceptTaskResult>;
+  acceptTask: (id: string, opts?: { rejectOtherAttempts?: boolean }) => Promise<AcceptTaskResult>;
   rejectTask: (id: string) => Promise<AgentTask>;
   cancelTask: (id: string) => Promise<AgentTask>;
   cleanupTask: (id: string, force?: boolean) => Promise<AgentTask>;
@@ -329,6 +332,19 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     return created;
   },
 
+  createRace: async (req) => {
+    const res = await api.createRace(req);
+    for (const task of res.tasks) {
+      get().upsertTask(task);
+    }
+    set({
+      selectedTaskId: res.tasks[0]?.id ?? get().selectedTaskId,
+      composerDraft: null,
+    });
+    useUiStore.getState().setTaskPanelOpen(true);
+    return res;
+  },
+
   approveTask: async (id, editedPlan) => {
     const updated = await api.approveTask(
       id,
@@ -353,9 +369,17 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     return updated;
   },
 
-  acceptTask: async (id) => {
-    const result = await api.acceptTask(id, { strategy: 'squash' });
+  acceptTask: async (id, opts) => {
+    const result = await api.acceptTask(id, {
+      strategy: 'squash',
+      ...(opts?.rejectOtherAttempts !== undefined
+        ? { rejectOtherAttempts: opts.rejectOtherAttempts }
+        : {}),
+    });
     get().upsertTask(result.task);
+    if (opts?.rejectOtherAttempts || (result.rejectedSiblingIds?.length ?? 0) > 0) {
+      void get().loadTasks();
+    }
     return result;
   },
 

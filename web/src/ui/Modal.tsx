@@ -40,7 +40,7 @@ export const Modal: React.FC<ModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`bl-modal w-full ${maxWidthClass} flex flex-col overflow-hidden`}
+        className={`bl-modal w-full ${maxWidthClass} max-h-[90vh] flex flex-col overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="bl-modal-head h-13 px-6 flex items-center justify-between gap-3 shrink-0">

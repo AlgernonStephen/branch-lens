@@ -1,9 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Crosshair, Sparkles } from 'lucide-react';
+import { Crosshair, Flame, Sparkles } from 'lucide-react';
 import { useRepoStore, useTaskStore } from '../../stores';
-import type { AnnotatedRegion, PickedElement, TaskKind } from '../../types';
+import type {
+  AnnotatedRegion,
+  CodexReasoningEffort,
+  PickedElement,
+  RaceAttemptInput,
+  TaskKind,
+} from '../../types';
 import { Modal } from '../../ui/Modal';
 import { formatPickedSourceLocation } from '../compare/lib/pickedElement';
+import {
+  CODEX_MODEL_PRESETS,
+  CODEX_REASONING_EFFORT_OPTIONS,
+  DEFAULT_CODEX_MODEL,
+  DEFAULT_CODEX_REASONING_EFFORT,
+} from '../settings/AgentSettingsTab';
+
+interface RaceAttemptDraft {
+  label: string;
+  model: string;
+  reasoningEffort: '' | CodexReasoningEffort;
+  instructionSuffix: string;
+}
+
+function defaultRaceAttempts(): RaceAttemptDraft[] {
+  return [
+    { label: '方案 A', model: '', reasoningEffort: '', instructionSuffix: '' },
+    { label: '方案 B', model: '', reasoningEffort: '', instructionSuffix: '' },
+    { label: '方案 C', model: '', reasoningEffort: '', instructionSuffix: '' },
+  ];
+}
 
 const TASK_KIND_OPTIONS: Array<{ id: TaskKind; label: string; hint: string }> = [
   { id: 'visual-fix', label: '视觉修复', hint: '按批注区域精确修改样式、布局或文案' },
@@ -52,15 +79,24 @@ export const TaskComposer: React.FC = () => {
   const draft = useTaskStore((s) => s.composerDraft);
   const closeComposer = useTaskStore((s) => s.closeComposer);
   const createTask = useTaskStore((s) => s.createTask);
+  const createRace = useTaskStore((s) => s.createRace);
   const repo = useRepoStore((s) => s.repo);
+  const config = useRepoStore((s) => s.config);
 
   const branchOptions = useMemo(
     () => (repo?.branches ?? []).filter((b) => !b.isWorkingTree),
     [repo?.branches],
   );
+  const globalModel = config?.agent?.codexModel || DEFAULT_CODEX_MODEL;
+  const globalEffort = config?.agent?.codexReasoningEffort || DEFAULT_CODEX_REASONING_EFFORT;
 
   const [kind, setKind] = useState<TaskKind>('visual-fix');
   const [mode, setMode] = useState<'direct' | 'plan-first'>('direct');
+  const [strategy, setStrategy] = useState<'single' | 'race'>('single');
+  const [singleModel, setSingleModel] = useState('');
+  const [singleEffort, setSingleEffort] = useState<'' | CodexReasoningEffort>('');
+  const [raceCount, setRaceCount] = useState<2 | 3>(2);
+  const [raceAttempts, setRaceAttempts] = useState<RaceAttemptDraft[]>(defaultRaceAttempts);
   const [sourceRef, setSourceRef] = useState('');
   const [title, setTitle] = useState('');
   const [instruction, setInstruction] = useState('');
@@ -71,6 +107,11 @@ export const TaskComposer: React.FC = () => {
     if (!draft) return;
     setKind('visual-fix');
     setMode('direct');
+    setStrategy('single');
+    setSingleModel('');
+    setSingleEffort('');
+    setRaceCount(2);
+    setRaceAttempts(defaultRaceAttempts());
     const safeSource =
       draft.sourceRef && draft.sourceRef !== '__working__'
         ? draft.sourceRef
@@ -100,6 +141,12 @@ export const TaskComposer: React.FC = () => {
 
   if (!draft) return null;
 
+  const updateAttempt = (idx: number, patch: Partial<RaceAttemptDraft>) => {
+    setRaceAttempts((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!instruction.trim()) {
@@ -115,7 +162,7 @@ export const TaskComposer: React.FC = () => {
     try {
       const pickedElements =
         draft.pickedElements && draft.pickedElements.length > 0 ? draft.pickedElements : undefined;
-      await createTask({
+      const sharedPayload = {
         kind,
         title: title.trim() || undefined,
         instruction: instruction.trim(),
@@ -127,15 +174,41 @@ export const TaskComposer: React.FC = () => {
           viewport: draft.viewport,
           regions: draft.regions,
           ...(pickedElements ? { pickedElements } : {}),
-          compareWith: draft.compareWith && draft.compareWith !== '__working__' ? draft.compareWith : undefined,
+          compareWith:
+            draft.compareWith && draft.compareWith !== '__working__'
+              ? draft.compareWith
+              : undefined,
         },
-      });
+      };
+
+      if (strategy === 'race' && kind !== 'review') {
+        const attempts: RaceAttemptInput[] = raceAttempts.slice(0, raceCount).map((a) => ({
+          ...(a.label.trim() ? { label: a.label.trim() } : {}),
+          ...(a.model.trim() ? { model: a.model.trim() } : {}),
+          ...(a.reasoningEffort ? { reasoningEffort: a.reasoningEffort } : {}),
+          ...(a.instructionSuffix.trim()
+            ? { instructionSuffix: a.instructionSuffix.trim() }
+            : {}),
+        }));
+        await createRace({
+          ...sharedPayload,
+          attempts,
+        });
+      } else {
+        await createTask({
+          ...sharedPayload,
+          ...(singleModel.trim() ? { model: singleModel.trim() } : {}),
+          ...(singleEffort ? { reasoningEffort: singleEffort } : {}),
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
   };
+
+  const isRace = strategy === 'race' && kind !== 'review';
 
   return (
     <Modal
@@ -154,8 +227,14 @@ export const TaskComposer: React.FC = () => {
             disabled={submitting || !instruction.trim()}
             className="sheet-btn sheet-btn-primary disabled:opacity-40"
           >
-            <Sparkles size={13} />
-            <span>{submitting ? '派发中…' : '交给 Codex 执行'}</span>
+            {isRace ? <Flame size={13} /> : <Sparkles size={13} />}
+            <span>
+              {submitting
+                ? '派发中…'
+                : isRace
+                  ? `并行启动 ${raceCount} 路赛马`
+                  : '交给 Codex 执行'}
+            </span>
           </button>
         </>
       }
@@ -273,6 +352,7 @@ export const TaskComposer: React.FC = () => {
                 onClick={() => {
                   setKind(item.id);
                   if (item.id === 'cleanup') setMode('plan-first');
+                  if (item.id === 'review') setStrategy('single');
                 }}
                 className="bl-choice-btn flex items-center justify-between gap-2"
                 data-active={kind === item.id ? 'true' : undefined}
@@ -307,6 +387,188 @@ export const TaskComposer: React.FC = () => {
               );
             })}
           </div>
+        </div>
+
+        {/* 执行策略：单方案 vs 多方案赛马（2–3 路并行） */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="caps">执行策略</span>
+            {kind === 'review' && (
+              <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                只读审查不支持多方案赛马
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setStrategy('single')}
+              className="bl-choice-btn flex items-center justify-between gap-2"
+              data-active={!isRace ? 'true' : undefined}
+            >
+              <span>单方案执行</span>
+            </button>
+            <button
+              type="button"
+              disabled={kind === 'review'}
+              onClick={() => setStrategy('race')}
+              className="bl-choice-btn flex items-center justify-between gap-2 disabled:opacity-40"
+              data-active={isRace ? 'true' : undefined}
+              title={
+                kind === 'review'
+                  ? '只读审查不支持多方案赛马'
+                  : '同时启动 2–3 路独立分支方案并行实现，完成后一键对比择优采纳'
+              }
+            >
+              <span>多方案赛马（2–3 路并行）</span>
+            </button>
+          </div>
+
+          <datalist id="bl-codex-model-presets">
+            {CODEX_MODEL_PRESETS.map((preset) => (
+              <option key={preset} value={preset} />
+            ))}
+          </datalist>
+
+          {!isRace ? (
+            <div
+              className="p-2.5 rounded-xl grid grid-cols-2 gap-2.5"
+              style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+            >
+              <div>
+                <label className="block text-[11px] mb-1" style={{ color: 'var(--muted)' }}>
+                  本次模型覆盖（可选）
+                </label>
+                <input
+                  type="text"
+                  list="bl-codex-model-presets"
+                  aria-label="本次模型覆盖"
+                  value={singleModel}
+                  onChange={(e) => setSingleModel(e.target.value)}
+                  placeholder={`沿用全局 (${globalModel})`}
+                  className="sheet-input w-full h-7 text-[11.5px] mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] mb-1" style={{ color: 'var(--muted)' }}>
+                  本次推理强度（可选）
+                </label>
+                <select
+                  aria-label="本次推理强度覆盖"
+                  value={singleEffort}
+                  onChange={(e) => setSingleEffort(e.target.value as '' | CodexReasoningEffort)}
+                  className="sheet-select w-full h-7 text-[11.5px] mono"
+                >
+                  <option value="">沿用全局 ({globalEffort})</option>
+                  {CODEX_REASONING_EFFORT_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : (
+            <div
+              className="p-3 rounded-xl space-y-2.5"
+              style={{ background: 'var(--surface)', border: '1px solid var(--hair-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="caps">并行方案数</span>
+                <div className="inline-flex items-center gap-1.5">
+                  {([2, 3] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => setRaceCount(cnt)}
+                      aria-pressed={raceCount === cnt}
+                      className="mono text-[11px] px-2.5 py-0.5 rounded-full transition-colors"
+                      style={{
+                        border: `1px solid ${raceCount === cnt ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                        color: raceCount === cnt ? 'var(--accent)' : 'var(--muted)',
+                        background: raceCount === cnt ? 'var(--accent-soft)' : 'transparent',
+                        fontWeight: raceCount === cnt ? 600 : 450,
+                      }}
+                    >
+                      {cnt} 路
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {raceAttempts.slice(0, raceCount).map((attempt, idx) => (
+                  <div
+                    key={idx}
+                    data-race-attempt-draft={idx}
+                    className="p-2.5 rounded-lg space-y-2"
+                    style={{ background: 'var(--bg)', border: '1px solid var(--hair)' }}
+                  >
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10.5px] mb-0.5" style={{ color: 'var(--muted)' }}>
+                          方案名称
+                        </label>
+                        <input
+                          type="text"
+                          aria-label={`方案 ${idx + 1} 名称`}
+                          value={attempt.label}
+                          onChange={(e) => updateAttempt(idx, { label: e.target.value })}
+                          placeholder={`方案 ${String.fromCharCode(65 + idx)}`}
+                          className="sheet-input w-full h-7 text-[11px]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] mb-0.5" style={{ color: 'var(--muted)' }}>
+                          模型覆盖
+                        </label>
+                        <input
+                          type="text"
+                          list="bl-codex-model-presets"
+                          aria-label={`方案 ${idx + 1} 模型覆盖`}
+                          value={attempt.model}
+                          onChange={(e) => updateAttempt(idx, { model: e.target.value })}
+                          placeholder={`全局 (${globalModel})`}
+                          className="sheet-input w-full h-7 text-[11px] mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] mb-0.5" style={{ color: 'var(--muted)' }}>
+                          推理强度
+                        </label>
+                        <select
+                          aria-label={`方案 ${idx + 1} 推理强度覆盖`}
+                          value={attempt.reasoningEffort}
+                          onChange={(e) =>
+                            updateAttempt(idx, {
+                              reasoningEffort: e.target.value as '' | CodexReasoningEffort,
+                            })
+                          }
+                          className="sheet-select w-full h-7 text-[11px] mono"
+                        >
+                          <option value="">全局 ({globalEffort})</option>
+                          {CODEX_REASONING_EFFORT_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      aria-label={`方案 ${idx + 1} 方向补充`}
+                      value={attempt.instructionSuffix}
+                      onChange={(e) => updateAttempt(idx, { instructionSuffix: e.target.value })}
+                      placeholder="可选方向补充，如「最小改动保守修复」或「结构重构优化」"
+                      className="sheet-input w-full h-7 text-[11px]"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div>

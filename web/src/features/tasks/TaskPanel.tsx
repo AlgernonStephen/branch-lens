@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   Brain,
   FileCode2,
+  Flame,
   GitCompare,
   MessageSquare,
   RefreshCw,
@@ -23,6 +24,7 @@ import {
 import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../../types';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { PlanCard } from './PlanCard';
+import { RaceComparisonStrip, formatRaceLabel } from './RaceComparisonStrip';
 import { TaskActionBar } from './TaskActionBar';
 import { VerificationSummaryCard } from './VerificationSummaryCard';
 import {
@@ -116,6 +118,56 @@ export const TaskPanel: React.FC = () => {
   const isTruncated = selectedTask ? !!truncatedByTaskId[selectedTask.id] : false;
   const maxFollowUps = config?.agent?.maxFollowUps ?? 5;
 
+  const groupedList = useMemo(() => {
+    const out: Array<
+      | { kind: 'single'; task: AgentTask }
+      | { kind: 'race'; raceId: string; tasks: AgentTask[] }
+    > = [];
+    const raceGroups = new Map<string, AgentTask[]>();
+    for (const task of tasks) {
+      if (!task.raceId) {
+        out.push({ kind: 'single', task });
+        continue;
+      }
+      let bucket = raceGroups.get(task.raceId);
+      if (!bucket) {
+        bucket = [];
+        raceGroups.set(task.raceId, bucket);
+        out.push({ kind: 'race', raceId: task.raceId, tasks: bucket });
+      }
+      bucket.push(task);
+    }
+    for (const bucket of raceGroups.values()) {
+      bucket.sort((a, b) => (a.raceIndex ?? 0) - (b.raceIndex ?? 0) || a.id.localeCompare(b.id));
+    }
+    return out;
+  }, [tasks]);
+
+  const selectedRaceTasks = useMemo(
+    () =>
+      selectedTask?.raceId
+        ? tasks
+            .filter((t) => t.raceId === selectedTask.raceId)
+            .sort((a, b) => (a.raceIndex ?? 0) - (b.raceIndex ?? 0) || a.id.localeCompare(b.id))
+        : [],
+    [tasks, selectedTask?.raceId],
+  );
+
+  const cleanableRaceSiblings = useMemo(
+    () =>
+      selectedTask?.raceId
+        ? tasks.filter(
+            (sibling) =>
+              sibling.raceId === selectedTask.raceId &&
+              sibling.id !== selectedTask.id &&
+              sibling.status !== 'accepted' &&
+              sibling.status !== 'rejected' &&
+              sibling.status !== 'cancelled',
+          )
+        : [],
+    [tasks, selectedTask?.raceId, selectedTask?.id],
+  );
+
   useEffect(() => {
     if (!open || !selectedTask) return;
     const { historyLoaded, loadingEvents } = useTaskStore.getState();
@@ -187,16 +239,19 @@ export const TaskPanel: React.FC = () => {
     }
   };
 
-  const handleAccept = async (taskId: string) => {
-    const res = await acceptTask(taskId);
+  const handleAccept = async (taskId: string, opts?: { rejectOtherAttempts?: boolean }) => {
+    const res = await acceptTask(taskId, opts);
+    const rejectedCount = res.rejectedSiblingIds?.length ?? 0;
+    const siblingSummary =
+      rejectedCount > 0 ? `，已同步清理同组 ${rejectedCount} 个候选方案` : '';
+    const hasWarnings = Boolean(res.warnings && res.warnings.length > 0);
     pushToast({
-      tone: res.warnings && res.warnings.length > 0 ? 'warning' : 'success',
+      tone: hasWarnings ? 'warning' : 'success',
       title: `已采纳并合入 ${res.sourceRef}`,
-      detail:
-        res.warnings && res.warnings.length > 0
-          ? `提交 ${res.commitSha.slice(0, 7)} 已生效，但清理存在告警，可点击“重试清理”。`
-          : `源分支已前移一个 squash 提交（${res.commitSha.slice(0, 7)}）。`,
-      durationMs: 6000,
+      detail: hasWarnings
+        ? `提交 ${res.commitSha.slice(0, 7)} 已生效${siblingSummary}，但清理存在告警：${res.warnings!.join('；')}`
+        : `源分支已前移一个 squash 提交（${res.commitSha.slice(0, 7)}）${siblingSummary}。`,
+      durationMs: 6500,
     });
     return res;
   };
@@ -265,41 +320,102 @@ export const TaskPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* 上半区：任务列表 */}
+        {/* 上半区：任务列表（按 raceId 聚合赛马组） */}
         <div
-          className="max-h-[22%] overflow-y-auto px-3 py-1.5 space-y-1 shrink-0"
+          className="max-h-[26%] overflow-y-auto px-3 py-1.5 space-y-1.5 shrink-0"
           style={{ borderBottom: '1px solid var(--hair)' }}
         >
-          {tasks.length === 0 ? (
+          {groupedList.length === 0 ? (
             <div className="py-6 text-center text-xs" style={{ color: 'var(--faint)' }}>
               暂无 Codex 任务。在「AI 批注」模式选中区域后，可点击“交给 Codex”发起任务。
             </div>
           ) : (
-            tasks.map((task) => {
-              const selected = selectedTask?.id === task.id;
-              return (
-                <button
-                  key={task.id}
-                  type="button"
-                  onClick={() => void selectTask(task.id)}
-                  className="bl-task-card w-full text-left px-2.5 py-2 space-y-0.5"
-                  data-selected={selected ? 'true' : undefined}
-                >
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <span className="text-xs font-medium truncate">{task.title}</span>
-                    <TaskStatusBadge status={task.status} />
-                  </div>
-                  <div
-                    className="flex items-center justify-between gap-2 text-[11px] mono"
-                    style={{ color: 'var(--faint)' }}
+            groupedList.map((entry) => {
+              if (entry.kind === 'single') {
+                const { task } = entry;
+                const selected = selectedTask?.id === task.id;
+                return (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => void selectTask(task.id)}
+                    className="bl-task-card w-full text-left px-2.5 py-2 space-y-0.5"
+                    data-selected={selected ? 'true' : undefined}
                   >
-                    <span className="truncate">
-                      {task.sourceRef}
-                      {task.taskBranch ? ` → ${task.taskBranch}` : ''}
-                    </span>
-                    <span className="shrink-0">{formatTime(task.createdAt)}</span>
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="text-xs font-medium truncate">{task.title}</span>
+                      <TaskStatusBadge status={task.status} />
+                    </div>
+                    <div
+                      className="flex items-center justify-between gap-2 text-[11px] mono"
+                      style={{ color: 'var(--faint)' }}
+                    >
+                      <span className="truncate">
+                        {task.sourceRef}
+                        {task.taskBranch ? ` → ${task.taskBranch}` : ''}
+                      </span>
+                      <span className="shrink-0">{formatTime(task.createdAt)}</span>
+                    </div>
+                  </button>
+                );
+              }
+
+              const groupSelected = selectedTask?.raceId === entry.raceId;
+              const leadTask = entry.tasks[0];
+              const groupTitle = leadTask.title.replace(/\s*[·-]\s*方案\s*[A-Z0-9]+$/i, '').trim() || leadTask.title;
+
+              return (
+                <div
+                  key={entry.raceId}
+                  data-race-group={entry.raceId}
+                  data-selected={groupSelected ? 'true' : undefined}
+                  className="bl-task-card px-2.5 py-2 space-y-1.5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!groupSelected) void selectTask(leadTask.id);
+                    }}
+                    className="w-full text-left flex items-center justify-between gap-2 min-w-0"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Flame size={12} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                      <span className="text-xs font-medium truncate">{groupTitle}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full"
+                        style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      >
+                        {entry.tasks.length} 路赛马
+                      </span>
+                      <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+                        {formatTime(leadTask.createdAt)}
+                      </span>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {entry.tasks.map((attempt, idx) => {
+                      const chipSelected = selectedTask?.id === attempt.id;
+                      return (
+                        <button
+                          key={attempt.id}
+                          type="button"
+                          data-race-chip={attempt.id}
+                          data-active={chipSelected ? 'true' : undefined}
+                          onClick={() => void selectTask(attempt.id)}
+                          className="bl-race-chip inline-flex items-center gap-1"
+                        >
+                          <span className="text-[11px] font-medium">
+                            {formatRaceLabel(attempt, idx)}
+                          </span>
+                          <TaskStatusBadge status={attempt.status} />
+                        </button>
+                      );
+                    })}
                   </div>
-                </button>
+                </div>
               );
             })
           )}
@@ -309,12 +425,36 @@ export const TaskPanel: React.FC = () => {
         {selectedTask ? (
           <div ref={detailScrollRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col">
             <div className="px-4 py-2.5 space-y-2.5 text-xs">
+              {/* 多方案赛马同组对比条 */}
+              {selectedTask.raceId && selectedRaceTasks.length > 0 && (
+                <RaceComparisonStrip
+                  attempts={selectedRaceTasks}
+                  selectedTaskId={selectedTask.id}
+                  onSelectTask={(id) => void selectTask(id)}
+                  onCompareAttempts={(branchA, branchB) => {
+                    void enterCompare(branchA, branchB);
+                  }}
+                />
+              )}
+
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
                   <div className="font-semibold text-[13px] break-words">{selectedTask.title}</div>
-                  <div className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
-                    #{selectedTask.id} · {selectedTask.sourceRef}
-                    {selectedTask.taskBranch ? ` → ${selectedTask.taskBranch}` : ''}
+                  <div className="mono text-[11px] flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--muted)' }}>
+                    <span>
+                      #{selectedTask.id} · {selectedTask.sourceRef}
+                      {selectedTask.taskBranch ? ` → ${selectedTask.taskBranch}` : ''}
+                    </span>
+                    {(selectedTask.modelOverride || selectedTask.reasoningEffortOverride) && (
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px]"
+                        style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+                      >
+                        {[selectedTask.modelOverride, selectedTask.reasoningEffortOverride]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <TaskStatusBadge status={selectedTask.status} />
@@ -442,6 +582,7 @@ export const TaskPanel: React.FC = () => {
               <TaskActionBar
                 task={selectedTask}
                 maxFollowUps={maxFollowUps}
+                cleanableRaceSiblingCount={cleanableRaceSiblings.length}
                 onAccept={handleAccept}
                 onReject={handleReject}
                 onFollowUp={followUpTask}

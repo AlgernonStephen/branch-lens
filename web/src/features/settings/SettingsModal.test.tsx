@@ -235,12 +235,11 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(document.activeElement).toBe(maxInput);
   });
 
-  it('Agent（Codex）区块支持配置 codexModel、maxConcurrentTasks 与 timeoutMinutes 并在保存时一并提交', async () => {
+  it('Agent（Codex）区块默认 gpt-6.2-astra 与 high 推理强度，支持配置 codexModel、codexReasoningEffort、并发与超时并提交', async () => {
     const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    // 默认不传 agent 字段，验证默认值升级为 gpt-6.2-astra + high
     useRepoStore.setState({
-      config: makeConfig({
-        agent: { codexModel: 'gpt-6.1-terra', maxConcurrentTasks: 2, timeoutMinutes: 20 },
-      }),
+      config: makeConfig({ agent: undefined }),
     });
 
     await act(async () => {
@@ -257,8 +256,19 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     const modelInput = container.querySelector('#bl-agent-codex-model') as HTMLInputElement;
     const concInput = container.querySelector('#bl-agent-max-concurrent') as HTMLInputElement;
     const timeoutInput = container.querySelector('#bl-agent-timeout-min') as HTMLInputElement;
+    const highEffortBtn = container.querySelector(
+      '[data-reasoning-effort="high"]',
+    ) as HTMLButtonElement;
+    const xhighEffortBtn = container.querySelector(
+      '[data-reasoning-effort="xhigh"]',
+    ) as HTMLButtonElement;
+
+    expect(modelInput.value).toBe('gpt-6.2-astra');
+    expect(highEffortBtn.getAttribute('aria-checked')).toBe('true');
+
     await act(async () => {
-      setInputValue(modelInput, 'gpt-6.1-custom');
+      setInputValue(modelInput, 'gpt-6.2-custom');
+      xhighEffortBtn.click();
       setInputValue(concInput, '4');
       setInputValue(timeoutInput, '30');
     });
@@ -271,7 +281,8 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(updateSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         agent: {
-          codexModel: 'gpt-6.1-custom',
+          codexModel: 'gpt-6.2-custom',
+          codexReasoningEffort: 'xhigh',
           maxConcurrentTasks: 4,
           timeoutMinutes: 30,
         },

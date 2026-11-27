@@ -5,6 +5,8 @@ import type {
   AgentStatusResponse,
   AgentTask,
   ApproveTaskPlanRequest,
+  CreateRaceRequest,
+  CreateRaceResponse,
   CreateTaskRequest,
   FollowUpTaskRequest,
   RejectTaskPlanRequest,
@@ -20,6 +22,12 @@ export const tasksApi = {
 
   createTask: (body: CreateTaskRequest) =>
     request<AgentTask>('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  createRace: (body: CreateRaceRequest) =>
+    request<CreateRaceResponse>('/api/tasks/race', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

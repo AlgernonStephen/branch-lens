@@ -269,3 +269,66 @@
 [data-style="glass"] .bl-timeline-pill {
   border-radius: 999px;
 }
+
+/* ==========================================================================
+   M4-1：多方案赛马对比条与候选芯片（glass / sheet 双风格）
+   ========================================================================== */
+.bl-race-strip {
+  background: var(--surface);
+  border: 1px solid var(--hair-strong);
+}
+
+[data-style="glass"] .bl-race-strip {
+  border-radius: 14px;
+  border-color: rgba(15, 23, 42, 0.09);
+  background: rgba(15, 23, 42, 0.03);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-race-strip {
+  border-color: rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.bl-race-card {
+  background: var(--bg);
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.bl-race-card:hover {
+  border-color: var(--hair-strong);
+}
+
+.bl-race-card[data-active="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg));
+}
+
+[data-style="glass"] .bl-race-card {
+  border-radius: 10px;
+}
+
+.bl-race-chip {
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--hair);
+  background: var(--bg);
+  color: var(--ink);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.bl-race-chip:hover {
+  border-color: var(--hair-strong);
+}
+
+.bl-race-chip[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+[data-style="glass"] .bl-race-chip {
+  border-radius: 999px;
+  padding: 2px 8px;
+}

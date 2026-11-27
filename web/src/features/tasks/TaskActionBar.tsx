@@ -23,7 +23,8 @@ export interface AcceptConflictDetail {
 export interface TaskActionBarProps {
   task: AgentTask;
   maxFollowUps?: number;
-  onAccept: (taskId: string) => Promise<AcceptTaskResult>;
+  cleanableRaceSiblingCount?: number;
+  onAccept: (taskId: string, opts?: { rejectOtherAttempts?: boolean }) => Promise<AcceptTaskResult>;
   onReject: (taskId: string) => Promise<AgentTask>;
   onFollowUp: (taskId: string, message: string, attachVerification: boolean) => Promise<AgentTask>;
   onRetryCleanup?: (task: AgentTask) => Promise<void>;
@@ -57,6 +58,7 @@ async function copyText(text: string): Promise<boolean> {
 export const TaskActionBar: React.FC<TaskActionBarProps> = ({
   task,
   maxFollowUps = 5,
+  cleanableRaceSiblingCount = 0,
   onAccept,
   onReject,
   onFollowUp,
@@ -69,6 +71,7 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
   const remainingFollowUps = Math.max(0, maxFollowUps - usedFollowUps);
 
   const [acceptConfirmOpen, setAcceptConfirmOpen] = useState(false);
+  const [rejectOtherAttempts, setRejectOtherAttempts] = useState(true);
   const [rejectConfirmOpen, setRejectConfirmOpen] = useState(false);
   const [busyAction, setBusyAction] = useState<'accept' | 'reject' | 'follow-up' | null>(null);
   const [followUpMsg, setFollowUpMsg] = useState('');
@@ -84,6 +87,7 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
 
   useEffect(() => {
     setAcceptConfirmOpen(false);
+    setRejectOtherAttempts(true);
     setRejectConfirmOpen(false);
     setBusyAction(null);
     setConflict(null);
@@ -168,7 +172,10 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
     setConflict(null);
     setActionError(null);
     try {
-      await onAccept(task.id);
+      await onAccept(
+        task.id,
+        cleanableRaceSiblingCount > 0 ? { rejectOtherAttempts } : undefined,
+      );
       setAcceptConfirmOpen(false);
     } catch (err) {
       setAcceptConfirmOpen(false);
@@ -258,7 +265,10 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
           type="button"
           disabled={!canAccept}
           title={acceptDisabledReason || `以 squash 方式合并到 ${task.sourceRef}`}
-          onClick={() => setAcceptConfirmOpen(true)}
+          onClick={() => {
+            setRejectOtherAttempts(true);
+            setAcceptConfirmOpen(true);
+          }}
           className="sheet-btn sheet-btn-primary disabled:opacity-40"
           style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
         >
@@ -458,6 +468,13 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
             ? ['当前视觉验收未通过，请确认仍要采纳此任务分支的改动。']
             : undefined
         }
+        checkboxLabel={
+          cleanableRaceSiblingCount > 0
+            ? `采纳后自动清理同组其余 ${cleanableRaceSiblingCount} 个候选方案`
+            : undefined
+        }
+        checkboxChecked={rejectOtherAttempts}
+        onCheckboxChange={cleanableRaceSiblingCount > 0 ? setRejectOtherAttempts : undefined}
         confirmLabel="确认 squash 采纳"
         loading={busyAction === 'accept'}
         onClose={() => setAcceptConfirmOpen(false)}

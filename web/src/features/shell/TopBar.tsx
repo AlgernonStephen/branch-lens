@@ -55,7 +55,8 @@ export const TopBar: React.FC = () => {
   const activeTaskCount = tasks.filter((t) => isTaskActive(t.status)).length;
   const modelErrorTask = findLatestModelErrorTask(tasks);
   const codexInstalled = agentStatus?.codex.installed ?? false;
-  const codexModel = agentStatus?.codex.model || config?.agent?.codexModel || 'gpt-6.1-terra';
+  const codexModel = agentStatus?.codex.model || config?.agent?.codexModel || 'gpt-6.2-astra';
+  const codexEffort = agentStatus?.codex.reasoningEffort || config?.agent?.codexReasoningEffort;
   const codexVersion = agentStatus?.codex.version;
   const shortCodexVersion = codexVersion
     ? codexVersion.replace(/^codex(?:-cli)?\s+/i, '').trim()
@@ -141,7 +142,7 @@ export const TopBar: React.FC = () => {
               data-codex-state={codexInstalled ? 'ready' : 'loading'}
               title={
                 codexInstalled
-                  ? `Codex 已安装（${codexVersion || 'codex'}）· 模型 ${codexModel}`
+                  ? `Codex 已安装（${codexVersion || 'codex'}）· 模型 ${codexModel}${codexEffort ? ` · 推理强度 ${codexEffort}` : ''}`
                   : '正在检测 Codex CLI 状态'
               }
             >
