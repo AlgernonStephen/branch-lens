@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { promises as fs } from 'node:fs';
+import { createReadStream, promises as fs } from 'node:fs';
+import { classifyFile, summarizeFileChanges } from './fileClassifier.js';
 import type { BranchNode, BranchDiffResponse, ChangedFileStat, CommitBrief, RepoTreeResponse } from '../types.js';
 const exec = promisify(execFile);
 export async function git(repo: string, ...args: string[]) {
@@ -26,31 +27,38 @@ export function validRef(ref: string) {
         throw new Error('无效的 Git 引用');
 }
 
+async function workingFileDigest(repo: string, file: string) {
+    const fullPath = path.join(repo, file);
+    const stat = await fs.lstat(fullPath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+    });
+    if (stat?.isSymbolicLink()) return fs.readlink(fullPath);
+    if (!stat?.isFile()) return '';
+    const digest = createHash('sha256');
+    for await (const chunk of createReadStream(fullPath)) digest.update(chunk);
+    return digest.digest('hex');
+}
+
 export async function resolveRefToSha(repo: string, ref: string) {
     if (ref === '__working__') {
-        const [headSha, status, diffStat, untracked] = await Promise.all([
+        const [head, status, raw, paths] = await Promise.all([
             git(repo, 'rev-parse', 'HEAD'),
             git(repo, 'status', '--porcelain=v1', '-z'),
-            git(repo, 'diff', '--raw', 'HEAD'),
-            git(repo, 'ls-files', '--others', '--exclude-standard', '-z')
+            git(repo, 'diff', '--raw', '--no-abbrev', '-z', 'HEAD'),
+            git(repo, 'ls-files', '--modified', '--others', '--deduplicate', '--exclude-standard', '-z')
         ]);
-        const hash = createHash('sha256').update(headSha).update(status).update(diffStat);
-        const filesList = untracked.split('\0').filter(Boolean).slice(0, 500);
-        const entries = await Promise.all(filesList.map(async (file) => {
-            const fullPath = path.join(repo, file);
-            try {
-                const stat = await fs.lstat(fullPath);
-                return `${file}:${stat.size}:${Math.floor(stat.mtimeMs)}`;
-            }
-            catch {
-                return file;
-            }
-        }));
-        for (const entry of entries) hash.update(entry);
+        // 未暂存的工作区内容在 --raw 中只有零 OID，须把实际内容计入缓存标识。
+        const hash = createHash('sha256').update(head).update(status).update(raw);
+        const names = paths.split('\0').filter(Boolean);
+        const digests = await mapLimit(names, 6, name => workingFileDigest(repo, name));
+        names.forEach((name, i) => hash.update('\0').update(name).update('\0').update(digests[i]));
         return `working-${hash.digest('hex').slice(0, 16)}`;
     }
     validRef(ref);
-    return git(repo, 'rev-parse', '--verify', `${ref}^{commit}`);
+    return git(repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`).catch(error => {
+        if (error.code === 1) throw new Error(`Git 引用不存在或未指向提交：${ref}`);
+        throw error;
+    });
 }
 
 function relative(date: string) {
@@ -58,54 +66,112 @@ function relative(date: string) {
     return s < 60 ? '刚刚' : s < 3600 ? `${Math.floor(s / 60)} 分钟前` : s < 86400 ? `${Math.floor(s / 3600)} 小时前` : `${Math.floor(s / 86400)} 天前`;
 }
 
-const frontend = (p: string) => /\.(tsx?|jsx?|vue|svelte|css|scss|less|html|svg)$/i.test(p);
-async function fastChangedFiles(repo: string, range: string): Promise<ChangedFileStat[]> {
-    // `--name-only` only compares Git tree OIDs (zero blob diffing), ~20-50x faster than `--numstat`
-    const names = await git(repo, 'diff', '--name-only', '--no-renames', range);
-    return names.split('\n').filter(Boolean).map(p => ({
-        path: p,
-        status: 'M',
-        additions: 0,
-        deletions: 0,
-        isFrontend: frontend(p)
-    }));
+function fileStat(filePath: string, status: string, additions = 0, deletions = 0): ChangedFileStat {
+    const category = classifyFile(filePath);
+    return { path: filePath, status, additions, deletions, category, isFrontend: category === 'frontend' };
 }
 
-async function files(repo: string, args: string[]): Promise<ChangedFileStat[]> {
-    const nums = await git(repo, 'diff', '--numstat', '--no-renames', ...args);
-    return nums.split('\n').filter(Boolean).map(l => {
-        const [a, d, ...parts] = l.split('\t');
-        const p = parts.join('\t');
-        const additions = Number(a) || 0;
-        const deletions = Number(d) || 0;
-        return {
-            path: p,
-            status: additions > 0 && deletions === 0 ? 'A' : deletions > 0 && additions === 0 ? 'D' : 'M',
-            additions,
-            deletions,
-            isFrontend: frontend(p)
-        };
+async function fastChangedFiles(repo: string, range: string) {
+    const names = await git(repo, 'diff', '--name-only', '-z', '--no-renames', range, '--');
+    return names.split('\0').filter(Boolean).map(p => fileStat(p, 'M'));
+}
+
+async function files(repo: string, args: string[]) {
+    // --raw 与 --numstat 共用一次比较。先读状态/路径对，再读行数，纯增行也能正确标为 M。
+    const raw = await git(repo, 'diff', '--raw', '--numstat', '-z', '--no-renames', ...args, '--');
+    const records = raw.split('\0');
+    const statuses = new Map<string, string>();
+    let i = 0;
+    while (records[i].startsWith(':')) {
+        statuses.set(records[i + 1], records[i].slice(-1));
+        i += 2;
+    }
+    return records.slice(i, -1).map(row => {
+        const [added, deleted, ...name] = row.split('\t');
+        const p = name.join('\t');
+        return fileStat(p, statuses.get(p)!, Number(added) || 0, Number(deleted) || 0);
     });
 }
 
-export async function getBranchDiff(repo: string, baseRef: string, targetRef: string, filePath?: string): Promise<BranchDiffResponse> {
-    if (baseRef !== '__working__')
-        validRef(baseRef);
-    if (targetRef !== '__working__')
-        validRef(targetRef);
-    const args = baseRef === '__working__' && targetRef === '__working__' ? ['HEAD', 'HEAD'] : baseRef === '__working__' ? ['-R', targetRef] : targetRef === '__working__' ? [baseRef] : [`${baseRef}...${targetRef}`];
-    const list = await files(repo, args);
-    const patch = await git(repo, 'diff', '--no-ext-diff', ...args, '--', ...(filePath ? [filePath] : []));
-    return {
-        baseRef,
-        targetRef,
-        files: list,
-        selectedFile: filePath,
-        patch: Buffer.from(patch).subarray(0, 60 * 1024).toString()
-    };
+function diffArgs(base: string, target: string) {
+    validRef(base);
+    validRef(target);
+    if (base === '__working__') return ['-R', target];
+    return target === '__working__' ? [base] : [`${base}...${target}`];
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+async function untrackedPaths(repo: string, base: string, target: string, file?: string) {
+    if (base !== '__working__' && target !== '__working__') return [];
+    const raw = await git(repo, '--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...(file ? [file] : []));
+    return raw.split('\0').filter(p => p && !p.endsWith('/'));
+}
+
+const filePatchLimit = 512 * 1024;
+const fullPatchLimit = 60 * 1024;
+
+function readGitDiff(repo: string, args: string[], limit: number, noIndex = false): Promise<{ patch: string; truncated: boolean }> {
+    const cmd = ['-C', repo, '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', ...args];
+    return new Promise((resolve, reject) => {
+        execFile('git', cmd, { encoding: 'buffer', maxBuffer: limit }, (error, stdout) => {
+            const truncated = error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && stdout.length === limit;
+            // --no-index 以 1 表示存在差异。仅保留完整的 UTF-8 字符。
+            if (error && !truncated && !(noIndex && error.code === 1 && stdout.length > 0)) return reject(error);
+            resolve({ patch: new TextDecoder().decode(stdout, { stream: truncated }), truncated });
+        });
+    });
+}
+
+function newFileArgs(file: string, reverse: boolean) {
+    return ['--no-index', ...(reverse ? ['-R'] : []), '--', '/dev/null', file === '-' ? './-' : file];
+}
+
+async function untrackedStat(repo: string, p: string, reverse: boolean) {
+    const { patch } = await readGitDiff(repo, ['--numstat', ...newFileArgs(p, reverse)], fullPatchLimit, true);
+    const [added, deleted] = patch.split('\t', 2);
+    return fileStat(p, 'A', Number(added) || 0, Number(deleted) || 0);
+}
+
+function readPatch(repo: string, args: string[], file: string | undefined, untracked: boolean, limit: number) {
+    const patchArgs = untracked ? newFileArgs(file!, args[0] === '-R') : [...args, '--', ...(file ? [file] : [])];
+    return readGitDiff(repo, patchArgs, limit, untracked);
+}
+
+// 逐文件分析只读取指定路径的补丁，避免反复对全仓执行 numstat。
+export async function getFilePatch(repo: string, base: string, target: string, file: string, limit = filePatchLimit) {
+    if (base === '__working__' && target === base) return { patch: '', truncated: false };
+    const args = diffArgs(base, target);
+    const untracked = await untrackedPaths(repo, base, target, file);
+    return readPatch(repo, args, file, untracked.includes(file), limit);
+}
+
+export async function getBranchDiff(repo: string, baseRef: string, targetRef: string, filePath?: string): Promise<BranchDiffResponse> {
+    const refs = { baseRef, targetRef, selectedFile: filePath };
+    if (baseRef === '__working__' && targetRef === baseRef) return { ...refs, files: [], patch: '', truncated: false };
+    const args = diffArgs(baseRef, targetRef);
+    const [tracked, untracked] = await Promise.all([files(repo, args), untrackedPaths(repo, baseRef, targetRef)]);
+    const added = await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'));
+    const byPath = new Map([...tracked, ...added].map(f => [f.path, f]));
+    const result = await readPatch(repo, args, filePath, !!filePath && untracked.includes(filePath), filePath ? filePatchLimit : fullPatchLimit);
+    if (!filePath) {
+        for (const p of untracked) {
+            const remaining = fullPatchLimit - Buffer.byteLength(result.patch);
+            if (result.truncated || !remaining) { result.truncated = true; break; }
+            const next = await readPatch(repo, args, p, true, remaining);
+            result.patch += next.patch;
+            result.truncated = next.truncated;
+        }
+    }
+    return { ...refs, files: [...byPath.values()], ...result };
+}
+
+function nodeChanges(changedFiles: ChangedFileStat[]) {
+    const { totalFiles, frontendFiles, backendFiles } = summarizeFileChanges(changedFiles);
+    const changeKind: BranchNode['changeKind'] = frontendFiles && backendFiles ? 'mixed' : frontendFiles ? 'frontend'
+        : backendFiles ? 'backend' : totalFiles ? 'other' : 'none';
+    return { changedFiles, changedFilesCount: totalFiles, changedFrontendFilesCount: frontendFiles, changedBackendFilesCount: backendFiles, changeKind };
+}
+
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
     const out = new Array<R>(items.length);
     let idx = 0;
     const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -192,9 +258,7 @@ export async function inspectRepo(
             aheadOfParent: ahead,
             lane: 0,
             colorIndex: 0,
-            changedFilesCount: changed.length,
-            changedFrontendFilesCount: changed.filter(f => f.isFrontend).length,
-            changedFiles: changed,
+            ...nodeChanges(changed),
             recentCommits: [],
             ...meta
         };
@@ -289,8 +353,11 @@ export async function inspectRepo(
             relativeDate: relative(date)
         };
     });
-    const status = await git(root, 'status', '--porcelain=v1', '-z');
-    const dirty = status ? status.split('\0').filter(Boolean).length : 0;
+    const status = await git(root, 'status', '--porcelain=v1', '--untracked-files=all', '--no-renames', '-z');
+    const dirty = status.split('\0').filter(Boolean).map(row => {
+        const flag = row.slice(0, 2).trim();
+        return fileStat(row.slice(3), flag === '??' ? 'A' : flag);
+    });
     const working: BranchNode = {
         ...head,
         ref: '__working__',
@@ -299,7 +366,8 @@ export async function inspectRepo(
         isCurrent: true,
         isBase: false,
         parentBranch: current || head.ref,
-        dirtyFilesCount: dirty
+        ...nodeChanges(dirty),
+        dirtyFilesCount: dirty.length
     };
     return {
         repoPath: root,

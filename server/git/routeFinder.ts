@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import ts from 'typescript';
-import { git, validRef } from './tree.js';
+import { getBranchDiff, git } from './tree.js';
+import { summarizeFileChanges } from './fileClassifier.js';
 import { buildImportGraph, inferSampleParams, isImportSource, readRepoSources, traceAffectedEntries, vueBlocks, type RepoSources } from './importGraph.js';
 import type { CompareTarget, DiscoveredPageRoute, RepoOverrideConfig } from '../types.js';
 
@@ -296,20 +297,12 @@ async function discoverStaticHtmlRoutes(repo: string, devCommand?: string, files
     }));
 }
 
-async function changedPaths(repo: string, base: string, target: string) {
-    validRef(base);
-    validRef(target);
-    if (base === '__working__' && target === base) return [];
-    const working = base === '__working__' || target === '__working__';
-    const range = working ? (target === '__working__' ? base : target) : `${base}...${target}`;
-    const diff = (range: string) => git(repo, 'diff', '--name-only', '--no-renames', '-z', range, '--');
-    let names = await diff(range);
-    if (working) names += await git(repo, 'ls-files', '--others', '--exclude-standard', '-z');
-    else if (!names && await git(repo, 'rev-parse', '--verify', '--quiet', `${target}~1`).catch(() => '')) {
-        names = await diff(`${target}~1..${target}`);
-    }
-    return [...new Set(names.split('\0').filter(file => isImportSource(file) || /\.(json|html|css|m?js|svg)$/.test(file)
-        && !/\.(test|spec)\.|(?:^|\/)(?:__tests__|tests?)\//.test(file)))];
+async function compareFiles(repo: string, base: string, target: string) {
+    const { files } = await getBranchDiff(repo, base, target);
+    if (files.length || base === '__working__' || target === '__working__') return files;
+    const parents = await git(repo, 'log', '-1', '--format=%P', target, '--');
+    const firstParent = parents.split(' ')[0];
+    return firstParent ? (await getBranchDiff(repo, firstParent, target)).files : files;
 }
 
 // 匹配 React/Vue :id、Next/Nuxt [id]、[...slug] 和 [[...slug]]。
@@ -340,7 +333,11 @@ function expandRoute(route: string, configured: Record<string, string>, inferred
 
 export async function discoverCompareTargets(repo: string, baseRef: string, targetRef: string, devCommandOrConfig?: string | RepoOverrideConfig) {
     const config = typeof devCommandOrConfig === 'string' ? { devCommand: devCommandOrConfig } : devCommandOrConfig ?? {};
-    const [sources, changes] = await Promise.all([readRepoSources(repo, targetRef), changedPaths(repo, baseRef, targetRef)]);
+    const [sources, files] = await Promise.all([readRepoSources(repo, targetRef), compareFiles(repo, baseRef, targetRef)]);
+    const changeSummary = summarizeFileChanges(files);
+    // 静态多页站的独立 JS 与数据文件也可用于推荐页面。
+    const changes = files.filter(f => f.category !== 'test' && f.category !== 'backend'
+        && (isImportSource(f.path) || /\.(json|html|css|m?js|svg)$/i.test(f.path))).map(f => f.path);
     const graph = await buildImportGraph(repo, sources);
     const explicit: Page[] = [];
     for (const [file, text] of sources.text) {
@@ -402,5 +399,5 @@ export async function discoverCompareTargets(repo: string, baseRef: string, targ
     }));
     if (!targets.some(t => t.route === '/')) targets.push({ route: '/', label: '默认首页', noLogin: true,
         changedFiles: [], score: 0, reason: !changes.length ? '两版本暂无前端文件差异' : '返回应用默认入口' });
-    return { recommendedRoute, targets, allRoutes };
+    return { recommendedRoute, targets, allRoutes, changeSummary };
 }

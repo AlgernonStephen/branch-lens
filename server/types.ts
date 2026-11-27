@@ -1,11 +1,14 @@
 // BranchLens（枝镜）前后端共享类型契约（Single Source of Truth）
 
+export type FileCategory = 'frontend' | 'backend' | 'config' | 'test' | 'other';
+
 export interface ChangedFileStat {
   path: string;
   status: string; // 'A' | 'M' | 'D' | 'R' | ...
   additions: number;
   deletions: number;
   isFrontend: boolean;
+  category?: FileCategory;
 }
 
 export interface CommitBrief {
@@ -61,6 +64,8 @@ export interface BranchNode {
   colorIndex: number;
   changedFilesCount: number;
   changedFrontendFilesCount: number;
+  changedBackendFilesCount?: number;
+  changeKind?: 'frontend' | 'backend' | 'mixed' | 'other' | 'none';
   changedFiles: ChangedFileStat[];
   recentCommits: CommitBrief[];
   dirtyFilesCount?: number;
@@ -246,6 +251,35 @@ export interface BranchDiffResponse {
   files: ChangedFileStat[];
   selectedFile?: string;
   patch: string;
+  truncated?: boolean;
+}
+
+export interface DiffFileExplanation {
+  path: string;
+  category: FileCategory;
+  summary: string;
+  beforeLogic: string;
+  afterLogic: string;
+  impact: string;
+  reviewPoints: string[];
+}
+
+export interface DiffExplanationResult {
+  cacheKey: string;
+  cached: boolean;
+  aiPowered: boolean;
+  aiProvider?: string;
+  aiModel?: string;
+  fallbackReason?: string;
+  baseRef: string;
+  baseSha: string;
+  targetRef: string;
+  targetSha: string;
+  overview: string;
+  contractChanges: string[];
+  risks: string[];
+  files: DiffFileExplanation[];
+  createdAt: string;
 }
 
 export interface DiscoveredPageRoute {
@@ -287,6 +321,13 @@ export interface CompareTargetsResponse {
   allRoutes?: DiscoveredPageRoute[];
   mockAuthEnabled?: boolean;
   hasSavedSession: boolean;
+  changeSummary?: {
+    totalFiles: number;
+    frontendFiles: number;
+    backendFiles: number;
+    configOrTestFiles: number;
+    mode: 'visual' | 'code' | 'mixed';
+  };
 }
 
 export interface RepoSessionData {

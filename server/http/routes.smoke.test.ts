@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import type { BusEvent } from '../events/bus.js';
-import type { CompareTargetsResponse } from '../types.js';
+import type { CompareTargetsResponse, DiffExplanationResult } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/health' },
@@ -18,6 +18,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/repo/tree' },
     { method: 'GET', path: '/api/repo/diff' },
     { method: 'GET', path: '/api/repo/compare-targets' },
+    { method: 'POST', path: '/api/repo/diff-explain' },
     { method: 'POST', path: '/api/repo/sanitize-picked-elements' },
     { method: 'GET', path: '/api/repo/session' },
     { method: 'POST', path: '/api/repo/session' },
@@ -211,6 +212,54 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal(targetsData.targets[0].dependencyDepth, 0);
             assert.equal(targetsData.mockAuthEnabled, true);
             assert.equal(targetsData.hasSavedSession, false);
+            assert.deepEqual(targetsData.changeSummary, {
+                totalFiles: 1, frontendFiles: 1, backendFiles: 0, configOrTestFiles: 0, mode: 'visual'
+            });
+
+            const workingSummary = async () => {
+                const res = await app.request('/api/repo/compare-targets?base=main&target=__working__');
+                assert.equal(res.status, 200);
+                return (await res.json() as CompareTargetsResponse).changeSummary;
+            };
+            assert.equal((await workingSummary())?.totalFiles, 0);
+            await mkdir(path.join(repoDir, 'server'));
+            await writeFile(path.join(repoDir, 'server/users.ts'), 'export function users() { return []; }\n');
+            assert.deepEqual(await workingSummary(), {
+                totalFiles: 1, frontendFiles: 0, backendFiles: 1, configOrTestFiles: 0, mode: 'code'
+            });
+            await writeFile(path.join(repoDir, 'src/ui.ts'), 'export const label = "用户";\n');
+            await writeFile(path.join(repoDir, 'src/ui.test.ts'), 'export {};\n');
+            await writeFile(path.join(repoDir, 'README.md'), '使用说明\n');
+            assert.deepEqual(await workingSummary(), {
+                totalFiles: 4, frontendFiles: 1, backendFiles: 1, configOrTestFiles: 2, mode: 'mixed'
+            });
+            const sameTip = await app.request('/api/repo/compare-targets?base=feature/hero&target=feature/hero');
+            assert.deepEqual((await sameTip.json() as CompareTargetsResponse).changeSummary, targetsData.changeSummary);
+
+            const explain = (body: unknown) => app.request('/api/repo/diff-explain', {
+                method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+            });
+            const explained = await explain({ baseRef: 'main', targetRef: '__working__', forceRefresh: false });
+            assert.equal(explained.status, 200);
+            const explanation = await explained.json() as DiffExplanationResult;
+            assert.equal(explanation.aiPowered, false);
+            assert.equal(explanation.files.length, 4);
+            assert.match(explanation.files.find(f => f.path === 'server/users.ts')!.afterLogic, /users/);
+            const committed = await explain({ baseRef: 'main', targetRef: 'feature/hero' });
+            assert.equal(committed.status, 200);
+            const commitDiff = await committed.json() as DiffExplanationResult;
+            assert.equal(commitDiff.targetSha, runGit('rev-parse', 'feature/hero'));
+            assert.deepEqual(commitDiff.files.map(f => f.path), ['src/App.tsx']);
+            for (const [body, message] of [
+                [[], /JSON 对象/], [{ baseRef: '', targetRef: 'main' }, /非空字符串/],
+                [{ baseRef: 'main', targetRef: 2 }, /非空字符串/], [{ baseRef: 'main~1', targetRef: '__working__' }, /无效的 Git 引用/],
+                [{ baseRef: 'main', targetRef: '--help' }, /无效的 Git 引用/], [{ baseRef: 'main', targetRef: 'missing' }, /引用不存在/],
+                [{ baseRef: 'main', targetRef: '__working__', forceRefresh: 'false' }, /必须为布尔值/]
+            ] as const) {
+                const invalid = await explain(body);
+                assert.equal(invalid.status, 400);
+                assert.match((await invalid.json() as { error: string }).error, message);
+            }
 
             // 7. GET / POST / DELETE /api/repo/session
             const session0 = await app.request('/api/repo/session');

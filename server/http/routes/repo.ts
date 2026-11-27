@@ -3,8 +3,9 @@ import path from 'node:path';
 import type { AppContext } from '../../context.js';
 import { getBranchDiff, repoHash, git } from '../../git/tree.js';
 import { discoverCompareTargets } from '../../git/routeFinder.js';
+import { explainBranchDiff } from '../../ai/diffExplain.js';
 import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
-import { readJsonObjectBody } from '../body.js';
+import { parseOptionalBoolean, readJsonObjectBody } from '../body.js';
 import { HttpError } from '../errors.js';
 
 export function register(app: Hono, ctx: AppContext): void {
@@ -39,6 +40,14 @@ export function register(app: Hono, ctx: AppContext): void {
             hasSavedSession,
             mockAuthEnabled: !!cfg.auth?.mockAuthEnabled
         });
+    });
+    app.post('/api/repo/diff-explain', async (c) => {
+        const { baseRef, targetRef, forceRefresh } = await readJsonObjectBody(c.req);
+        if (typeof baseRef !== 'string' || !baseRef.trim() || typeof targetRef !== 'string' || !targetRef.trim()) {
+            throw new HttpError(400, 'baseRef 和 targetRef 必须为非空字符串');
+        }
+        const refresh = parseOptionalBoolean(forceRefresh, 'forceRefresh');
+        return c.json(await explainBranchDiff(await ctx.repo(), baseRef, targetRef, ctx.store, refresh));
     });
     app.post('/api/repo/sanitize-picked-elements', async (c) => {
         const { ref, instanceId, elements } = await readJsonObjectBody(c.req);

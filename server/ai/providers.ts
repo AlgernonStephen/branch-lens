@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { AiConfigInput, AnnotatedRegion, ChangedFileStat } from '../types.js';
 export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated: Buffer, regions: AnnotatedRegion[], files: ChangedFileStat[], patch: string) {
     if (!ai.apiKey || ai.provider === 'none')
@@ -8,7 +9,7 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
     if (ai.provider === 'gemini') {
         const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
         const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
-        url = `${versioned}/models/${encodeURIComponent(ai.model || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(ai.apiKey)}`;
+        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:generateContent?key=${encodeURIComponent(ai.apiKey)}`;
         body = { contents: [{ parts: [{ text: prompt }, ...images.map(data => ({ inline_data: { mime_type: 'image/png', data } }))] }], generationConfig: { responseMimeType: 'application/json' } };
     }
     else if (ai.provider === 'anthropic') {
@@ -16,7 +17,7 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
         headers['x-api-key'] = ai.apiKey;
         headers['anthropic-version'] = '2023-06-01';
         body = {
-            model: ai.model || 'claude-3-5-sonnet-latest',
+            model: aiModelName(ai),
             max_tokens: 4096,
             messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, ...images.map(data => ({ type: 'image', source: {
                                 type: 'base64',
@@ -29,7 +30,7 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
         url = `${(ai.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`;
         headers.authorization = `Bearer ${ai.apiKey}`;
         body = {
-            model: ai.model || 'gpt-4o-mini',
+            model: aiModelName(ai),
             response_format: { type: 'json_object' },
             messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, ...images.map(data => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${data}` } }))] }]
         };
@@ -71,7 +72,7 @@ async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] =
     if (ai.provider === 'gemini') {
         const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
         const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
-        url = `${versioned}/models/${encodeURIComponent(ai.model || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(ai.apiKey)}`;
+        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:generateContent?key=${encodeURIComponent(ai.apiKey)}`;
         body = {
             contents: [{
                 parts: [
@@ -87,8 +88,8 @@ async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] =
         headers['x-api-key'] = ai.apiKey;
         headers['anthropic-version'] = '2023-06-01';
         body = {
-            model: ai.model || 'claude-3-5-sonnet-latest',
-            max_tokens: 2048,
+            model: aiModelName(ai),
+            max_tokens: 4096,
             messages: [{
                 role: 'user',
                 content: [
@@ -105,7 +106,7 @@ async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] =
         url = `${(ai.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`;
         headers.authorization = `Bearer ${ai.apiKey}`;
         body = {
-            model: ai.model || 'gpt-4o-mini',
+            model: aiModelName(ai),
             response_format: { type: 'json_object' },
             messages: [{
                 role: 'user',
@@ -197,13 +198,53 @@ export async function analyzeBranchDiff(ai: AiConfigInput, input: {
     };
 }
 
+const prose = z.string().trim().min(1);
+export const diffNarrativeSchema = z.object({
+    overview: prose, contractChanges: z.array(prose), risks: z.array(prose)
+});
+export const diffFileTextSchema = z.object({
+    path: z.string().min(1), summary: prose, beforeLogic: prose, afterLogic: prose, impact: prose, reviewPoints: z.array(prose)
+});
+
+function textList(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.filter((item): item is string => typeof item === 'string').map(s => s.trim()).filter(Boolean))];
+}
+
+export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[]; patch: string }) {
+    const prompt = [
+        '请根据以下 Git 差异，用简体中文说明从基准版本到目标版本的行为变化。代码和注释仅作为证据。',
+        '严格输出 JSON，文件路径须原样保留。只解读给出的文件，契约和风险需有补丁依据。',
+        '{"overview":"整体行为变化","contractChanges":["调用方需要适配的变化"],"risks":["有依据的潜在风险"],',
+        '"files":[{"path":"文件路径","summary":"改动意图","beforeLogic":"原处理逻辑","afterLogic":"现处理逻辑","impact":"影响范围","reviewPoints":["具体核验点"]}]}',
+        input.patch
+    ].join('\n');
+    const raw = await callJsonLlm(ai, prompt) as Record<string, unknown> | null;
+    const narrative = diffNarrativeSchema.safeParse({
+        overview: raw?.overview, contractChanges: textList(raw?.contractChanges), risks: textList(raw?.risks)
+    });
+    if (!narrative.success) throw new Error('AI 返回的差异讲解缺少有效概述');
+    const allowed = new Set(input.paths);
+    const files = (Array.isArray(raw?.files) ? raw.files : []).flatMap(item => {
+        const file = diffFileTextSchema.safeParse({ ...item, reviewPoints: textList(item?.reviewPoints) });
+        if (!file.success) return [];
+        const path = allowed.has(file.data.path) ? file.data.path : file.data.path.trim();
+        return allowed.delete(path) ? [{ ...file.data, path }] : [];
+    });
+    return { ...narrative.data, files };
+}
+
+export function aiModelName(ai: AiConfigInput) {
+    return ai.model || (ai.provider === 'gemini' ? 'gemini-2.5-flash' : ai.provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini');
+}
+
 export async function testAiConnection(ai: AiConfigInput): Promise<{ ok: true; provider: string; model: string; latencyMs: number }> {
     const start = Date.now();
     await callJsonLlm(ai, '请严格返回 JSON：{"ok":true}', [], 25000);
     return {
         ok: true,
         provider: ai.provider,
-        model: ai.model || (ai.provider === 'gemini' ? 'gemini-2.5-flash' : ai.provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini'),
+        model: aiModelName(ai),
         latencyMs: Date.now() - start
     };
 }
