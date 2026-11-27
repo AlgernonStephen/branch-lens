@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRepoStore, useTaskStore, useUiStore, type ViewportPreset } from '../../stores';
-import type { BranchNode, CompareTarget, DiscoveredPageRoute, PreviewInstance } from '../../types';
+import type {
+  BranchNode,
+  CompareTarget,
+  CompareTargetsResponse,
+  DiscoveredPageRoute,
+  PreviewInstance,
+} from '../../types';
+import { CodeDiffStage } from './CodeDiffStage';
 import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
 import { LiveDiffPanel } from './LiveDiffPanel';
 import { PickedElementsTray } from './PickedElementsTray';
@@ -23,6 +30,9 @@ interface CompareStageProps {
   instances: Record<string, PreviewInstance>;
   baseRef: string | null;
   targetRef: string | null;
+  compareSurface?: 'visual' | 'code';
+  changeSummary?: CompareTargetsResponse['changeSummary'] | null;
+  onCompareSurfaceChange?: (surface: 'visual' | 'code') => void;
   route: string;
   onRouteChange: (route: string) => void;
   compareTargets: CompareTarget[];
@@ -53,6 +63,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   instances,
   baseRef,
   targetRef,
+  compareSurface = 'visual',
+  changeSummary,
+  onCompareSurfaceChange,
   route,
   onRouteChange,
   compareTargets,
@@ -297,6 +310,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   });
 
   useEffect(() => {
+    if (compareSurface === 'code') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !e.repeat) {
         const tag = (e.target as HTMLElement | null)?.tagName;
@@ -314,7 +328,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, []);
+  }, [compareSurface]);
 
   useEffect(() => {
     if (!draggingSlider) return;
@@ -339,6 +353,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         branches={branches}
         baseRef={baseRef}
         targetRef={targetRef}
+        compareSurface={compareSurface}
+        changeSummary={changeSummary}
+        onCompareSurfaceChange={onCompareSurfaceChange}
         viewMode={viewMode}
         opacity={opacity}
         holdingOriginal={holdingOriginal}
@@ -357,73 +374,85 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         onBackToTree={onBackToTree}
       />
 
-      <LiveDiffPanel
-        route={route}
-        onRouteChange={onRouteChange}
-        compareTargets={compareTargets}
-        allRoutes={allRoutes}
-        routeParams={routeParams}
-        onSaveRouteParams={onSaveRouteParams}
-        mockAuthEnabled={mockAuthEnabled}
-        mockAuthBusy={mockAuthBusy}
-        onToggleMockAuth={onToggleMockAuth ? () => void handleToggleMockAuth() : undefined}
-        canAutoLogin={canAutoLogin}
-        autoLoginBusy={autoLoginBusy}
-        onAutoLogin={onAutoLogin ? () => void handleAutoLogin() : undefined}
-        liveDiffs={anySlotHidden ? [] : liveDiffs}
-        activeDiffIdx={activeDiffIdx}
-        baseUrl={baseUrl}
-        targetUrl={targetUrl}
-        spotlightEnabled={spotlightEnabled}
-        syncEnabled={syncEnabled}
-        hasSavedSession={hasSavedSession}
-        isOnLoginScreen={isOnLoginScreen}
-        onFocusDiffSpot={focusDiffSpot}
-        onToggleSpotlight={toggleSpotlight}
-        onTriggerRescan={triggerDomRescan}
-        onToggleSync={() => setSyncEnabled((v) => !v)}
-        onClearSession={onClearSession}
-      />
-
-      <PickedElementsTray
-        picking={picking}
-        items={pickedItems}
-        onStopPicking={stopPicking}
-        onRemoveItem={removePicked}
-        onClearAll={clearPicked}
-        onSendToCodex={handleSendPickedToCodex}
-      />
-
-      <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">
-        <StageCanvas
-          viewMode={viewMode}
-          holdingOriginal={holdingOriginal}
-          sliderPos={sliderPos}
-          opacity={opacity}
-          draggingSlider={draggingSlider}
-          viewport={viewport}
-          branches={branches}
+      {compareSurface === 'code' ? (
+        <CodeDiffStage
           baseRef={baseRef}
           targetRef={targetRef}
           baseLabel={baseLabel}
           targetLabel={targetLabel}
-          baseUrl={baseUrl}
-          targetUrl={targetUrl}
-          baseInst={baseInst}
-          targetInst={targetInst}
-          sliderContainerRef={sliderContainerRef}
-          iframeARef={iframeARef}
-          iframeBRef={iframeBRef}
-          onDragStart={() => setDraggingSlider(true)}
-          onBaseChange={onBaseChange}
-          onTargetChange={onTargetChange}
-          onRetryStart={onRetryStart}
-          onBackToTree={onBackToTree}
-          onOpenLogs={onOpenLogs}
+          changeSummary={changeSummary}
         />
+      ) : (
+        <>
+          <LiveDiffPanel
+            route={route}
+            onRouteChange={onRouteChange}
+            compareTargets={compareTargets}
+            allRoutes={allRoutes}
+            routeParams={routeParams}
+            onSaveRouteParams={onSaveRouteParams}
+            mockAuthEnabled={mockAuthEnabled}
+            mockAuthBusy={mockAuthBusy}
+            onToggleMockAuth={onToggleMockAuth ? () => void handleToggleMockAuth() : undefined}
+            canAutoLogin={canAutoLogin}
+            autoLoginBusy={autoLoginBusy}
+            onAutoLogin={onAutoLogin ? () => void handleAutoLogin() : undefined}
+            liveDiffs={anySlotHidden ? [] : liveDiffs}
+            activeDiffIdx={activeDiffIdx}
+            baseUrl={baseUrl}
+            targetUrl={targetUrl}
+            spotlightEnabled={spotlightEnabled}
+            syncEnabled={syncEnabled}
+            hasSavedSession={hasSavedSession}
+            isOnLoginScreen={isOnLoginScreen}
+            onFocusDiffSpot={focusDiffSpot}
+            onToggleSpotlight={toggleSpotlight}
+            onTriggerRescan={triggerDomRescan}
+            onToggleSync={() => setSyncEnabled((v) => !v)}
+            onClearSession={onClearSession}
+          />
 
-        <ViewportRuler route={route} viewport={viewport} onViewportChange={onViewportChange} />
-      </div>
+          <PickedElementsTray
+            picking={picking}
+            items={pickedItems}
+            onStopPicking={stopPicking}
+            onRemoveItem={removePicked}
+            onClearAll={clearPicked}
+            onSendToCodex={handleSendPickedToCodex}
+          />
+
+          <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">
+            <StageCanvas
+              viewMode={viewMode}
+              holdingOriginal={holdingOriginal}
+              sliderPos={sliderPos}
+              opacity={opacity}
+              draggingSlider={draggingSlider}
+              viewport={viewport}
+              branches={branches}
+              baseRef={baseRef}
+              targetRef={targetRef}
+              baseLabel={baseLabel}
+              targetLabel={targetLabel}
+              baseUrl={baseUrl}
+              targetUrl={targetUrl}
+              baseInst={baseInst}
+              targetInst={targetInst}
+              sliderContainerRef={sliderContainerRef}
+              iframeARef={iframeARef}
+              iframeBRef={iframeBRef}
+              onDragStart={() => setDraggingSlider(true)}
+              onBaseChange={onBaseChange}
+              onTargetChange={onTargetChange}
+              onRetryStart={onRetryStart}
+              onBackToTree={onBackToTree}
+              onOpenLogs={onOpenLogs}
+            />
+
+            <ViewportRuler route={route} viewport={viewport} onViewportChange={onViewportChange} />
+          </div>
+        </>
+      )}
     </div>
   );
 };

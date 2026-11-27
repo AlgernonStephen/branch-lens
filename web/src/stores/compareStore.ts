@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { api } from '../api';
-import type { BranchNode, CompareTarget, DiscoveredPageRoute, RepoTreeResponse } from '../types';
+import type {
+  BranchNode,
+  CompareTarget,
+  CompareTargetsResponse,
+  DiscoveredPageRoute,
+  RepoTreeResponse,
+} from '../types';
 import {
   VIEWPORT_PRESETS,
   registerStoreBridge,
@@ -11,6 +17,8 @@ import {
 import { useRepoStore } from './repoStore';
 import { useUiStore } from './uiStore';
 
+export type CompareSurface = 'visual' | 'code';
+
 export interface CompareState {
   compareBaseRef: string | null;
   compareTargetRef: string | null;
@@ -18,6 +26,8 @@ export interface CompareState {
   viewport: ViewportPreset;
   compareTargets: CompareTarget[];
   allRoutes: DiscoveredPageRoute[];
+  changeSummary: CompareTargetsResponse['changeSummary'] | null;
+  compareSurface: CompareSurface;
   hasSavedSession: boolean;
   mockAuthEnabled: boolean;
   sessionSyncVersion: number;
@@ -26,6 +36,8 @@ export interface CompareState {
   setCompareTargetRef: (ref: string | null) => void;
   setRoute: (route: string) => void;
   setViewport: (viewport: ViewportPreset) => void;
+  setCompareSurface: (surface: CompareSurface) => void;
+  startPreviewPair: () => Promise<void>;
   setHasSavedSession: (hasSavedSession: boolean) => void;
   setMockAuthEnabled: (mockAuthEnabled: boolean) => void;
   bumpSessionSyncVersion: () => void;
@@ -50,6 +62,8 @@ export const useCompareStore = create<CompareState>((set, get) => ({
   viewport: VIEWPORT_PRESETS[0],
   compareTargets: [],
   allRoutes: [],
+  changeSummary: null,
+  compareSurface: 'visual',
   hasSavedSession: false,
   mockAuthEnabled: false,
   sessionSyncVersion: 0,
@@ -58,6 +72,28 @@ export const useCompareStore = create<CompareState>((set, get) => ({
   setCompareTargetRef: (compareTargetRef) => set({ compareTargetRef }),
   setRoute: (route) => set({ route }),
   setViewport: (viewport) => set({ viewport }),
+  setCompareSurface: (compareSurface) => {
+    set({ compareSurface });
+    if (compareSurface === 'visual') {
+      void get().startPreviewPair();
+    }
+  },
+  startPreviewPair: async () => {
+    const { compareBaseRef, compareTargetRef } = get();
+    const { ensureStart, instances } = useRepoStore.getState();
+    const isActive = (ref: string) => {
+      const s = instances[ref]?.status;
+      return s === 'ready' || s === 'starting' || s === 'preparing' || s === 'installing';
+    };
+    const jobs: Promise<void>[] = [];
+    if (compareBaseRef && !isActive(compareBaseRef)) {
+      jobs.push(ensureStart(compareBaseRef));
+    }
+    if (compareTargetRef && !isActive(compareTargetRef)) {
+      jobs.push(ensureStart(compareTargetRef));
+    }
+    await Promise.all(jobs);
+  },
   setHasSavedSession: (hasSavedSession) => set({ hasSavedSession }),
   setMockAuthEnabled: (mockAuthEnabled) => set({ mockAuthEnabled }),
   bumpSessionSyncVersion: () =>
@@ -94,6 +130,7 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       set({
         compareTargets: res.targets || [],
         allRoutes: res.allRoutes || [],
+        changeSummary: res.changeSummary ?? null,
         mockAuthEnabled: !!res.mockAuthEnabled,
         hasSavedSession: !!res.hasSavedSession,
       });
@@ -109,7 +146,14 @@ export const useCompareStore = create<CompareState>((set, get) => ({
 
   selectBase: async (ref) => {
     const target = get().compareTargetRef;
+    const surface = get().compareSurface;
     set({ compareBaseRef: ref });
+    if (surface === 'code') {
+      if (target) {
+        await get().resolveTargetsForPair(ref, target, true);
+      }
+      return;
+    }
     await useRepoStore.getState().ensureStart(ref);
     if (target) {
       void get().resolveTargetsForPair(ref, target, true);
@@ -118,7 +162,14 @@ export const useCompareStore = create<CompareState>((set, get) => ({
 
   selectTarget: async (ref) => {
     const base = get().compareBaseRef;
+    const surface = get().compareSurface;
     set({ compareTargetRef: ref });
+    if (surface === 'code') {
+      if (base) {
+        await get().resolveTargetsForPair(base, ref, true);
+      }
+      return;
+    }
     await useRepoStore.getState().ensureStart(ref);
     if (base) {
       void get().resolveTargetsForPair(base, ref, true);
@@ -148,14 +199,16 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     const base = baseOverride ?? get().compareBaseRef;
     const target = targetOverride ?? get().compareTargetRef;
     if (!base || !target) return;
-    set({ compareBaseRef: base, compareTargetRef: target });
+    set({ compareBaseRef: base, compareTargetRef: target, changeSummary: null });
     useUiStore.getState().setMode('compare');
+    await get().resolveTargetsForPair(base, target, true);
+    if (get().changeSummary?.mode === 'code') {
+      set({ compareSurface: 'code' });
+      return;
+    }
+    set({ compareSurface: 'visual' });
     const { ensureStart } = useRepoStore.getState();
-    await Promise.all([
-      get().resolveTargetsForPair(base, target, true),
-      ensureStart(base),
-      ensureStart(target),
-    ]);
+    await Promise.all([ensureStart(base), ensureStart(target)]);
   },
 
   quickCompareWithBase: async (branch, openAnnotate = false) => {
@@ -206,6 +259,8 @@ registerStoreBridge({
       compareTargetRef: null,
       compareTargets: [],
       allRoutes: [],
+      changeSummary: null,
+      compareSurface: 'visual',
       hasSavedSession: false,
       mockAuthEnabled: false,
     }),

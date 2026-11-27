@@ -1,6 +1,7 @@
 import type {
   BranchDiffResponse,
   CompareTargetsResponse,
+  DiffExplanationResult,
   PickedElement,
   RepoSessionData,
   RepoTreeResponse,
@@ -22,6 +23,16 @@ export const repoApi = {
     if (file) params.set('file', file);
     return request<BranchDiffResponse>(`/api/repo/diff?${params.toString()}`);
   },
+
+  explainBranchDiff: (payload: {
+    baseRef: string;
+    targetRef: string;
+    forceRefresh?: boolean;
+  }) =>
+    request<DiffExplanationResult>('/api/repo/diff-explain', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   getCompareTargets: (baseRef: string, targetRef: string) => {
     const params = new URLSearchParams({ base: baseRef, target: targetRef });

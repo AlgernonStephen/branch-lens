@@ -367,4 +367,78 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
     });
     expect(onOpenTask).toHaveBeenCalledWith('tm2-1');
   });
+
+  it('纯后端分支展示「纯后端」标识与后端文件数，非前端回退与混合分支清晰呈现前后端改动统计', async () => {
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    const pureBackend = makeBranch({
+      ref: 'feat/api-cache',
+      label: 'feat/api-cache',
+      subject: '新增后端缓存层',
+      changedFilesCount: 3,
+      changedFrontendFilesCount: 0,
+      changedBackendFilesCount: 3,
+      changeKind: 'backend',
+    });
+    const nonFrontendFallback = makeBranch({
+      ref: 'chore/ci',
+      label: 'chore/ci',
+      subject: '更新构建配置',
+      changedFilesCount: 2,
+      changedFrontendFilesCount: 0,
+    });
+    const mixedBranch = makeBranch({
+      ref: 'feat/full-stack',
+      label: 'feat/full-stack',
+      subject: '订单全栈改造',
+      changedFilesCount: 5,
+      changedFrontendFilesCount: 2,
+      changedBackendFilesCount: 3,
+      changeKind: 'mixed',
+    });
+
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, pureBackend, nonFrontendFallback, mixedBranch]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={vi.fn()}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef={null}
+          batchSnapshotting={false}
+          snapshotProgress=""
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain('纯后端');
+    expect(container.textContent).toContain('3 后端');
+    expect(container.textContent).toContain('非前端改动');
+    expect(container.textContent).toContain('2 文件');
+    expect(container.textContent).toContain('前后端');
+    expect(container.textContent).toContain('2 前端 · 3 后端');
+  });
 });

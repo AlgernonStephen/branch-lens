@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Clock, MoreHorizontal, Sparkles, Trash2 } from 'lucide-react';
+import { Clock, MoreHorizontal, Server, Sparkles, Trash2 } from 'lucide-react';
 import { TiltGlass } from '../../ui/TiltGlass';
 import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
 import { BranchAnalysisPanel } from './BranchAnalysisPanel';
@@ -93,6 +93,34 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   const compareSourceRef = codexSourceRef || branch.parentBranch || baseBranch;
   const canDelete = !branch.isBase && !branch.isWorkingTree && !branch.isCurrent && !!onRequestDeleteBranch;
 
+  const backendCount = branch.changedBackendFilesCount ?? 0;
+  const frontendCount = branch.changedFrontendFilesCount;
+  const isPureBackend =
+    !branch.isBase &&
+    (branch.changeKind === 'backend' ||
+      (branch.changeKind === undefined &&
+        branch.changedFilesCount > 0 &&
+        frontendCount === 0 &&
+        backendCount > 0));
+  const isNonFrontendOther =
+    !branch.isBase &&
+    !isPureBackend &&
+    (branch.changeKind === 'other' ||
+      (branch.changeKind === undefined && branch.changedFilesCount > 0 && frontendCount === 0));
+  const isMixedChange = !branch.isBase && branch.changeKind === 'mixed';
+
+  const fileCountSummary = isMixedChange
+    ? `${frontendCount} 前端 · ${backendCount} 后端`
+    : isPureBackend
+      ? `${backendCount || branch.changedFilesCount} 后端`
+      : isNonFrontendOther
+        ? `${branch.changedFilesCount} 文件`
+        : frontendCount > 0
+          ? `${frontendCount} 文件`
+          : branch.changedFilesCount > 0
+            ? `${branch.changedFilesCount} 文件`
+            : '';
+
   return (
     <TiltGlass
       enabled={isGlass}
@@ -127,6 +155,45 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               >
                 <Sparkles size={10} />
                 Codex
+              </span>
+            )}
+            {isPureBackend && (
+              <span
+                className="mono text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0 inline-flex items-center gap-1"
+                style={{
+                  background: 'var(--surface)',
+                  color: 'var(--muted)',
+                  border: '1px solid var(--hair-strong)',
+                }}
+                title="仅包含后端代码改动，对比时直接打开代码对比与 AI 讲解（无需启动预览）"
+              >
+                <Server size={10} />
+                纯后端
+              </span>
+            )}
+            {isNonFrontendOther && (
+              <span
+                className="mono text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                style={{
+                  background: 'var(--surface)',
+                  color: 'var(--muted)',
+                  border: '1px solid var(--hair-strong)',
+                }}
+                title="非前端界面改动，对比时直接打开代码对比与 AI 讲解"
+              >
+                非前端改动
+              </span>
+            )}
+            {isMixedChange && (
+              <span
+                className="mono text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0"
+                style={{
+                  background: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+                title="同时包含前端与后端代码改动，可在界面对比与代码对比之间一键切换"
+              >
+                前后端
               </span>
             )}
           </div>
@@ -264,11 +331,11 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
         <span
           className="mono truncate min-w-0"
           title={`${branch.shortSha} · ${branch.relativeDate}${
-            branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''
+            fileCountSummary ? ` · ${fileCountSummary}` : ''
           }`}
         >
           {branch.shortSha} · {branch.relativeDate}
-          {branch.changedFrontendFilesCount > 0 ? ` · ${branch.changedFrontendFilesCount} 文件` : ''}
+          {fileCountSummary ? ` · ${fileCountSummary}` : ''}
         </span>
 
         <div className="flex items-center gap-1.5 shrink-0">

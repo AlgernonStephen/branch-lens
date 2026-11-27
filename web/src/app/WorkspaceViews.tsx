@@ -275,6 +275,9 @@ export const CompareStageContainer: React.FC = () => {
   const applyRoute = useCompareStore((s) => s.applyRoute);
   const compareTargets = useCompareStore((s) => s.compareTargets);
   const allRoutes = useCompareStore((s) => s.allRoutes);
+  const changeSummary = useCompareStore((s) => s.changeSummary);
+  const compareSurface = useCompareStore((s) => s.compareSurface);
+  const setCompareSurface = useCompareStore((s) => s.setCompareSurface);
   const hasSavedSession = useCompareStore((s) => s.hasSavedSession);
   const setHasSavedSession = useCompareStore((s) => s.setHasSavedSession);
   const mockAuthEnabled = useCompareStore((s) => s.mockAuthEnabled);
@@ -337,6 +340,9 @@ export const CompareStageContainer: React.FC = () => {
       instances={instances}
       baseRef={compareBaseRef}
       targetRef={compareTargetRef}
+      compareSurface={compareSurface}
+      changeSummary={changeSummary}
+      onCompareSurfaceChange={setCompareSurface}
       route={route}
       onRouteChange={applyRoute}
       compareTargets={compareTargets}

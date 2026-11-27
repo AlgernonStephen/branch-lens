@@ -102,6 +102,8 @@ describe('R2 domain stores & SSE dispatch', () => {
       route: '/',
       compareTargets: [],
       allRoutes: [],
+      changeSummary: null,
+      compareSurface: 'visual',
       hasSavedSession: false,
       mockAuthEnabled: false,
       sessionSyncVersion: 0,
@@ -440,5 +442,88 @@ describe('R2 domain stores & SSE dispatch', () => {
     await p;
 
     expect(treeSpy).not.toHaveBeenCalled();
+  });
+
+  it('enterCompare 按 changeSummary.mode 智能分流：纯后端零预览启动、按需切回界面时拉起实例、混合模式默认界面并启动预览', async () => {
+    const startSpy = vi.spyOn(api, 'startInstance').mockImplementation(async ({ ref }) => ({
+      id: ref,
+      ref,
+      sha: `${ref}-sha`,
+      label: ref,
+      status: 'ready',
+      statusMessage: '就绪',
+      upstreamPort: 4410,
+      proxyPort: 4411,
+      previewUrl: `http://127.0.0.1:4411`,
+      worktreePath: null,
+      startedAt: 1,
+      lastUsedAt: 1,
+      logs: [],
+    }));
+    const targetsSpy = vi
+      .spyOn(api, 'getCompareTargets')
+      .mockResolvedValueOnce({
+        baseRef: 'main',
+        targetRef: 'feat-api',
+        recommendedRoute: '/',
+        targets: [],
+        allRoutes: [],
+        hasSavedSession: false,
+        changeSummary: {
+          totalFiles: 3,
+          frontendFiles: 0,
+          backendFiles: 3,
+          configOrTestFiles: 0,
+          mode: 'code',
+        },
+      })
+      .mockResolvedValueOnce({
+        baseRef: 'main',
+        targetRef: 'feat-mixed',
+        recommendedRoute: '/orders',
+        targets: [],
+        allRoutes: [],
+        hasSavedSession: false,
+        changeSummary: {
+          totalFiles: 4,
+          frontendFiles: 2,
+          backendFiles: 2,
+          configOrTestFiles: 0,
+          mode: 'mixed',
+        },
+      });
+
+    useRepoStore.setState({
+      repo: makeTree([
+        makeBranch({ ref: 'main' }),
+        makeBranch({ ref: 'feat-api', isBase: false }),
+        makeBranch({ ref: 'feat-mixed', isBase: false }),
+      ]),
+      instances: {},
+    });
+
+    // 1. 纯后端分支对：落入代码对比舞台且绝不调用 startInstance
+    await useCompareStore.getState().enterCompare('main', 'feat-api');
+    expect(targetsSpy).toHaveBeenNthCalledWith(1, 'main', 'feat-api');
+    expect(useCompareStore.getState().compareSurface).toBe('code');
+    expect(useCompareStore.getState().changeSummary?.mode).toBe('code');
+    expect(startSpy).not.toHaveBeenCalled();
+
+    // 2. 用户手动切回「界面对比」：按需拉起左右两个预览实例
+    useCompareStore.getState().setCompareSurface('visual');
+    await vi.waitFor(() => {
+      expect(startSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ ref: 'main' }));
+    expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ ref: 'feat-api' }));
+
+    // 3. 前后端混合分支对：默认着陆界面对比并启动两侧实例
+    startSpy.mockClear();
+    useRepoStore.setState({ instances: {} });
+    await useCompareStore.getState().enterCompare('main', 'feat-mixed');
+    expect(useCompareStore.getState().compareSurface).toBe('visual');
+    expect(useCompareStore.getState().changeSummary?.mode).toBe('mixed');
+    expect(useCompareStore.getState().route).toBe('/orders');
+    expect(startSpy).toHaveBeenCalledTimes(2);
   });
 });

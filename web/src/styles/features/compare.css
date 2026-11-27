@@ -269,3 +269,164 @@
   color: var(--accent);
   font-weight: 600;
 }
+
+/* ==========================================================================
+   舞台模式 Tab 与「代码对比 + AI 对应讲解」三栏工作台（REQ-002）
+   ========================================================================== */
+.bl-surface-tabs {
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hair-strong);
+}
+
+[data-style="glass"] .bl-surface-tabs {
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border-color: var(--glass-border);
+}
+
+.bl-surface-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+[data-style="glass"] .bl-surface-tab {
+  border-radius: 999px;
+}
+
+.bl-surface-tab:hover {
+  color: var(--ink);
+}
+
+.bl-surface-tab[data-active="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.bl-codediff-grid {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr) 360px;
+  background: var(--bg);
+}
+
+.bl-codediff-pane {
+  background: var(--bg);
+}
+
+.bl-codediff-nav {
+  border-right: 1px solid var(--hair);
+}
+
+.bl-codediff-explain {
+  border-left: 1px solid var(--hair);
+}
+
+[data-style="glass"] .bl-codediff-nav,
+[data-style="glass"] .bl-codediff-explain {
+  background: var(--glass-bg);
+}
+
+@media (max-width: 1120px) {
+  .bl-codediff-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(180px, 28vh) minmax(260px, 1fr) minmax(220px, 34vh);
+  }
+  .bl-codediff-nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--hair);
+  }
+  .bl-codediff-explain {
+    border-left: 0;
+    border-top: 1px solid var(--hair);
+  }
+}
+
+.bl-codediff-file {
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.bl-codediff-file:hover {
+  background: var(--surface);
+  border-color: var(--hair);
+}
+
+.bl-codediff-file[data-active="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.bl-diff-split-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid color-mix(in srgb, var(--hair) 45%, transparent);
+}
+
+.bl-diff-cell {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  padding-right: 10px;
+}
+
+.bl-diff-cell-right {
+  border-left: 1px solid var(--hair);
+}
+
+.bl-diff-unified-row {
+  display: flex;
+  align-items: stretch;
+  padding-right: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--hair) 40%, transparent);
+}
+
+.bl-diff-lineno {
+  display: inline-block;
+  width: 42px;
+  padding: 0 8px 0 4px;
+  text-align: right;
+  color: var(--faint);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.bl-diff-sign {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.bl-explain-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+}
+
+.bl-explain-card[data-active="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg));
+}
+
+[data-style="glass"] .bl-explain-card {
+  border-radius: 12px;
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+}
+
+[data-style="glass"] .bl-explain-card[data-active="true"] {
+  border-color: var(--accent);
+}
