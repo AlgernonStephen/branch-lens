@@ -1,11 +1,22 @@
 import React from 'react';
-import type { CompareTarget } from '../../types';
+import { KeyRound, ShieldCheck } from 'lucide-react';
+import type { CompareTarget, DiscoveredPageRoute } from '../../types';
+import { RouteCatalogPopover } from './RouteCatalogPopover';
 import type { LiveDiffSpot } from './lib/computeLiveDiffs';
 
 interface LiveDiffPanelProps {
   route: string;
   onRouteChange: (route: string) => void;
   compareTargets: CompareTarget[];
+  allRoutes?: DiscoveredPageRoute[];
+  routeParams?: Record<string, string>;
+  onSaveRouteParams?: (patch: Record<string, string>) => Promise<void> | void;
+  mockAuthEnabled?: boolean;
+  mockAuthBusy?: boolean;
+  onToggleMockAuth?: () => void;
+  canAutoLogin?: boolean;
+  autoLoginBusy?: boolean;
+  onAutoLogin?: () => void;
   liveDiffs: LiveDiffSpot[];
   activeDiffIdx: number;
   baseUrl: string | null;
@@ -25,6 +36,15 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
   route,
   onRouteChange,
   compareTargets,
+  allRoutes = [],
+  routeParams,
+  onSaveRouteParams,
+  mockAuthEnabled = false,
+  mockAuthBusy = false,
+  onToggleMockAuth,
+  canAutoLogin = false,
+  autoLoginBusy = false,
+  onAutoLogin,
   liveDiffs,
   activeDiffIdx,
   baseUrl,
@@ -39,21 +59,30 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
   onToggleSync,
   onClearSession,
 }) => {
-  if (compareTargets.length === 0 && liveDiffs.length === 0 && !hasSavedSession && !isOnLoginScreen) {
+  if (
+    compareTargets.length === 0 &&
+    allRoutes.length === 0 &&
+    liveDiffs.length === 0 &&
+    !hasSavedSession &&
+    !isOnLoginScreen &&
+    !mockAuthEnabled &&
+    !canAutoLogin &&
+    !onToggleMockAuth
+  ) {
     return null;
   }
 
   return (
     <div
-      className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-10"
+      className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-20"
       style={{
         borderBottom: '1px solid var(--hair)',
         background: 'var(--surface)',
       }}
     >
-      {/* 左：自动检测的改动页面直达胶囊 */}
+      {/* 左：自动检测的改动页面直达胶囊 + 全仓页面目录 */}
       <div className="flex items-center gap-2 flex-wrap min-w-0">
-        <span className="caps shrink-0">改动直达</span>
+        {compareTargets.length > 0 && <span className="caps shrink-0">改动直达</span>}
         {compareTargets.slice(0, 5).map((t) => {
           const active = route === t.route;
           return (
@@ -83,9 +112,16 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
             </button>
           );
         })}
+        <RouteCatalogPopover
+          route={route}
+          allRoutes={allRoutes}
+          routeParams={routeParams}
+          onSelectRoute={onRouteChange}
+          onSaveRouteParams={onSaveRouteParams}
+        />
       </div>
 
-      {/* 右：实时页面差异跳转器 + 同步操作 + 登录态 */}
+      {/* 右：实时页面差异跳转器 + 同步操作 + Mock 免登 + 登录态 */}
       <div className="flex items-center gap-3 shrink-0 flex-wrap">
         {baseUrl && targetUrl && (
           <div className="flex items-center gap-1.5">
@@ -154,6 +190,25 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
           同步联动：{syncEnabled ? '开' : '关'}
         </button>
 
+        {(onToggleMockAuth || mockAuthEnabled) && (
+          <button
+            type="button"
+            onClick={onToggleMockAuth}
+            disabled={mockAuthBusy || !onToggleMockAuth}
+            aria-pressed={mockAuthEnabled}
+            data-active={mockAuthEnabled ? 'true' : undefined}
+            className="bl-mock-auth-btn disabled:opacity-50"
+            title={
+              mockAuthEnabled
+                ? 'Mock 免登模式已开启（点击关闭并立即刷新预览）'
+                : '开启 Mock 免登模式（无需重启预览实例）'
+            }
+          >
+            <ShieldCheck size={12} />
+            <span>{mockAuthEnabled ? 'Mock 免登模式' : 'Mock 免登'}</span>
+          </button>
+        )}
+
         {hasSavedSession ? (
           <span className="inline-flex items-center gap-1.5" style={{ color: '#15803d' }}>
             <span>✓ 已同步登录态</span>
@@ -166,9 +221,26 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
               清除
             </button>
           </span>
-        ) : isOnLoginScreen ? (
-          <span style={{ color: 'var(--muted)' }}>一侧登录后另一侧自动同步免登</span>
-        ) : null}
+        ) : (
+          <>
+            {canAutoLogin && onAutoLogin && (
+              <button
+                type="button"
+                onClick={onAutoLogin}
+                disabled={autoLoginBusy}
+                className="bl-card-action inline-flex items-center gap-1 font-medium disabled:opacity-50"
+                style={{ color: 'var(--accent)' }}
+                title="调用项目配置的测试账号接口自动登录并同步会话"
+              >
+                <KeyRound size={11} />
+                <span>{autoLoginBusy ? '登录中…' : '一键测试登录'}</span>
+              </button>
+            )}
+            {isOnLoginScreen && (
+              <span style={{ color: 'var(--muted)' }}>一侧登录后另一侧自动同步免登</span>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

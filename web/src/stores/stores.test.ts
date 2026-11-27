@@ -101,7 +101,10 @@ describe('R2 domain stores & SSE dispatch', () => {
       compareTargetRef: null,
       route: '/',
       compareTargets: [],
+      allRoutes: [],
       hasSavedSession: false,
+      mockAuthEnabled: false,
+      sessionSyncVersion: 0,
     });
     useAnnotationStore.setState({
       annotation: null,
@@ -194,6 +197,23 @@ describe('R2 domain stores & SSE dispatch', () => {
       analyzingRefs: { 'feat-x': true },
       analysisProgress: 'analyzing',
     });
+    useCompareStore.setState({
+      allRoutes: [
+        {
+          route: '/old',
+          resolvedRoute: '/old',
+          label: '旧页',
+          sourceFile: 'src/Old.tsx',
+          framework: 'react-router',
+          noLogin: true,
+          isParameterized: false,
+          affected: false,
+          changedFiles: [],
+          score: 1,
+        },
+      ],
+      mockAuthEnabled: true,
+    });
     useUiStore.setState({ mode: 'compare', globalError: 'old error' });
 
     await useRepoStore.getState().selectRepo('/tmp/demo');
@@ -205,6 +225,8 @@ describe('R2 domain stores & SSE dispatch', () => {
     expect(useAnalysisStore.getState().analyzingRefs).toEqual({});
     expect(useCompareStore.getState().compareBaseRef).toBe('main');
     expect(useCompareStore.getState().compareTargetRef).toBeNull();
+    expect(useCompareStore.getState().allRoutes).toEqual([]);
+    expect(useCompareStore.getState().mockAuthEnabled).toBe(false);
     expect(useRepoStore.getState().config).toEqual(cfg);
   });
 

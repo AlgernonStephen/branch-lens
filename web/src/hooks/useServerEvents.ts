@@ -3,6 +3,7 @@ import { subscribeEvents } from '../api';
 import {
   useAnalysisStore,
   useAnnotationStore,
+  useCompareStore,
   useRepoStore,
   useSnapshotStore,
   useTaskStore,
@@ -57,6 +58,12 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
     } else {
       void useRepoStore.getState().loadRepoTree();
     }
+  } else if (ev.type === 'session:update' && ev.data && typeof ev.data === 'object') {
+    const { hasSession } = ev.data as { hasSession?: boolean };
+    if (typeof hasSession === 'boolean') {
+      useCompareStore.getState().setHasSavedSession(hasSession);
+    }
+    useCompareStore.getState().bumpSessionSyncVersion();
   } else if (ev.type === 'task:update' && ev.data && typeof ev.data === 'object') {
     useTaskStore.getState().upsertTask(ev.data as AgentTask);
   } else if (ev.type === 'task:log' && ev.data && typeof ev.data === 'object') {

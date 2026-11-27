@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../api';
-import type { BranchNode, CompareTarget, RepoTreeResponse } from '../types';
+import type { BranchNode, CompareTarget, DiscoveredPageRoute, RepoTreeResponse } from '../types';
 import {
   VIEWPORT_PRESETS,
   registerStoreBridge,
@@ -17,13 +17,18 @@ export interface CompareState {
   route: string;
   viewport: ViewportPreset;
   compareTargets: CompareTarget[];
+  allRoutes: DiscoveredPageRoute[];
   hasSavedSession: boolean;
+  mockAuthEnabled: boolean;
+  sessionSyncVersion: number;
 
   setCompareBaseRef: (ref: string | null) => void;
   setCompareTargetRef: (ref: string | null) => void;
   setRoute: (route: string) => void;
   setViewport: (viewport: ViewportPreset) => void;
   setHasSavedSession: (hasSavedSession: boolean) => void;
+  setMockAuthEnabled: (mockAuthEnabled: boolean) => void;
+  bumpSessionSyncVersion: () => void;
   clearSelection: () => void;
   swapSelection: () => void;
   syncSelectionWithTree: (tree: RepoTreeResponse) => void;
@@ -44,13 +49,19 @@ export const useCompareStore = create<CompareState>((set, get) => ({
   route: '/',
   viewport: VIEWPORT_PRESETS[0],
   compareTargets: [],
+  allRoutes: [],
   hasSavedSession: false,
+  mockAuthEnabled: false,
+  sessionSyncVersion: 0,
 
   setCompareBaseRef: (compareBaseRef) => set({ compareBaseRef }),
   setCompareTargetRef: (compareTargetRef) => set({ compareTargetRef }),
   setRoute: (route) => set({ route }),
   setViewport: (viewport) => set({ viewport }),
   setHasSavedSession: (hasSavedSession) => set({ hasSavedSession }),
+  setMockAuthEnabled: (mockAuthEnabled) => set({ mockAuthEnabled }),
+  bumpSessionSyncVersion: () =>
+    set((state) => ({ sessionSyncVersion: state.sessionSyncVersion + 1 })),
 
   clearSelection: () => set({ compareBaseRef: null, compareTargetRef: null }),
 
@@ -82,6 +93,8 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       const res = await api.getCompareTargets(base, target);
       set({
         compareTargets: res.targets || [],
+        allRoutes: res.allRoutes || [],
+        mockAuthEnabled: !!res.mockAuthEnabled,
         hasSavedSession: !!res.hasSavedSession,
       });
       if (autoJump && res.recommendedRoute) {
@@ -188,6 +201,14 @@ registerStoreBridge({
   syncCompareWithTree: (tree) => useCompareStore.getState().syncSelectionWithTree(tree),
   setDefaultRoute: (route) => useCompareStore.getState().setRoute(route),
   resetCompareSelection: (baseBranch) =>
-    useCompareStore.setState({ compareBaseRef: baseBranch, compareTargetRef: null }),
+    useCompareStore.setState({
+      compareBaseRef: baseBranch,
+      compareTargetRef: null,
+      compareTargets: [],
+      allRoutes: [],
+      hasSavedSession: false,
+      mockAuthEnabled: false,
+    }),
   clearSavedSessionFlag: () => useCompareStore.getState().setHasSavedSession(false),
+  syncMockAuthEnabled: (enabled) => useCompareStore.getState().setMockAuthEnabled(enabled),
 });

@@ -1,4 +1,5 @@
 import React, { Suspense, useCallback, useMemo } from 'react';
+import { api } from '../api';
 import { BranchTree } from '../features/tree/BranchTree';
 import { CompareStage } from '../features/compare/CompareStage';
 
@@ -259,9 +260,11 @@ export const BranchTreeContainer: React.FC = () => {
 
 export const CompareStageContainer: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
+  const config = useRepoStore((s) => s.config);
   const instances = useRepoStore((s) => s.instances);
   const ensureStart = useRepoStore((s) => s.ensureStart);
   const clearSession = useRepoStore((s) => s.clearSession);
+  const saveSettings = useRepoStore((s) => s.saveSettings);
 
   const setMode = useUiStore((s) => s.setMode);
   const setLogOpen = useUiStore((s) => s.setLogOpen);
@@ -271,8 +274,14 @@ export const CompareStageContainer: React.FC = () => {
   const route = useCompareStore((s) => s.route);
   const applyRoute = useCompareStore((s) => s.applyRoute);
   const compareTargets = useCompareStore((s) => s.compareTargets);
+  const allRoutes = useCompareStore((s) => s.allRoutes);
   const hasSavedSession = useCompareStore((s) => s.hasSavedSession);
   const setHasSavedSession = useCompareStore((s) => s.setHasSavedSession);
+  const mockAuthEnabled = useCompareStore((s) => s.mockAuthEnabled);
+  const setMockAuthEnabled = useCompareStore((s) => s.setMockAuthEnabled);
+  const sessionSyncVersion = useCompareStore((s) => s.sessionSyncVersion);
+  const bumpSessionSyncVersion = useCompareStore((s) => s.bumpSessionSyncVersion);
+  const resolveTargetsForPair = useCompareStore((s) => s.resolveTargetsForPair);
   const viewport = useCompareStore((s) => s.viewport);
   const setViewport = useCompareStore((s) => s.setViewport);
   const selectBase = useCompareStore((s) => s.selectBase);
@@ -281,7 +290,46 @@ export const CompareStageContainer: React.FC = () => {
 
   const runAnnotationPair = useAnnotationStore((s) => s.runAnnotationPair);
 
+  const handleToggleMockAuth = useCallback(
+    async (next: boolean) => {
+      await saveSettings({ repoConfig: { auth: { mockAuthEnabled: next } } });
+      setMockAuthEnabled(next);
+    },
+    [saveSettings, setMockAuthEnabled],
+  );
+
+  const handleAutoLogin = useCallback(async () => {
+    const readyRef =
+      (compareTargetRef && instances[compareTargetRef]?.status === 'ready' && compareTargetRef) ||
+      (compareBaseRef && instances[compareBaseRef]?.status === 'ready' && compareBaseRef) ||
+      undefined;
+    const res = await api.triggerAutoLogin(readyRef);
+    if (res.hasSession) {
+      setHasSavedSession(true);
+      bumpSessionSyncVersion();
+    }
+  }, [compareTargetRef, compareBaseRef, instances, setHasSavedSession, bumpSessionSyncVersion]);
+
+  const handleSaveRouteParams = useCallback(
+    async (patch: Record<string, string>) => {
+      const merged = { ...(config?.repoConfig?.routeParams || {}), ...patch };
+      await saveSettings({ repoConfig: { routeParams: merged } });
+      if (compareBaseRef && compareTargetRef) {
+        await resolveTargetsForPair(compareBaseRef, compareTargetRef, false);
+      }
+    },
+    [
+      config?.repoConfig?.routeParams,
+      saveSettings,
+      compareBaseRef,
+      compareTargetRef,
+      resolveTargetsForPair,
+    ],
+  );
+
   if (!repo) return null;
+
+  const canAutoLogin = Boolean(config?.repoConfig?.auth?.autoLogin?.url?.trim());
 
   return (
     <CompareStage
@@ -292,6 +340,14 @@ export const CompareStageContainer: React.FC = () => {
       route={route}
       onRouteChange={applyRoute}
       compareTargets={compareTargets}
+      allRoutes={allRoutes}
+      routeParams={config?.repoConfig?.routeParams}
+      onSaveRouteParams={handleSaveRouteParams}
+      mockAuthEnabled={mockAuthEnabled}
+      onToggleMockAuth={handleToggleMockAuth}
+      canAutoLogin={canAutoLogin}
+      onAutoLogin={handleAutoLogin}
+      sessionSyncVersion={sessionSyncVersion}
       hasSavedSession={hasSavedSession}
       onSessionSaved={() => setHasSavedSession(true)}
       onClearSession={() => void clearSession()}

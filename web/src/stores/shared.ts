@@ -24,6 +24,7 @@ export interface StoreBridge {
   setDefaultRoute?: (route: string) => void;
   resetCompareSelection?: (baseBranch: string) => void;
   clearSavedSessionFlag?: () => void;
+  syncMockAuthEnabled?: (enabled: boolean) => void;
   clearAnnotation?: () => void;
   runAnnotationPair?: (
     baseRef: string,

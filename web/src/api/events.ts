@@ -15,6 +15,7 @@ export function subscribeEvents(onEvent: (event: SseEventPayload) => void): () =
       'snapshot:update',
       'analysis:update',
       'repo:update',
+      'session:update',
       'task:update',
       'task:log',
     ];

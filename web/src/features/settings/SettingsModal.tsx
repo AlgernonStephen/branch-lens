@@ -24,6 +24,7 @@ export const SettingsModal: React.FC = () => {
 
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const aiTabRef = useRef<AiSettingsTabHandle>(null);
   const repoTabRef = useRef<RepoSettingsTabHandle>(null);
@@ -33,6 +34,7 @@ export const SettingsModal: React.FC = () => {
   useEffect(() => {
     if (!config || !open) return;
     setSavedNotice(false);
+    setSaveError(null);
   }, [config, open]);
 
   useEffect(() => {
@@ -71,6 +73,8 @@ export const SettingsModal: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setSaveError(null);
+    setSavedNotice(false);
     try {
       await onSave({
         ai: aiTabRef.current?.getPayload(),
@@ -79,6 +83,8 @@ export const SettingsModal: React.FC = () => {
       });
       setSavedNotice(true);
       aiTabRef.current?.resetAfterSave();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -91,11 +97,11 @@ export const SettingsModal: React.FC = () => {
       onClick={onClose}
     >
       <div
-        className="bl-modal w-full max-w-lg flex flex-col overflow-hidden"
+        className="bl-modal w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div className="bl-modal-head h-13 px-6 flex items-center justify-between">
+        <div className="bl-modal-head h-13 px-6 shrink-0 flex items-center justify-between">
           <span className="text-sm font-semibold">设置 · SETTINGS</span>
           <button
             type="button"
@@ -108,7 +114,7 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         {/* Tab */}
-        <div className="px-5 flex gap-6" style={{ borderBottom: '1px solid var(--hair)' }}>
+        <div className="px-5 shrink-0 flex gap-6" style={{ borderBottom: '1px solid var(--hair)' }}>
           {SETTINGS_TABS.map((item) => (
             <button
               key={item.id}
@@ -125,22 +131,28 @@ export const SettingsModal: React.FC = () => {
         <form
           onInvalidCapture={handleInvalidCapture}
           onSubmit={(e) => void handleSubmit(e)}
-          className="p-5 space-y-4"
+          className="flex-1 min-h-0 flex flex-col overflow-hidden"
         >
-          {/* 全部 Tab 在弹窗打开期间保持挂载，切换 Tab 不丢失未保存表单输入 */}
-          <AiSettingsTab ref={aiTabRef} open={open} hidden={tab !== 'ai'} config={config} />
-          <RepoSettingsTab ref={repoTabRef} open={open} hidden={tab !== 'repo'} config={config} />
-          <AgentSettingsTab ref={agentTabRef} open={open} hidden={tab !== 'agent'} config={config} />
-          <EnvTab hidden={tab !== 'env'} config={config} onCleanWorktrees={onCleanWorktrees} />
+          <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+            {/* 全部 Tab 在弹窗打开期间保持挂载，切换 Tab 不丢失未保存表单输入 */}
+            <AiSettingsTab ref={aiTabRef} open={open} hidden={tab !== 'ai'} config={config} />
+            <RepoSettingsTab ref={repoTabRef} open={open} hidden={tab !== 'repo'} config={config} />
+            <AgentSettingsTab ref={agentTabRef} open={open} hidden={tab !== 'agent'} config={config} />
+            <EnvTab hidden={tab !== 'env'} config={config} onCleanWorktrees={onCleanWorktrees} />
+          </div>
 
           <div
-            className="pt-3 flex items-center justify-between"
+            className="shrink-0 px-5 py-3 flex items-center justify-between gap-3"
             style={{ borderTop: '1px solid var(--hair)' }}
           >
-            <div className="text-xs" style={{ color: 'var(--accent)' }}>
-              {savedNotice ? '已保存生效' : ''}
+            <div
+              className="text-xs truncate"
+              style={{ color: saveError ? 'var(--redline, #dc2626)' : 'var(--accent)' }}
+              role={saveError ? 'alert' : undefined}
+            >
+              {saveError || (savedNotice ? '已保存生效' : '')}
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 shrink-0">
               <button type="button" onClick={onClose} className="sheet-btn">
                 关闭
               </button>

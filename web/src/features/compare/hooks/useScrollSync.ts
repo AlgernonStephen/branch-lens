@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from 'react';
+import { isLoginRoutePath } from '../lib/loginRoute';
 import { verifyFrameMessage, type FrameSlot } from '../lib/verifyFrameMessage';
 import type { HiddenSlots } from './useFrameBridge';
 
@@ -9,11 +10,23 @@ export interface ScrollSyncFrames {
   targetUrl: string | null;
   postToFrame: (slot: FrameSlot, payload: Record<string, unknown>) => void;
   rescanAll: () => void;
+  isLoginLikeA?: boolean;
+  isLoginLikeB?: boolean;
   hiddenSlots?: HiddenSlots;
 }
 
 export function useScrollSync(enabled: boolean, frames: ScrollSyncFrames): void {
-  const { iframeARef, iframeBRef, baseUrl, targetUrl, postToFrame, rescanAll, hiddenSlots } = frames;
+  const {
+    iframeARef,
+    iframeBRef,
+    baseUrl,
+    targetUrl,
+    postToFrame,
+    rescanAll,
+    isLoginLikeA,
+    isLoginLikeB,
+    hiddenSlots,
+  } = frames;
   const hiddenA = !!hiddenSlots?.a;
   const hiddenB = !!hiddenSlots?.b;
 
@@ -36,7 +49,12 @@ export function useScrollSync(enabled: boolean, frames: ScrollSyncFrames): void 
       if (data.type === 'bl:scroll' && enabled) {
         postToFrame(sibling, { type: 'bl:scroll', x: data.x, y: data.y });
       } else if (data.type === 'bl:route' && typeof data.route === 'string') {
-        if (enabled) {
+        const isLoginNavigation =
+          data.isLoginRoute === true ||
+          data.isLoginLike === true ||
+          isLoginRoutePath(data.route);
+        const siblingIsLogin = sibling === 'a' ? !!isLoginLikeA : !!isLoginLikeB;
+        if (enabled && !isLoginNavigation && !siblingIsLogin) {
           postToFrame(sibling, { type: 'bl:navigate', route: data.route });
         }
         setTimeout(() => {
@@ -46,5 +64,17 @@ export function useScrollSync(enabled: boolean, frames: ScrollSyncFrames): void 
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [enabled, iframeARef, iframeBRef, baseUrl, targetUrl, postToFrame, rescanAll, hiddenA, hiddenB]);
+  }, [
+    enabled,
+    iframeARef,
+    iframeBRef,
+    baseUrl,
+    targetUrl,
+    postToFrame,
+    rescanAll,
+    isLoginLikeA,
+    isLoginLikeB,
+    hiddenA,
+    hiddenB,
+  ]);
 }

@@ -46,6 +46,17 @@ export const repoApi = {
       method: 'DELETE',
     }),
 
+  triggerAutoLogin: (ref?: string) =>
+    request<{
+      ok: true;
+      hasSession: boolean;
+      capturedCookies: string[];
+      capturedStorageKeys: string[];
+    }>('/api/repo/session/auto-login', {
+      method: 'POST',
+      body: JSON.stringify(ref ? { ref } : {}),
+    }),
+
   sanitizePickedElements: (payload: {
     ref?: string;
     instanceId?: string;

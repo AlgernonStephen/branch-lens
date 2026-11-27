@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRepoStore, useTaskStore, type ViewportPreset } from '../../stores';
-import type { BranchNode, CompareTarget, PreviewInstance } from '../../types';
+import { useRepoStore, useTaskStore, useUiStore, type ViewportPreset } from '../../stores';
+import type { BranchNode, CompareTarget, DiscoveredPageRoute, PreviewInstance } from '../../types';
 import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
 import { LiveDiffPanel } from './LiveDiffPanel';
 import { PickedElementsTray } from './PickedElementsTray';
@@ -12,6 +12,7 @@ import { useSessionCapture } from './hooks/useSessionCapture';
 import { useSpotlight } from './hooks/useSpotlight';
 import { buildFrameUrl } from './lib/buildFrameUrl';
 import { computeLiveDiffs } from './lib/computeLiveDiffs';
+import { resolveNonLoginTargetRoute } from './lib/loginRoute';
 import { StageCanvas } from './views/StageCanvas';
 import { computeHiddenSlots } from './views/stageLayout';
 
@@ -25,6 +26,14 @@ interface CompareStageProps {
   route: string;
   onRouteChange: (route: string) => void;
   compareTargets: CompareTarget[];
+  allRoutes?: DiscoveredPageRoute[];
+  routeParams?: Record<string, string>;
+  onSaveRouteParams?: (patch: Record<string, string>) => Promise<void> | void;
+  mockAuthEnabled?: boolean;
+  onToggleMockAuth?: (next: boolean) => Promise<void> | void;
+  canAutoLogin?: boolean;
+  onAutoLogin?: () => Promise<void> | void;
+  sessionSyncVersion?: number;
   hasSavedSession: boolean;
   onSessionSaved: () => void;
   onClearSession: () => void;
@@ -47,6 +56,14 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   route,
   onRouteChange,
   compareTargets,
+  allRoutes,
+  routeParams,
+  onSaveRouteParams,
+  mockAuthEnabled,
+  onToggleMockAuth,
+  canAutoLogin,
+  onAutoLogin,
+  sessionSyncVersion,
   hasSavedSession,
   onSessionSaved,
   onClearSession,
@@ -67,6 +84,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const [holdingOriginal, setHoldingOriginal] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [syncEnabled, setSyncEnabled] = useState(true);
+  const [mockAuthBusy, setMockAuthBusy] = useState(false);
+  const [autoLoginBusy, setAutoLoginBusy] = useState(false);
 
   const sliderContainerRef = useRef<HTMLDivElement>(null);
   const iframeARef = useRef<HTMLIFrameElement>(null);
@@ -213,6 +232,45 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     if (hiddenSlots.b && document.activeElement === iframeBRef.current) iframeBRef.current?.blur();
   }, [hiddenSlots.a, hiddenSlots.b]);
 
+  const nonLoginTargetRoute = useMemo(
+    () => resolveNonLoginTargetRoute(route, compareTargets),
+    [route, compareTargets],
+  );
+
+  const handleToggleMockAuth = useCallback(async () => {
+    if (!onToggleMockAuth || mockAuthBusy) return;
+    setMockAuthBusy(true);
+    try {
+      await onToggleMockAuth(!mockAuthEnabled);
+      setReloadNonce((n) => n + 1);
+    } catch (err) {
+      useUiStore.getState().pushToast({
+        tone: 'warning',
+        title: '切换 Mock 免登失败',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setMockAuthBusy(false);
+    }
+  }, [onToggleMockAuth, mockAuthBusy, mockAuthEnabled]);
+
+  const handleAutoLogin = useCallback(async () => {
+    if (!onAutoLogin || autoLoginBusy) return;
+    setAutoLoginBusy(true);
+    try {
+      await onAutoLogin();
+      setReloadNonce((n) => n + 1);
+    } catch (err) {
+      useUiStore.getState().pushToast({
+        tone: 'warning',
+        title: '一键测试登录失败',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setAutoLoginBusy(false);
+    }
+  }, [onAutoLogin, autoLoginBusy]);
+
   useScrollSync(syncEnabled, {
     iframeARef,
     iframeBRef,
@@ -220,6 +278,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     targetUrl,
     postToFrame,
     rescanAll: triggerDomRescan,
+    isLoginLikeA: bridgeA.snapshot?.isLoginLike,
+    isLoginLikeB: bridgeB.snapshot?.isLoginLike,
     hiddenSlots,
   });
   useSessionCapture({
@@ -231,6 +291,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     onSessionSaved,
     isLoginLikeA: bridgeA.snapshot?.isLoginLike,
     isLoginLikeB: bridgeB.snapshot?.isLoginLike,
+    targetRoute: nonLoginTargetRoute,
+    sessionSyncVersion,
     hiddenSlots,
   });
 
@@ -299,6 +361,15 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         route={route}
         onRouteChange={onRouteChange}
         compareTargets={compareTargets}
+        allRoutes={allRoutes}
+        routeParams={routeParams}
+        onSaveRouteParams={onSaveRouteParams}
+        mockAuthEnabled={mockAuthEnabled}
+        mockAuthBusy={mockAuthBusy}
+        onToggleMockAuth={onToggleMockAuth ? () => void handleToggleMockAuth() : undefined}
+        canAutoLogin={canAutoLogin}
+        autoLoginBusy={autoLoginBusy}
+        onAutoLogin={onAutoLogin ? () => void handleAutoLogin() : undefined}
         liveDiffs={anySlotHidden ? [] : liveDiffs}
         activeDiffIdx={activeDiffIdx}
         baseUrl={baseUrl}

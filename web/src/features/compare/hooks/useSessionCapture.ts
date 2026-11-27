@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { api } from '../../../api';
+import { isLoginRoutePath } from '../lib/loginRoute';
 import { verifyFrameMessage, type FrameSlot } from '../lib/verifyFrameMessage';
 import type { HiddenSlots } from './useFrameBridge';
 
@@ -12,14 +13,16 @@ export interface SessionCaptureOptions {
   onSessionSaved: () => void;
   isLoginLikeA?: boolean;
   isLoginLikeB?: boolean;
+  targetRoute?: string;
+  sessionSyncVersion?: number;
   hiddenSlots?: HiddenSlots;
 }
 
-export function handleStorageMessage(
+export async function handleStorageMessage(
   ev: MessageEvent,
   options: SessionCaptureOptions,
   lastStorageHashRef: { current: string },
-): void {
+): Promise<void> {
   const verified = verifyFrameMessage(ev, {
     a: { iframeRef: options.iframeARef, previewUrl: options.baseUrl },
     b: { iframeRef: options.iframeBRef, previewUrl: options.targetUrl },
@@ -33,25 +36,32 @@ export function handleStorageMessage(
   const local = (data.localStorage || {}) as Record<string, string>;
   const sess = (data.sessionStorage || {}) as Record<string, string>;
   const count = Object.keys(local).length + Object.keys(sess).length;
-  if (count > 0) {
-    const sig = JSON.stringify([local, sess]);
-    if (sig !== lastStorageHashRef.current) {
-      lastStorageHashRef.current = sig;
-      void api
-        .saveRepoSession({ localStorage: local, sessionStorage: sess })
-        .then((r) => {
-          if (r.hasSession) options.onSessionSaved();
-        })
-        .catch(() => {});
-      const siblingIsLogin = sibling === 'a' ? options.isLoginLikeA : options.isLoginLikeB;
-      options.postToFrame(sibling, {
-        type: 'bl:apply-storage',
-        localStorage: local,
-        sessionStorage: sess,
-        reload: !!siblingIsLogin,
-      });
-    }
+  if (count === 0) return;
+
+  const sig = JSON.stringify([local, sess]);
+  if (sig === lastStorageHashRef.current) return;
+  lastStorageHashRef.current = sig;
+
+  try {
+    const r = await api.saveRepoSession({ localStorage: local, sessionStorage: sess });
+    if (r.hasSession) options.onSessionSaved();
+  } catch {
+    // 即使落盘失败，仍继续同步存储给对侧预览
   }
+
+  const siblingIsLogin = sibling === 'a' ? !!options.isLoginLikeA : !!options.isLoginLikeB;
+  const navigateTo =
+    siblingIsLogin && options.targetRoute && !isLoginRoutePath(options.targetRoute)
+      ? options.targetRoute
+      : undefined;
+
+  options.postToFrame(sibling, {
+    type: 'bl:apply-storage',
+    localStorage: local,
+    sessionStorage: sess,
+    reload: siblingIsLogin,
+    ...(navigateTo ? { navigateTo } : {}),
+  });
 }
 
 export function useSessionCapture(options: SessionCaptureOptions): void {
@@ -65,14 +75,17 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
     onSessionSaved,
     isLoginLikeA,
     isLoginLikeB,
+    targetRoute,
+    sessionSyncVersion,
     hiddenSlots,
   } = options;
   const hiddenA = !!hiddenSlots?.a;
   const hiddenB = !!hiddenSlots?.b;
+  const prevSyncVersionRef = useRef(sessionSyncVersion ?? 0);
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
-      handleStorageMessage(
+      void handleStorageMessage(
         ev,
         {
           iframeARef,
@@ -83,6 +96,8 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
           onSessionSaved,
           isLoginLikeA,
           isLoginLikeB,
+          targetRoute,
+          sessionSyncVersion,
           hiddenSlots: { a: hiddenA, b: hiddenB },
         },
         lastStorageHashRef,
@@ -90,5 +105,35 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [iframeARef, iframeBRef, baseUrl, targetUrl, postToFrame, onSessionSaved, isLoginLikeA, isLoginLikeB, hiddenA, hiddenB]);
+  }, [
+    iframeARef,
+    iframeBRef,
+    baseUrl,
+    targetUrl,
+    postToFrame,
+    onSessionSaved,
+    isLoginLikeA,
+    isLoginLikeB,
+    targetRoute,
+    sessionSyncVersion,
+    hiddenA,
+    hiddenB,
+  ]);
+
+  useEffect(() => {
+    const current = sessionSyncVersion ?? 0;
+    if (current <= prevSyncVersionRef.current) {
+      prevSyncVersionRef.current = current;
+      return;
+    }
+    prevSyncVersionRef.current = current;
+
+    const safeTargetRoute = targetRoute && !isLoginRoutePath(targetRoute) ? targetRoute : '/';
+    if (!hiddenA && isLoginLikeA) {
+      postToFrame('a', { type: 'bl:navigate', route: safeTargetRoute, forceReload: true });
+    }
+    if (!hiddenB && isLoginLikeB) {
+      postToFrame('b', { type: 'bl:navigate', route: safeTargetRoute, forceReload: true });
+    }
+  }, [sessionSyncVersion, targetRoute, hiddenA, hiddenB, isLoginLikeA, isLoginLikeB, postToFrame]);
 }

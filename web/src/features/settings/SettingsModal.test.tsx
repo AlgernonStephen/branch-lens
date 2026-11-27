@@ -9,8 +9,12 @@ import { SettingsModal } from './SettingsModal';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function setInputValue(input: HTMLInputElement, value: string): void {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!;
   setter.call(input, value);
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -273,5 +277,94 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
         },
       }),
     );
+  });
+
+  it('项目启动参数页支持配置双保险免登录与 routeParams，且 autoLogin.url 留空时不发送 autoLogin', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const repoTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '项目启动参数',
+    )!;
+    await act(async () => {
+      repoTabBtn.click();
+    });
+
+    const presetStorage = container.querySelector(
+      'textarea[aria-label="预置 localStorage"]',
+    ) as HTMLTextAreaElement;
+    const autoUrl = container.querySelector(
+      'input[aria-label="自动登录接口路径"]',
+    ) as HTMLInputElement;
+    const autoBody = container.querySelector(
+      'input[aria-label="自动登录请求体 JSON"]',
+    ) as HTMLInputElement;
+    const autoTokenPath = container.querySelector(
+      'input[aria-label="Token JSON 路径"]',
+    ) as HTMLInputElement;
+    const autoStorageKey = container.querySelector(
+      'input[aria-label="写入 localStorage 键名"]',
+    ) as HTMLInputElement;
+    const mockToggle = container.querySelector(
+      'input[aria-label="启用 Mock 免登模式"]',
+    ) as HTMLInputElement;
+    const mockPaths = container.querySelector(
+      'input[aria-label="自定义鉴权探针路径"]',
+    ) as HTMLInputElement;
+    const mockUser = container.querySelector(
+      'textarea[aria-label="Mock 用户信息 JSON"]',
+    ) as HTMLTextAreaElement;
+    const routeParams = container.querySelector(
+      'textarea[aria-label="参数化路由默认参数"]',
+    ) as HTMLTextAreaElement;
+
+    // 场景 1：autoLogin.url 为空但填了其他免登与 routeParams 字段 → 不发送 autoLogin
+    await act(async () => {
+      setInputValue(presetStorage, 'token=demo-tok\nrole=admin');
+      mockToggle.click();
+      setInputValue(mockPaths, '/api/auth/me, /api/user/profile');
+      setInputValue(mockUser, '{"id":1,"name":"Demo"}');
+      setInputValue(routeParams, 'id=42\n/orders/:id=/orders/42');
+    });
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    const firstPayload = updateSpy.mock.calls[0][0];
+    expect(firstPayload.repoConfig?.routeParams).toEqual({
+      id: '42',
+      '/orders/:id': '/orders/42',
+    });
+    expect(firstPayload.repoConfig?.auth).toEqual({
+      mockAuthEnabled: true,
+      mockAuthPaths: ['/api/auth/me', '/api/user/profile'],
+      mockUserJson: '{"id":1,"name":"Demo"}',
+      presetLocalStorage: { token: 'demo-tok', role: 'admin' },
+    });
+    expect(firstPayload.repoConfig?.auth?.autoLogin).toBeUndefined();
+
+    // 场景 2：填写 autoLogin.url 后提交 → 完整组装 auth.autoLogin
+    await act(async () => {
+      setInputValue(autoUrl, '/api/auth/login');
+      setInputValue(autoBody, '{"username":"demo","password":"secret"}');
+      setInputValue(autoTokenPath, 'data.token');
+      setInputValue(autoStorageKey, 'auth_token');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    const secondPayload = updateSpy.mock.calls[1][0];
+    expect(secondPayload.repoConfig?.auth?.autoLogin).toEqual({
+      url: '/api/auth/login',
+      bodyJson: '{"username":"demo","password":"secret"}',
+      tokenPath: 'data.token',
+      storageKey: 'auth_token',
+    });
   });
 });

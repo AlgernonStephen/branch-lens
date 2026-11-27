@@ -3,6 +3,7 @@ import { api, subscribeEvents } from '../api';
 import {
   useAnalysisStore,
   useAnnotationStore,
+  useCompareStore,
   useRepoStore,
   useSnapshotStore,
   useTaskStore,
@@ -139,6 +140,10 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       analyzingRefs: {},
       analysisProgress: '',
     });
+    useCompareStore.setState({
+      hasSavedSession: false,
+      sessionSyncVersion: 0,
+    });
     useTaskStore.getState().resetTaskState();
   });
 
@@ -225,6 +230,11 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
     });
     expect(useTaskStore.getState().eventsByTaskId['t-sse-1']).toHaveLength(1);
     expect(useTaskStore.getState().eventsByTaskId['t-sse-1'][0].text).toBe('npm run typecheck');
+
+    // session:update 实时同步登录态并递增 sessionSyncVersion
+    es.emitNamed('session:update', { repoHash: 'abc123', hasSession: true, cookieNames: ['sid'] });
+    expect(useCompareStore.getState().hasSavedSession).toBe(true);
+    expect(useCompareStore.getState().sessionSyncVersion).toBe(1);
 
     // 无效 JSON 与心跳消息应被安全忽略
     es.emitNamed('ai:progress', 'not-valid-json');
