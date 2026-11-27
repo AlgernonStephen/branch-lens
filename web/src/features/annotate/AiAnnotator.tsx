@@ -1,5 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AnnotatedRegion, AnnotationResult, BranchNode, CompareTarget } from '../../types';
+import { FileText } from 'lucide-react';
+import type {
+  AnnotatedRegion,
+  AnnotationResult,
+  BranchNode,
+  CompareTarget,
+  PrDraftRequest,
+} from '../../types';
 import { AnnotatorCanvas } from './AnnotatorCanvas';
 import { AnnotatorSidebar } from './AnnotatorSidebar';
 import type { VerificationOverlayConfig } from './RegionOverlay';
@@ -26,6 +33,7 @@ export interface AiAnnotatorProps {
   onBackToLiveCompare: () => void;
   onBackToTree: () => void;
   onDispatchToCodex?: (regions: AnnotatedRegion[], annotation: AnnotationResult) => void;
+  onOpenPrDraft?: (req: PrDraftRequest) => void;
 }
 
 export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
@@ -48,6 +56,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   onBackToLiveCompare,
   onBackToTree,
   onDispatchToCodex,
+  onOpenPrDraft,
 }) => {
   const [subMode, setSubMode] = useState<CanvasSubMode>('annotated');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -208,15 +217,40 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         </div>
         )}
 
-        {result && (
-          <SubModeSwitch
-            effectiveMode={effectiveMode}
-            showBoxes={showBoxes}
-            holdingOriginal={holdingOriginal}
-            onSubModeChange={setSubMode}
-            onToggleBoxes={() => setShowBoxes((v) => !v)}
-            onHoldingOriginalChange={setHoldingOriginal}
-          />
+        {(result || onOpenPrDraft) && (
+          <div className="flex items-center gap-3 flex-wrap">
+            {result && (
+              <SubModeSwitch
+                effectiveMode={effectiveMode}
+                showBoxes={showBoxes}
+                holdingOriginal={holdingOriginal}
+                onSubModeChange={setSubMode}
+                onToggleBoxes={() => setShowBoxes((v) => !v)}
+                onHoldingOriginalChange={setHoldingOriginal}
+              />
+            )}
+            {onOpenPrDraft && (
+              <button
+                type="button"
+                disabled={!result && (!baseRef || !targetRef)}
+                onClick={() => {
+                  const effBase = result?.baseRef || baseRef;
+                  const effTarget = result?.targetRef || targetRef;
+                  if (!effBase || !effTarget) return;
+                  onOpenPrDraft({
+                    baseRef: effBase,
+                    targetRef: effTarget,
+                    ...(result?.cacheKey ? { annotationCacheKey: result.cacheKey } : {}),
+                  });
+                }}
+                className="sheet-btn text-xs py-1 px-2.5 disabled:opacity-35"
+                title="基于当前对比分支与视觉批注生成 PR 描述草稿"
+              >
+                <FileText size={12} />
+                <span>生成 PR 描述</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 

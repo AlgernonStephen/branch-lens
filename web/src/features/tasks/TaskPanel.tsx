@@ -101,6 +101,7 @@ export const TaskPanel: React.FC = () => {
   const cancelTask = useTaskStore((s) => s.cancelTask);
   const cleanupTask = useTaskStore((s) => s.cleanupTask);
   const openVerificationView = useTaskStore((s) => s.openVerificationView);
+  const openPrDraft = useTaskStore((s) => s.openPrDraft);
 
   const enterCompare = useCompareStore((s) => s.enterCompare);
 
@@ -194,7 +195,9 @@ export const TaskPanel: React.FC = () => {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !forceConfirmTask) setTaskPanelOpen(false);
+      if (e.key === 'Escape' && !forceConfirmTask && !useTaskStore.getState().prDraftRequest) {
+        setTaskPanelOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -586,6 +589,7 @@ export const TaskPanel: React.FC = () => {
                 onAccept={handleAccept}
                 onReject={handleReject}
                 onFollowUp={followUpTask}
+                onOpenPrDraft={(t) => openPrDraft({ taskId: t.id })}
                 onRetryCleanup={(t) => handleCleanup(t, false)}
                 cleaning={cleaningId === selectedTask.id}
               />

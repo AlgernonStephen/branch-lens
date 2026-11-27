@@ -1,5 +1,5 @@
 import React from 'react';
-import { Code2, Crosshair, LayoutGrid, LayoutPanelLeft } from 'lucide-react';
+import { Code2, Crosshair, FileText, LayoutGrid, LayoutPanelLeft } from 'lucide-react';
 import type { CompareSurface } from '../../stores';
 import type { BranchNode, CompareTargetsResponse } from '../../types';
 
@@ -27,6 +27,7 @@ interface CompareToolbarProps {
   onSwap: () => void;
   onReload: () => void;
   onGoAnnotate: () => void;
+  onOpenPrDraft?: () => void;
   onBackToTree: () => void;
 }
 
@@ -60,6 +61,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   onSwap,
   onReload,
   onGoAnnotate,
+  onOpenPrDraft,
   onBackToTree,
 }) => {
   const isVisualSurface = compareSurface === 'visual';
@@ -274,6 +276,19 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
             </button>
           </div>
         </>
+      )}
+
+      {onOpenPrDraft && (
+        <button
+          type="button"
+          onClick={onOpenPrDraft}
+          disabled={!baseRef || !targetRef}
+          className="sheet-btn text-xs py-1 px-2.5 disabled:opacity-35"
+          title="基于当前对比分支生成 PR 描述草稿"
+        >
+          <FileText size={12} />
+          <span>生成 PR 描述</span>
+        </button>
       )}
     </div>
   );

@@ -24,6 +24,9 @@ const LazySettingsModal = React.lazy(() =>
 const LazyVerificationModal = React.lazy(() =>
   import('../features/tasks/VerificationView').then((m) => ({ default: m.VerificationModal })),
 );
+const LazyPrDraftModalHost = React.lazy(() =>
+  import('../features/tasks/PrDraftModal').then((m) => ({ default: m.PrDraftModalHost })),
+);
 
 export default function App() {
   useBootstrap();
@@ -33,6 +36,7 @@ export default function App() {
   const mode = useUiStore((s) => s.mode);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const verificationTaskId = useTaskStore((s) => s.verificationTaskId);
+  const prDraftRequest = useTaskStore((s) => s.prDraftRequest);
   const globalError = useUiStore((s) => s.globalError);
   const setGlobalError = useUiStore((s) => s.setGlobalError);
   const staleBranchesOpen = useUiStore((s) => s.staleBranchesOpen);
@@ -112,6 +116,11 @@ export default function App() {
       {verificationTaskId && (
         <Suspense fallback={null}>
           <LazyVerificationModal />
+        </Suspense>
+      )}
+      {prDraftRequest && (
+        <Suspense fallback={null}>
+          <LazyPrDraftModalHost />
         </Suspense>
       )}
       <ToastStack />

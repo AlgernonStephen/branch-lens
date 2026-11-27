@@ -11,6 +11,7 @@ import {
   type CreateRaceResponse,
   type CreateTaskRequest,
   type PickedElement,
+  type PrDraftRequest,
 } from '../types';
 import { registerStoreBridge } from './shared';
 import { useUiStore } from './uiStore';
@@ -46,6 +47,8 @@ export interface TaskState {
   composerDraft: TaskComposerDraft | null;
   /** 当前在验收视图弹窗中查看的任务 ID */
   verificationTaskId: string | null;
+  /** 当前 PR 产物弹窗请求上下文 */
+  prDraftRequest: PrDraftRequest | null;
 
   loadAgentStatus: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -65,6 +68,8 @@ export interface TaskState {
   closeComposer: () => void;
   openVerificationView: (taskId: string) => void;
   closeVerificationView: () => void;
+  openPrDraft: (req: PrDraftRequest) => void;
+  closePrDraft: () => void;
   resetTaskState: () => void;
 }
 
@@ -188,6 +193,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   agentStatus: null,
   composerDraft: null,
   verificationTaskId: null,
+  prDraftRequest: null,
 
   loadAgentStatus: async () => {
     try {
@@ -445,6 +451,8 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   closeComposer: () => set({ composerDraft: null }),
   openVerificationView: (taskId) => set({ verificationTaskId: taskId }),
   closeVerificationView: () => set({ verificationTaskId: null }),
+  openPrDraft: (req) => set({ prDraftRequest: req }),
+  closePrDraft: () => set({ prDraftRequest: null }),
 
   resetTaskState: () => {
     resetEpoch++;
@@ -460,6 +468,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       loadingEvents: {},
       composerDraft: null,
       verificationTaskId: null,
+      prDraftRequest: null,
     });
   },
 }));

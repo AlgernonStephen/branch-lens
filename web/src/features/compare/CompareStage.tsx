@@ -66,6 +66,7 @@ interface CompareStageProps {
   onSwap: () => void;
   onRetryStart: (ref: string) => void;
   onGoAnnotate: () => void;
+  onOpenPrDraft?: () => void;
   onBackToTree: () => void;
   onOpenLogs: () => void;
 }
@@ -99,6 +100,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   onSwap,
   onRetryStart,
   onGoAnnotate,
+  onOpenPrDraft,
   onBackToTree,
   onOpenLogs,
 }) => {
@@ -396,6 +398,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         onSwap={onSwap}
         onReload={() => setReloadNonce((n) => n + 1)}
         onGoAnnotate={onGoAnnotate}
+        onOpenPrDraft={onOpenPrDraft}
         onBackToTree={onBackToTree}
       />
 

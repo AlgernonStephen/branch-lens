@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  FileText,
   GitMerge,
   MessageSquarePlus,
   Send,
@@ -12,6 +13,7 @@ import {
 import { ApiError } from '../../api';
 import { normalizeVerification, type AcceptTaskResult, type AgentTask } from '../../types';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import { copyText } from '../../ui/clipboard';
 import { getTaskStatusMeta } from './taskStatusMeta';
 
 export interface AcceptConflictDetail {
@@ -27,32 +29,9 @@ export interface TaskActionBarProps {
   onAccept: (taskId: string, opts?: { rejectOtherAttempts?: boolean }) => Promise<AcceptTaskResult>;
   onReject: (taskId: string) => Promise<AgentTask>;
   onFollowUp: (taskId: string, message: string, attachVerification: boolean) => Promise<AgentTask>;
+  onOpenPrDraft?: (task: AgentTask) => void;
   onRetryCleanup?: (task: AgentTask) => Promise<void>;
   cleaning?: boolean;
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fallback below
-  }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    textarea.remove();
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 export const TaskActionBar: React.FC<TaskActionBarProps> = ({
@@ -62,6 +41,7 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
   onAccept,
   onReject,
   onFollowUp,
+  onOpenPrDraft,
   onRetryCleanup,
   cleaning = false,
 }) => {
@@ -243,6 +223,9 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
     }
   };
 
+  const showPrDraftButton =
+    (task.status === 'done' || task.status === 'accepted') && !!onOpenPrDraft;
+
   const showAcceptedCleanupRetry =
     (task.status === 'accepted' || task.status === 'rejected') && !!task.cleanupError && !!onRetryCleanup;
 
@@ -287,6 +270,20 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
           <XCircle size={12} />
           <span>{busyAction === 'reject' || task.status === 'rejecting' ? '拒绝中…' : '拒绝任务'}</span>
         </button>
+
+        {showPrDraftButton && (
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            title="汇总改动文件与视觉验收截图生成可复制/导出的 PR 描述"
+            onClick={() => onOpenPrDraft(task)}
+            className="sheet-btn disabled:opacity-40"
+            style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
+          >
+            <FileText size={12} />
+            <span>生成 PR 产物</span>
+          </button>
+        )}
 
         {showAcceptedCleanupRetry && (
           <button

@@ -9,6 +9,8 @@ import type {
   CreateRaceResponse,
   CreateTaskRequest,
   FollowUpTaskRequest,
+  PrDraftRequest,
+  PrDraftResult,
   RejectTaskPlanRequest,
 } from '../types';
 import { request } from './client';
@@ -74,4 +76,10 @@ export const tasksApi = {
 
   getTaskEvents: (id: string) =>
     request<AgentEventBrief[]>(`/api/tasks/${encodeURIComponent(id)}/events`),
+
+  generatePrDraft: (body: PrDraftRequest) =>
+    request<PrDraftResult>('/api/pr-draft', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

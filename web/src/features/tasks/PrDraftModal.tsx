@@ -1,0 +1,581 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  Eye,
+  FileCode2,
+  FileText,
+  HardDrive,
+  RefreshCw,
+} from 'lucide-react';
+import { api } from '../../api';
+import { useTaskStore, useUiStore } from '../../stores';
+import type {
+  FileCategory,
+  PrDraftAsset,
+  PrDraftRequest,
+  PrDraftResult,
+} from '../../types';
+import { Modal } from '../../ui/Modal';
+import { copyText } from '../../ui/clipboard';
+import { SafeMarkdown } from './SafeMarkdown';
+
+export interface PrDraftModalProps {
+  open: boolean;
+  request: PrDraftRequest | null;
+  onClose: () => void;
+}
+
+type DraftTab = 'edit' | 'preview';
+
+const ASSET_KIND_LABELS: Record<PrDraftAsset['kind'], string> = {
+  annotated: '红框标注',
+  diff: '像素差异',
+  base: '改前原版',
+  target: '改后新版',
+};
+
+const FILE_CATEGORY_LABELS: Record<FileCategory, string> = {
+  frontend: '前端',
+  backend: '后端',
+  config: '配置',
+  test: '测试',
+  other: '其他',
+};
+
+const SAFE_ASSET_URL_RE = /^\/api\/assets\/(?:[\w-]+\/)*[\w-]+\.png$/;
+
+function isSafeAssetUrl(url: string): boolean {
+  return SAFE_ASSET_URL_RE.test(url) || url.startsWith('data:image/png;base64,');
+}
+
+function syncHeadingWithTitle(markdown: string, nextTitle: string): string {
+  const cleanTitle = nextTitle.replace(/[\r\n]+/g, ' ').trim();
+  if (!cleanTitle || !markdown.startsWith('# ')) return markdown;
+  const nl = markdown.indexOf('\n');
+  return nl === -1 ? `# ${cleanTitle}` : `# ${cleanTitle}${markdown.slice(nl)}`;
+}
+
+function composeExportMarkdown(title: string, markdown: string): string {
+  const cleanTitle = title.replace(/[\r\n]+/g, ' ').trim();
+  if (!cleanTitle || markdown.trimStart().startsWith('# ')) return markdown;
+  return `# ${cleanTitle}\n\n${markdown}`;
+}
+
+function buildDownloadFilename(result: PrDraftResult | null): string {
+  const raw = result?.taskId || result?.targetRef || 'draft';
+  const slug =
+    raw
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'draft';
+  return `pr-draft-${slug}.md`;
+}
+
+export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClose }) => {
+  const pushToast = useUiStore((s) => s.pushToast);
+
+  const [tab, setTab] = useState<DraftTab>('edit');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<PrDraftResult | null>(null);
+  const [title, setTitle] = useState('');
+  const [markdown, setMarkdown] = useState('');
+  const [savedPath, setSavedPath] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const reqSeqRef = useRef(0);
+  const requestRef = useRef<PrDraftRequest | null>(request);
+  requestRef.current = request;
+
+  const requestKey = request
+    ? JSON.stringify([
+        request.taskId ?? '',
+        request.baseRef ?? '',
+        request.targetRef ?? '',
+        request.annotationCacheKey ?? '',
+        request.includeDiffExplain ?? true,
+      ])
+    : '';
+
+  const fetchDraft = useCallback(async () => {
+    const activeReq = requestRef.current;
+    if (!activeReq) return;
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
+    setError(null);
+    setSavedPath(null);
+    setCopied(false);
+    try {
+      const res = await api.generatePrDraft({
+        ...activeReq,
+        includeDiffExplain: activeReq.includeDiffExplain ?? true,
+        saveArtifact: false,
+      });
+      if (seq !== reqSeqRef.current) return;
+      setResult(res);
+      setTitle(res.title);
+      setMarkdown(res.markdown);
+      setSavedPath(res.savedPath ?? null);
+    } catch (err) {
+      if (seq !== reqSeqRef.current) return;
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || !requestKey) {
+      reqSeqRef.current += 1;
+      setLoading(false);
+      setSaving(false);
+      return;
+    }
+    setTab('edit');
+    setResult(null);
+    setTitle('');
+    setMarkdown('');
+    void fetchDraft();
+  }, [open, requestKey, fetchDraft]);
+
+  const handleTitleChange = (nextTitle: string) => {
+    setTitle(nextTitle);
+    setMarkdown((prev) => syncHeadingWithTitle(prev, nextTitle));
+  };
+
+  const handleCopyMarkdown = async () => {
+    const text = composeExportMarkdown(title, markdown);
+    if (!text.trim()) return;
+    const ok = await copyText(text);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+      pushToast({
+        tone: 'success',
+        title: '已复制 PR Markdown',
+        detail: '可直接粘贴到 GitHub / GitLab PR 描述框。',
+        durationMs: 3500,
+      });
+    } else {
+      pushToast({
+        tone: 'warning',
+        title: '复制失败',
+        detail: '当前环境不支持自动写入剪贴板，请手动全选复制。',
+        durationMs: 4000,
+      });
+    }
+  };
+
+  const handleSaveArtifact = async () => {
+    const activeReq = requestRef.current;
+    if (!activeReq || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await api.generatePrDraft({
+        ...activeReq,
+        includeDiffExplain: activeReq.includeDiffExplain ?? true,
+        saveArtifact: true,
+      });
+      setSavedPath(res.savedPath ?? null);
+      if (!result) {
+        setResult(res);
+        setTitle(res.title);
+        setMarkdown(res.markdown);
+      }
+      pushToast({
+        tone: 'success',
+        title: '已保存为本地 .md',
+        detail: res.savedPath ? `文件位置：${res.savedPath}` : '已保存至本地 PR 产物目录。',
+        durationMs: 6000,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      pushToast({
+        tone: 'warning',
+        title: '保存本地 .md 失败',
+        detail: msg,
+        durationMs: 5000,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDownloadMarkdown = () => {
+    const text = composeExportMarkdown(title, markdown);
+    if (!text.trim()) return;
+    const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = buildDownloadFilename(result);
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const hasContent = !loading && !!result;
+
+  const footer = (
+    <div className="w-full flex items-center justify-between gap-3 flex-wrap">
+      <button type="button" onClick={onClose} className="sheet-btn text-xs">
+        关闭
+      </button>
+      <div className="flex items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          disabled={!hasContent}
+          onClick={() => void handleCopyMarkdown()}
+          className="sheet-btn text-xs disabled:opacity-40"
+        >
+          {copied ? <Check size={12} /> : <Copy size={12} />}
+          <span>{copied ? '已复制' : '复制 Markdown'}</span>
+        </button>
+        <button
+          type="button"
+          disabled={!hasContent || saving}
+          onClick={() => void handleSaveArtifact()}
+          className="sheet-btn text-xs disabled:opacity-40"
+        >
+          <HardDrive size={12} />
+          <span>{saving ? '保存中…' : '保存为本地 .md'}</span>
+        </button>
+        <button
+          type="button"
+          disabled={!hasContent}
+          onClick={handleDownloadMarkdown}
+          className="sheet-btn sheet-btn-primary text-xs disabled:opacity-40"
+        >
+          <Download size={12} />
+          <span>下载 .md</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <Modal
+      open={open}
+      title="PR 产物预览与导出"
+      onClose={onClose}
+      maxWidthClass="max-w-4xl"
+      headerExtra={
+        result ? (
+          <span
+            className="mono text-[11px] px-2 py-0.5 rounded truncate"
+            style={{ background: 'var(--surface)', color: 'var(--muted)', border: '1px solid var(--hair)' }}
+          >
+            {result.baseRef} ← {result.targetRef}
+          </span>
+        ) : undefined
+      }
+      footer={footer}
+    >
+      <div className="space-y-4 text-xs" data-pr-draft-modal="true">
+        {loading && (
+          <div className="py-12 flex flex-col items-center justify-center gap-2.5">
+            <div className="bl-spinner" />
+            <span style={{ color: 'var(--muted)' }}>正在汇总改动文件、视觉验收与 AI 讲解…</span>
+          </div>
+        )}
+
+        {error && !loading && (
+          <div
+            role="alert"
+            className="p-3 rounded-lg flex items-center justify-between gap-3"
+            style={{
+              background: 'var(--redline-soft, var(--accent-soft))',
+              border: '1px solid var(--redline, var(--accent))',
+              color: 'var(--redline, var(--accent))',
+            }}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span className="break-words">{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchDraft()}
+              className="sheet-btn text-xs shrink-0"
+            >
+              <RefreshCw size={12} />
+              <span>重试</span>
+            </button>
+          </div>
+        )}
+
+        {result && !loading && (
+          <>
+            {/* 顶部信息栏：分支方向、改动文件计数与可选验收摘要 */}
+            <div
+              className="p-3 rounded-lg space-y-2"
+              style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap mono text-[11.5px]">
+                  <span className="font-semibold" style={{ color: 'var(--ink)' }}>
+                    {result.baseRef} ← {result.targetRef}
+                  </span>
+                  {result.taskId && (
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[10.5px]"
+                      style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                    >
+                      任务 #{result.taskId}
+                    </span>
+                  )}
+                </div>
+                <span className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+                  {result.changedFiles.length} 个文件
+                </span>
+              </div>
+
+              {result.verificationSummary && (
+                <div
+                  className="text-[11.5px] leading-relaxed whitespace-pre-line pt-1.5"
+                  style={{ borderTop: '1px dashed var(--hair)', color: 'var(--muted)' }}
+                  data-pr-verification-summary="true"
+                >
+                  {result.verificationSummary}
+                </div>
+              )}
+            </div>
+
+            {/* 保存路径反馈 */}
+            {savedPath && (
+              <div
+                role="status"
+                data-pr-saved-path={savedPath}
+                className="p-2.5 rounded-lg flex items-center gap-2 text-[11.5px]"
+                style={{
+                  background: 'var(--diff-add-bg)',
+                  color: 'var(--diff-add-ink)',
+                  border: '1px solid var(--hair)',
+                }}
+              >
+                <Check size={13} className="shrink-0" />
+                <span className="mono break-all select-all">已保存至：{savedPath}</span>
+              </div>
+            )}
+
+            {/* 可编辑 PR 标题 */}
+            <label className="block space-y-1">
+              <span className="caps">PR 标题</span>
+              <input
+                type="text"
+                aria-label="PR 标题"
+                value={title}
+                onChange={(e) => handleTitleChange(e.target.value)}
+                className="sheet-input w-full h-9 text-[13px] font-medium"
+                placeholder="输入 PR 标题…"
+              />
+            </label>
+
+            {/* 源码编辑 / 安全预览 双 Tab */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div
+                  role="tablist"
+                  aria-label="PR Markdown 视图切换"
+                  className="bl-surface-tabs inline-flex items-center gap-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'edit'}
+                    data-active={tab === 'edit' ? 'true' : undefined}
+                    onClick={() => setTab('edit')}
+                    className="bl-surface-tab"
+                  >
+                    <FileCode2 size={12} />
+                    <span>源码编辑</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'preview'}
+                    data-active={tab === 'preview' ? 'true' : undefined}
+                    onClick={() => setTab('preview')}
+                    className="bl-surface-tab"
+                  >
+                    <Eye size={12} />
+                    <span>安全预览</span>
+                  </button>
+                </div>
+
+                <span className="text-[11px]" style={{ color: 'var(--faint)' }}>
+                  预览经 SafeMarkdown 消毒渲染
+                </span>
+              </div>
+
+              {tab === 'edit' ? (
+                <textarea
+                  aria-label="PR Markdown 内容"
+                  value={markdown}
+                  onChange={(e) => setMarkdown(e.target.value)}
+                  rows={14}
+                  className="w-full p-3 mono text-[11.5px] leading-relaxed rounded-lg outline-none resize-y"
+                  style={{
+                    background: 'var(--bg)',
+                    border: '1px solid var(--hair-strong)',
+                    color: 'var(--ink)',
+                  }}
+                />
+              ) : (
+                <div
+                  data-pr-markdown-preview="true"
+                  className="p-3.5 rounded-lg max-h-[340px] overflow-y-auto"
+                  style={{
+                    background: 'var(--bg)',
+                    border: '1px solid var(--hair-strong)',
+                  }}
+                >
+                  <SafeMarkdown content={markdown} />
+                </div>
+              )}
+            </div>
+
+            {/* 视觉对比截图资产区 */}
+            {result.assets.length > 0 && (
+              <div className="space-y-2" data-pr-assets="true">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="caps">视觉对比截图资产（{result.assets.length}）</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {result.assets.map((asset) => {
+                    const safeUrl = isSafeAssetUrl(asset.url);
+                    return (
+                      <div
+                        key={`${asset.kind}-${asset.url}`}
+                        data-pr-asset-kind={asset.kind}
+                        className="rounded-lg overflow-hidden flex flex-col"
+                        style={{
+                          background: 'var(--surface)',
+                          border: '1px solid var(--hair)',
+                        }}
+                      >
+                        {safeUrl ? (
+                          <a
+                            href={asset.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block relative aspect-[16/10] overflow-hidden group"
+                            style={{ borderBottom: '1px solid var(--hair)', background: 'var(--bg)' }}
+                            title="在新标签页查看大图"
+                          >
+                            <img
+                              src={asset.url}
+                              alt={asset.label}
+                              className="w-full h-full object-cover object-top block"
+                            />
+                            <span
+                              className="absolute right-2 top-2 p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity"
+                              style={{ background: 'rgba(15, 23, 42, 0.65)', color: '#fff' }}
+                            >
+                              <ExternalLink size={11} />
+                            </span>
+                          </a>
+                        ) : (
+                          <div
+                            className="aspect-[16/10] flex items-center justify-center text-[11px] px-3 text-center"
+                            style={{ borderBottom: '1px solid var(--hair)', color: 'var(--faint)' }}
+                          >
+                            不可信截图地址已拦截
+                          </div>
+                        )}
+
+                        <div className="p-2 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-[11.5px] truncate">{asset.label}</span>
+                            <span
+                              className="mono text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                              style={{ background: 'var(--bg)', color: 'var(--muted)', border: '1px solid var(--hair)' }}
+                            >
+                              {ASSET_KIND_LABELS[asset.kind] ?? asset.kind}
+                            </span>
+                          </div>
+                          {asset.filePath && (
+                            <div
+                              className="mono text-[10.5px] truncate select-all"
+                              style={{ color: 'var(--faint)' }}
+                              title={asset.filePath}
+                            >
+                              {asset.filePath}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 改动文件紧凑折叠列表 */}
+            {result.changedFiles.length > 0 && (
+              <details
+                className="rounded-lg p-2.5"
+                style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+              >
+                <summary className="cursor-pointer select-none flex items-center gap-1.5 font-medium text-[11.5px]">
+                  <FileText size={12} style={{ color: 'var(--accent)' }} />
+                  <span>改动文件清单（{result.changedFiles.length} 个文件）</span>
+                </summary>
+                <ul className="mt-2 space-y-1 max-h-[180px] overflow-y-auto mono text-[11px]">
+                  {result.changedFiles.map((file) => (
+                    <li
+                      key={`${file.status}-${file.path}`}
+                      className="flex items-center justify-between gap-2 py-0.5"
+                      style={{ borderTop: '1px solid var(--hair)' }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="px-1 rounded text-[10px] shrink-0"
+                          style={{ background: 'var(--bg)', color: 'var(--muted)' }}
+                        >
+                          {file.category ? FILE_CATEGORY_LABELS[file.category] : file.isFrontend ? '前端' : '其他'}
+                        </span>
+                        <span className="shrink-0" style={{ color: 'var(--faint)' }}>
+                          {file.status}
+                        </span>
+                        <span className="truncate" style={{ color: 'var(--ink)' }}>
+                          {file.path}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[10.5px]">
+                        <span style={{ color: 'var(--diff-add-ink)' }}>+{file.additions}</span>
+                        {' / '}
+                        <span style={{ color: 'var(--redline, var(--accent))' }}>-{file.deletions}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+};
+
+/**
+ * 全局 PR 产物弹窗宿主（挂载于 App 根节点，按需 React.lazy 拆包）
+ */
+export const PrDraftModalHost: React.FC = () => {
+  const prDraftRequest = useTaskStore((s) => s.prDraftRequest);
+  const closePrDraft = useTaskStore((s) => s.closePrDraft);
+  return <PrDraftModal open={!!prDraftRequest} request={prDraftRequest} onClose={closePrDraft} />;
+};

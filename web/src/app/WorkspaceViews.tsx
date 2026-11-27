@@ -292,6 +292,7 @@ export const CompareStageContainer: React.FC = () => {
   const swapSelection = useCompareStore((s) => s.swapSelection);
 
   const runAnnotationPair = useAnnotationStore((s) => s.runAnnotationPair);
+  const openPrDraft = useTaskStore((s) => s.openPrDraft);
 
   const handleToggleMockAuth = useCallback(
     async (next: boolean) => {
@@ -368,6 +369,19 @@ export const CompareStageContainer: React.FC = () => {
           void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
         }
       }}
+      onOpenPrDraft={() => {
+        if (!compareBaseRef || !compareTargetRef) return;
+        const ann = useAnnotationStore.getState().annotation;
+        const matchingCacheKey =
+          ann && ann.baseRef === compareBaseRef && ann.targetRef === compareTargetRef
+            ? ann.cacheKey
+            : undefined;
+        openPrDraft({
+          baseRef: compareBaseRef,
+          targetRef: compareTargetRef,
+          ...(matchingCacheKey ? { annotationCacheKey: matchingCacheKey } : {}),
+        });
+      }}
       onBackToTree={() => setMode('tree')}
       onOpenLogs={() => setLogOpen(true)}
     />
@@ -397,6 +411,7 @@ export const AiAnnotatorContainer: React.FC = () => {
 
   const openFileDiff = useDiffStore((s) => s.openFileDiff);
   const openComposer = useTaskStore((s) => s.openComposer);
+  const openPrDraft = useTaskStore((s) => s.openPrDraft);
 
   if (!repo) return null;
 
@@ -453,6 +468,7 @@ export const AiAnnotatorContainer: React.FC = () => {
             compareWith: ann.baseRef !== target ? ann.baseRef : undefined,
           });
         }}
+        onOpenPrDraft={openPrDraft}
       />
     </Suspense>
   );
