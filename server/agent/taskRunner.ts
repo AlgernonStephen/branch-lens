@@ -27,6 +27,7 @@ import { HttpError } from '../http/errors.js';
 import { CANCELLABLE_TASK_STATUSES, TERMINAL_TASK_STATUSES } from './stateMachine.js';
 import { TaskStore, validateTaskId } from './taskStore.js';
 import { generateContextBundle } from './contextBundle.js';
+import { sanitizePickedElements } from './pickedElement.js';
 import {
     TaskWorkspaceError,
     assertTaskBranchPrefix,
@@ -388,6 +389,22 @@ export class TaskRunner {
         const title = deriveTitle(req);
         const plannedBranch = req.kind === 'review' ? '' : buildTaskBranchName(id, title);
         const now = new Date().toISOString();
+        const sanitizedPickedElements = req.context?.pickedElements !== undefined
+            ? await sanitizePickedElements(req.context.pickedElements, [root])
+            : undefined;
+
+        const nextContext = {
+            ...(req.context || {}),
+            ...(validatedCompareWith ? { compareWith: validatedCompareWith } : {})
+        };
+        if (sanitizedPickedElements !== undefined) {
+            if (sanitizedPickedElements.length > 0) {
+                nextContext.pickedElements = sanitizedPickedElements;
+            }
+            else {
+                delete nextContext.pickedElements;
+            }
+        }
 
         const task: AgentTask = {
             id,
@@ -399,10 +416,7 @@ export class TaskRunner {
             taskBranch: plannedBranch,
             taskBranchSha: null,
             worktreePath: null,
-            context: {
-                ...(req.context || {}),
-                ...(validatedCompareWith ? { compareWith: validatedCompareWith } : {})
-            },
+            context: nextContext,
             mode: effectiveMode,
             agent: 'codex',
             status: 'draft',
@@ -1571,6 +1585,7 @@ export class TaskRunner {
                 const bundle = await generateContextBundle({
                     task,
                     taskDir,
+                    repoPath,
                     sourceShortSha: (task.sourceSha || '').slice(0, 7) || 'HEAD',
                     framework: treeInfo.framework,
                     packageManager: treeInfo.packageManager,

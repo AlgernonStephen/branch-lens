@@ -1,4 +1,5 @@
 import React from 'react';
+import { Crosshair } from 'lucide-react';
 import type { BranchNode } from '../../types';
 
 export type CompareViewMode = 'split' | 'slider' | 'blend' | 'onion' | 'single';
@@ -10,9 +11,13 @@ interface CompareToolbarProps {
   viewMode: CompareViewMode;
   opacity: number;
   holdingOriginal: boolean;
+  picking: boolean;
+  pickedCount: number;
+  canPick: boolean;
   onViewModeChange: (mode: CompareViewMode) => void;
   onOpacityChange: (opacity: number) => void;
   onHoldingOriginalChange: (holding: boolean) => void;
+  onTogglePicking: () => void;
   onBaseChange: (ref: string) => void;
   onTargetChange: (ref: string) => void;
   onSwap: () => void;
@@ -36,9 +41,13 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   viewMode,
   opacity,
   holdingOriginal,
+  picking,
+  pickedCount,
+  canPick,
   onViewModeChange,
   onOpacityChange,
   onHoldingOriginalChange,
+  onTogglePicking,
   onBaseChange,
   onTargetChange,
   onSwap,
@@ -157,6 +166,30 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
         title="按住鼠标或空格键，瞬间闪看原版"
       >
         {holdingOriginal ? '■ 正在看原版' : '按住看原版 (Space)'}
+      </button>
+
+      <button
+        type="button"
+        onClick={onTogglePicking}
+        disabled={!canPick && !picking}
+        aria-pressed={picking}
+        data-active={picking ? 'true' : undefined}
+        className="bl-picker-toggle disabled:opacity-35"
+        title={picking ? '点击或按 Esc 退出点选元素模式' : '开启点选模式，点击预览页面元素定位源码'}
+      >
+        <Crosshair size={13} />
+        <span>{picking ? '点选中' : '点选元素'}</span>
+        {pickedCount > 0 && (
+          <span
+            className="mono text-[10.5px] px-1.5 rounded-full"
+            style={{
+              background: picking ? 'rgba(255,255,255,0.22)' : 'var(--accent-soft)',
+              color: picking ? '#ffffff' : 'var(--accent)',
+            }}
+          >
+            {pickedCount}
+          </span>
+        )}
       </button>
 
       <button

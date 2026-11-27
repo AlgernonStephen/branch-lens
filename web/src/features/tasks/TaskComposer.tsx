@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Crosshair, Sparkles } from 'lucide-react';
 import { useRepoStore, useTaskStore } from '../../stores';
-import type { AnnotatedRegion, TaskKind } from '../../types';
+import type { AnnotatedRegion, PickedElement, TaskKind } from '../../types';
 import { Modal } from '../../ui/Modal';
+import { formatPickedSourceLocation } from '../compare/lib/pickedElement';
 
 const TASK_KIND_OPTIONS: Array<{ id: TaskKind; label: string; hint: string }> = [
   { id: 'visual-fix', label: '视觉修复', hint: '按批注区域精确修改样式、布局或文案' },
@@ -20,16 +21,32 @@ const TASK_MODE_OPTIONS: Array<{
   { id: 'plan-first', label: '先出方案', hint: '先只读分析定位并输出方案，经确认后再执行修改' },
 ];
 
-function buildDefaultInstruction(regions: AnnotatedRegion[]): string {
-  if (regions.length === 0) return '';
-  const lines = regions.map((r, idx) => {
-    const parts = [`${idx + 1}. 【区域 ${r.id} · ${r.title}】（${r.category}）${r.description}`];
-    if (r.beforeDesc || r.afterDesc) {
-      parts.push(`   改前：${r.beforeDesc || '—'} → 改后：${r.afterDesc || '—'}`);
-    }
-    return parts.join('\n');
-  });
-  return `请根据批注定位并修复以下视觉问题：\n${lines.join('\n')}`;
+function buildDefaultInstruction(
+  regions: AnnotatedRegion[],
+  pickedElements?: PickedElement[],
+): string {
+  const sections: string[] = [];
+  if (regions.length > 0) {
+    const lines = regions.map((r, idx) => {
+      const parts = [`${idx + 1}. 【区域 ${r.id} · ${r.title}】（${r.category}）${r.description}`];
+      if (r.beforeDesc || r.afterDesc) {
+        parts.push(`   改前：${r.beforeDesc || '—'} → 改后：${r.afterDesc || '—'}`);
+      }
+      return parts.join('\n');
+    });
+    sections.push(`请根据批注定位并修复以下视觉问题：\n${lines.join('\n')}`);
+  }
+  if (pickedElements && pickedElements.length > 0) {
+    const lines = pickedElements.map((el, idx) => {
+      const loc = el.source
+        ? `${formatPickedSourceLocation(el.source)}${el.source.component ? `（组件 ${el.source.component}）` : ''}`
+        : '未定位源码（按选择器查找）';
+      const label = el.text ? `「${el.text}」` : '';
+      return `${idx + 1}. <${el.tag}>${label} · 选择器 \`${el.selector}\` · ${loc}`;
+    });
+    sections.push(`请定位并修改以下点选元素：\n${lines.join('\n')}`);
+  }
+  return sections.join('\n\n');
 }
 
 export const TaskComposer: React.FC = () => {
@@ -60,15 +77,22 @@ export const TaskComposer: React.FC = () => {
         ? draft.sourceRef
         : repo?.baseBranch || branchOptions[0]?.ref || 'main';
     setSourceRef(safeSource);
+    const picked = draft.pickedElements ?? [];
     setTitle(
       draft.defaultTitle ||
         (draft.regions.length === 1
           ? draft.regions[0].title
           : draft.regions.length > 1
             ? `修复 ${draft.regions.length} 处视觉批注`
-            : ''),
+            : picked.length === 1
+              ? `调整 ${picked[0].source?.component || `<${picked[0].tag}>`} 样式`
+              : picked.length > 1
+                ? `调整 ${picked.length} 处点选元素`
+                : ''),
     );
-    setInstruction(draft.defaultInstruction || buildDefaultInstruction(draft.regions));
+    setInstruction(
+      draft.defaultInstruction || buildDefaultInstruction(draft.regions, draft.pickedElements),
+    );
     setError(null);
     setSubmitting(false);
   }, [draft, repo?.baseBranch, branchOptions]);
@@ -88,6 +112,8 @@ export const TaskComposer: React.FC = () => {
     setSubmitting(true);
     setError(null);
     try {
+      const pickedElements =
+        draft.pickedElements && draft.pickedElements.length > 0 ? draft.pickedElements : undefined;
       await createTask({
         kind,
         title: title.trim() || undefined,
@@ -99,6 +125,7 @@ export const TaskComposer: React.FC = () => {
           route: draft.route,
           viewport: draft.viewport,
           regions: draft.regions,
+          ...(pickedElements ? { pickedElements } : {}),
           compareWith: draft.compareWith && draft.compareWith !== '__working__' ? draft.compareWith : undefined,
         },
       });
@@ -157,6 +184,43 @@ export const TaskComposer: React.FC = () => {
                 >
                   #{r.id} {r.title}
                 </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {draft.pickedElements && draft.pickedElements.length > 0 && (
+          <div
+            className="p-3 rounded-xl space-y-1.5"
+            style={{ background: 'var(--surface)', border: '1px solid var(--hair-strong)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="caps inline-flex items-center gap-1">
+                <Crosshair size={11} />
+                <span>附带点选元素（{draft.pickedElements.length}）</span>
+              </span>
+              <span className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+                {draft.route || '/'} ·{' '}
+                {draft.viewport ? `${draft.viewport.width}×${draft.viewport.height}` : '1280×800'}
+              </span>
+            </div>
+            <div className="space-y-1">
+              {draft.pickedElements.map((el, idx) => (
+                <div
+                  key={`${el.selector}-${idx}`}
+                  className="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded-lg"
+                  style={{ background: 'var(--bg)', border: '1px solid var(--hair)' }}
+                >
+                  <span className="mono truncate" style={{ color: 'var(--ink)' }}>
+                    #{idx + 1} &lt;{el.tag}&gt; {el.selector}
+                  </span>
+                  <span
+                    className="mono text-[10.5px] shrink-0"
+                    style={{ color: el.source ? 'var(--accent)' : 'var(--muted)' }}
+                  >
+                    {el.source ? formatPickedSourceLocation(el.source) : '未定位源码'}
+                  </span>
+                </div>
               ))}
             </div>
           </div>

@@ -4,6 +4,7 @@ import { PNG } from 'pngjs';
 import { dataHome } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
 import { loadPromptTemplate, renderTemplate } from './prompts/loader.js';
+import { sanitizePickedElements } from './pickedElement.js';
 import type {
     AgentTask,
     AnnotatedRegion,
@@ -15,6 +16,7 @@ import type {
 export interface ContextBundleInput {
     task: AgentTask;
     taskDir: string;
+    repoPath?: string;
     sourceShortSha: string;
     framework: string;
     packageManager: string;
@@ -170,6 +172,11 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
             .join('\n')
         : '（当前分支相对主干暂无文件差异）';
 
+    const allowedRoots = [task.worktreePath, input.repoPath].filter(
+        (p): p is string => typeof p === 'string' && p.trim().length > 0
+    );
+    const sanitizedPickedElements = await sanitizePickedElements(task.context.pickedElements, allowedRoots);
+
     const template = await loadPromptTemplate('context.md');
     const rendered = renderTemplate(template, {
         taskId: task.id,
@@ -185,7 +192,7 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
         viewportHeight: viewport.height,
         hasImages: screenshots.length > 0,
         regions: formatRegions(regions, outOfBoundsIds),
-        pickedElements: formatPickedElements(task.context.pickedElements),
+        pickedElements: formatPickedElements(sanitizedPickedElements),
         compareWith: task.context.compareWith || '',
         changedFilesList,
         typecheckCommand: input.typecheckCommand

@@ -93,3 +93,23 @@ MCP 进程本身不直接读写存储，而是通过本地 HTTP（`127.0.0.1`）
 | `compare_visual` | 对两个分支（或源分支与任务工作区）在同一路由执行像素级视觉对比并返回差异图。 |
 | `report_progress` | 向 BranchLens 界面汇报运行中任务的阶段性进度。 |
 | `complete_task` | 标记运行中的任务完成并提交中文总结，随后由 BranchLens 自动执行视觉验收。 |
+
+## 可选：精确元素源码定位插件（`branch-lens/vite`）
+
+在对比视图中点击「点选元素」时，BranchLens 默认会尝试从 React 开发态的 fiber 元数据反查源码位置；若希望获得更稳定、精确到行列号的 JSX 源码定位，可在**你的目标前端项目**的 `vite.config.ts` 中手动启用可选插件 `branch-lens/vite`（BranchLens **绝不会**自动修改你的项目配置）：
+
+```ts
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import branchLensSourcePlugin from 'branch-lens/vite';
+
+export default defineConfig({
+  plugins: [
+    branchLensSourcePlugin(),
+    react(),
+  ],
+});
+```
+
+- 该插件设置了 `apply: 'serve'`，仅在本地开发服务器模式下为项目内的 `.jsx` / `.tsx` 元素注入 `data-bl-source="<相对路径>:<行>:<列>"`，不会影响生产构建。
+- 如未启用该插件且无法从 React 开发态读取源码位置，点选结果仍会保留选择器与关键计算样式，并提示「未能定位源码，将以选择器描述」。

@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ViewportPreset } from '../../stores';
+import { useRepoStore, useTaskStore, type ViewportPreset } from '../../stores';
 import type { BranchNode, CompareTarget, PreviewInstance } from '../../types';
 import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
 import { LiveDiffPanel } from './LiveDiffPanel';
+import { PickedElementsTray } from './PickedElementsTray';
 import { ViewportRuler } from './ViewportRuler';
+import { useElementPicker, type PickedElementEntry } from './hooks/useElementPicker';
 import { useFrameBridge, type FrameSlot } from './hooks/useFrameBridge';
 import { useScrollSync } from './hooks/useScrollSync';
 import { useSessionCapture } from './hooks/useSessionCapture';
@@ -107,6 +109,57 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const { spotlightEnabled, activeDiffIdx, toggleSpotlight, resetActiveDiff, focusDiffSpot } =
     useSpotlight(liveDiffs, postToFrame, anySlotHidden);
 
+  const {
+    picking,
+    canPick,
+    pickedItems,
+    stopPicking,
+    togglePicking,
+    removePicked,
+    clearPicked,
+  } = useElementPicker({
+    iframeARef,
+    iframeBRef,
+    baseUrl,
+    targetUrl,
+    baseRef,
+    targetRef,
+    route,
+    reloadNonce,
+    hiddenSlots,
+    postToFrame,
+  });
+
+  const handleSendPickedToCodex = useCallback(
+    (entries: PickedElementEntry[]) => {
+      if (entries.length === 0) return;
+      stopPicking();
+      const repoBase = useRepoStore.getState().repo?.baseBranch;
+      const nonWorking = (ref: string | null | undefined) =>
+        ref && ref !== '__working__' ? ref : null;
+      const pickedSlotRef = nonWorking(entries[0]?.ref);
+      const sourceRef =
+        nonWorking(targetRef) ||
+        pickedSlotRef ||
+        nonWorking(baseRef) ||
+        repoBase ||
+        'main';
+      const otherRef =
+        sourceRef === nonWorking(targetRef) ? nonWorking(baseRef) : nonWorking(targetRef);
+      const compareWith = otherRef && otherRef !== sourceRef ? otherRef : undefined;
+
+      useTaskStore.getState().openComposer({
+        sourceRef,
+        regions: [],
+        pickedElements: entries.map((e) => e.element),
+        route,
+        viewport: { width: viewport.width, height: viewport.height },
+        compareWith,
+      });
+    },
+    [stopPicking, targetRef, baseRef, route, viewport.width, viewport.height],
+  );
+
   useEffect(() => {
     resetSnapshotA();
     resetSnapshotB();
@@ -185,9 +238,13 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         viewMode={viewMode}
         opacity={opacity}
         holdingOriginal={holdingOriginal}
+        picking={picking}
+        pickedCount={pickedItems.length}
+        canPick={canPick}
         onViewModeChange={setViewMode}
         onOpacityChange={setOpacity}
         onHoldingOriginalChange={setHoldingOriginal}
+        onTogglePicking={togglePicking}
         onBaseChange={onBaseChange}
         onTargetChange={onTargetChange}
         onSwap={onSwap}
@@ -213,6 +270,15 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         onTriggerRescan={triggerDomRescan}
         onToggleSync={() => setSyncEnabled((v) => !v)}
         onClearSession={onClearSession}
+      />
+
+      <PickedElementsTray
+        picking={picking}
+        items={pickedItems}
+        onStopPicking={stopPicking}
+        onRemoveItem={removePicked}
+        onClearAll={clearPicked}
+        onSendToCodex={handleSendPickedToCodex}
       />
 
       <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">

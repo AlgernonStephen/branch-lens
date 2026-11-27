@@ -8,6 +8,7 @@ import {
   type AgentTask,
   type AnnotatedRegion,
   type CreateTaskRequest,
+  type PickedElement,
 } from '../types';
 import { registerStoreBridge } from './shared';
 import { useUiStore } from './uiStore';
@@ -18,6 +19,7 @@ export interface TaskComposerDraft {
   sourceRef: string;
   annotationCacheKey?: string;
   regions: AnnotatedRegion[];
+  pickedElements?: PickedElement[];
   route?: string;
   viewport?: { width: number; height: number };
   compareWith?: string;

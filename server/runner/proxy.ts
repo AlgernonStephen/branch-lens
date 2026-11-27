@@ -1,6 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import type { Socket } from 'node:net';
+import { PICKED_ELEMENT_STYLE_WHITELIST, PICKED_TEXT_MAX_LENGTH } from '../agent/pickedElement.js';
 import type { RepoSessionStore } from './sessionStore.js';
 
 const DEV_UI_ORIGINS: readonly string[] = [
@@ -169,6 +170,10 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
   // 4. DOM semantic block scanner & live spotlight overlay
   let lastScannedNodes = [];
   const OVERLAY_ID = '__bl_spotlight_root__';
+  const PICK_OVERLAY_ID = '__bl_picker_overlay__';
+  const PICK_BADGE_ID = '__bl_picker_badge__';
+  const PICK_STYLE_WHITELIST = __BL_PICK_STYLE_WHITELIST__;
+  const PICK_TEXT_MAX = __BL_PICK_TEXT_MAX__;
   const ensureOverlay = () => {
     let el = document.getElementById(OVERLAY_ID);
     if (!el) {
@@ -186,7 +191,7 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     const seenKeys = new Set();
     lastScannedNodes = [];
     for (const el of els) {
-      if (el.closest('#' + OVERLAY_ID)) continue;
+      if (el.closest('#' + OVERLAY_ID) || el.closest('#' + PICK_OVERLAY_ID)) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width < 12 || rect.height < 10) continue;
       const style = getComputedStyle(el);
@@ -268,6 +273,463 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     }
   };
 
+  // 5. Element picker mode (bl:pick:start / bl:pick:stop / bl:pick:selected / bl:pick:cancelled)
+  let pickActive = false;
+  let pickOverlay = null;
+  let pickBadge = null;
+  let pickHoverEl = null;
+  let pickPrevCursor = '';
+
+  const isPickerUi = (node) => {
+    if (!node || node.nodeType !== 1) return true;
+    const id = node.id || '';
+    if (id === PICK_OVERLAY_ID || id === PICK_BADGE_ID || id === OVERLAY_ID) return true;
+    if (node.closest && (node.closest('#' + PICK_OVERLAY_ID) || node.closest('#' + OVERLAY_ID))) return true;
+    return false;
+  };
+
+  const cssEsc = (s) => {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(s);
+    return String(s).replace(/([^A-Za-z0-9_-])/g, '\\\\$1');
+  };
+
+  const elementSegment = (el) => {
+    const tag = (el.tagName || 'div').toLowerCase();
+    if (el.id && /^[A-Za-z_][\\w-]*$/.test(el.id)) {
+      return tag + '#' + cssEsc(el.id);
+    }
+    const cls = typeof el.className === 'string'
+      ? el.className.trim().split(/\\s+/).filter((c) => c && /^[A-Za-z_-][\\w-]*$/.test(c)).slice(0, 2)
+      : [];
+    let seg = tag + (cls.length ? '.' + cls.map(cssEsc).join('.') : '');
+    const parent = el.parentElement;
+    if (parent) {
+      let sameTagCount = 0;
+      let indexOfType = 0;
+      const children = parent.children || [];
+      for (let i = 0; i < children.length; i++) {
+        if (children[i].tagName === el.tagName) {
+          sameTagCount++;
+          if (children[i] === el) indexOfType = sameTagCount;
+        }
+      }
+      if (sameTagCount > 1 && indexOfType > 0) {
+        seg += ':nth-of-type(' + indexOfType + ')';
+      }
+    }
+    return seg;
+  };
+
+  const buildSelector = (el) => {
+    try {
+      if (el.id && /^[A-Za-z_][\\w-]*$/.test(el.id)) {
+        const idSel = '#' + cssEsc(el.id);
+        if (document.querySelectorAll(idSel).length === 1) return idSel;
+      }
+      const parts = [];
+      let cur = el;
+      let depth = 0;
+      while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement && depth < 5) {
+        parts.unshift(elementSegment(cur));
+        const candidate = parts.join(' > ');
+        try {
+          if (document.querySelectorAll(candidate).length === 1) return candidate;
+        } catch {}
+        cur = cur.parentElement;
+        depth++;
+      }
+      return parts.join(' > ') || (el.tagName || 'div').toLowerCase();
+    } catch {
+      return (el.tagName || 'div').toLowerCase();
+    }
+  };
+
+  const buildDomPath = (el) => {
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 8) {
+      const tag = (cur.tagName || 'div').toLowerCase();
+      if (cur.id && /^[A-Za-z_][\\w-]*$/.test(cur.id)) {
+        parts.unshift(tag + '#' + cur.id);
+      } else {
+        const cls = typeof cur.className === 'string'
+          ? cur.className.trim().split(/\\s+/).filter((c) => c && /^[A-Za-z_-][\\w-]*$/.test(c)).slice(0, 2)
+          : [];
+        parts.unshift(cls.length ? tag + '.' + cls.join('.') : tag);
+      }
+      if (tag === 'body') break;
+      cur = cur.parentElement;
+      depth++;
+    }
+    return parts.join(' > ');
+  };
+
+  const extractSafeText = (el) => {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = (el.tagName || '').toLowerCase();
+    // 明确跳过 input / textarea / select 与 password 字段，避免泄露表单或密码等敏感值
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return '';
+    const typeAttr = (el.getAttribute && (el.getAttribute('type') || '')).toLowerCase();
+    if (typeAttr === 'password') return '';
+    const ac = (el.getAttribute && (el.getAttribute('autocomplete') || '')).toLowerCase();
+    if (ac === 'current-password' || ac === 'new-password') return '';
+
+    const chunks = [];
+    const SKIP_TAGS = { INPUT: 1, TEXTAREA: 1, SELECT: 1, SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1 };
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        if (node.nodeValue) chunks.push(node.nodeValue);
+        return;
+      }
+      if (node.nodeType !== 1) return;
+      if (SKIP_TAGS[node.tagName]) return;
+      if (node.getAttribute && (node.getAttribute('type') || '').toLowerCase() === 'password') return;
+      const children = node.childNodes || [];
+      for (let i = 0; i < children.length; i++) {
+        walk(children[i]);
+        if (chunks.length > 64) break;
+      }
+    };
+    walk(el);
+    const collapsed = chunks.join(' ').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim();
+    const chars = Array.from(collapsed);
+    return chars.length <= PICK_TEXT_MAX ? collapsed : chars.slice(0, PICK_TEXT_MAX).join('');
+  };
+
+  const extractKeyStyles = (el) => {
+    const out = {};
+    try {
+      const cs = getComputedStyle(el);
+      const displayVal = (cs.getPropertyValue('display') || '').trim();
+      const isFlex = displayVal.includes('flex');
+      const isGrid = displayVal.includes('grid');
+      for (const prop of PICK_STYLE_WHITELIST) {
+        if ((prop === 'flex-direction' || prop === 'justify-content' || prop === 'align-items') && !isFlex && !isGrid) {
+          continue;
+        }
+        if ((prop === 'grid-template-columns' || prop === 'grid-template-rows') && !isGrid) {
+          continue;
+        }
+        const val = (cs.getPropertyValue(prop) || '').trim();
+        if (!val) continue;
+        if (prop === 'background-color' && (val === 'transparent' || val === 'rgba(0, 0, 0, 0)')) continue;
+        if (prop === 'background' && (val === 'none' || val.startsWith('rgba(0, 0, 0, 0) none'))) continue;
+        if ((prop === 'margin' || prop === 'padding' || prop === 'border-radius') && (val === '0px' || val === '0px 0px 0px 0px')) continue;
+        if ((prop === 'z-index' || prop === 'gap' || prop === 'grid-template-columns' || prop === 'grid-template-rows') && (val === 'auto' || val === 'normal' || val === 'none')) continue;
+        out[prop] = val.slice(0, 120);
+      }
+    } catch {}
+    return out;
+  };
+
+  const normalizePageSourceFile = (raw) => {
+    if (typeof raw !== 'string') return null;
+    let s = raw.trim().split(/[?#]/, 1)[0];
+    if (!s || /[\\u0000-\\u001f\\u007f]/.test(s)) return null;
+    try {
+      if (s.startsWith(location.origin + '/')) {
+        s = s.slice(location.origin.length + 1);
+      }
+    } catch {}
+    if (!s) return null;
+    if (s.startsWith('/') || s.startsWith('\\\\') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(s)) return null;
+    const unified = s.replace(/\\\\/g, '/');
+    const segs = unified.split('/');
+    const clean = [];
+    for (const seg of segs) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') return null;
+      clean.push(seg);
+    }
+    if (clean.length === 0) return null;
+    const rel = clean.join('/');
+    if (rel.startsWith('node_modules/') || rel.includes('/node_modules/') || rel.startsWith('@vite/') || rel.startsWith('@react-refresh') || rel === '__branch_lens_bridge.js') {
+      return null;
+    }
+    return rel;
+  };
+
+  const parseDataBlSource = (raw, componentHint) => {
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    let match = /^(.+):(\\d+):(\\d+)$/.exec(trimmed);
+    let rawFile = '';
+    let line = 0;
+    let col = undefined;
+    if (match) {
+      rawFile = match[1];
+      line = Number(match[2]);
+      col = Number(match[3]);
+    } else {
+      match = /^(.+):(\\d+)$/.exec(trimmed);
+      if (!match) return undefined;
+      rawFile = match[1];
+      line = Number(match[2]);
+    }
+    const file = normalizePageSourceFile(rawFile);
+    if (!file || !Number.isFinite(line) || line < 1) return undefined;
+    const res = { file, line };
+    if (col && Number.isFinite(col) && col >= 1) res.column = col;
+    if (typeof componentHint === 'string' && componentHint.trim()) {
+      res.component = componentHint.trim().slice(0, 80);
+    }
+    return res;
+  };
+
+  const readFiberComponentName = (fiber) => {
+    if (!fiber || typeof fiber !== 'object') return undefined;
+    const t = fiber.type;
+    if (typeof t === 'function') {
+      const name = t.displayName || t.name;
+      if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 80);
+    } else if (t && typeof t === 'object') {
+      const name = t.displayName
+        || (t.render && (t.render.displayName || t.render.name))
+        || (t.type && (t.type.displayName || t.type.name));
+      if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 80);
+    }
+    return undefined;
+  };
+
+  const parseStackSource = (stackValue) => {
+    const text = typeof stackValue === 'string'
+      ? stackValue
+      : (stackValue && typeof stackValue.stack === 'string' ? stackValue.stack : '');
+    if (!text) return undefined;
+    const lines = text.split(/\\r?\\n/);
+    for (const ln of lines) {
+      const m = /(https?:\\/\\/[^\\s)]+|[^\\s():]+\\.[jt]sx?):(\\d+):(\\d+)/.exec(ln);
+      if (!m) continue;
+      const file = normalizePageSourceFile(m[1]);
+      if (!file) continue;
+      const line = Number(m[2]);
+      const col = Number(m[3]);
+      if (!Number.isFinite(line) || line < 1) continue;
+      return { file, line, ...(Number.isFinite(col) && col >= 1 ? { column: col } : {}) };
+    }
+    return undefined;
+  };
+
+  const readReactFiberInfo = (el) => {
+    // 严格只读 + try/catch 兼容各版本 React，绝不修改页面或 fiber 状态
+    try {
+      const keys = Object.keys(el);
+      let fiberKey = '';
+      for (const k of keys) {
+        if (k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$')) {
+          fiberKey = k;
+          break;
+        }
+      }
+      if (!fiberKey) return undefined;
+      let cur = el[fiberKey];
+      const visited = new Set();
+      let component;
+      let hops = 0;
+      while (cur && typeof cur === 'object' && !visited.has(cur) && hops < 30) {
+        visited.add(cur);
+        hops++;
+        if (!component) {
+          component = readFiberComponentName(cur) || (cur._debugOwner ? readFiberComponentName(cur._debugOwner) : undefined);
+        }
+        const dbg = cur._debugSource || (cur._debugOwner && cur._debugOwner._debugSource);
+        if (dbg && typeof dbg === 'object') {
+          const file = normalizePageSourceFile(dbg.fileName);
+          const line = Number(dbg.lineNumber);
+          const col = dbg.columnNumber !== undefined ? Number(dbg.columnNumber) : undefined;
+          if (file && Number.isFinite(line) && line >= 1) {
+            return {
+              file,
+              line: Math.floor(line),
+              ...(col !== undefined && Number.isFinite(col) && col >= 1 ? { column: Math.floor(col) } : {}),
+              ...(component ? { component } : {}),
+            };
+          }
+        }
+        if (cur._debugStack) {
+          const fromStack = parseStackSource(cur._debugStack);
+          if (fromStack) {
+            return {
+              ...fromStack,
+              ...(component ? { component } : {}),
+            };
+          }
+        }
+        cur = cur.return || null;
+      }
+      return component ? { componentOnly: component } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const resolveElementSource = (el) => {
+    try {
+      const fiberInfo = readReactFiberInfo(el);
+      const fiberComponent = fiberInfo && (fiberInfo.component || fiberInfo.componentOnly);
+      // 1. 优先读取元素或其祖先上的 data-bl-source
+      const tagged = el.closest
+        ? el.closest('[data-bl-source]')
+        : (el.hasAttribute && el.hasAttribute('data-bl-source') ? el : null);
+      if (tagged) {
+        const attrComp = (tagged.getAttribute && tagged.getAttribute('data-bl-component')) || fiberComponent;
+        const parsed = parseDataBlSource(tagged.getAttribute('data-bl-source'), attrComp);
+        if (parsed) return parsed;
+      }
+      // 2. React 开发模式 fiber (_debugSource / _debugOwner / _debugStack)
+      if (fiberInfo && fiberInfo.file && fiberInfo.line) {
+        return fiberInfo;
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const ensurePickOverlay = () => {
+    if (pickOverlay && pickOverlay.isConnected) return pickOverlay;
+    const box = document.createElement('div');
+    box.id = PICK_OVERLAY_ID;
+    box.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483646;display:none;box-sizing:border-box;border:2px solid #0071e3;background:rgba(0,113,227,0.14);border-radius:4px;box-shadow:0 0 0 1px rgba(255,255,255,0.75);';
+    const badge = document.createElement('div');
+    badge.id = PICK_BADGE_ID;
+    badge.style.cssText = 'position:absolute;left:0;top:-24px;max-width:460px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 8px;border-radius:4px;background:#0f172a;color:#fff;font:600 11px/18px ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,0.28);';
+    box.appendChild(badge);
+    (document.body || document.documentElement).appendChild(box);
+    pickOverlay = box;
+    pickBadge = badge;
+    return box;
+  };
+
+  const updatePickOverlay = (el) => {
+    if (!pickActive || !el || isPickerUi(el) || !el.isConnected) {
+      if (pickOverlay) pickOverlay.style.display = 'none';
+      return;
+    }
+    const box = ensurePickOverlay();
+    const rect = el.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.left = Math.round(rect.left) + 'px';
+    box.style.top = Math.round(rect.top) + 'px';
+    box.style.width = Math.max(2, Math.round(rect.width)) + 'px';
+    box.style.height = Math.max(2, Math.round(rect.height)) + 'px';
+    if (pickBadge) {
+      const tag = (el.tagName || 'div').toLowerCase();
+      const src = resolveElementSource(el);
+      const srcHint = src ? (' · ' + (src.component ? src.component + ' · ' : '') + src.file + ':' + src.line) : '';
+      pickBadge.textContent = '<' + tag + '>' + srcHint;
+      pickBadge.style.top = rect.top < 28 ? (Math.round(rect.height) + 4) + 'px' : '-24px';
+    }
+  };
+
+  const onPickMouseMove = (ev) => {
+    if (!pickActive) return;
+    let target = ev.target;
+    if (isPickerUi(target) && typeof document.elementFromPoint === 'function') {
+      target = document.elementFromPoint(ev.clientX, ev.clientY);
+    }
+    if (!target || isPickerUi(target)) return;
+    pickHoverEl = target;
+    updatePickOverlay(target);
+  };
+
+  const onPickBlockEvent = (ev) => {
+    if (!pickActive) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+  };
+
+  const onPickClick = (ev) => {
+    if (!pickActive) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+    const target = !isPickerUi(ev.target) ? ev.target : pickHoverEl;
+    if (!target || isPickerUi(target)) return;
+    const rect = target.getBoundingClientRect();
+    const source = resolveElementSource(target);
+    const element = {
+      selector: buildSelector(target),
+      domPath: buildDomPath(target),
+      tag: (target.tagName || 'div').toLowerCase(),
+      text: extractSafeText(target),
+      rect: {
+        x: Math.round(rect.left + window.scrollX),
+        y: Math.round(rect.top + window.scrollY),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+      styles: extractKeyStyles(target),
+      ...(source ? { source } : {}),
+    };
+    post('bl:pick:selected', { element });
+  };
+
+  const onPickScroll = () => {
+    if (!pickActive || !pickHoverEl) return;
+    updatePickOverlay(pickHoverEl);
+  };
+
+  const stopPicking = (notifyCancel) => {
+    if (!pickActive) {
+      if (pickOverlay && pickOverlay.parentNode) pickOverlay.parentNode.removeChild(pickOverlay);
+      pickOverlay = null;
+      pickBadge = null;
+      pickHoverEl = null;
+      return;
+    }
+    pickActive = false;
+    window.removeEventListener('mousemove', onPickMouseMove, true);
+    window.removeEventListener('pointerdown', onPickBlockEvent, true);
+    window.removeEventListener('mousedown', onPickBlockEvent, true);
+    window.removeEventListener('mouseup', onPickBlockEvent, true);
+    window.removeEventListener('click', onPickClick, true);
+    window.removeEventListener('keydown', onPickKeyDown, true);
+    window.removeEventListener('scroll', onPickScroll, true);
+    if (pickOverlay && pickOverlay.parentNode) {
+      pickOverlay.parentNode.removeChild(pickOverlay);
+    }
+    pickOverlay = null;
+    pickBadge = null;
+    pickHoverEl = null;
+    try {
+      document.documentElement.style.cursor = pickPrevCursor;
+    } catch {}
+    if (notifyCancel) {
+      post('bl:pick:cancelled', { reason: 'escape' });
+    }
+  };
+
+  const onPickKeyDown = (ev) => {
+    if (!pickActive) return;
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+      stopPicking(true);
+    }
+  };
+
+  const startPicking = () => {
+    if (pickActive) return;
+    pickActive = true;
+    try {
+      pickPrevCursor = document.documentElement.style.cursor || '';
+      document.documentElement.style.cursor = 'crosshair';
+    } catch {}
+    ensurePickOverlay();
+    window.addEventListener('mousemove', onPickMouseMove, true);
+    window.addEventListener('pointerdown', onPickBlockEvent, true);
+    window.addEventListener('mousedown', onPickBlockEvent, true);
+    window.addEventListener('mouseup', onPickBlockEvent, true);
+    window.addEventListener('click', onPickClick, true);
+    window.addEventListener('keydown', onPickKeyDown, true);
+    window.addEventListener('scroll', onPickScroll, true);
+  };
+
   window.addEventListener('message', (ev) => {
     if (ev.source !== window.parent || !PARENT_ORIGINS.includes(ev.origin)) return;
     const d = ev.data;
@@ -313,6 +775,10 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
         el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
         setTimeout(() => renderHighlights(d.highlights || [], d.activeId ?? null), 360);
       }
+    } else if (d.type === 'bl:pick:start') {
+      startPicking();
+    } else if (d.type === 'bl:pick:stop') {
+      stopPicking(false);
     }
   });
 
@@ -324,7 +790,7 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     const mo = new MutationObserver((muts) => {
       for (const m of muts) {
         const target = m.target;
-        if (target && target.nodeType === 1 && target.closest && target.closest('#' + OVERLAY_ID)) continue;
+        if (target && target.nodeType === 1 && target.closest && (target.closest('#' + OVERLAY_ID) || target.closest('#' + PICK_OVERLAY_ID))) continue;
         clearTimeout(mutationTimer);
         mutationTimer = setTimeout(scanDom, 500);
         break;
@@ -369,7 +835,10 @@ export function buildBridgeScript(allowedParentOrigins: readonly string[]): stri
             .map(origin => normalizeLocalOrigin(origin))
             .filter((origin): origin is string => origin !== null)
     )];
-    return BRIDGE_SCRIPT_TEMPLATE.replace('__BL_PARENT_ORIGINS__', JSON.stringify(safeOrigins));
+    return BRIDGE_SCRIPT_TEMPLATE
+        .replace('__BL_PARENT_ORIGINS__', JSON.stringify(safeOrigins))
+        .replace('__BL_PICK_STYLE_WHITELIST__', JSON.stringify(PICKED_ELEMENT_STYLE_WHITELIST))
+        .replace('__BL_PICK_TEXT_MAX__', String(PICKED_TEXT_MAX_LENGTH));
 }
 
 export interface CreateProxyOptions {

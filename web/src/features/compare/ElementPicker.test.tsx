@@ -1,0 +1,438 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../api';
+import { useRepoStore, useTaskStore, useUiStore, VIEWPORT_PRESETS } from '../../stores';
+import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
+import { TaskComposer } from '../tasks/TaskComposer';
+import { CompareStage } from './CompareStage';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeBranch(ref: string, isBase = false): BranchNode {
+  return {
+    ref,
+    label: ref,
+    sha: `${ref}-sha`,
+    shortSha: ref.slice(0, 7),
+    subject: 'commit',
+    author: 'dev',
+    date: '2026-01-01T00:00:00Z',
+    relativeDate: '刚刚',
+    isWorkingTree: false,
+    isCurrent: isBase,
+    isBase,
+    parentBranch: isBase ? null : 'main',
+    mergeBaseSha: null,
+    mergeBaseShortSha: null,
+    ahead: isBase ? 0 : 1,
+    behind: 0,
+    aheadOfParent: isBase ? 0 : 1,
+    lane: isBase ? 0 : 1,
+    colorIndex: isBase ? 0 : 1,
+    changedFilesCount: 0,
+    changedFrontendFilesCount: 0,
+    changedFiles: [],
+    recentCommits: [],
+  };
+}
+
+function makeInstance(ref: string, previewUrl: string): PreviewInstance {
+  return {
+    id: ref,
+    ref,
+    sha: `${ref}-sha`,
+    label: ref,
+    status: 'ready',
+    statusMessage: '就绪',
+    upstreamPort: 4410,
+    proxyPort: 4411,
+    previewUrl,
+    worktreePath: null,
+    startedAt: 1,
+    lastUsedAt: 1,
+    logs: [],
+  };
+}
+
+function makeTask(id: string): AgentTask {
+  return {
+    id,
+    repoHash: '0123456789abcdef',
+    kind: 'visual-fix',
+    title: '调整元素样式',
+    instruction: '修改按钮样式',
+    sourceRef: 'feat-ui',
+    taskBranch: `bl/task-${id}-fix`,
+    taskBranchSha: null,
+    worktreePath: null,
+    context: { route: '/', viewport: { width: 1280, height: 800 } },
+    mode: 'direct',
+    agent: 'codex',
+    status: 'draft',
+    codexPid: null,
+    processExitConfirmed: true,
+    followUpCount: 0,
+    version: 1,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+}
+
+describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + TaskComposer）', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  const baseProps = {
+    branches: [makeBranch('main', true), makeBranch('feat-ui')],
+    instances: {
+      main: makeInstance('main', 'http://127.0.0.1:4411'),
+      'feat-ui': makeInstance('feat-ui', 'http://127.0.0.1:4412'),
+    },
+    baseRef: 'main',
+    targetRef: 'feat-ui',
+    route: '/dashboard',
+    onRouteChange: vi.fn(),
+    compareTargets: [],
+    hasSavedSession: false,
+    onSessionSaved: vi.fn(),
+    onClearSession: vi.fn(),
+    viewport: VIEWPORT_PRESETS[0],
+    onViewportChange: vi.fn(),
+    onBaseChange: vi.fn(),
+    onTargetChange: vi.fn(),
+    onSwap: vi.fn(),
+    onRetryStart: vi.fn(),
+    onGoAnnotate: vi.fn(),
+    onBackToTree: vi.fn(),
+    onOpenLogs: vi.fn(),
+  };
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    useTaskStore.getState().resetTaskState();
+    useUiStore.setState({ toasts: [], taskPanelOpen: false });
+    useRepoStore.setState({
+      repo: {
+        repoPath: '/repo',
+        repoName: 'demo',
+        repoHash: '0123456789abcdef',
+        baseBranch: 'main',
+        currentBranch: 'feat-ui',
+        framework: 'vite',
+        packageManager: 'npm',
+        detectedDevCommand: 'npm run dev',
+        branches: baseProps.branches,
+        instances: baseProps.instances,
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  it('开启点选发送 bl:pick:start、复用 verifyFrameMessage 过滤伪造消息、多选卡片展示并在“交给 Codex”时带入 pickedElements', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const createTaskSpy = vi.spyOn(api, 'createTask').mockResolvedValue(makeTask('p001'));
+
+    await act(async () => {
+      root.render(
+        <>
+          <CompareStage {...baseProps} />
+          <TaskComposer />
+        </>,
+      );
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+    const originA = 'http://127.0.0.1:4411';
+    const originB = 'http://127.0.0.1:4412';
+
+    // 1. 点击工具栏“点选元素”按钮，向两侧 iframe 精确发送 bl:pick:start
+    const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('点选元素'),
+    )!;
+    expect(pickBtn).toBeTruthy();
+
+    await act(async () => {
+      pickBtn.click();
+    });
+
+    expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:start' }, originA);
+    expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:start' }, originB);
+    expect(container.textContent).toContain('点选模式已开启');
+
+    // 2. 伪造来源 / 错误 origin / slot 不匹配的 bl:pick:selected 必须被 verifyFrameMessage 全部丢弃
+    const rogueIframe = document.createElement('iframe');
+    document.body.appendChild(rogueIframe);
+    const rogueWin = rogueIframe.contentWindow!;
+    try {
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: rogueWin,
+            origin: originB,
+            data: {
+              __bl: true,
+              slot: 'b',
+              type: 'bl:pick:selected',
+              element: {
+                selector: '#rogue',
+                domPath: 'div#rogue',
+                tag: 'div',
+                text: '伪造节点',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: {},
+              },
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: 'https://evil.example',
+            data: {
+              __bl: true,
+              slot: 'b',
+              type: 'bl:pick:selected',
+              element: {
+                selector: '#evil-origin',
+                domPath: 'div#evil-origin',
+                tag: 'div',
+                text: '恶意来源',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: {},
+              },
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: originB,
+            data: {
+              __bl: true,
+              slot: 'a', // 与真实 winB 不一致
+              type: 'bl:pick:selected',
+              element: {
+                selector: '#slot-mismatch',
+                domPath: 'div#slot-mismatch',
+                tag: 'div',
+                text: '槽位伪造',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: {},
+              },
+            },
+          }),
+        );
+      });
+      expect(container.textContent).not.toContain('#rogue');
+      expect(container.textContent).not.toContain('#evil-origin');
+      expect(container.textContent).not.toContain('#slot-mismatch');
+    } finally {
+      rogueIframe.remove();
+    }
+
+    // 3. 合法来源连续多选 3 个元素：含正常源码、含越界路径（应丢弃 source 降级提示）、含 input 敏感值（应清空）
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: 'button.cta-primary',
+              domPath: 'main > section.hero > button.cta-primary',
+              tag: 'button',
+              text: '立即体验',
+              rect: { x: 40, y: 120, width: 140, height: 42 },
+              styles: {
+                display: 'inline-flex',
+                padding: '10px 20px',
+                color: '#ffffff',
+                cursor: 'pointer', // 非白名单应被前端再次剔除
+              },
+              source: {
+                file: 'src/components/HeroBanner.tsx',
+                line: 24,
+                column: 5,
+                component: 'HeroBanner',
+              },
+            },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: {
+            __bl: true,
+            slot: 'a',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '.card-title',
+              domPath: 'article > h3.card-title',
+              tag: 'h3',
+              text: '方案对比',
+              rect: { x: 20, y: 200, width: 220, height: 28 },
+              styles: { 'font-size': '18px', color: '#141311' },
+              source: { file: '../../etc/passwd', line: 1 },
+            },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: 'input#pwd',
+              domPath: 'form > input#pwd',
+              tag: 'input',
+              text: 'leaked-password-123',
+              rect: { x: 20, y: 260, width: 240, height: 36 },
+              styles: { width: '240px' },
+              source: { file: '/etc/passwd', line: 2 },
+            },
+          },
+        }),
+      );
+    });
+
+    expect(container.textContent).toContain('src/components/HeroBanner.tsx:24:5');
+    expect(container.textContent).toContain('未能定位源码，将以选择器描述');
+    expect(container.textContent).not.toContain('etc/passwd');
+    expect(container.textContent).not.toContain('leaked-password-123');
+    expect(container.textContent).not.toContain('cursor: pointer');
+
+    // 4. 点击可点击的 file:line 源码位置触发复制
+    const sourceBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('src/components/HeroBanner.tsx:24:5'),
+    )!;
+    expect(sourceBtn).toBeTruthy();
+    await act(async () => {
+      sourceBtn.click();
+    });
+    expect(writeText).toHaveBeenCalledWith('src/components/HeroBanner.tsx:24:5');
+
+    // 5. 按 Esc 退出点选模式，向两侧发送 bl:pick:stop
+    postA.mockClear();
+    postB.mockClear();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originA);
+    expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originB);
+    expect(container.textContent).not.toContain('点选模式已开启');
+
+    // 6. 点击卡片栏上的“交给 Codex”打开 TaskComposer 并提交，验证 pickedElements 传入 createTask
+    const sendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '交给 Codex',
+    )!;
+    expect(sendBtn).toBeTruthy();
+    await act(async () => {
+      sendBtn.click();
+    });
+
+    expect(container.textContent).toContain('派发任务给 Codex');
+    expect(container.textContent).toContain('附带点选元素（3）');
+
+    const submitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('交给 Codex 执行'),
+    )!;
+    await act(async () => {
+      submitBtn.click();
+    });
+
+    expect(createTaskSpy).toHaveBeenCalledTimes(1);
+    const req = createTaskSpy.mock.calls[0][0];
+    expect(req.sourceRef).toBe('feat-ui');
+    expect(req.context?.route).toBe('/dashboard');
+    expect(req.context?.pickedElements).toHaveLength(3);
+    expect(req.context?.pickedElements?.[0].source).toEqual({
+      file: 'src/components/HeroBanner.tsx',
+      line: 24,
+      column: 5,
+      component: 'HeroBanner',
+    });
+    expect(req.context?.pickedElements?.[0].styles).not.toHaveProperty('cursor');
+    expect(req.context?.pickedElements?.[1].source).toBeUndefined();
+    expect(req.context?.pickedElements?.[2].source).toBeUndefined();
+    expect(req.context?.pickedElements?.[2].text).toBe('');
+  });
+
+  it('iframe 内部按 Esc 上报 bl:pick:cancelled 时同步退出父窗口点选模式', async () => {
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} />);
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+    const originA = 'http://127.0.0.1:4411';
+    const originB = 'http://127.0.0.1:4412';
+
+    const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('点选元素'),
+    )!;
+    await act(async () => {
+      pickBtn.click();
+    });
+    expect(container.textContent).toContain('点选模式已开启');
+
+    postA.mockClear();
+    postB.mockClear();
+
+    // 伪造 origin 的 bl:pick:cancelled 必须被忽略
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: 'https://evil.example',
+          data: { __bl: true, slot: 'b', type: 'bl:pick:cancelled', reason: 'escape' },
+        }),
+      );
+    });
+    expect(container.textContent).toContain('点选模式已开启');
+
+    // 合法 origin 的 bl:pick:cancelled 立即退出并通知双侧 stop
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: { __bl: true, slot: 'b', type: 'bl:pick:cancelled', reason: 'escape' },
+        }),
+      );
+    });
+    expect(container.textContent).not.toContain('点选模式已开启');
+    expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originA);
+    expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originB);
+  });
+});

@@ -175,4 +175,37 @@ describe('verifyFrameMessage / extractFrameOrigin', () => {
       ),
     ).toBeNull();
   });
+
+  it('M3-BF 新增的 bl:pick:* 消息同样强制执行 source/origin/slot 校验', () => {
+    const okPick = verifyFrameMessage(
+      makeMessageEvent({
+        source: winB,
+        origin: 'http://127.0.0.1:4412',
+        data: { __bl: true, slot: 'b', type: 'bl:pick:selected', element: { selector: '#cta' } },
+      }),
+      slots,
+    );
+    expect(okPick?.slot).toBe('b');
+    expect(okPick?.data.type).toBe('bl:pick:selected');
+
+    const badOriginPick = verifyFrameMessage(
+      makeMessageEvent({
+        source: winB,
+        origin: 'https://evil.example',
+        data: { __bl: true, slot: 'b', type: 'bl:pick:selected', element: { selector: '#cta' } },
+      }),
+      slots,
+    );
+    expect(badOriginPick).toBeNull();
+
+    const mismatchedSlotCancel = verifyFrameMessage(
+      makeMessageEvent({
+        source: winA,
+        origin: 'http://127.0.0.1:4411',
+        data: { __bl: true, slot: 'b', type: 'bl:pick:cancelled', reason: 'escape' },
+      }),
+      slots,
+    );
+    expect(mismatchedSlotCancel).toBeNull();
+  });
 });
