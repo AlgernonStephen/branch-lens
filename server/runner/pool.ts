@@ -72,7 +72,8 @@ export class InstancePool extends EventEmitter {
         private readonly sessionStore?: RepoSessionStore,
         private readonly allowedParentOrigins: readonly string[] = [],
         private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>,
-        private readonly allocatePort = findFreePort
+        private readonly allocatePort = findFreePort,
+        private readonly getRepoConfig?: (repoHash: string) => Promise<RepoOverrideConfig | undefined>
     ) { super(); }
 
     getAllowedParentOrigins(): readonly string[] {
@@ -228,7 +229,11 @@ export class InstancePool extends EventEmitter {
                 run.process = proc;
                 await proc.waitReady(signal);
                 run.proxy = await createProxy(port, 0,
-                    this.sessionStore ? { repoHash: target.sessionHash, sessionStore: this.sessionStore } : undefined,
+                    this.sessionStore ? {
+                        repoHash: target.sessionHash, sessionStore: this.sessionStore,
+                        getRepoConfig: () => this.getRepoConfig ? this.getRepoConfig(target.sessionHash) : Promise.resolve(config),
+                        onSessionUpdated: info => this.emit('session:update', info)
+                    } : undefined,
                     this.allowedParentOrigins);
                 signal.throwIfAborted();
                 proc.assertRunning();

@@ -1,16 +1,13 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { getBranchDiff, git } from './tree.js';
-import type { ChangedFileStat, CompareTarget } from '../types.js';
+import ts from 'typescript';
+import { git, validRef } from './tree.js';
+import { buildImportGraph, inferSampleParams, isImportSource, readRepoSources, traceAffectedEntries, vueBlocks, type RepoSources } from './importGraph.js';
+import type { CompareTarget, DiscoveredPageRoute, RepoOverrideConfig } from '../types.js';
 
-interface DiscoveredRoute {
-    route: string;
-    componentName: string;
-    sourceFile: string;
-    noLogin: boolean;
-    label: string;
-    isParameterized: boolean;
-}
+type Page = Pick<DiscoveredPageRoute, 'route' | 'sourceFile' | 'framework' | 'noLogin' | 'componentName'> &
+    { declarationFile?: string; hashRouter?: boolean };
+type ResolveImport = Awaited<ReturnType<typeof buildImportGraph>>['resolveImport'];
 
 const ROUTE_LABEL_HINTS: Array<[RegExp, string]> = [
     [/room[-_]?workspace|room[-_]?detail|\/room/i, '房间效果图工作台'],
@@ -48,216 +45,6 @@ function inferRouteLabel(route: string, componentName: string): string {
     return componentName || route;
 }
 
-async function readTextSafe(filePath: string): Promise<string | null> {
-    try {
-        return await fs.readFile(filePath, 'utf8');
-    }
-    catch {
-        return null;
-    }
-}
-
-async function fileExists(p: string): Promise<boolean> {
-    try {
-        await fs.access(p);
-        return true;
-    }
-    catch {
-        return false;
-    }
-}
-
-function parseReactRouterApp(content: string, baseDir: string): DiscoveredRoute[] {
-    const routes: DiscoveredRoute[] = [];
-    // Map component identifier -> imported file path
-    const importMap = new Map<string, string>();
-    // lazy(() => import("./pages/RoomDetail")...)
-    const lazyRe = /const\s+(\w+)\s*=\s*(?:[^;\n]*?)lazy\s*\([\s\S]{0,260}?import\(\s*["']([^"']+)["']\s*\)/g;
-    for (const m of content.matchAll(lazyRe)) {
-        importMap.set(m[1], m[2]);
-    }
-    // static import Foo from "./pages/Foo" or import { Foo, Bar } from "./pages/..."
-    const staticRe = /import\s+(?:(\w+)|\{([^}]+)\})\s+from\s+["']([^"']+)["']/g;
-    for (const m of content.matchAll(staticRe)) {
-        const mod = m[3];
-        if (m[1]) importMap.set(m[1], mod);
-        if (m[2]) {
-            for (const item of m[2].split(',')) {
-                const parts = item.trim().split(/\s+as\s+/);
-                const local = (parts[1] || parts[0] || '').trim();
-                if (local) importMap.set(local, mod);
-            }
-        }
-    }
-
-    // Determine protected block ranges (lines inside <ProtectedRoute or <AdminProtected)
-    const lines = content.split('\n');
-    let protectedDepth = 0;
-    const seen = new Set<string>();
-
-    for (const line of lines) {
-        if (/<(?:ProtectedRoute|AdminProtected)\b/.test(line) && !/<\/(?:ProtectedRoute|AdminProtected)>/.test(line)) {
-            protectedDepth++;
-        }
-        // Match <Route path="/foo" element={<Comp ... />} />
-        const routeMatch = line.match(/<Route\s+[^>]*path\s*=\s*["']([^"']+)["'][^>]*element\s*=\s*\{\s*<(\w+)/);
-        if (routeMatch) {
-            const routePath = routeMatch[1];
-            const comp = routeMatch[2];
-            if (routePath !== '*' && !routePath.includes('*') && !seen.has(routePath)) {
-                seen.add(routePath);
-                const rawImport = importMap.get(comp) || '';
-                const sourceFile = rawImport
-                    ? path.normalize(path.join(baseDir, rawImport)).replace(/\\/g, '/')
-                    : '';
-                const isDesignReview = /\/(?:design-review|preview|demo|share)\b/i.test(routePath);
-                const isProtected = protectedDepth > 0 && !isDesignReview;
-                routes.push({
-                    route: routePath,
-                    componentName: comp,
-                    sourceFile,
-                    noLogin: isDesignReview || (!isProtected && routePath !== '/admin/login'),
-                    label: inferRouteLabel(routePath, comp),
-                    isParameterized: routePath.includes(':')
-                });
-            }
-        }
-        // Match direct pathname === "/design-review/..." checks
-        const pathnameMatch = line.match(/pathname[^"']*===\s*["'](\/[^"']+)["']/);
-        if (pathnameMatch) {
-            const routePath = pathnameMatch[1];
-            const nextCompMatch = line.match(/<(\w+DesignReview|\w+Page|\w+Review|\w+)\s*\/>/);
-            if (!seen.has(routePath)) {
-                seen.add(routePath);
-                const comp = nextCompMatch?.[1] || '';
-                const isDesignReview = /\/(?:design-review|preview|demo|share)\b/i.test(routePath);
-                routes.push({
-                    route: routePath,
-                    componentName: comp,
-                    sourceFile: comp && importMap.get(comp) ? path.normalize(path.join(baseDir, importMap.get(comp)!)).replace(/\\/g, '/') : '',
-                    noLogin: isDesignReview || true,
-                    label: inferRouteLabel(routePath, comp),
-                    isParameterized: routePath.includes(':')
-                });
-            }
-        }
-        if (/<\/Route>/.test(line) && protectedDepth > 0 && /^\s*<\/Route>\s*$/.test(line)) {
-            protectedDepth = Math.max(0, protectedDepth - 1);
-        }
-    }
-
-    // Second pass: catch multi-line pathname === "/design-review/..." followed by <Comp /> on next line
-    const multiPathnameRe = /pathname[^"']*===\s*["'](\/[^"']+)["'][\s\S]{0,220}?<(\w+)\s*\/>/g;
-    for (const m of content.matchAll(multiPathnameRe)) {
-        const routePath = m[1];
-        const comp = m[2];
-        const existing = routes.find(r => r.route === routePath);
-        const rawImport = importMap.get(comp) || '';
-        const sourceFile = rawImport ? path.normalize(path.join(baseDir, rawImport)).replace(/\\/g, '/') : '';
-        if (existing) {
-            if (!existing.componentName) existing.componentName = comp;
-            if (!existing.sourceFile && sourceFile) existing.sourceFile = sourceFile;
-            existing.label = inferRouteLabel(routePath, comp);
-        }
-        else {
-            routes.push({
-                route: routePath,
-                componentName: comp,
-                sourceFile,
-                noLogin: true,
-                label: inferRouteLabel(routePath, comp),
-                isParameterized: routePath.includes(':')
-            });
-        }
-    }
-
-    return routes;
-}
-
-async function discoverNextAppRoutes(repo: string): Promise<DiscoveredRoute[]> {
-    const out: DiscoveredRoute[] = [];
-    for (const base of ['app', 'src/app']) {
-        const root = path.join(repo, base);
-        if (!(await fileExists(root))) continue;
-        const walk = async (dir: string, segs: string[]) => {
-            let entries;
-            try {
-                entries = await fs.readdir(dir, { withFileTypes: true });
-            }
-            catch {
-                return;
-            }
-            for (const entry of entries) {
-                if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'api') continue;
-                const full = path.join(dir, entry.name);
-                if (entry.isDirectory()) {
-                    const nextSegs = entry.name.startsWith('(') ? segs : [...segs, entry.name];
-                    await walk(full, nextSegs);
-                }
-                else if (/^page\.(tsx|jsx|ts|js)$/.test(entry.name)) {
-                    const routePath = '/' + segs.join('/');
-                    const rel = path.relative(repo, full).replace(/\\/g, '/');
-                    out.push({
-                        route: routePath === '/' ? '/' : routePath,
-                        componentName: segs[segs.length - 1] || 'Home',
-                        sourceFile: rel,
-                        noLogin: true,
-                        label: inferRouteLabel(routePath, segs[segs.length - 1] || '首页'),
-                        isParameterized: routePath.includes('[')
-                    });
-                }
-            }
-        };
-        await walk(root, []);
-    }
-    return out;
-}
-
-async function discoverStaticHtmlRoutes(repo: string, devCommand?: string): Promise<DiscoveredRoute[]> {
-    const out: DiscoveredRoute[] = [];
-    let serveRoot = repo;
-    const dirMatch = devCommand?.match(/--directory\s+([^\s]+)/);
-    if (dirMatch) {
-        const candidate = path.resolve(repo, dirMatch[1]);
-        if (await fileExists(candidate)) serveRoot = candidate;
-    }
-    const walk = async (dir: string, depth: number) => {
-        if (depth > 2) return;
-        let entries;
-        try {
-            entries = await fs.readdir(dir, { withFileTypes: true });
-        }
-        catch {
-            return;
-        }
-        for (const entry of entries) {
-            if (entry.name.startsWith('.') || ['node_modules', 'assets', 'outputs', 'output', 'docs', 'qa', 'exports', 'design-previews', 'deployments', 'tmp', 'tests', 'test'].includes(entry.name)) continue;
-            const full = path.join(dir, entry.name);
-            if (entry.isDirectory()) {
-                await walk(full, depth + 1);
-            }
-            else if (/\.html$/i.test(entry.name)) {
-                const relFromServe = path.relative(serveRoot, full).replace(/\\/g, '/');
-                const route = relFromServe === 'index.html'
-                    ? '/'
-                    : relFromServe.endsWith('/index.html')
-                        ? `/${relFromServe.slice(0, -'index.html'.length)}`
-                        : `/${relFromServe}`;
-                out.push({
-                    route,
-                    componentName: entry.name,
-                    sourceFile: path.relative(repo, full).replace(/\\/g, '/'),
-                    noLogin: true,
-                    label: inferRouteLabel(route, relFromServe),
-                    isParameterized: false
-                });
-            }
-        }
-    };
-    await walk(serveRoot, 0);
-    return out;
-}
-
 function tokenize(str: string): string[] {
     return str
         .replace(/([a-z])([A-Z])/g, '$1 $2')
@@ -267,161 +54,353 @@ function tokenize(str: string): string[] {
         .filter(t => t.length >= 3 && !['src', 'page', 'component', 'index', 'tsx', 'jsx', 'vue', 'css', 'scss', 'test', 'mjs', 'spec', 'dist', 'app', 'web', 'admin', 'design', 'review', 'html', 'asset'].includes(t));
 }
 
-export async function discoverCompareTargets(
-    repo: string,
-    baseRef: string,
-    targetRef: string,
-    devCommand?: string
-): Promise<{ recommendedRoute: string; targets: CompareTarget[] }> {
-    let [gitDiff, nextRoutes, staticRoutes] = await Promise.all([
-        getBranchDiff(repo, baseRef, targetRef).catch(() => ({ files: [] as ChangedFileStat[], patch: '' })),
-        discoverNextAppRoutes(repo),
-        discoverStaticHtmlRoutes(repo, devCommand)
-    ]);
-    if (gitDiff.files.length === 0 && targetRef && targetRef !== '__working__') {
-        const prevSha = await git(repo, 'rev-parse', '--verify', `${targetRef}~1`).catch(() => '');
-        if (prevSha) {
-            gitDiff = await getBranchDiff(repo, prevSha, targetRef).catch(() => gitDiff);
+const guard = /^(ProtectedRoute|AdminProtected|RequireAuth|PrivateRoute|AuthGuard)$/;
+const routerCall = /^(createBrowserRouter|createHashRouter|createMemoryRouter|useRoutes|createRouter)$/;
+const sourceRoot = /^(?:src\/|(?:web|client|frontend)\/src\/|(?:apps|packages)\/[^/]+\/src\/|(?:app|pages|routers?)\/|(?:App\.|routes?\b|router))/i;
+const convention = /^(?:(web|client|frontend|(?:apps|packages)\/[^/]+)\/)?(?:src\/)?(app|pages)\/(.+)\.(tsx?|jsx?|mjs|vue)$/;
+const appRoot = (file: string) => /^(web|client|frontend|(?:apps|packages)\/[^/]+)\//.exec(file)?.[1] ?? '';
+
+function unwrap(node: ts.Expression): ts.Expression {
+    while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node)) {
+        node = node.expression;
+    }
+    return node;
+}
+
+function findNode<T extends ts.Node>(node: ts.Node, predicate: (n: ts.Node) => n is T): T | undefined {
+    return predicate(node) ? node : ts.forEachChild(node, child => findNode(child, predicate));
+}
+
+const isTag = (node: ts.Node) => ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node);
+const tagName = (tag: ts.JsxOpeningLikeElement) => tag.tagName.getText().split('.').pop()!;
+
+function attribute(tag: ts.JsxOpeningLikeElement, name: string) {
+    const attr = tag.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name) as ts.JsxAttribute | undefined;
+    const init = attr?.initializer;
+    return init && ts.isJsxExpression(init) ? init.expression : init ?? attr;
+}
+
+function property(object: ts.ObjectLiteralExpression, key: string) {
+    const prop = object.properties.find(p => p.name && (ts.isStringLiteral(p.name) ? p.name.text : p.name.getText()) === key);
+    if (prop && ts.isPropertyAssignment(prop)) return prop.initializer;
+    if (prop && ts.isShorthandPropertyAssignment(prop)) return prop.name;
+}
+
+function joinRoute(base: string, child: string) {
+    return (child.startsWith('/') ? child : path.posix.join(base, child)) || '/';
+}
+
+function parseRoutes(file: string, source: string, resolve: ResolveImport): Page[] {
+    if (!/\b(?:pathname|path|Route|useRoutes)\b/.test(source)) return [];
+    const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
+    const modules = new Map<string, string>();
+    const bindings = new Map<string, ts.Expression>();
+    const calls: ts.CallExpression[] = [];
+    const arrays: ts.Expression[] = [];
+    let vueRouter = false;
+
+    function collect(node: ts.Node) {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+            const spec = node.moduleSpecifier.text;
+            if (spec === 'vue-router') vueRouter = true;
+            const clause = node.importClause;
+            if (clause?.name) modules.set(clause.name.text, spec);
+            const named = clause?.namedBindings;
+            if (named && ts.isNamedImports(named)) for (const item of named.elements) modules.set(item.name.text, spec);
+            if (named && ts.isNamespaceImport(named)) modules.set(named.name.text, spec);
         }
-    }
-
-    const appCandidates = [
-        'src/App.tsx',
-        'src/App.jsx',
-        'src/router/index.ts',
-        'src/router.ts',
-        'apps/web-admin/src/App.vue',
-        'apps/web-admin/src/App.tsx'
-    ];
-    let reactRoutes: DiscoveredRoute[] = [];
-    for (const rel of appCandidates) {
-        const full = path.join(repo, rel);
-        const content = await readTextSafe(full);
-        if (content && content.includes('<Route')) {
-            reactRoutes = [...reactRoutes, ...parseReactRouterApp(content, path.dirname(rel))];
+        if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+            bindings.set(node.name.text, node.initializer);
+            if (/routes$/i.test(node.name.text)) arrays.push(node.initializer);
         }
+        if (ts.isExportAssignment(node)) arrays.push(node.expression);
+        if (ts.isCallExpression(node) && routerCall.test(node.expression.getText())) calls.push(node);
+        ts.forEachChild(node, collect);
+    }
+    collect(ast);
+
+    function component(node?: ts.Node) {
+        if (!node) return { sourceFile: file };
+        const tag = findNode(node, (n): n is ts.JsxOpeningLikeElement => isTag(n) && /^[A-Z]/.test(tagName(n))
+            && !guard.test(tagName(n)) && !/^(Suspense|Fragment|Route|Routes)$/.test(tagName(n)));
+        const ident = tag?.tagName ?? (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? node : undefined);
+        const name = ident?.getText();
+        const binding = name && bindings.get(name);
+        const dynamic = findNode(binding || node, (n): n is ts.CallExpression =>
+            ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword);
+        const arg = dynamic?.arguments[0];
+        const spec = name && modules.get(name.split('.')[0]) || (arg && ts.isStringLiteralLike(arg) ? arg.text : undefined);
+        const sourceFile = (spec && resolve(file, spec)) || file;
+        return { componentName: name || (spec && path.posix.parse(spec).name), sourceFile };
+    }
+    const hasGuard = (node?: ts.Node) => !!node && !!findNode(node, (n): n is ts.JsxOpeningLikeElement | ts.Identifier =>
+        isTag(n) && guard.test(tagName(n)) || ts.isIdentifier(n) && guard.test(n.text));
+
+    const pages = new Map<string, Page>();
+    const indexRoutes = new Set<string>();
+    function add(route: string, node: ts.Node | undefined, protectedRoute: boolean, framework: Page['framework'], index = false, hashRouter = false) {
+        if (indexRoutes.has(route)) return;
+        const entry = component(node);
+        if (route.endsWith('/*') && (!node || entry.componentName === 'Navigate' || entry.componentName === 'Redirect')) return;
+        if (index) indexRoutes.add(route);
+        pages.set(route, { route, framework, noLogin: !protectedRoute, declarationFile: file, hashRouter, ...entry });
     }
 
-    const allRoutesMap = new Map<string, DiscoveredRoute>();
-    const combinedRoutes = reactRoutes.length > 0 || nextRoutes.length > 0
-        ? [...reactRoutes, ...nextRoutes]
-        : staticRoutes;
-    for (const r of combinedRoutes) {
-        if (!allRoutesMap.has(r.route)) allRoutesMap.set(r.route, r);
+    function visit(node: ts.Node, base: string, protectedRoute: boolean, hashRouter: boolean) {
+        const tag = ts.isJsxElement(node) ? node.openingElement : ts.isJsxSelfClosingElement(node) ? node : undefined;
+        if (tag) {
+            hashRouter ||= tagName(tag) === 'HashRouter';
+            if (guard.test(tagName(tag))) protectedRoute = true;
+            if (tagName(tag) === 'Route') {
+                const route = attribute(tag, 'path');
+                const element = attribute(tag, 'element') ?? attribute(tag, 'Component');
+                protectedRoute ||= hasGuard(element);
+                const index = !!attribute(tag, 'index');
+                if (route && ts.isStringLiteralLike(route)) base = joinRoute(base, route.text);
+                if ((route && ts.isStringLiteralLike(route)) || index) add(base, element, protectedRoute, 'react-router', index, hashRouter);
+            }
+        }
+        if (ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(node.operatorToken.kind)) {
+            const [literal, other] = ts.isStringLiteralLike(node.right) ? [node.right, node.left] : [node.left, node.right];
+            if (ts.isStringLiteralLike(literal) && literal.text.startsWith('/') && /\bpathname\b/.test(other.getText())) {
+                let parent: ts.Node = node;
+                while (parent.parent && ts.isExpression(parent.parent) && !ts.isConditionalExpression(parent.parent)) {
+                    if (ts.isBinaryExpression(parent.parent) && parent.parent.left === parent && parent.parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) break;
+                    parent = parent.parent;
+                }
+                const branch = parent.parent;
+                const rendered = ts.isIfStatement(branch) ? branch.thenStatement : ts.isConditionalExpression(branch) ? branch.whenTrue
+                    : ts.isBinaryExpression(branch) ? branch.right : undefined;
+                if (!pages.has(literal.text)) add(literal.text, rendered, protectedRoute, 'custom');
+            }
+        }
+        ts.forEachChild(node, child => visit(child, base, protectedRoute, hashRouter));
     }
-    const allRoutes = [...allRoutesMap.values()];
+    visit(ast, '/', false, false);
 
-    const changedFiles = gitDiff.files.filter(f => !/\.test\.|\.spec\.|__tests__/.test(f.path));
-    const frontendChanged = changedFiles.filter(f => f.isFrontend || /\.(json|html|css)$/i.test(f.path));
-    const relevantFiles = frontendChanged.length > 0 ? frontendChanged : changedFiles;
-
-    if (allRoutes.length === 0 || relevantFiles.length === 0) {
-        return {
-            recommendedRoute: '/',
-            targets: [{
-                route: '/',
-                label: '默认首页',
-                reason: relevantFiles.length === 0 ? '两版本暂无前端文件差异' : '未识别到子路由，默认对比首页',
-                noLogin: true,
-                changedFiles: relevantFiles.slice(0, 5).map(f => f.path),
-                score: 1
-            }]
-        };
-    }
-
-    // Score each discovered route against changed files + targetRef branch name tokens
-    const branchTokens = new Set(tokenize(targetRef));
-    const fileTokenSet = new Set<string>();
-    for (const f of relevantFiles) {
-        for (const t of tokenize(f.path)) fileTokenSet.add(t);
-    }
-
-    const scored: CompareTarget[] = [];
-    for (const r of allRoutes) {
-        // Skip parameterized routes like /projects/:id unless nothing concrete matches
-        if (r.isParameterized) continue;
-        if (r.route === '/admin/login' || r.route === '/account/change-password' || r.route === '/verify-contact-email') continue;
-
-        let score = 0;
-        const matchedFiles: string[] = [];
-        const routeTokens = r.route === '/'
-            ? []
-            : [...new Set(tokenize(`${r.route} ${r.componentName} ${r.sourceFile.endsWith('.html') ? '' : r.sourceFile}`))];
-
-        for (const f of relevantFiles.slice(0, 40)) {
-            const normFile = f.path.replace(/\\/g, '/').toLowerCase();
-            const normSource = r.sourceFile.toLowerCase();
-            // Direct source file match (highest precision!)
-            if (normSource && (normFile === normSource || normFile.startsWith(normSource + '.') || normFile.includes(normSource.replace(/\.[^.]+$/, '')))) {
-                score += r.route === '/' ? 18 : 60;
-                matchedFiles.push(f.path);
+    const visitedArrays = new Set<ts.Expression>();
+    function parseArray(expr: ts.Expression | undefined, base: string, protectedRoute: boolean, vue: boolean, hashRouter = false, ancestors = new Set<ts.Expression>()) {
+        if (!expr) return;
+        const value = unwrap(expr);
+        if (ancestors.has(value)) return;
+        const next = new Set(ancestors).add(value);
+        if (ts.isIdentifier(value)) return parseArray(bindings.get(value.text), base, protectedRoute, vue, hashRouter, next);
+        if (!ts.isArrayLiteralExpression(value)) return;
+        visitedArrays.add(value);
+        for (const item of value.elements) {
+            if (ts.isSpreadElement(item)) {
+                parseArray(item.expression, base, protectedRoute, vue, hashRouter, next);
                 continue;
             }
-            // Directory / sub-page match for static HTML (e.g. buckles/app.js -> /buckles/)
-            if (r.route !== '/' && r.route.endsWith('/')) {
-                const seg = r.route.replace(/^\/|\/$/g, '').toLowerCase();
-                if (seg && normFile.includes(`/${seg}/`)) {
-                    score += 55;
-                    matchedFiles.push(f.path);
-                    continue;
+            if (!ts.isObjectLiteralExpression(item)) continue;
+            const child = property(item, 'path');
+            const index = property(item, 'index')?.kind === ts.SyntaxKind.TrueKeyword;
+            const route = child && ts.isStringLiteralLike(child) ? joinRoute(base, child.text) : base;
+            const vueComponent = property(item, 'component');
+            const element = vueComponent ?? property(item, 'Component') ?? property(item, 'element') ?? property(item, 'lazy');
+            const meta = property(item, 'meta');
+            const locked = protectedRoute || hasGuard(element) || !!(meta && ts.isObjectLiteralExpression(meta)
+                && property(meta, 'requiresAuth')?.kind === ts.SyntaxKind.TrueKeyword);
+            if ((child && ts.isStringLiteralLike(child)) || index) add(route, element, locked, vue || vueComponent ? 'vue-router' : 'react-router', index, hashRouter);
+            parseArray(property(item, 'children'), route, locked, vue || !!vueComponent, hashRouter, next);
+        }
+    }
+    for (const call of calls) {
+        const arg = call.arguments[0];
+        if (!arg) continue;
+        if (call.expression.getText() === 'createRouter' && ts.isObjectLiteralExpression(arg)) {
+            const history = property(arg, 'history');
+            parseArray(property(arg, 'routes'), '/', false, true, !!history && /\bcreateWebHashHistory\b/.test(history.getText()));
+        } else parseArray(arg, '/', false, vueRouter, call.expression.getText() === 'createHashRouter');
+    }
+    for (const expr of arrays) {
+        const value = unwrap(expr);
+        const bound = ts.isIdentifier(value) ? bindings.get(value.text) ?? value : value;
+        if (!visitedArrays.has(unwrap(bound))) parseArray(bound, '/', false, vueRouter);
+    }
+    return [...pages.values()];
+}
+
+function discoverFilePages(sources: RepoSources, explicit: Page[], reverse: Map<string, Set<string>>): Page[] {
+    const routes: Page[] = [];
+    const explicitRoots = new Set(explicit.map(page => appRoot(page.declarationFile ?? page.sourceFile)));
+    const explicitFiles = new Set(explicit.map(page => page.sourceFile));
+    const nextRoots = new Set<string>();
+    const nuxtRoots = new Set<string>();
+    for (const [file, text] of sources.text) {
+        if (/(?:^|\/)next\.config\.|(?:^|\/)app\/(?:.*\/)?page\.[jt]sx?$/.test(file)) nextRoots.add(appRoot(file));
+        if (/(?:^|\/)nuxt\.config\./.test(file)) nuxtRoots.add(appRoot(file));
+        if (path.posix.basename(file) === 'package.json') {
+            const pkg = ts.parseConfigFileTextToJson(file, text).config;
+            const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
+            if (deps.next) nextRoots.add(appRoot(file));
+            if (deps.nuxt || deps['vite-plugin-pages'] || deps['unplugin-vue-router']) nuxtRoots.add(appRoot(file));
+        }
+    }
+    for (const file of sources.text.keys()) {
+        const match = convention.exec(file);
+        if (!match || !isImportSource(file)) continue;
+        const [, root = '', kind, name, ext] = match;
+        const parts = name.split('/');
+        const leaf = parts.pop()!;
+        if (kind === 'app') {
+            if (leaf !== 'page' || ext === 'vue' || parts.some(s => s.startsWith('_') || s.startsWith('@'))) continue;
+            const appDir = file.slice(0, -name.length - ext.length - 1);
+            // App Router 隐式加载从根到当前目录的 layout。
+            for (let i = 0; i <= parts.length; i++) {
+                const stem = path.posix.join(appDir, ...parts.slice(0, i), 'layout');
+                for (const ext of ['tsx', 'jsx', 'ts', 'js', 'mjs']) {
+                    const layout = stem + '.' + ext;
+                    if (!sources.files.has(layout)) continue;
+                    if (!reverse.has(layout)) reverse.set(layout, new Set());
+                    reverse.get(layout)!.add(file);
                 }
             }
-            // Token overlap between changed file path and route tokens
-            const fTokens = tokenize(f.path);
-            let overlap = 0;
-            for (const rt of routeTokens) {
-                if (fTokens.includes(rt)) overlap++;
-            }
-            if (overlap > 0) {
-                score += Math.min(36, overlap * 16);
-                matchedFiles.push(f.path);
-            }
+        } else {
+            if (parts[0] === 'api' || ['_app', '_document', '_error'].includes(leaf)) continue;
+            if (ext === 'vue' && explicitFiles.has(file) && !nuxtRoots.has(root)) continue;
+            if (ext !== 'vue' && explicitRoots.has(root) && !nextRoots.has(root)) continue;
+            if (leaf !== 'index') parts.push(leaf);
         }
-
-        // Branch name match (e.g. codex/room-design-asset-delete-ui -> /design-review/room-workspace)
-        for (const rt of routeTokens) {
-            if (branchTokens.has(rt)) score += 14;
-        }
-
-        // Strongly prefer no-login / design-review preview routes when matched!
-        if (score > 0 && r.noLogin) {
-            score += /\/design-review\//i.test(r.route) ? 35 : 12;
-        }
-
-        if (score > 0 || r.route === '/') {
-            const uniqueMatched = [...new Set(matchedFiles)];
-            const reason = uniqueMatched.length > 0
-                ? `关联改动：${uniqueMatched.slice(0, 2).map(p => path.basename(p)).join('、')}${uniqueMatched.length > 2 ? ` 等 ${uniqueMatched.length} 个文件` : ''}`
-                : r.route === '/'
-                    ? '应用入口路由'
-                    : '分支名称高度匹配此页面';
-            scored.push({
-                route: r.route,
-                label: r.label,
-                reason,
-                noLogin: r.noLogin,
-                changedFiles: uniqueMatched.slice(0, 6),
-                score: r.route === '/' && score === 0 ? 1 : score
-            });
-        }
+        const segments = parts.filter(p => !/^\(.*\)$/.test(p)).map(p => ext === 'vue' ? p.replace(/^_(\w+)$/, ':$1') : p);
+        routes.push({ route: '/' + segments.join('/'), componentName: segments.at(-1) || '首页', sourceFile: file,
+            noLogin: true, framework: ext === 'vue' ? 'nuxt' : 'nextjs' });
     }
+    return routes;
+}
 
-    scored.sort((a, b) => b.score - a.score || (a.noLogin === b.noLogin ? 0 : a.noLogin ? -1 : 1));
-    const topTargets = scored.slice(0, 6);
-    if (!topTargets.some(t => t.route === '/')) {
-        topTargets.push({
-            route: '/',
-            label: '默认首页',
-            reason: '返回应用默认入口',
-            noLogin: true,
-            changedFiles: [],
-            score: 0
+const staticSkip = /(?:^|\/)(?:\.[^/]+|node_modules|assets|outputs?|docs|qa|exports|design-previews|deployments|tmp|tests?|dist|build|coverage)(?:\/|$)/;
+
+async function discoverStaticHtmlRoutes(repo: string, devCommand?: string, files?: Set<string>): Promise<Page[]> {
+    const directory = devCommand?.match(/--directory\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
+    const serveRoot = path.resolve(repo, directory?.slice(1).find(Boolean) || '.');
+    const prefix = path.relative(repo, serveRoot).split(path.sep).join('/');
+    const rooted = prefix ? prefix + '/' : '';
+    let htmlFiles = files && [...files].filter(f => f.startsWith(rooted) && /\.html$/i.test(f)).map(f => f.slice(rooted.length));
+    if (!htmlFiles || (directory && htmlFiles.length === 0)) {
+        htmlFiles = [];
+        async function walk(dir: string) {
+            for (const entry of await fs.readdir(path.join(serveRoot, dir), { withFileTypes: true })) {
+                const rel = path.posix.join(dir, entry.name);
+                if (staticSkip.test(rel)) continue;
+                if (entry.isDirectory()) await walk(rel);
+                else if (entry.isFile() && /\.html$/i.test(rel)) htmlFiles!.push(rel);
+            }
+        }
+        try { await walk(''); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+    return htmlFiles.filter(f => !staticSkip.test(f)).map(rel => ({
+        route: '/' + rel.replace(/(^|\/)index\.html$/, '$1'), sourceFile: rooted + rel,
+        componentName: path.posix.basename(rel), framework: 'static-html', noLogin: true
+    }));
+}
+
+async function changedPaths(repo: string, base: string, target: string) {
+    validRef(base);
+    validRef(target);
+    if (base === '__working__' && target === base) return [];
+    const working = base === '__working__' || target === '__working__';
+    const range = working ? (target === '__working__' ? base : target) : `${base}...${target}`;
+    const diff = (range: string) => git(repo, 'diff', '--name-only', '--no-renames', '-z', range, '--');
+    let names = await diff(range);
+    if (working) names += await git(repo, 'ls-files', '--others', '--exclude-standard', '-z');
+    else if (!names && await git(repo, 'rev-parse', '--verify', '--quiet', `${target}~1`).catch(() => '')) {
+        names = await diff(`${target}~1..${target}`);
+    }
+    return [...new Set(names.split('\0').filter(file => isImportSource(file) || /\.(json|html|css|m?js|svg)$/.test(file)
+        && !/\.(test|spec)\.|(?:^|\/)(?:__tests__|tests?)\//.test(file)))];
+}
+
+// 匹配 React/Vue :id、Next/Nuxt [id]、[...slug] 和 [[...slug]]。
+const parameters = /:([\w-]+)(?:\([^)]*\))?[?*+]?|\[\[?(?:\.\.\.)?([\w-]+)\]\]?|(\*)(?=\/|$)/g;
+const namesOf = (route: string) => [...new Set([...route.matchAll(parameters)].map(m => m[1] ?? m[2] ?? m[3]))];
+const repeatedParam = (segment: string) => segment.includes('...') || /[*+]$/.test(segment);
+
+function expandRoute(route: string, configured: Record<string, string>, inferred: Record<string, string>) {
+    const paramNames = namesOf(route);
+    if (!paramNames.length) return { resolvedRoute: route, isParameterized: false };
+    const override = Object.hasOwn(configured, route) ? configured[route] : '';
+    const fullPath = /^\/(?!\/)/.test(override) && !/[\\\x00-\x1f\x7f]/.test(override);
+    const values = Object.fromEntries(paramNames.map(name => [name,
+        (!fullPath && paramNames.length === 1 && override) || (Object.hasOwn(configured, name) && configured[name]) || inferred[name] || '1']));
+    if (fullPath) {
+        const segments = override.split(/[?#]/, 1)[0].split('/');
+        route.split('/').forEach((segment, i) => {
+            const [name] = namesOf(segment);
+            if (name && segments[i]) values[name] = repeatedParam(segment) ? segments.slice(i).join('/') : segments[i];
         });
     }
+    const resolvedRoute = fullPath ? override : route.replace(parameters, (param, colon, bracket, splat) => {
+        const value = values[colon ?? bracket ?? splat];
+        return repeatedParam(param) ? value.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(value);
+    });
+    return { resolvedRoute, isParameterized: true, paramNames, sampleParams: values };
+}
 
-    const best = topTargets[0];
-    return {
-        recommendedRoute: best && best.score >= 16 ? best.route : '/',
-        targets: topTargets
-    };
+export async function discoverCompareTargets(repo: string, baseRef: string, targetRef: string, devCommandOrConfig?: string | RepoOverrideConfig) {
+    const config = typeof devCommandOrConfig === 'string' ? { devCommand: devCommandOrConfig } : devCommandOrConfig ?? {};
+    const [sources, changes] = await Promise.all([readRepoSources(repo, targetRef), changedPaths(repo, baseRef, targetRef)]);
+    const graph = await buildImportGraph(repo, sources);
+    const explicit: Page[] = [];
+    for (const [file, text] of sources.text) {
+        if (!sourceRoot.test(file) || !isImportSource(file) || /\.(css|scss|less)$/.test(file)) continue;
+        const code = file.endsWith('.vue') ? vueBlocks(text).filter(m => m[1] === 'script').map(m => m[3]).join('\n') : text;
+        explicit.push(...parseRoutes(file, code, graph.resolveImport));
+    }
+    const filePages = discoverFilePages(sources, explicit, graph.reverse);
+    const staticPages = await discoverStaticHtmlRoutes(repo, config.devCommand, sources.files);
+    const pages = new Map<string, Page>();
+    for (const page of [...explicit, ...filePages, ...staticPages]) {
+        const key = appRoot(page.declarationFile ?? page.sourceFile) + '\0' + page.route;
+        if (!pages.has(key)) pages.set(key, page);
+    }
+    const configured = config.routeParams ?? {};
+    const inferred = await inferSampleParams(repo, [...pages.values()].flatMap(p => Object.hasOwn(configured, p.route) ? [] :
+        namesOf(p.route).filter(name => !Object.hasOwn(configured, name))), sources);
+    const impacts = traceAffectedEntries(graph, changes);
+    const branchTokens = new Set(tokenize(targetRef));
+    const fileTokens = changes.map(file => ({ file, tokens: new Set(tokenize(file)) }));
+    const allRoutes: DiscoveredPageRoute[] = [...pages.values()].map(({ declarationFile, hashRouter, ...page }) => {
+        const { route, sourceFile, componentName = '' } = page;
+        const tokens = tokenize(`${route} ${componentName} ${page.framework === 'static-html' ? '' : sourceFile}`);
+        const unique = [...new Set(tokens)];
+        // 内联路由共用声明文件。其余路由导入的页面不能算作该内联页面的依赖。
+        const impact = sourceFile === declarationFile && !changes.includes(sourceFile) ? undefined : impacts.get(sourceFile);
+        const dir = path.posix.dirname(sourceFile) + '/';
+        const neighbors = page.framework === 'static-html' && route !== '/' && route.endsWith('/') ? changes.filter(f => f.startsWith(dir)) : [];
+        const hints = fileTokens.filter(f => unique.some(t => f.tokens.has(t)));
+        const changedFiles = impact || neighbors.length ? [...new Set([...(impact?.changedFiles ?? []), ...neighbors])] : hints.map(f => f.file);
+        const overlap = hints.reduce((max, f) => Math.max(max, unique.filter(t => f.tokens.has(t)).length), 0);
+        let score = Math.min(36, overlap * 12) + Math.min(24, unique.filter(t => branchTokens.has(t)).length * 8);
+        if (impact) score += impact.depth === 0 ? 1000 : 840 - impact.depth * 60;
+        if (neighbors.length) score += Math.min(60, neighbors.length * 6);
+        const expanded = expandRoute(route, configured, inferred);
+        if (hashRouter && !expanded.resolvedRoute.startsWith('/#')) expanded.resolvedRoute = '/#' + expanded.resolvedRoute;
+        if (score && page.noLogin && !expanded.isParameterized) score += /\/design-review\//.test(route) ? 30 : 6;
+        const reason = impact ? (impact.depth ? `经 ${impact.depth} 层依赖关联改动` : '页面源文件直接改动')
+            : neighbors.length ? '页面目录内有改动' : hints.length ? '文件名与页面匹配'
+            : score ? '分支名称与页面匹配' : route === '/' ? '应用入口路由' : '全仓页面';
+        return { ...page, ...expanded, label: inferRouteLabel(route, componentName), affected: !!impact || !!neighbors.length,
+            changedFiles, dependencyDepth: impact?.depth, score, reason };
+    });
+    allRoutes.sort((a, b) => b.score - a.score || Number(a.isParameterized) - Number(b.isParameterized) || a.route.localeCompare(b.route));
+
+    const best = allRoutes[0];
+    let recommended = best?.score && changes.length ? best : undefined;
+    if (recommended?.isParameterized && !recommended.noLogin && !configured[recommended.route]) {
+        // 受保护的参数页若有匹配同一批改动的免登录设计预览，优先直达预览。
+        const sameChanges = new Set(recommended.changedFiles);
+        const pageTokens = new Set(tokenize(recommended.route + ' ' + recommended.componentName));
+        recommended = allRoutes.find(p => p.noLogin && !p.isParameterized && p.route.startsWith('/design-review/')
+            && tokenize(p.route).some(t => pageTokens.has(t)) && p.changedFiles.some(f => sameChanges.has(f))) ?? recommended;
+    }
+    const recommendedRoute = recommended?.resolvedRoute ?? '/';
+    const targets: CompareTarget[] = allRoutes.filter(p => p.score || p.isParameterized || p.route === '/').map(p => ({
+        route: p.resolvedRoute, routeTemplate: p.route, label: p.label, reason: p.reason!, noLogin: p.noLogin,
+        isParameterized: p.isParameterized, dependencyDepth: p.dependencyDepth, changedFiles: p.changedFiles, score: p.score
+    }));
+    if (!targets.some(t => t.route === '/')) targets.push({ route: '/', label: '默认首页', noLogin: true,
+        changedFiles: [], score: 0, reason: !changes.length ? '两版本暂无前端文件差异' : '返回应用默认入口' });
+    return { recommendedRoute, targets, allRoutes };
 }

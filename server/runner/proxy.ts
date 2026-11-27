@@ -1,7 +1,9 @@
 import http from 'node:http';
 import net from 'node:net';
+import { buffer as readBuffer } from 'node:stream/consumers';
 import type { Socket } from 'node:net';
 import { PICKED_ELEMENT_STYLE_WHITELIST, PICKED_TEXT_MAX_LENGTH } from '../agent/pickedElement.js';
+import type { RepoAuthConfig, RepoOverrideConfig, RepoSessionData } from '../types.js';
 import type { RepoSessionStore } from './sessionStore.js';
 
 const DEV_UI_ORIGINS: readonly string[] = [
@@ -79,6 +81,8 @@ export function normalizeLocalOrigin(raw?: string | null): string | null {
     }
 }
 
+const MOCK_STORAGE = { token: 'branch-lens-mock-token', bl_mock_auth: '1' };
+
 const BRIDGE_SCRIPT_TEMPLATE = `(() => {
   if (window.__BL_BRIDGE_INSTALLED__) return;
   window.__BL_BRIDGE_INSTALLED__ = true;
@@ -96,33 +100,51 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
 
   // 1. Storage snapshot & sync
   const readStorage = (store) => {
-    const out = {};
+    const entries = [];
     try {
+      const mock = ${JSON.stringify(MOCK_STORAGE)};
+      const marked = JSON.parse(sessionStorage.getItem('__bl_mock_keys__') || '[]');
+      const presets = window.__BL_STORAGE_PRESETS__?.[store === localStorage ? 'localStorage' : 'sessionStorage'];
       for (let i = 0; i < store.length; i++) {
         const k = store.key(i);
-        if (k && !k.startsWith('__bl_')) out[k] = String(store.getItem(k) ?? '');
+        if (!k || k.startsWith('__bl_')) continue;
+        const v = store.getItem(k);
+        if (store === localStorage && Array.isArray(marked) && marked.includes(k) && mock[k] === v) continue;
+        if (presets && Object.hasOwn(presets, k) && presets[k] === v) continue;
+        entries.push([k, v]);
       }
     } catch {}
-    return out;
+    return Object.fromEntries(entries);
   };
   let storageTimer = 0;
-  const scheduleStoragePush = () => {
+  let storageDirty = true;
+  const flushStorageNow = () => {
     clearTimeout(storageTimer);
-    storageTimer = setTimeout(() => {
-      post('bl:storage', {
-        localStorage: readStorage(window.localStorage),
-        sessionStorage: readStorage(window.sessionStorage),
-      });
-    }, 350);
+    if (!storageDirty) return;
+    storageDirty = false;
+    post('bl:storage', {
+      localStorage: readStorage(window.localStorage),
+      sessionStorage: readStorage(window.sessionStorage),
+    });
   };
+  const scheduleStoragePush = () => {
+    storageDirty = true;
+    clearTimeout(storageTimer);
+    storageTimer = setTimeout(flushStorageNow, 80);
+  };
+  let applyingStorage = false;
   try {
-    const origSet = Storage.prototype.setItem;
-    Storage.prototype.setItem = function(k, v) {
-      origSet.call(this, k, v);
-      if (typeof k === 'string' && !k.startsWith('__bl_')) scheduleStoragePush();
-    };
+    for (const method of ['setItem', 'removeItem']) {
+      const original = Storage.prototype[method];
+      Storage.prototype[method] = function(...args) {
+        const result = original.apply(this, args);
+        if (!applyingStorage && !String(args[0]).startsWith('__bl_')) scheduleStoragePush();
+        return result;
+      };
+    }
   } catch {}
   window.addEventListener('storage', scheduleStoragePush);
+  window.addEventListener('pagehide', () => flushStorageNow());
 
   // 2. Route change sync
   let lastPath = '';
@@ -133,27 +155,43 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     const qs = u.searchParams.toString();
     return u.pathname + (qs ? '?' + qs : '') + u.hash;
   };
-  const emitRoute = () => {
-    const r = cleanRoute();
-    if (r !== lastPath) {
-      lastPath = r;
-      post('bl:route', { route: r });
-    }
+  const isLoginPath = (route) => {
+    const u = new URL(route, location.origin);
+    const path = u.hash.startsWith('#/') ? u.hash.slice(1).split('?')[0] : u.pathname;
+    return /^(?:\\/(?:auth|admin))?\\/(?:login|signin|sign-in)\\/?$|^\\/auth\\/callback\\/?$/i.test(path);
   };
-  const origPush = history.pushState;
-  const origReplace = history.replaceState;
-  history.pushState = function(...args) {
-    const res = origPush.apply(this, args);
-    setTimeout(emitRoute, 0);
-    return res;
+  const loginFormVisible = () => !!(document.querySelector('input[type="password"]') &&
+    /登录|sign in|log in/i.test((document.body && document.body.innerText) || ''));
+  const emitRoute = (navKind) => {
+    const route = cleanRoute();
+    if (route === lastPath) return;
+    lastPath = route;
+    const isLoginRoute = isLoginPath(route);
+    flushStorageNow();
+    post('bl:route', { route, navKind, isLoginRoute, isLoginLike: isLoginRoute || loginFormVisible() });
   };
-  history.replaceState = function(...args) {
-    const res = origReplace.apply(this, args);
-    setTimeout(emitRoute, 0);
-    return res;
+  let routeTimer = 0;
+  for (const [method, kind] of [['pushState', 'push'], ['replaceState', 'replace']]) {
+    const original = history[method];
+    history[method] = function(...args) {
+      const res = original.apply(this, args);
+      clearTimeout(routeTimer);
+      routeTimer = setTimeout(() => emitRoute(kind), 0);
+      return res;
+    };
+  }
+  window.addEventListener('popstate', () => emitRoute('pop'));
+  window.addEventListener('hashchange', () => emitRoute('hash'));
+
+  const navigate = (route, forceReload = false) => {
+    try {
+      const u = new URL(route, location.href);
+      if (u.origin !== location.origin || u.protocol !== location.protocol) return;
+      if (SLOT) u.searchParams.set('_bl_slot', SLOT);
+      if (forceReload && u.href === location.href) location.reload();
+      else location.href = u.href;
+    } catch {}
   };
-  window.addEventListener('popstate', emitRoute);
-  window.addEventListener('hashchange', emitRoute);
 
   // 3. Scroll sync
   let suppressScrollUntil = 0;
@@ -223,10 +261,7 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
       });
       if (items.length >= 220) break;
     }
-    const isLoginLike = !!(
-      document.querySelector('input[type="password"]') &&
-      /登录|sign in|log in/i.test((document.body && document.body.innerText) || '')
-    );
+    const isLoginLike = isLoginPath(cleanRoute()) || loginFormVisible();
     post('bl:dom-snapshot', {
       route: cleanRoute(),
       isLoginLike,
@@ -739,35 +774,22 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
       suppressScrollUntil = Date.now() + 180;
       window.scrollTo({ left: d.x || 0, top: d.y || 0, behavior: 'auto' });
     } else if (d.type === 'bl:navigate' && typeof d.route === 'string') {
-      if (cleanRoute() !== d.route) {
-        try {
-          const u = new URL(d.route, location.origin);
-          if (u.origin !== location.origin) return;
-          if (SLOT) u.searchParams.set('_bl_slot', SLOT);
-          location.href = u.href;
-        } catch {}
-      }
+      if (d.forceReload === true || cleanRoute() !== d.route) navigate(d.route, d.forceReload === true);
     } else if (d.type === 'bl:apply-storage') {
       let changed = false;
+      applyingStorage = true;
       try {
-        if (d.localStorage) {
-          for (const [k, v] of Object.entries(d.localStorage)) {
-            if (window.localStorage.getItem(k) !== v) {
-              window.localStorage.setItem(k, String(v));
+        for (const key of ['localStorage', 'sessionStorage']) {
+          for (const [k, v] of Object.entries(d[key] || {})) {
+            if (window[key].getItem(k) !== String(v)) {
+              window[key].setItem(k, String(v));
               changed = true;
             }
           }
         }
-        if (d.sessionStorage) {
-          for (const [k, v] of Object.entries(d.sessionStorage)) {
-            if (window.sessionStorage.getItem(k) !== v) {
-              window.sessionStorage.setItem(k, String(v));
-              changed = true;
-            }
-          }
-        }
-      } catch {}
-      if (changed && d.reload) location.reload();
+      } catch { return; } finally { applyingStorage = false; }
+      if (typeof d.navigateTo === 'string') navigate(d.navigateTo);
+      else if (changed && d.reload) location.reload();
     } else if (d.type === 'bl:scan-dom') {
       scanDom();
     } else if (d.type === 'bl:highlight') {
@@ -804,15 +826,12 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
   };
 
   window.addEventListener('load', () => {
-    emitRoute();
+    emitRoute('load');
     startMutationWatch();
-    setTimeout(() => {
-      scheduleStoragePush();
-      scanDom();
-    }, 650);
+    setTimeout(scanDom, 650);
   });
   setTimeout(() => {
-    emitRoute();
+    emitRoute('load');
     startMutationWatch();
     scanDom();
   }, 1500);
@@ -825,12 +844,38 @@ function rewriteSetCookieForLocal(raw: string): string {
         .replace(/;\s*samesite=\w+/gi, '; SameSite=Lax');
 }
 
-function buildSessionBootstrapScript(local: Record<string, string>, session: Record<string, string>): string {
-    if (Object.keys(local).length === 0 && Object.keys(session).length === 0) {
-        return `<script src="/__branch_lens_bridge.js"></script>`;
-    }
-    const payload = JSON.stringify({ local, session }).replace(/</g, '\\u003c');
-    return `<script>(function(){try{var d=${payload};for(var k in d.local){if(localStorage.getItem(k)===null)localStorage.setItem(k,d.local[k]);}for(var j in d.session){if(sessionStorage.getItem(j)===null)sessionStorage.setItem(j,d.session[j]);}}catch(e){}})();</script><script src="/__branch_lens_bridge.js"></script>`;
+function buildSessionBootstrapScript(saved?: RepoSessionData, auth?: RepoAuthConfig): string {
+    const bridge = '<script src="/__branch_lens_bridge.js"></script>';
+    if (!saved && !auth) return bridge;
+    const payload = JSON.stringify({
+        presets: { localStorage: auth?.presetLocalStorage ?? {}, sessionStorage: auth?.presetSessionStorage ?? {} },
+        saved: { localStorage: saved?.localStorage ?? {}, sessionStorage: saved?.sessionStorage ?? {} },
+        mock: auth?.mockAuthEnabled === true
+    }).replace(/</g, '\\u003c');
+    return `<script>(() => {
+      const data = ${payload};
+      const placeholders = ${JSON.stringify(MOCK_STORAGE)};
+      const marker = '__bl_mock_keys__';
+      let marked = [];
+      try { marked = JSON.parse(sessionStorage.getItem(marker) || '[]'); } catch {}
+      if (Array.isArray(marked)) {
+        for (const key of marked) {
+          if (Object.hasOwn(placeholders, key) && localStorage.getItem(key) === placeholders[key]) localStorage.removeItem(key);
+        }
+      }
+      sessionStorage.removeItem(marker);
+      for (const area of ['localStorage', 'sessionStorage']) {
+        for (const key of Object.keys(data.saved[area])) delete data.presets[area][key];
+        for (const [key, value] of Object.entries({ ...data.presets[area], ...data.saved[area] })) window[area].setItem(key, value);
+      }
+      // 预置值由配置管理；避免下一次同步把它存成优先级更高的真实会话。
+      window.__BL_STORAGE_PRESETS__ = data.presets;
+      const hasAuth = [localStorage, sessionStorage].some(store => Object.keys(store).some(k => /token|auth|jwt|session|user/i.test(k)));
+      if (data.mock && !hasAuth) {
+        for (const [key, value] of Object.entries(placeholders)) localStorage.setItem(key, value);
+        sessionStorage.setItem(marker, JSON.stringify(Object.keys(placeholders)));
+      }
+    })();</script>${bridge}`;
 }
 
 export function buildBridgeScript(allowedParentOrigins: readonly string[]): string {
@@ -852,103 +897,141 @@ export interface CreateProxyOptions {
     allocatePort?: () => Promise<number> | number;
 }
 
-export async function createProxy(
-    upstreamPort: number,
-    port = 0,
-    sessionCtx?: { repoHash: string; sessionStore: RepoSessionStore },
-    allowedParentOrigins: readonly string[] = [],
-    options: CreateProxyOptions = {}
-) {
+export interface ProxySessionContext {
+    repoHash: string;
+    sessionStore: RepoSessionStore;
+    getRepoConfig?: () => Promise<RepoOverrideConfig | undefined>;
+    onSessionUpdated?: (info: { repoHash: string; hasSession: boolean; cookieNames: string[] }) => void;
+}
+
+const authProbe = /^(?:\/api(?:\/v\d+)?)?\/(?:me|session|profile|current-user|auth\/(?:me|user|status|session|profile|check)|user\/(?:info|profile))$/i;
+const mockStatuses = new Set([401, 403, 404, 500, 502]);
+const defaultMockUser = JSON.stringify({ authenticated: true, mock: true, user: {
+    id: 'mock-dev-user', name: 'BranchLens Mock User', role: 'admin', roles: ['admin'], email: 'dev@branchlens.local'
+} });
+
+function mockResponse(auth: RepoAuthConfig | undefined, url: string) {
+    if (auth?.mockAuthEnabled !== true) return undefined;
+    const pathname = url.split('?', 1)[0].replace(/\/$/, '');
+    if (authProbe.test(pathname) || auth.mockAuthPaths?.some(p => p.replace(/\/$/, '') === pathname))
+        return auth.mockUserJson || defaultMockUser;
+}
+
+function sendMock(res: http.ServerResponse, body: string, cookies?: string[]) {
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
+        'x-branch-lens-proxy': '1', 'x-branch-lens-mock-auth': '1', ...(cookies && { 'set-cookie': cookies }) });
+    res.end(body);
+}
+
+function forward(req: http.IncomingMessage, port: number, headers: http.OutgoingHttpHeaders) {
+    return new Promise<http.IncomingMessage>((resolve, reject) => {
+        const upstream = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers }, resolve);
+        upstream.on('error', reject);
+        req.pipe(upstream);
+    });
+}
+
+export function createProxyHandler(upstreamPort: number, sessionCtx?: ProxySessionContext, allowedParentOrigins: readonly string[] = []) {
     const bridgeScript = buildBridgeScript(allowedParentOrigins);
-    const sockets = new Set<Socket>();
-    const server = http.createServer(async (req, res) => {
+    return async (req: http.IncomingMessage, res: http.ServerResponse) => {
         if (req.url === '/__branch_lens_bridge.js') {
-            res.writeHead(200, {
-                'content-type': 'application/javascript; charset=utf-8',
-                'cache-control': 'no-store'
-            });
+            res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' });
             res.end(bridgeScript);
             return;
         }
 
-        const accept = String(req.headers.accept || '');
-        const wantsHtml = req.method === 'GET' && accept.includes('text/html');
-        const reqHeaders: Record<string, string | string[] | undefined> = {
-            ...req.headers,
-            host: `127.0.0.1:${upstreamPort}`
-        };
+        const [config, saved] = await Promise.all([sessionCtx?.getRepoConfig?.(), sessionCtx?.sessionStore.get(sessionCtx.repoHash)]);
+        const auth = config?.auth;
+        const mock = mockResponse(auth, req.url ?? '/');
+        const wantsHtml = req.method === 'GET' && req.headers.accept?.includes('text/html');
+        const reqHeaders: http.OutgoingHttpHeaders = { ...req.headers, host: `127.0.0.1:${upstreamPort}` };
         if (wantsHtml) {
             delete reqHeaders['accept-encoding'];
-        }
-        if (sessionCtx) {
-            const saved = await sessionCtx.sessionStore.get(sessionCtx.repoHash);
-            const mergedCookie = sessionCtx.sessionStore.buildCookieHeader(
-                saved,
-                typeof req.headers.cookie === 'string' ? req.headers.cookie : undefined
-            );
-            if (mergedCookie) {
-                reqHeaders.cookie = mergedCookie;
+            if (sessionCtx) {
+                delete reqHeaders['if-none-match'];
+                delete reqHeaders['if-modified-since'];
             }
         }
+        if (sessionCtx && saved) {
+            const cookie = sessionCtx.sessionStore.buildCookieHeader(saved, req.headers.cookie, auth?.presetCookies);
+            if (cookie) reqHeaders.cookie = cookie;
+        }
 
-        const upstream = http.request({
-            host: '127.0.0.1',
-            port: upstreamPort,
-            path: req.url,
-            method: req.method,
-            headers: reqHeaders
-        }, async (r) => {
-            const headers: Record<string, string | string[] | undefined> = { ...r.headers };
-            delete headers['x-frame-options'];
-            if (headers['content-security-policy']) {
-                headers['content-security-policy'] = String(headers['content-security-policy'])
-                    .split(';')
-                    .filter(s => !/^\s*frame-ancestors\b/i.test(s))
-                    .join(';');
+        let r: http.IncomingMessage;
+        try { r = await forward(req, upstreamPort, reqHeaders); }
+        catch {
+            if (mock !== undefined) return sendMock(res, mock);
+            res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+            res.end('预览服务暂不可用');
+            return;
+        }
+        const headers = { ...r.headers };
+        delete headers['x-frame-options'];
+        if (headers['content-security-policy']) {
+            headers['content-security-policy'] = String(headers['content-security-policy']).split(';')
+                .filter(s => !/^\s*frame-ancestors\b/i.test(s)).join(';');
+        }
+        const cookies = headers['set-cookie'];
+        if (cookies) {
+            if (sessionCtx) {
+                const { sessionStore, repoHash, onSessionUpdated } = sessionCtx;
+                const { changed, cookieNames } = await sessionStore.captureSetCookies(repoHash, cookies);
+                if (changed && onSessionUpdated) onSessionUpdated({ repoHash, hasSession: await sessionStore.hasSession(repoHash), cookieNames });
             }
-            if (headers['set-cookie']) {
-                if (sessionCtx) {
-                    void sessionCtx.sessionStore.captureSetCookies(sessionCtx.repoHash, headers['set-cookie']);
-                }
-                const list = Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']];
-                headers['set-cookie'] = list.map(rewriteSetCookieForLocal);
+            headers['set-cookie'] = cookies.map(rewriteSetCookieForLocal);
+        }
+        const status = r.statusCode ?? 502;
+        if (mock !== undefined && mockStatuses.has(status)) {
+            r.resume();
+            return sendMock(res, mock, headers['set-cookie']);
+        }
+        headers['x-branch-lens-proxy'] = '1';
+        const injectHtml = wantsHtml && headers['content-type']?.includes('text/html') && !headers['content-encoding'];
+        if (injectHtml || mock !== undefined) {
+            // 鉴权探针在收齐响应前仍可能断连，延迟写响应头以便切换到 Mock。
+            let body: Buffer;
+            try { body = await readBuffer(r); }
+            catch (error) {
+                if (mock !== undefined) return sendMock(res, mock, headers['set-cookie']);
+                throw error;
             }
-            headers['x-branch-lens-proxy'] = '1';
-
-            const contentType = String(headers['content-type'] || '');
-            const isHtmlResponse = wantsHtml && contentType.includes('text/html') && !headers['content-encoding'];
-            if (isHtmlResponse) {
-                const chunks: Buffer[] = [];
-                r.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-                r.on('end', async () => {
-                    let html = Buffer.concat(chunks).toString('utf8');
-                    const saved = sessionCtx ? await sessionCtx.sessionStore.get(sessionCtx.repoHash) : null;
-                    const inject = buildSessionBootstrapScript(saved?.localStorage || {}, saved?.sessionStorage || {});
-                    if (/<head[^>]*>/i.test(html)) {
-                        html = html.replace(/<head[^>]*>/i, m => `${m}${inject}`);
-                    }
-                    else {
-                        html = `${inject}${html}`;
-                    }
-                    const buf = Buffer.from(html, 'utf8');
-                    delete headers['transfer-encoding'];
-                    delete headers['content-length'];
-                    headers['content-length'] = String(buf.length);
-                    res.writeHead(r.statusCode || 200, headers);
-                    res.end(buf);
-                });
+            if (!injectHtml) {
+                res.writeHead(status, headers);
+                res.end(body);
                 return;
             }
+            const html = body.toString('utf8');
+            const latest = sessionCtx && await sessionCtx.sessionStore.get(sessionCtx.repoHash);
+            const inject = buildSessionBootstrapScript(latest, auth);
+            const head = /<head\b[^>]*>/i;
+            body = Buffer.from(head.test(html) ? html.replace(head, tag => tag + inject) : inject + html);
+            delete headers['transfer-encoding'];
+            headers['content-length'] = String(body.length);
+            if (sessionCtx) headers['cache-control'] = 'no-store';
+            res.writeHead(status, headers);
+            res.end(body);
+            return;
+        }
+        res.writeHead(status, headers);
+        r.once('error', () => res.destroy());
+        r.pipe(res);
+    };
+}
 
-            res.writeHead(r.statusCode || 502, headers);
-            r.pipe(res);
+export async function createProxy(
+    upstreamPort: number,
+    port = 0,
+    sessionCtx?: ProxySessionContext,
+    allowedParentOrigins: readonly string[] = [],
+    options: CreateProxyOptions = {}
+) {
+    const handle = createProxyHandler(upstreamPort, sessionCtx, allowedParentOrigins);
+    const sockets = new Set<Socket>();
+    const server = http.createServer((req, res) => {
+        void handle(req, res).catch(() => {
+            if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+            res.end('处理预览请求失败');
         });
-        upstream.on('error', () => {
-            if (!res.headersSent)
-                res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-            res.end('预览服务暂不可用');
-        });
-        req.pipe(upstream);
     });
     server.on('connection', s => {
         sockets.add(s);

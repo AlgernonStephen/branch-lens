@@ -7,6 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import type { BusEvent } from '../events/bus.js';
+import type { CompareTargetsResponse } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/health' },
@@ -21,6 +22,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/repo/session' },
     { method: 'POST', path: '/api/repo/session' },
     { method: 'DELETE', path: '/api/repo/session' },
+    { method: 'POST', path: '/api/repo/session/auto-login' },
     { method: 'GET', path: '/api/instances' },
     { method: 'POST', path: '/api/instances/start' },
     { method: 'POST', path: '/api/instances/stop' },
@@ -57,7 +59,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/*' }
 ];
 
-test('路由表注册顺序与重构前完全一致，兜底路由 /* 排在最后', () => {
+test('路由表包含自动登录接口，兜底路由 /* 排在最后', () => {
     const { app } = createApp({ serverPort: 4950 });
     const actual = app.routes.map(route => ({ method: route.method, path: route.path }));
     assert.deepEqual(actual, EXPECTED_ROUTES);
@@ -88,7 +90,7 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
         runGit('commit', '-m', '初始化页面');
 
         runGit('checkout', '-b', 'feature/hero');
-        await writeFile(path.join(repoDir, 'src', 'App.tsx'), 'export function App() { return <div>新版首页</div>; }\n');
+        await writeFile(path.join(repoDir, 'src', 'App.tsx'), 'const Hero = () => <div>新版首页</div>; export function App() { return <Route path="/hero/:id" Component={Hero}/>; }\n');
         runGit('add', '.');
         runGit('commit', '-m', '更新首页标题');
 
@@ -162,7 +164,7 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
                     ai: { provider: 'none', autoAnalyzeNewBranches: false },
-                    repoConfig: { defaultRoute: '/' }
+                    repoConfig: { defaultRoute: '/', routeParams: { id: 'smoke' }, auth: { mockAuthEnabled: true } }
                 })
             });
             assert.equal(putConfig.status, 200);
@@ -172,6 +174,11 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             };
             assert.equal(updatedConfig.ai.provider, 'none');
             assert.equal(updatedConfig.repoConfig.defaultRoute, '/');
+            for (const repoConfig of [{ routeParams: ['id'] }, { routeParams: { id: 42 } },
+                { auth: { mockUserJson: '{' } }, { auth: { mockAuthEnabled: 'true' } }]) {
+                const invalid = await app.request('/api/config', { method: 'PUT', body: JSON.stringify({ repoConfig }) });
+                assert.equal(invalid.status, 400);
+            }
 
             // 4. GET /api/repo/tree（缓存与强制刷新）
             const treeRes = await app.request('/api/repo/tree?refresh=1');
@@ -196,17 +203,13 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             // 6. GET /api/repo/compare-targets
             const targetsRes = await app.request('/api/repo/compare-targets?base=main&target=feature/hero');
             assert.equal(targetsRes.status, 200);
-            const targetsData = await targetsRes.json() as {
-                baseRef: string;
-                targetRef: string;
-                recommendedRoute: string;
-                targets: unknown[];
-                hasSavedSession: boolean;
-            };
+            const targetsData = await targetsRes.json() as CompareTargetsResponse;
             assert.equal(targetsData.baseRef, 'main');
             assert.equal(targetsData.targetRef, 'feature/hero');
-            assert.equal(typeof targetsData.recommendedRoute, 'string');
-            assert.ok(Array.isArray(targetsData.targets));
+            assert.equal(targetsData.recommendedRoute, '/hero/smoke');
+            assert.equal(targetsData.allRoutes?.[0].route, '/hero/:id');
+            assert.equal(targetsData.targets[0].dependencyDepth, 0);
+            assert.equal(targetsData.mockAuthEnabled, true);
             assert.equal(targetsData.hasSavedSession, false);
 
             // 7. GET / POST / DELETE /api/repo/session

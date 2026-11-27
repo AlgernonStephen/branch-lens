@@ -187,6 +187,16 @@ export interface AiConfigPublic {
   autoAnalyzeNewBranches: boolean;
 }
 
+export interface RepoAuthConfig {
+  mockAuthEnabled?: boolean;
+  mockAuthPaths?: string[];
+  mockUserJson?: string;
+  presetLocalStorage?: Record<string, string>;
+  presetSessionStorage?: Record<string, string>;
+  presetCookies?: Record<string, string>;
+  autoLogin?: { url: string; bodyJson: string; tokenPath?: string; storageKey?: string };
+}
+
 export interface RepoOverrideConfig {
   devCommand?: string;
   installCommand?: string;
@@ -194,6 +204,8 @@ export interface RepoOverrideConfig {
   baseBranch?: string;
   defaultRoute?: string;
   maxConcurrentInstances?: number;
+  routeParams?: Record<string, string>;
+  auth?: RepoAuthConfig;
 }
 
 export interface RecentRepoItem {
@@ -236,6 +248,24 @@ export interface BranchDiffResponse {
   patch: string;
 }
 
+export interface DiscoveredPageRoute {
+  route: string;
+  resolvedRoute: string;
+  label: string;
+  componentName?: string;
+  sourceFile: string;
+  framework: 'react-router' | 'nextjs' | 'nuxt' | 'vue-router' | 'static-html' | 'custom';
+  noLogin: boolean;
+  isParameterized: boolean;
+  paramNames?: string[];
+  sampleParams?: Record<string, string>;
+  affected: boolean;
+  changedFiles: string[];
+  dependencyDepth?: number;
+  score: number;
+  reason?: string;
+}
+
 export interface CompareTarget {
   route: string;
   label: string;
@@ -243,6 +273,9 @@ export interface CompareTarget {
   noLogin: boolean;
   changedFiles: string[];
   score: number;
+  routeTemplate?: string;
+  dependencyDepth?: number;
+  isParameterized?: boolean;
 }
 
 export interface CompareTargetsResponse {
@@ -250,6 +283,9 @@ export interface CompareTargetsResponse {
   targetRef: string;
   recommendedRoute: string;
   targets: CompareTarget[];
+  /** 新版接口始终返回全量页面。旧版响应可能缺少此字段。 */
+  allRoutes?: DiscoveredPageRoute[];
+  mockAuthEnabled?: boolean;
   hasSavedSession: boolean;
 }
 
@@ -276,6 +312,7 @@ export interface SseEventPayload {
     | 'snapshot:update'
     | 'analysis:update'
     | 'repo:update'
+    | 'session:update'
     | 'task:update'
     | 'task:log';
   data: unknown;

@@ -25,18 +25,19 @@ export function register(app: Hono, ctx: AppContext): void {
     app.get('/api/repo/diff', async (c) => c.json(await getBranchDiff(await ctx.repo(), c.req.query('base') || '', c.req.query('target') || '', c.req.query('file'))));
     app.get('/api/repo/compare-targets', async (c) => {
         const r = await ctx.repo();
-        const cfg = (await ctx.store.public()).repoConfig;
+        const cfg = (await ctx.store.read()).repoConfigs[r] ?? {};
         const baseRef = c.req.query('base') || cfg.baseBranch || 'main';
         const targetRef = c.req.query('target') || '__working__';
         const [found, hasSavedSession] = await Promise.all([
-            discoverCompareTargets(r, baseRef, targetRef, cfg.devCommand),
+            discoverCompareTargets(r, baseRef, targetRef, cfg),
             ctx.sessionStore.hasSession(repoHash(r))
         ]);
         return c.json({
             baseRef,
             targetRef,
             ...found,
-            hasSavedSession
+            hasSavedSession,
+            mockAuthEnabled: !!cfg.auth?.mockAuthEnabled
         });
     });
     app.post('/api/repo/sanitize-picked-elements', async (c) => {

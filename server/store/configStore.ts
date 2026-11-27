@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import type { AgentConfig, AiConfigInput, AppConfigResponse, RecentRepoItem, RepoOverrideConfig } from '../types.js';
+import { randomUUID } from 'node:crypto';
+import type { AgentConfig, AiConfigInput, AppConfigResponse, RecentRepoItem, RepoAuthConfig, RepoOverrideConfig } from '../types.js';
 import { findChrome } from '../ai/capture.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
@@ -51,6 +52,52 @@ function reasoningEffort(value: unknown): NonNullable<AgentConfig['codexReasonin
     }
 }
 
+export async function writePrivateJson(file: string, data: unknown) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const tmp = file + '.' + randomUUID() + '.tmp';
+    try {
+        await fs.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+        await fs.rename(tmp, file);
+    } finally {
+        await fs.rm(tmp, { force: true });
+    }
+}
+
+export function validateAutoLoginPath(url: unknown): asserts url is string {
+    if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//') || url.includes('://') || /[\\\x00-\x1f\x7f]/.test(url))
+        throw new Error('自动登录地址必须是以单个 / 开头的站内路径');
+}
+
+function stringMap(value: unknown, field: string) {
+    if (!value || typeof value !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+        || Object.values(value).some(v => typeof v !== 'string'))
+        throw new Error(`${field} 必须是字符串键值对象`);
+}
+
+function validateJson(value: unknown, field: string) {
+    if (typeof value !== 'string') throw new Error(`${field} 必须为 JSON 字符串`);
+    try { JSON.parse(value); }
+    catch { throw new Error(`${field} 必须为合法 JSON`); }
+}
+
+function validateAuth(auth: RepoAuthConfig) {
+    if (!auth || typeof auth !== 'object' || Array.isArray(auth)) throw new Error('免登录配置必须为对象');
+    if (auth.mockAuthEnabled !== undefined && typeof auth.mockAuthEnabled !== 'boolean') throw new Error('Mock 鉴权开关必须为布尔值');
+    if (auth.mockAuthPaths !== undefined && (!Array.isArray(auth.mockAuthPaths) || auth.mockAuthPaths.some(p => typeof p !== 'string' || !p.startsWith('/'))))
+        throw new Error('自定义鉴权路径必须为站内路径数组');
+    if (auth.mockUserJson !== undefined && auth.mockUserJson !== '') validateJson(auth.mockUserJson, 'Mock 用户信息');
+    for (const field of ['presetCookies', 'presetLocalStorage', 'presetSessionStorage'] as const) {
+        if (auth[field] !== undefined) stringMap(auth[field], field);
+    }
+    if (auth.autoLogin !== undefined) {
+        validateAutoLoginPath(auth.autoLogin?.url);
+        validateJson(auth.autoLogin.bodyJson, '自动登录请求体');
+        for (const field of ['tokenPath', 'storageKey'] as const) {
+            if (auth.autoLogin[field] !== undefined && typeof auth.autoLogin[field] !== 'string') throw new Error(`${field} 必须为字符串`);
+        }
+    }
+}
+
 function effectiveAiConfig(a: AiConfigInput) {
     const env = a.provider === 'openai'
         ? process.env.OPENAI_API_KEY
@@ -94,8 +141,7 @@ export class ConfigStore {
         }
     }
     async save(config: Config) {
-        await fs.mkdir(dataHome(), { recursive: true });
-        await fs.writeFile(path.join(dataHome(), 'config.json'), JSON.stringify(config, null, 2), { mode: 0o600 });
+        await writePrivateJson(path.join(dataHome(), 'config.json'), config);
     }
     async select(repoPath: string) {
         const c = await this.read();
@@ -120,8 +166,17 @@ export class ConfigStore {
                 delete ai.apiKey;
             c.ai = { ...c.ai, ...ai };
         }
-        if (input.repoConfig && c.activeRepoPath)
-            c.repoConfigs[c.activeRepoPath] = { ...c.repoConfigs[c.activeRepoPath], ...input.repoConfig };
+        if (input.repoConfig) {
+            const patch = input.repoConfig;
+            if (patch.routeParams !== undefined) stringMap(patch.routeParams, '路由参数');
+            if (patch.auth !== undefined) validateAuth(patch.auth);
+            if (c.activeRepoPath) {
+                const previous = c.repoConfigs[c.activeRepoPath];
+                const next = { ...previous, ...patch };
+                if (patch.auth) next.auth = { ...previous?.auth, ...patch.auth };
+                c.repoConfigs[c.activeRepoPath] = next;
+            }
+        }
         if (input.agent) {
             const nextAgent: AgentConfig = { ...c.agent };
             if (input.agent.codexModel !== undefined) {

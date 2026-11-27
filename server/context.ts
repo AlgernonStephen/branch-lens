@@ -131,7 +131,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
         sessionStore,
         allowedParentOrigins,
         options.poolTerminateOptions,
-        options.poolAllocatePortFn
+        options.poolAllocatePortFn,
+        async hash => Object.entries((await store.read()).repoConfigs).find(([root]) => repoHash(root) === hash)?.[1]
     );
     const bus = createEventBus();
     const taskStore = new TaskStore();
@@ -146,10 +147,11 @@ export function createAppContext(options: AppContextOptions): AppContext {
         bus.emit({ type, data });
     };
 
-    const poolEvents: Array<Extract<BusEvent['type'], 'instance:update' | 'instance:log'>> = [
+    const poolEvents = [
         'instance:update',
-        'instance:log'
-    ];
+        'instance:log',
+        'session:update'
+    ] as const;
     for (const type of poolEvents) {
         pool.on(type, data => emit(type, data));
     }
