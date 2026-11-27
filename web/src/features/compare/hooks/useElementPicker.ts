@@ -204,9 +204,8 @@ export function useElementPicker({
       if (!verified) return;
 
       const { slot, data } = verified;
-      if (hiddenSlots[slot]) return;
 
-      // 消费预览内部 SPA 导航事件：清理对应槽位旧卡片、使在途校验失效并记录该槽位最新实际路由
+      // 消费预览内部 SPA 导航事件（即使槽位当前隐藏也要同步路由并清理旧卡片，避免切回后残留过期元素）
       if (data.type === 'bl:route' && typeof data.route === 'string') {
         const nextRoute = data.route.trim() || '/';
         if (slotRoutesRef.current[slot] !== nextRoute) {
@@ -216,6 +215,8 @@ export function useElementPicker({
         }
         return;
       }
+
+      if (hiddenSlots[slot]) return;
 
       if (data.type === 'bl:pick:cancelled') {
         if (pickingRef.current) {
@@ -276,7 +277,7 @@ export function useElementPicker({
           void api
             .sanitizePickedElements({
               ref: slotRef,
-              ...(slotRef !== '__working__' && slotInstanceId ? { instanceId: slotInstanceId } : {}),
+              ...(slotInstanceId ? { instanceId: slotInstanceId } : {}),
               elements: [sanitized],
             })
             .then((res) => {

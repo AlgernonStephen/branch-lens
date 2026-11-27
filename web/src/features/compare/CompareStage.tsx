@@ -148,26 +148,25 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       const nonWorking = (ref: string | null | undefined) =>
         ref && ref !== '__working__' ? ref : null;
 
+      const entryRef = (e: PickedElementEntry) => (e.slot === 'a' ? baseRef : targetRef) || e.ref;
+      const hasDetachedWorkingEntry =
+        !currentNonWorkingBranch && entries.some((e) => entryRef(e) === '__working__');
+
       const uniqueSlots = new Set(entries.map((e) => e.slot));
       let sourceRef = '';
       let requireExplicitSourceRef = false;
       let compareWith: string | undefined;
 
-      if (uniqueSlots.size === 1) {
+      if (hasDetachedWorkingEntry) {
+        // 含游离工作区（detached HEAD）条目时强制显式选择基准分支，绝不静默回退另一侧对比分支或 baseBranch
+        sourceRef = '';
+        requireExplicitSourceRef = true;
+        compareWith = nonWorking(targetRef) || nonWorking(baseRef) || undefined;
+      } else if (uniqueSlots.size === 1) {
         const onlySlot = entries[0].slot;
-        const rawSlotRef = (onlySlot === 'a' ? baseRef : targetRef) || entries[0].ref;
+        const rawSlotRef = entryRef(entries[0]);
         const otherSlotRef = onlySlot === 'a' ? targetRef : baseRef;
-        if (rawSlotRef === '__working__') {
-          // 仅点选 __working__ 工作区槽位：优先映射当前检出的非工作树分支；不存在时交由 TaskComposer 提示选择，绝不回退另一侧对比分支
-          if (currentNonWorkingBranch) {
-            sourceRef = currentNonWorkingBranch;
-          } else {
-            sourceRef = '';
-            requireExplicitSourceRef = true;
-          }
-        } else {
-          sourceRef = rawSlotRef || '';
-        }
+        sourceRef = rawSlotRef === '__working__' ? currentNonWorkingBranch : rawSlotRef || '';
         const safeOther = nonWorking(otherSlotRef);
         if (safeOther && safeOther !== sourceRef) {
           compareWith = safeOther;
@@ -194,7 +193,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         sourceRef,
         ...(requireExplicitSourceRef ? { requireExplicitSourceRef: true } : {}),
         regions: [],
-        pickedElements: entries.map((e) => e.element),
+        pickedElements: entries.map((e) => ({ ...e.element, route: e.route || route })),
         route: effectiveRoute,
         viewport: { width: viewport.width, height: viewport.height },
         compareWith,

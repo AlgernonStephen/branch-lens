@@ -649,11 +649,10 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
       );
     });
 
-    // __working__ 请求省略 instanceId
+    // __working__ 实例存在时同样携带 instanceId 绑定实例校验契约
     expect(sanitizeSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ ref: '__working__' }),
+      expect.objectContaining({ ref: '__working__', instanceId: '__working__' }),
     );
-    expect((sanitizeSpy.mock.calls[0][0] as { instanceId?: string }).instanceId).toBeUndefined();
 
     const verifyingBatchBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('校验中…'),
@@ -758,6 +757,289 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     await act(async () => {
       sendBtnDetached.click();
     });
+    expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('');
+    expect(useTaskStore.getState().composerDraft?.requireExplicitSourceRef).toBe(true);
+    const branchSelect = container.querySelector('select[aria-label="基准源分支"]') as HTMLSelectElement;
+    expect(branchSelect.value).toBe('');
+    expect(branchSelect.textContent).toContain('请选择源分支');
+  });
+
+  it('隐藏槽位收到 bl:route 时清理过期卡片并更新路由，且多条目跨路由点选时逐条保留 pickedElements[i].route', async () => {
+    vi.spyOn(api, 'sanitizePickedElements').mockImplementation(async ({ elements }) => ({ elements }));
+    const createTaskSpy = vi.spyOn(api, 'createTask').mockResolvedValue(makeTask('p002'));
+
+    await act(async () => {
+      root.render(
+        <>
+          <CompareStage {...baseProps} />
+          <TaskComposer />
+        </>,
+      );
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+    const originA = 'http://127.0.0.1:4411';
+    const originB = 'http://127.0.0.1:4412';
+
+    const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('点选元素'),
+    )!;
+    await act(async () => {
+      pickBtn.click();
+    });
+
+    // 1. 先在可见的 A 槽位（初始路由 /dashboard）点选一个元素
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: {
+            __bl: true,
+            slot: 'a',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#stale-slot-a',
+              domPath: 'div#stale-slot-a',
+              tag: 'div',
+              text: '旧路由元素',
+              rect: { x: 0, y: 0, width: 100, height: 32 },
+              styles: { display: 'block' },
+            },
+          },
+        }),
+      );
+    });
+    expect(container.textContent).toContain('#stale-slot-a');
+
+    // 2. 切换到“独览”模式隐藏槽位 A，随后隐藏的槽位 A 内部发生 SPA 路由跳转（/billing）
+    const singleModeBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '独览',
+    )!;
+    await act(async () => {
+      singleModeBtn.click();
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: { __bl: true, slot: 'a', type: 'bl:route', route: '/billing' },
+        }),
+      );
+    });
+    expect(container.textContent).not.toContain('#stale-slot-a');
+    expect(container.querySelectorAll('.bl-picker-card')).toHaveLength(0);
+
+    // 3. 切回“并排”模式，B 槽位跳到 /analytics，随后在 A（/billing）与 B（/analytics）各自点选元素
+    const splitModeBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '并排',
+    )!;
+    await act(async () => {
+      splitModeBtn.click();
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: { __bl: true, slot: 'b', type: 'bl:route', route: '/analytics' },
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: {
+            __bl: true,
+            slot: 'a',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#billing-btn',
+              domPath: 'button#billing-btn',
+              tag: 'button',
+              text: '升级套餐',
+              rect: { x: 10, y: 20, width: 120, height: 36 },
+              styles: { display: 'inline-flex' },
+            },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#analytics-chart',
+              domPath: 'section#analytics-chart',
+              tag: 'section',
+              text: '趋势图',
+              rect: { x: 20, y: 80, width: 320, height: 180 },
+              styles: { display: 'grid' },
+            },
+          },
+        }),
+      );
+    });
+
+    const sendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '交给 Codex',
+    )!;
+    await act(async () => {
+      sendBtn.click();
+    });
+
+    const draft = useTaskStore.getState().composerDraft;
+    expect(draft?.pickedElements).toHaveLength(2);
+    expect(draft?.pickedElements?.[0].route).toBe('/billing');
+    expect(draft?.pickedElements?.[1].route).toBe('/analytics');
+
+    const submitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('交给 Codex 执行'),
+    )!;
+    await act(async () => {
+      submitBtn.click();
+    });
+    expect(createTaskSpy).toHaveBeenCalledTimes(1);
+    expect(createTaskSpy.mock.calls[0][0].context?.pickedElements?.[0].route).toBe('/billing');
+    expect(createTaskSpy.mock.calls[0][0].context?.pickedElements?.[1].route).toBe('/analytics');
+  });
+
+  it('detached HEAD 下混选包含 __working__ 的多槽位条目时强制显式选择基准分支，且校验携带 __working__ 实例 ID', async () => {
+    const sanitizeSpy = vi
+      .spyOn(api, 'sanitizePickedElements')
+      .mockImplementation(async ({ elements }) => ({ elements }));
+
+    const workingBranch: BranchNode = {
+      ...makeBranch('__working__'),
+      isWorkingTree: true,
+      isCurrent: false,
+      label: '当前工作区',
+    };
+    const detachedBranches: BranchNode[] = [
+      { ...makeBranch('main', true), isCurrent: false },
+      { ...makeBranch('feat-ui'), isCurrent: false },
+      workingBranch,
+    ];
+    const workingInst: PreviewInstance = {
+      ...makeInstance('__working__', 'http://127.0.0.1:4412'),
+      id: 'inst-working-42',
+    };
+    const detachedProps = {
+      ...baseProps,
+      branches: detachedBranches,
+      instances: {
+        main: makeInstance('main', 'http://127.0.0.1:4411'),
+        __working__: workingInst,
+      },
+      baseRef: 'main',
+      targetRef: '__working__',
+    };
+    useRepoStore.setState({
+      repo: {
+        repoPath: '/repo',
+        repoName: 'demo',
+        repoHash: '0123456789abcdef',
+        baseBranch: 'main',
+        currentBranch: 'HEAD',
+        framework: 'vite',
+        packageManager: 'npm',
+        detectedDevCommand: 'npm run dev',
+        branches: detachedBranches,
+        instances: detachedProps.instances,
+      },
+    });
+
+    await act(async () => {
+      root.render(
+        <>
+          <CompareStage {...detachedProps} />
+          <TaskComposer />
+        </>,
+      );
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+
+    const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('点选元素'),
+    )!;
+    await act(async () => {
+      pickBtn.click();
+    });
+
+    // 混选：同时点选 slot A (main) 与 slot B (__working__)
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: 'http://127.0.0.1:4411',
+          data: {
+            __bl: true,
+            slot: 'a',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#base-nav',
+              domPath: 'nav#base-nav',
+              tag: 'nav',
+              text: '原版导航',
+              rect: { x: 0, y: 0, width: 300, height: 48 },
+              styles: { display: 'flex' },
+            },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: 'http://127.0.0.1:4412',
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#working-cta',
+              domPath: 'button#working-cta',
+              tag: 'button',
+              text: '工作区按钮',
+              rect: { x: 10, y: 60, width: 140, height: 40 },
+              styles: { display: 'inline-flex' },
+              source: { file: 'src/WorkingCta.tsx', line: 12 },
+            },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(sanitizeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ref: '__working__',
+        instanceId: 'inst-working-42',
+      }),
+    );
+
+    const sendBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '交给 Codex',
+    )!;
+    await act(async () => {
+      sendBtn.click();
+    });
+
     expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('');
     expect(useTaskStore.getState().composerDraft?.requireExplicitSourceRef).toBe(true);
     const branchSelect = container.querySelector('select[aria-label="基准源分支"]') as HTMLSelectElement;
