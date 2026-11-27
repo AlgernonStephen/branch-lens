@@ -42,6 +42,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'POST', path: '/api/branches/delete' },
     { method: 'POST', path: '/api/branches/undo-delete' },
     { method: 'GET', path: '/api/agent/status' },
+    { method: 'GET', path: '/api/agent/codex-sessions' },
     { method: 'GET', path: '/api/tasks' },
     { method: 'POST', path: '/api/tasks' },
     { method: 'POST', path: '/api/tasks/race' },

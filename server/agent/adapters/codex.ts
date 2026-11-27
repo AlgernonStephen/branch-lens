@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../../core/processTree.js';
 import { buildCodexMcpConfigArgs } from '../../mcp/codexArgs.js';
 import { DEFAULT_CODEX_MODEL, DEFAULT_CODEX_REASONING_EFFORT } from '../../store/configStore.js';
-import type { AgentConfig, AgentEventBrief, TaskPlan } from '../../types.js';
+import type { AgentConfig, AgentEventBrief, CodexSessionMode, TaskPlan } from '../../types.js';
+import { isSafeCodexId } from '../sessionBinding.js';
 import { CodexAppServer } from './codexAppServer.js';
 
 const execFileAsync = promisify(execFile);
@@ -37,6 +38,9 @@ export interface CodexRunOptions {
     images: string[];
     schemaPath: string;
     resultPath: string;
+    /** 未指定时沿用旧调用约定：有 resumeSessionId 则续接，否则新建。 */
+    sessionAction?: CodexSessionMode;
+    /** fork 的父会话或 resume 的目标会话。 */
     resumeSessionId?: string;
     /** resume 不可用时退回新开会话所使用的完整提示词（含已确认方案或完整上下文） */
     fallbackPrompt?: string;
@@ -73,6 +77,7 @@ export interface CodexRunOutcome {
     terminationFailed?: boolean;
     /** 本次是否实际经由 `thread/resume` 完成 */
     usedResume?: boolean;
+    usedSessionMode?: CodexSessionMode;
     /** 若 resume 失败并自动退回新会话，记录退回原因供诊断 */
     fallbackReason?: string;
     structured?: CodexStructuredResult;
@@ -97,14 +102,6 @@ function isTaskPlanShape(value: unknown): value is TaskPlan {
         && Array.isArray(obj.files)
         && Array.isArray(obj.risks)
         && Array.isArray(obj.questions);
-}
-
-function validateSafeSessionId(sessionId: string): string | undefined {
-    const trimmed = sessionId.trim();
-    if (!trimmed || trimmed.startsWith('-') || /[\x00-\x20\x7f]/.test(trimmed)) {
-        return undefined;
-    }
-    return trimmed;
 }
 
 interface ActiveCodexProcess {
@@ -166,23 +163,36 @@ export class CodexAdapter implements AgentAdapter {
                 return { status: 'failed', exitCode: null, processExitConfirmed: true, error: `读取 Codex 输出模式失败：${(error as Error).message}` };
             }
 
-            const session = options.resumeSessionId && validateSafeSessionId(options.resumeSessionId);
+            const explicitAction = options.sessionAction;
+            const session = isSafeCodexId(options.resumeSessionId) ? options.resumeSessionId : undefined;
+            if (explicitAction && explicitAction !== 'new' && !session) {
+                return {
+                    status: 'failed',
+                    exitCode: null,
+                    processExitConfirmed: true,
+                    usedSessionMode: explicitAction,
+                    usedResume: explicitAction === 'resume',
+                    error: '无效的 Codex 会话 ID'
+                };
+            }
+            const action: CodexSessionMode = session ? (explicitAction ?? 'resume') : 'new';
             let fallbackReason: string | undefined;
             if (session) {
-                const attempt = await this.executeOnce(options, active, outputSchema, session);
-                if (!attempt.resumeFailed || !attempt.outcome.processExitConfirmed || attempt.outcome.status !== 'failed'
+                const attempt = await this.executeOnce(options, active, outputSchema, action, session);
+                if (!attempt.attachFailed || !attempt.outcome.processExitConfirmed || attempt.outcome.status !== 'failed'
                     || !options.fallbackPrompt || active.cancelled) return attempt.outcome;
                 fallbackReason = attempt.outcome.error;
+                const actionLabel = action === 'fork' ? '分叉' : '续接';
                 await options.onEvent?.(
-                    JSON.stringify({ type: 'branch_lens.resume_fallback', reason: fallbackReason }),
-                    { ts: new Date().toISOString(), kind: 'status', text: `无法续接 Codex 会话（${fallbackReason}），将新建会话并附上完整上下文` }
+                    JSON.stringify({ type: `branch_lens.${action}_fallback`, reason: fallbackReason }),
+                    { ts: new Date().toISOString(), kind: 'status', text: `无法${actionLabel} Codex 会话（${fallbackReason}），将新建会话并附上完整上下文` }
                 );
             }
 
-            const fresh = options.resumeSessionId && options.fallbackPrompt
-                ? { ...options, prompt: options.fallbackPrompt, images: options.fallbackImages ?? options.images }
+            const fresh = session && options.fallbackPrompt
+                ? { ...options, sessionAction: 'new' as const, resumeSessionId: undefined, prompt: options.fallbackPrompt, images: options.fallbackImages ?? options.images }
                 : options;
-            const { outcome } = await this.executeOnce(fresh, active, outputSchema);
+            const { outcome } = await this.executeOnce(fresh, active, outputSchema, 'new');
             return fallbackReason ? { ...outcome, fallbackReason } : outcome;
         }
         finally {
@@ -191,8 +201,9 @@ export class CodexAdapter implements AgentAdapter {
     }
 
     private async executeOnce(
-        options: AppServerRunOptions, active: ActiveCodexProcess, outputSchema: unknown, resumeId?: string
-    ): Promise<{ outcome: CodexRunOutcome; resumeFailed?: boolean }> {
+        options: AppServerRunOptions, active: ActiveCodexProcess, outputSchema: unknown,
+        action: CodexSessionMode, sessionId?: string
+    ): Promise<{ outcome: CodexRunOutcome; attachFailed?: boolean }> {
         if (active.cancelled) return { outcome: { status: 'cancelled', exitCode: null, processExitConfirmed: true } };
         const repoPath = options.repoPath || options.worktreePath;
         const mcpArgs = options.enableMcp ? options.mcpConfigArgs ?? buildCodexMcpConfigArgs() : [];
@@ -258,7 +269,7 @@ export class CodexAdapter implements AgentAdapter {
         timer.unref();
 
         const model = options.model ?? DEFAULT_CODEX_MODEL;
-        let resuming = false;
+        let attaching = false;
         try {
             const effort = options.reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT;
             await rpc.request('initialize', {
@@ -267,12 +278,25 @@ export class CodexAdapter implements AgentAdapter {
             rpc.initialized();
             const common = { model, sandbox: options.sandbox, approvalPolicy: 'never' };
             type ThreadResult = { thread: { id: string } };
-            if (resumeId) {
-                rpc.threadId = resumeId;
-                resuming = true;
-                const { thread } = await rpc.request<ThreadResult>('thread/resume', { ...common, threadId: resumeId, cwd: options.worktreePath });
+            if (action === 'resume' && sessionId) {
+                attaching = true;
+                const { thread } = await rpc.request<ThreadResult>('thread/resume', { ...common, threadId: sessionId, cwd: options.worktreePath });
+                attaching = false;
                 rpc.threadId = thread.id;
-                resuming = false;
+            }
+            else if (action === 'fork' && sessionId) {
+                attaching = true;
+                const { thread } = await rpc.request<ThreadResult>('thread/fork', {
+                    ...common, threadId: sessionId, cwd: repoPath, ephemeral: false,
+                    config: { model_reasoning_effort: effort }
+                });
+                attaching = false;
+                if (!isSafeCodexId(thread?.id) || thread.id === sessionId) {
+                    throw new Error('Codex 分叉未返回新的子会话 ID');
+                }
+                rpc.threadId = thread.id;
+                enqueue(() => options.onSessionId?.(thread.id));
+                await rpc.request('thread/name/set', { threadId: thread.id, name: 'threadName' in options ? options.threadName : `[枝镜] ${options.title || options.taskId}` });
             }
             else {
                 const { thread } = await rpc.request<ThreadResult>('thread/start', {
@@ -324,7 +348,8 @@ export class CodexAdapter implements AgentAdapter {
         await queue;
 
         const outcome: CodexRunOutcome = {
-            status: 'failed', exitCode: exit.code, codexPid: pid, codexSessionId: rpc.threadId, usedResume: !!resumeId,
+            status: 'failed', exitCode: exit.code, codexPid: pid, codexSessionId: rpc.threadId,
+            usedResume: action === 'resume', usedSessionMode: action,
             processExitConfirmed: !terminationError
         };
         if (terminationError) {
@@ -360,7 +385,7 @@ export class CodexAdapter implements AgentAdapter {
                 outcome.error = `保存 Codex 结果失败：${(error as Error).message}`;
             }
         }
-        return { outcome, resumeFailed: resuming && !rpc.hadWorkProgress && !timedOut };
+        return { outcome, attachFailed: attaching && !rpc.hadWorkProgress && !timedOut };
     }
 }
 

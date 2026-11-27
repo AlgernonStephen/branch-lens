@@ -38,6 +38,7 @@ import {
 } from './taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './verify.js';
 import type { AgentAdapter } from './adapters/codex.js';
+import { isCodexSessionMode, isSafeCodexId, sessionTitle } from './sessionBinding.js';
 import {
     type AcceptTaskRequest,
     type AcceptTaskResult,
@@ -49,6 +50,7 @@ import {
     type CreateTaskRequest,
     type FollowUpTaskRequest,
     type RejectTaskPlanRequest,
+    type RepoOverrideConfig,
     type TaskKind,
     type TaskStatus
 } from '../types.js';
@@ -56,6 +58,25 @@ import {
 const VALID_KINDS = new Set<TaskKind>(['visual-fix', 'code-change', 'cleanup', 'review']);
 type TaskDraft = Omit<AgentTask, 'id' | 'taskBranch'>;
 type DraftQueueEntry = Omit<QueuedTaskEntry, 'taskId'>;
+
+function resolveSessionBinding(req: CreateTaskRequest, config: RepoOverrideConfig) {
+    if (req.sessionMode !== undefined && !isCodexSessionMode(req.sessionMode))
+        throw new HttpError(400, '无效的 Codex 会话模式，仅支持 new、fork 或 resume');
+    const defaultMode = config.codexSessionId ? config.codexSessionMode : undefined;
+    const sessionMode = req.sessionMode ?? defaultMode ?? 'new';
+    if (sessionMode === 'new') return { sessionMode };
+    if (req.baseSessionId !== undefined && typeof req.baseSessionId !== 'string')
+        throw new HttpError(400, '无效的 Codex 对话 ID');
+    const baseSessionId = req.baseSessionId?.trim() || config.codexSessionId?.trim();
+    if (!baseSessionId)
+        throw new HttpError(400, '选择分叉或续接模式时，请先指定要关联的 Codex 对话');
+    if (!isSafeCodexId(baseSessionId))
+        throw new HttpError(400, '无效的 Codex 对话 ID');
+    if (req.baseSessionTitle !== undefined && typeof req.baseSessionTitle !== 'string')
+        throw new HttpError(400, 'Codex 对话标题必须为字符串');
+    const title = req.baseSessionTitle?.trim() || (baseSessionId === config.codexSessionId ? config.codexSessionTitle : '');
+    return { sessionMode, baseSessionId, ...(title ? { baseSessionTitle: sessionTitle(title) } : {}) };
+}
 
 export interface TaskCommitHooks {
     beforeLockCheck?: (taskId: string) => Promise<void>;
@@ -232,11 +253,14 @@ export class TaskRunner {
         }
         const attempts = parseRaceAttempts(req);
         const { draft, entry } = await this.prepareTask(repoPath, req);
+        const raceDraft = draft.sessionMode === 'resume' && draft.baseSessionId
+            ? { ...draft, sessionMode: 'fork' as const }
+            : draft;
         const raceId = generateTaskId();
         const drafts = attempts.map(({ label, instructionSuffix, ...overrides }, raceIndex) => {
             const titleSuffix = ` · ${label}`;
             return {
-                ...draft, ...overrides,
+                ...raceDraft, ...overrides,
                 title: draft.title.slice(0, 80 - titleSuffix.length).trimEnd() + titleSuffix,
                 instruction: instructionSuffix
                     ? `${draft.instruction}\n\n【${label} 方向要求】\n${instructionSuffix}`
@@ -287,6 +311,8 @@ export class TaskRunner {
             throw new HttpError(404, `源分支「${sourceRef}」不存在`);
         }
 
+        const repoConfig = (await this.store.read()).repoConfigs[root] ?? {};
+        const binding = resolveSessionBinding(req, repoConfig);
         const hash = repoHash(root);
         const now = new Date().toISOString();
         const { pickedElements, ...context } = req.context ?? {};
@@ -308,6 +334,7 @@ export class TaskRunner {
             worktreePath: null,
             context: nextContext,
             mode: effectiveMode,
+            ...binding,
             agent: 'codex',
             status: 'draft',
             codexPid: null,

@@ -11,6 +11,7 @@ type Message =
     | { method: 'initialize'; params: unknown }
     | { method: 'initialized' }
     | { method: 'thread/start'; params: ThreadParams & { ephemeral: boolean; config: { model_reasoning_effort: string } } }
+    | { method: 'thread/fork'; params: ThreadParams & { threadId: string; ephemeral: boolean; config: { model_reasoning_effort: string } } }
     | { method: 'thread/name/set'; params: { threadId: string; name: string } }
     | { method: 'thread/unsubscribe'; params: { threadId: string } }
     | { method: 'thread/resume'; params: ThreadParams & { threadId: string } }
@@ -32,7 +33,7 @@ export async function readCodexTraffic(file: string, { includeCwdRestore = false
     const opened = new Set<number>();
     return entries.filter(entry => {
         if (entry.method === 'thread/unsubscribe') return false;
-        if (entry.method !== 'thread/start' && entry.method !== 'thread/resume') return true;
+        if (entry.method !== 'thread/start' && entry.method !== 'thread/fork' && entry.method !== 'thread/resume') return true;
         const restore = entry.method === 'thread/resume' && opened.has(entry.pid)
             && entry.params.cwd === entry.cwd && entry.params.sandbox === 'read-only';
         opened.add(entry.pid);

@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { AgentConfig, AiConfigInput, AppConfigResponse, CodexReasoningEffort, ExplainSourceMode, RecentRepoItem, RepoAuthConfig, RepoOverrideConfig } from '../types.js';
 import { findChrome } from '../ai/capture.js';
+import { isCodexSessionMode, isSafeCodexId, sessionTitle } from '../agent/sessionBinding.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
 export const DEFAULT_CODEX_REASONING_EFFORT = 'high';
@@ -178,7 +179,7 @@ export class ConfigStore {
     }
     async update(input: {
         ai?: Partial<AiConfigInput>;
-        repoConfig?: RepoOverrideConfig;
+        repoConfig?: Omit<RepoOverrideConfig, 'codexSessionMode'> & { codexSessionMode?: RepoOverrideConfig['codexSessionMode'] | '' };
         agent?: Partial<AgentConfig>;
     }) {
         const c = await this.read();
@@ -193,13 +194,35 @@ export class ConfigStore {
             c.ai = normalizeAi({ ...c.ai, ...ai });
         }
         if (input.repoConfig) {
-            const patch = input.repoConfig;
-            if (patch.routeParams !== undefined) stringMap(patch.routeParams, '路由参数');
-            if (patch.auth !== undefined) validateAuth(patch.auth);
+            const { codexSessionMode, codexSessionId, codexProjectId, codexSessionTitle, ...rest } = input.repoConfig;
+            if (rest.routeParams !== undefined) stringMap(rest.routeParams, '路由参数');
+            if (rest.auth !== undefined) validateAuth(rest.auth);
             if (c.activeRepoPath) {
                 const previous = c.repoConfigs[c.activeRepoPath];
-                const next = { ...previous, ...patch };
-                if (patch.auth) next.auth = { ...previous?.auth, ...patch.auth };
+                const next: RepoOverrideConfig = { ...previous, ...rest };
+                if (rest.auth) next.auth = { ...previous?.auth, ...rest.auth };
+                if (codexSessionMode === '') delete next.codexSessionMode;
+                else if (codexSessionMode !== undefined) {
+                    if (!isCodexSessionMode(codexSessionMode))
+                        throw new Error('无效的 Codex 会话模式，仅支持 new、fork 或 resume');
+                    next.codexSessionMode = codexSessionMode;
+                }
+                for (const [key, id, label] of [
+                    ['codexProjectId', codexProjectId, '项目'],
+                    ['codexSessionId', codexSessionId, '对话']
+                ] as const) {
+                    if (id === '') delete next[key];
+                    else if (id !== undefined) {
+                        if (!isSafeCodexId(id)) throw new Error(`无效的 Codex ${label} ID`);
+                        next[key] = id;
+                    }
+                }
+                if (codexSessionTitle !== undefined) {
+                    if (typeof codexSessionTitle !== 'string') throw new Error('Codex 对话标题必须为字符串');
+                    const title = sessionTitle(codexSessionTitle);
+                    if (title) next.codexSessionTitle = title;
+                    else delete next.codexSessionTitle;
+                }
                 c.repoConfigs[c.activeRepoPath] = next;
             }
         }

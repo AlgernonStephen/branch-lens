@@ -257,7 +257,44 @@ export interface RepoAuthConfig {
   autoLogin?: { url: string; bodyJson: string; tokenPath?: string; storageKey?: string };
 }
 
+export type CodexSessionMode = 'new' | 'fork' | 'resume';
+
+export interface CodexProjectInfo {
+  id: string;
+  name: string;
+  roots: string[];
+  matchedCurrentRepo: boolean;
+}
+
+export interface CodexSessionInfo {
+  id: string;
+  title: string;
+  preview?: string;
+  cwd: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  gitBranch?: string | null;
+  model?: string | null;
+  source?: string;
+  updatedAt: string;
+  matchedCurrentRepo: boolean;
+}
+
+export interface CodexSessionsResponse {
+  available: boolean;
+  codexHome: string;
+  repoPath: string;
+  matchedProjects: CodexProjectInfo[];
+  allProjects: CodexProjectInfo[];
+  sessions: CodexSessionInfo[];
+  warning?: string;
+}
+
 export interface RepoOverrideConfig {
+  codexProjectId?: string;
+  codexSessionMode?: CodexSessionMode;
+  codexSessionId?: string;
+  codexSessionTitle?: string;
   devCommand?: string;
   installCommand?: string;
   copyFiles?: string[];
@@ -716,6 +753,10 @@ export interface AgentTask {
   status: TaskStatus;
   codexSessionId?: string;
   codexPid?: number | null;
+  sessionMode?: CodexSessionMode;
+  baseSessionId?: string;
+  baseSessionTitle?: string;
+  usedSessionMode?: CodexSessionMode;
   processExitConfirmed?: boolean;
   /** Markdown 格式方案文本（由 planStructured 渲染或模型原文） */
   plan?: string;
@@ -781,6 +822,9 @@ export interface AgentEventBrief {
 }
 
 export interface CreateTaskRequest {
+  sessionMode?: CodexSessionMode;
+  baseSessionId?: string;
+  baseSessionTitle?: string;
   kind: TaskKind;
   title?: string;
   instruction: string;

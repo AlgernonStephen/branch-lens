@@ -77,7 +77,7 @@ interface PromptInput {
     enableMcp: boolean;
 }
 
-type TaskPrompt = Pick<CodexRunOptions, 'prompt' | 'images' | 'resumeSessionId' | 'fallbackPrompt' | 'fallbackImages'>;
+type TaskPrompt = Pick<CodexRunOptions, 'prompt' | 'images' | 'fallbackPrompt' | 'fallbackImages'>;
 
 export async function buildTaskPrompt(input: PromptInput): Promise<TaskPrompt> {
     const { stage, task, screenshots, contextMdPath, typecheckCommand } = input;
@@ -110,7 +110,7 @@ export async function buildTaskPrompt(input: PromptInput): Promise<TaskPrompt> {
                 path.join(dataHome(), 'cache', task.repoHash, key, name)))
             : [];
         const fallbackPrompt = `请先阅读 ${contextMdPath} 了解原任务上下文（原始要求：${task.instruction}），然后按以下追问反馈继续在当前目录修改：\n\n${prompt}`;
-        return { prompt, images, resumeSessionId: task.codexSessionId, fallbackPrompt, fallbackImages: images.length ? images : screenshots };
+        return { prompt, images, fallbackPrompt, fallbackImages: images.length ? images : screenshots };
     }
 
     const template = await loadPromptTemplate('execute.prompt.md');
@@ -118,7 +118,7 @@ export async function buildTaskPrompt(input: PromptInput): Promise<TaskPrompt> {
     if (stage === 'execute' && task.codexSessionId) {
         return {
             prompt: renderTemplate(template, { ...scope, resumed: true, hasImages: false, editedPlan: task.editedPlan }),
-            images: [], resumeSessionId: task.codexSessionId, fallbackPrompt: full, fallbackImages: screenshots
+            images: [], fallbackPrompt: full, fallbackImages: screenshots
         };
     }
     return { prompt: full, images: screenshots };

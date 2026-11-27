@@ -4,9 +4,9 @@ import { saveBranchReport } from '../store/branchReportStore.js';
 import { renderBranchReportMarkdown } from '../store/branchReportMarkdown.js';
 import { inspectRepo } from '../git/tree.js';
 import { isCurrentProcessRuntimeLive } from '../mcp/runtime.js';
-import type { AgentEventBrief, AgentTask, BranchChangeReport, PickedElement, TaskCompletionIntent, TaskStatus, TaskVerification } from '../types.js';
+import type { AgentEventBrief, AgentTask, BranchChangeReport, CodexSessionMode, PickedElement, TaskCompletionIntent, TaskStatus, TaskVerification } from '../types.js';
 import type { TaskRunnerOptions } from './taskRunner.js';
-import type { CodexStructuredResult } from './adapters/codex.js';
+import type { CodexRunOutcome, CodexStructuredResult } from './adapters/codex.js';
 import { CANCELLABLE_TASK_STATUSES } from './stateMachine.js';
 import { generateContextBundle } from './contextBundle.js';
 import { getPromptFilePath } from './prompts/loader.js';
@@ -26,6 +26,31 @@ export interface QueuedTaskEntry {
     followUpMessage?: string;
     attachVerification?: boolean;
     expectedOldBranchSha?: string;
+}
+
+function sessionForStage(task: AgentTask, stage: ExecutionStage): { sessionAction: CodexSessionMode; resumeSessionId?: string } {
+    if (task.codexSessionId && (stage === 'execute' || stage === 'follow-up'
+        || (stage === 'plan' && (task.sessionMode === 'fork' || task.sessionMode === 'resume')))) {
+        return { sessionAction: 'resume', resumeSessionId: task.codexSessionId };
+    }
+    if ((stage === 'plan' || stage === 'direct') && !task.codexSessionId && !task.usedSessionMode
+        && (task.sessionMode === 'fork' || task.sessionMode === 'resume') && task.baseSessionId) {
+        return { sessionAction: task.sessionMode, resumeSessionId: task.baseSessionId };
+    }
+    return { sessionAction: 'new' };
+}
+
+function sessionAfterRun(task: AgentTask, action: CodexSessionMode, outcome: CodexRunOutcome) {
+    // 回退后旧线程不再代表任务当前会话，即使新 CLI 没有输出线程 ID。
+    if (outcome.fallbackReason) {
+        return { usedSessionMode: 'new' as const, codexSessionId: outcome.codexSessionId };
+    }
+    return {
+        usedSessionMode: action === 'resume' && task.codexSessionId
+            ? task.usedSessionMode ?? outcome.usedSessionMode
+            : outcome.usedSessionMode,
+        codexSessionId: outcome.codexSessionId ?? (action === 'resume' ? task.codexSessionId : undefined)
+    };
 }
 
 interface TaskLifecycle {
@@ -259,6 +284,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             });
         }
 
+        const session = sessionForStage(task, stage);
         const prompt = await buildTaskPrompt({
             stage, task, contextMdPath, screenshots, typecheckCommand, baseBranch: treeInfo.baseBranch,
             followUpMessage: entry.followUpMessage, attachVerification: entry.attachVerification, enableMcp
@@ -271,7 +297,11 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         }
 
         const outcome = await options.adapter.run({
-            ...prompt, taskId, repoPath, title: task.title, worktreePath, enableMcp, schemaPath,
+            ...prompt,
+            ...session,
+            fallbackPrompt: prompt.fallbackPrompt ?? (session.resumeSessionId ? prompt.prompt : undefined),
+            fallbackImages: prompt.fallbackImages ?? (session.resumeSessionId ? prompt.images : undefined),
+            taskId, repoPath, title: task.title, worktreePath, enableMcp, schemaPath,
             sandbox: planning || task.kind === 'review' ? 'read-only' : 'workspace-write',
             model: task.modelOverride || agentConfig.codexModel,
             reasoningEffort: task.reasoningEffortOverride || agentConfig.codexReasoningEffort,
@@ -290,9 +320,12 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         });
         currentCodexPid = outcome.codexPid ?? currentCodexPid;
         processExitConfirmed = outcome.processExitConfirmed;
+        const sessionUpdate = sessionAfterRun(task, session.sessionAction, outcome);
+        task = await save(sessionUpdate);
         const processInfo = {
-            codexPid: currentCodexPid, processExitConfirmed,
-            codexSessionId: outcome.codexSessionId || task.codexSessionId
+            codexPid: currentCodexPid,
+            processExitConfirmed,
+            ...sessionUpdate
         };
         if (!processExitConfirmed || outcome.terminationFailed) {
             const error = outcome.error || '终止 Codex 进程树失败，已保留临时工作区';

@@ -98,6 +98,13 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', line =
             threadId = step.threadId ?? randomUUID();
             send({ id, result: { thread: { id: threadId } } });
             return notify('thread/started', { thread: { id: threadId } });
+        case 'thread/fork':
+            if (step.forkError || process.env.FAKE_CODEX_FORK_FAIL === '1') {
+                return send({ id, error: { code: -32602, message: step.forkError || 'cannot fork selected session' } });
+            }
+            threadId = step.forkThreadId ?? step.threadId ?? randomUUID();
+            send({ id, result: { thread: { id: threadId } } });
+            return notify('thread/started', { thread: { id: threadId } });
         case 'thread/name/set':
         case 'thread/unsubscribe':
             return send({ id, result: {} });

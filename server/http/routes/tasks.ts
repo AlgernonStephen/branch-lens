@@ -3,6 +3,8 @@ import type { Hono } from 'hono';
 import type { AppContext } from '../../context.js';
 import { git, repoHash } from '../../git/tree.js';
 import { validateTaskId } from '../../agent/taskStore.js';
+import { listCodexSessions } from '../../agent/codexSessions.js';
+import { isSafeCodexId } from '../../agent/sessionBinding.js';
 import { generatePrDraft } from '../../agent/prDraft.js';
 import { HttpError } from '../errors.js';
 import type {
@@ -37,6 +39,16 @@ export function register(app: Hono, ctx: AppContext): void {
             }
         };
         return c.json(body);
+    });
+
+    app.get('/api/agent/codex-sessions', async (c) => {
+        const projectId = c.req.query('projectId');
+        if (projectId !== undefined && !isSafeCodexId(projectId)) {
+            throw new HttpError(400, '无效的 Codex 项目 ID');
+        }
+        const all = c.req.query('all');
+        const { root } = await activeRepoInfo();
+        return c.json(await listCodexSessions(root, { projectId, includeAll: all === '1' || all === 'true' }));
     });
 
     app.get('/api/tasks', async (c) => {
