@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import type { BusEvent } from '../events/bus.js';
-import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, ResponsiveMatrixResult } from '../types.js';
+import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/health' },
@@ -40,6 +40,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/tasks' },
     { method: 'POST', path: '/api/tasks' },
     { method: 'POST', path: '/api/tasks/race' },
+    { method: 'POST', path: '/api/pr-draft' },
     { method: 'GET', path: '/api/tasks/:id' },
     { method: 'POST', path: '/api/tasks/:id/approve' },
     { method: 'POST', path: '/api/tasks/:id/reject-plan' },
@@ -427,6 +428,22 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             const result = await accepted.json() as AcceptTaskResult;
             assert.equal(result.task.status, 'accepted');
             assert.deepEqual(result.rejectedSiblingIds, [tasks[1].id]);
+
+            assert.equal(result.deletedBranch, tasks[0].taskBranch);
+            assert.equal(runGit('branch', '--list', tasks[0].taskBranch), '');
+            const draftResponse = await post('/api/pr-draft', { taskId: tasks[0].id });
+            assert.equal(draftResponse.status, 200);
+            const draft = await draftResponse.json() as PrDraftResult;
+            assert.equal(draft.taskId, tasks[0].id);
+            assert.equal(draft.targetRef, tasks[0].taskBranch);
+            assert.deepEqual(draft.changedFiles, result.task.changedFiles);
+            assert.match(draft.verificationSummary!, /已跳过视觉验收/);
+            assert.ok(draft.markdown.includes('- [ ] 视觉验收通过'));
+            for (const content of [`# ${result.task.title}`, '## 变更摘要', '## 视觉验收与对比', '## 改动文件清单（1 个文件）', 'proposal.txt', '## 自检清单']) {
+                assert.ok(draft.markdown.includes(content), content);
+            }
+            assert.equal((await post('/api/pr-draft', {})).status, 400);
+            assert.equal((await app.request('/api/pr-draft', { method: 'POST' })).status, 400);
         }
         finally {
             await taskRunner.waitForIdle();

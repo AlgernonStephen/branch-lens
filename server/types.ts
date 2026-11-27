@@ -316,6 +316,35 @@ export interface DiffExplanationResult {
   createdAt: string;
 }
 
+export interface PrDraftAsset {
+  label: string;
+  kind: 'base' | 'target' | 'diff' | 'annotated';
+  url: string;
+  filePath?: string;
+}
+
+export interface PrDraftRequest {
+  taskId?: string;
+  baseRef?: string;
+  targetRef?: string;
+  annotationCacheKey?: string;
+  includeDiffExplain?: boolean;
+  saveArtifact?: boolean;
+}
+
+export interface PrDraftResult {
+  title: string;
+  markdown: string;
+  baseRef: string;
+  targetRef: string;
+  taskId?: string;
+  changedFiles: ChangedFileStat[];
+  assets: PrDraftAsset[];
+  verificationSummary?: string;
+  savedPath?: string;
+  createdAt: string;
+}
+
 export interface DiscoveredPageRoute {
   route: string;
   resolvedRoute: string;

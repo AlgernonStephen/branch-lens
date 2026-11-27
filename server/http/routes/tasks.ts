@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import type { AppContext } from '../../context.js';
 import { git, repoHash } from '../../git/tree.js';
 import { validateTaskId } from '../../agent/taskStore.js';
+import { generatePrDraft } from '../../agent/prDraft.js';
 import { HttpError } from '../errors.js';
 import type {
     AcceptTaskRequest,
@@ -11,6 +12,7 @@ import type {
     CreateRaceRequest,
     CreateTaskRequest,
     FollowUpTaskRequest,
+    PrDraftRequest,
     RejectTaskPlanRequest
 } from '../../types.js';
 
@@ -54,6 +56,12 @@ export function register(app: Hono, ctx: AppContext): void {
         const body = await readJsonObjectBody(c.req);
         const { root } = await activeRepoInfo();
         return c.json(await ctx.taskRunner.createRace(root, body as unknown as CreateRaceRequest), 201);
+    });
+
+    app.post('/api/pr-draft', async (c) => {
+        const body = await readJsonObjectBody(c.req);
+        const { root } = await activeRepoInfo();
+        return c.json(await generatePrDraft(root, body as PrDraftRequest, { store: ctx.store, taskStore: ctx.taskStore }));
     });
 
     app.get('/api/tasks/:id', async (c) => {

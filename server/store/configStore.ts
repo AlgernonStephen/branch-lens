@@ -52,15 +52,19 @@ export function validateCodexReasoningEffort(value: unknown): CodexReasoningEffo
     }
 }
 
-export async function writePrivateJson(file: string, data: unknown) {
+export async function writePrivateText(file: string, content: string) {
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {
-        await fs.writeFile(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+        await fs.writeFile(tmp, content, { mode: 0o600 });
         await fs.rename(tmp, file);
     } finally {
         await fs.rm(tmp, { force: true });
     }
+}
+
+export async function writePrivateJson(file: string, data: unknown) {
+    await writePrivateText(file, JSON.stringify(data, null, 2));
 }
 
 export function validateAutoLoginPath(url: unknown): asserts url is string {
