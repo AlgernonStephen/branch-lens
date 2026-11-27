@@ -76,9 +76,13 @@ export const SettingsModal: React.FC = () => {
     setSaveError(null);
     setSavedNotice(false);
     try {
+      const repoPayload = repoTabRef.current?.getPayload();
+      const repoCodexPayload = agentTabRef.current?.getRepoCodexPayload();
+      const mergedRepoConfig =
+        repoPayload || repoCodexPayload ? { ...repoPayload, ...repoCodexPayload } : undefined;
       await onSave({
         ai: aiTabRef.current?.getPayload(),
-        repoConfig: repoTabRef.current?.getPayload(),
+        repoConfig: mergedRepoConfig,
         agent: agentTabRef.current?.getPayload(),
       });
       setSavedNotice(true);

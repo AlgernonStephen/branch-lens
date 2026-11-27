@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   Brain,
+  Check,
+  Copy,
   FileCode2,
   Flame,
   GitCompare,
@@ -23,6 +25,7 @@ import {
 } from '../../stores';
 import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../../types';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import { copyTextToClipboard } from '../../ui/clipboard';
 import { PlanCard } from './PlanCard';
 import { RaceComparisonStrip, formatRaceLabel } from './RaceComparisonStrip';
 import { TaskActionBar } from './TaskActionBar';
@@ -110,6 +113,10 @@ export const TaskPanel: React.FC = () => {
   const [cleaningId, setCleaningId] = useState<string | null>(null);
   const [cleanupConflict, setCleanupConflict] = useState<{ taskId: string; reason: string } | null>(null);
   const [forceConfirmTask, setForceConfirmTask] = useState<AgentTask | null>(null);
+  const [copyResumeStatus, setCopyResumeStatus] = useState<{
+    taskId: string;
+    state: 'copied' | 'failed';
+  } | null>(null);
   const eventListRef = useRef<HTMLDivElement>(null);
   const detailScrollRef = useRef<HTMLDivElement>(null);
 
@@ -118,6 +125,13 @@ export const TaskPanel: React.FC = () => {
   const selectedEvents = selectedTask ? eventsByTaskId[selectedTask.id] ?? [] : [];
   const isTruncated = selectedTask ? !!truncatedByTaskId[selectedTask.id] : false;
   const maxFollowUps = config?.agent?.maxFollowUps ?? 5;
+
+  const handleCopyResumeCommand = async (task: AgentTask) => {
+    if (!task.codexSessionId) return;
+    const cmd = `codex resume ${task.codexSessionId}`;
+    const ok = await copyTextToClipboard(cmd);
+    setCopyResumeStatus({ taskId: task.id, state: ok ? 'copied' : 'failed' });
+  };
 
   const groupedList = useMemo(() => {
     const out: Array<
@@ -462,6 +476,79 @@ export const TaskPanel: React.FC = () => {
                 </div>
                 <TaskStatusBadge status={selectedTask.status} />
               </div>
+
+              {(selectedTask.sessionMode === 'fork' ||
+                selectedTask.sessionMode === 'resume' ||
+                selectedTask.codexSessionId) && (
+                <div
+                  data-task-session-binding="true"
+                  className="px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px]"
+                  style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+                >
+                  <div className="min-w-0 truncate" style={{ color: 'var(--muted)' }}>
+                    {selectedTask.sessionMode === 'fork' && selectedTask.usedSessionMode !== 'new' ? (
+                      <>
+                        <span className="font-semibold" style={{ color: 'var(--accent)' }}>
+                          分叉继承
+                        </span>
+                        <span>
+                          ：{selectedTask.baseSessionTitle || selectedTask.baseSessionId?.slice(0, 8)}
+                        </span>
+                      </>
+                    ) : selectedTask.sessionMode === 'resume' &&
+                      selectedTask.usedSessionMode !== 'new' ? (
+                      <>
+                        <span className="font-semibold" style={{ color: 'var(--accent)' }}>
+                          直接续接
+                        </span>
+                        <span>
+                          ：{selectedTask.baseSessionTitle || selectedTask.baseSessionId?.slice(0, 8)}
+                        </span>
+                      </>
+                    ) : (selectedTask.sessionMode === 'fork' ||
+                        selectedTask.sessionMode === 'resume') &&
+                      selectedTask.usedSessionMode === 'new' ? (
+                      <span style={{ color: '#d97706' }}>关联已降级为独立会话</span>
+                    ) : (
+                      <span className="mono">
+                        Codex 会话：{selectedTask.codexSessionId?.slice(0, 8)}
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedTask.codexSessionId && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyResumeCommand(selectedTask)}
+                      className="inline-flex items-center gap-1 shrink-0 mono text-[10.5px] hover:underline underline-offset-4"
+                      style={{
+                        color:
+                          copyResumeStatus?.taskId === selectedTask.id &&
+                          copyResumeStatus.state === 'failed'
+                            ? '#d97706'
+                            : 'var(--accent)',
+                      }}
+                      title={`复制并在终端续接：codex resume ${selectedTask.codexSessionId}`}
+                    >
+                      {copyResumeStatus?.taskId === selectedTask.id &&
+                      copyResumeStatus.state === 'copied' ? (
+                        <>
+                          <Check size={11} />
+                          <span>已复制</span>
+                        </>
+                      ) : copyResumeStatus?.taskId === selectedTask.id &&
+                        copyResumeStatus.state === 'failed' ? (
+                        <span>复制失败</span>
+                      ) : (
+                        <>
+                          <Copy size={11} />
+                          <span>复制 codex resume</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
 
               {selectedTask.resultSummary && (
                 <p className="leading-relaxed break-words" style={{ color: 'var(--muted)' }}>

@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Crosshair, Flame, Sparkles } from 'lucide-react';
+import { api } from '../../api';
 import { useRepoStore, useTaskStore } from '../../stores';
 import type {
   AnnotatedRegion,
   CodexReasoningEffort,
+  CodexSessionMode,
+  CodexSessionsResponse,
   PickedElement,
   RaceAttemptInput,
   TaskKind,
@@ -15,7 +18,8 @@ import {
   CODEX_REASONING_EFFORT_OPTIONS,
   DEFAULT_CODEX_MODEL,
   DEFAULT_CODEX_REASONING_EFFORT,
-} from '../settings/AgentSettingsTab';
+} from '../settings/codexPresets';
+import { CodexSessionBindingFields } from './CodexSessionBindingFields';
 
 interface RaceAttemptDraft {
   label: string;
@@ -100,6 +104,14 @@ export const TaskComposer: React.FC = () => {
   const [sourceRef, setSourceRef] = useState('');
   const [title, setTitle] = useState('');
   const [instruction, setInstruction] = useState('');
+  const [sessionMode, setSessionMode] = useState<CodexSessionMode>('new');
+  const [projectId, setProjectId] = useState('');
+  const [baseSessionId, setBaseSessionId] = useState('');
+  const [baseSessionTitle, setBaseSessionTitle] = useState('');
+  const [sessionsData, setSessionsData] = useState<CodexSessionsResponse | null>(null);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -135,9 +147,43 @@ export const TaskComposer: React.FC = () => {
     setInstruction(
       draft.defaultInstruction || buildDefaultInstruction(draft.regions, draft.pickedElements),
     );
+    const repoConfig = useRepoStore.getState().config?.repoConfig;
+    const defaultLinked =
+      repoConfig?.codexSessionId &&
+      (repoConfig.codexSessionMode === 'fork' || repoConfig.codexSessionMode === 'resume');
+    setProjectId(repoConfig?.codexProjectId || '');
+    setSessionMode(defaultLinked ? repoConfig.codexSessionMode! : 'new');
+    setBaseSessionId(defaultLinked ? repoConfig.codexSessionId || '' : '');
+    setBaseSessionTitle(defaultLinked ? repoConfig.codexSessionTitle || '' : '');
+    setSessionsError(null);
     setError(null);
     setSubmitting(false);
   }, [draft, repo?.baseBranch, branchOptions]);
+
+  useEffect(() => {
+    if (!draft) return;
+    let cancelled = false;
+    setLoadingSessions(true);
+    setSessionsError(null);
+    api
+      .getCodexSessions({
+        projectId: projectId.trim() || undefined,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setSessionsData(res);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setSessionsError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSessions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [draft, projectId, refreshNonce]);
 
   if (!draft) return null;
 
@@ -157,17 +203,31 @@ export const TaskComposer: React.FC = () => {
       setError('请选择源分支');
       return;
     }
+    if (sessionMode !== 'new' && !baseSessionId.trim()) {
+      setError('选择分叉或续接模式时，请先选择或输入要关联的 Codex 对话 ID');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       const pickedElements =
         draft.pickedElements && draft.pickedElements.length > 0 ? draft.pickedElements : undefined;
+      const racing = strategy === 'race' && kind !== 'review';
+      const effectiveSessionMode: CodexSessionMode =
+        racing && sessionMode === 'resume' ? 'fork' : sessionMode;
       const sharedPayload = {
         kind,
         title: title.trim() || undefined,
         instruction: instruction.trim(),
         sourceRef: sourceRef.trim(),
         mode,
+        sessionMode: effectiveSessionMode,
+        ...(effectiveSessionMode !== 'new'
+          ? {
+              baseSessionId: baseSessionId.trim(),
+              baseSessionTitle: baseSessionTitle.trim() || undefined,
+            }
+          : {}),
         annotationCacheKey: draft.annotationCacheKey,
         context: {
           route: draft.route,
@@ -181,7 +241,7 @@ export const TaskComposer: React.FC = () => {
         },
       };
 
-      if (strategy === 'race' && kind !== 'review') {
+      if (racing) {
         const attempts: RaceAttemptInput[] = raceAttempts.slice(0, raceCount).map((a) => ({
           ...(a.label.trim() ? { label: a.label.trim() } : {}),
           ...(a.model.trim() ? { model: a.model.trim() } : {}),
@@ -570,6 +630,25 @@ export const TaskComposer: React.FC = () => {
             </div>
           )}
         </div>
+
+        <CodexSessionBindingFields
+          compact
+          isRace={isRace}
+          data={sessionsData}
+          loading={loadingSessions}
+          error={sessionsError}
+          projectId={projectId}
+          sessionMode={sessionMode}
+          sessionId={baseSessionId}
+          sessionTitle={baseSessionTitle}
+          onProjectIdChange={setProjectId}
+          onSessionModeChange={setSessionMode}
+          onSelectSession={(id, nextTitle) => {
+            setBaseSessionId(id);
+            setBaseSessionTitle(nextTitle);
+          }}
+          onRefresh={() => setRefreshNonce((n) => n + 1)}
+        />
 
         <div>
           <label className="caps block mb-1">任务指令</label>

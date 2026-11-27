@@ -51,11 +51,11 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
   };
 
   return (
-    <div className="relative" ref={menuRef}>
+    <div className="relative min-w-0" ref={menuRef}>
       <button
         type="button"
         onClick={() => setRepoMenuOpen((v) => !v)}
-        className="bl-pill-action text-[13.5px] font-medium flex items-center gap-1.5 max-w-[190px]"
+        className="bl-pill-action text-[13.5px] font-medium flex items-center gap-1.5 max-w-[150px] xl:max-w-[185px]"
         title={repo?.repoPath || '切换项目'}
       >
         <span className="truncate">{repo ? repo.repoName : '选择仓库'}</span>

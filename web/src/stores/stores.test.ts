@@ -578,4 +578,36 @@ describe('R2 domain stores & SSE dispatch', () => {
     expect(store.get(CODE_DIFF_MODE_STORAGE_KEY)).toBe('code');
     expect(startSpy).not.toHaveBeenCalled();
   });
+
+  it('REQ-006 切换仓库时 resetCompareSelection 重置 route 与 compareTargets，并应用新仓库的 defaultRoute', async () => {
+    const treeA = makeTree([makeBranch({ ref: 'main' })]);
+    const treeB = makeTree([makeBranch({ ref: 'main' })]);
+    vi.spyOn(api, 'selectRepo')
+      .mockResolvedValueOnce({ ...treeA, repoPath: '/tmp/repo-a', repoName: 'repo-a' })
+      .mockResolvedValueOnce({ ...treeB, repoPath: '/tmp/repo-b', repoName: 'repo-b' });
+    vi.spyOn(api, 'getConfig')
+      .mockResolvedValueOnce(makeConfig({ activeRepoPath: '/tmp/repo-a', repoConfig: {} }))
+      .mockResolvedValueOnce(
+        makeConfig({ activeRepoPath: '/tmp/repo-b', repoConfig: { defaultRoute: '/workspace' } }),
+      );
+    vi.spyOn(api, 'listTasks').mockResolvedValue([]);
+    vi.spyOn(api, 'getAgentStatus').mockResolvedValue({
+      codex: { installed: true, model: 'gpt-6.2-astra' },
+    });
+
+    useCompareStore.setState({
+      route: '/stale-route',
+      compareTargets: [
+        { route: '/stale-route', label: '旧页', reason: '旧原因', noLogin: true, changedFiles: [], score: 10 },
+      ],
+    });
+
+    await useRepoStore.getState().selectRepo('/tmp/repo-a');
+    expect(useCompareStore.getState().route).toBe('/');
+    expect(useCompareStore.getState().compareTargets).toEqual([]);
+
+    useCompareStore.setState({ route: '/other-stale' });
+    await useRepoStore.getState().selectRepo('/tmp/repo-b');
+    expect(useCompareStore.getState().route).toBe('/workspace');
+  });
 });

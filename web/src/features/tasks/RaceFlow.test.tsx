@@ -53,6 +53,14 @@ describe('M4-1 多方案赛马 UI（TaskComposer + TaskPanel + RaceComparisonStr
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(api, 'getCodexSessions').mockResolvedValue({
+      available: true,
+      codexHome: '/tmp/.codex',
+      repoPath: '/tmp/demo',
+      matchedProjects: [],
+      allProjects: [],
+      sessions: [],
+    });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);

@@ -1,9 +1,35 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { api } from '../../api';
 import { useTaskStore } from '../../stores';
-import type { AgentConfig, AppConfigResponse, CodexReasoningEffort } from '../../types';
+import type {
+  AgentConfig,
+  AppConfigResponse,
+  CodexReasoningEffort,
+  CodexSessionMode,
+  CodexSessionsResponse,
+  RepoOverrideConfig,
+} from '../../types';
+import { CodexSessionBindingFields } from '../tasks/CodexSessionBindingFields';
+import {
+  CODEX_MODEL_PRESETS,
+  CODEX_REASONING_EFFORT_OPTIONS,
+  DEFAULT_CODEX_MODEL,
+  DEFAULT_CODEX_REASONING_EFFORT,
+} from './codexPresets';
+
+export {
+  CODEX_MODEL_PRESETS,
+  CODEX_REASONING_EFFORT_OPTIONS,
+  DEFAULT_CODEX_MODEL,
+  DEFAULT_CODEX_REASONING_EFFORT,
+};
 
 export interface AgentSettingsTabHandle {
   getPayload: () => Partial<AgentConfig>;
+  getRepoCodexPayload: () => Pick<
+    RepoOverrideConfig,
+    'codexProjectId' | 'codexSessionMode' | 'codexSessionId' | 'codexSessionTitle'
+  >;
 }
 
 interface AgentSettingsTabProps {
@@ -11,26 +37,6 @@ interface AgentSettingsTabProps {
   hidden: boolean;
   config: AppConfigResponse | null;
 }
-
-export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
-export const DEFAULT_CODEX_REASONING_EFFORT: CodexReasoningEffort = 'high';
-export const CODEX_MODEL_PRESETS = [
-  'gpt-6.2-astra',
-  'gpt-6.1-terra',
-  'gpt-5-codex',
-  'o3',
-] as const;
-export const CODEX_REASONING_EFFORT_OPTIONS: ReadonlyArray<{
-  id: CodexReasoningEffort;
-  label: string;
-  shortLabel: string;
-}> = [
-  { id: 'low', label: '低 (low)', shortLabel: '低' },
-  { id: 'medium', label: '中 (medium)', shortLabel: '中' },
-  { id: 'high', label: '高 (high · 默认)', shortLabel: '高' },
-  { id: 'xhigh', label: '极高 (xhigh)', shortLabel: '极高' },
-  { id: 'max', label: '最高 (max)', shortLabel: '最高' },
-];
 
 export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettingsTabProps>(
   ({ open, hidden, config }, ref) => {
@@ -42,6 +48,15 @@ export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettings
     const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(2);
     const [timeoutMinutes, setTimeoutMinutes] = useState(20);
 
+    const [codexProjectId, setCodexProjectId] = useState('');
+    const [codexSessionMode, setCodexSessionMode] = useState<CodexSessionMode>('new');
+    const [codexSessionId, setCodexSessionId] = useState('');
+    const [codexSessionTitle, setCodexSessionTitle] = useState('');
+    const [sessionsData, setSessionsData] = useState<CodexSessionsResponse | null>(null);
+    const [loadingSessions, setLoadingSessions] = useState(false);
+    const [sessionsError, setSessionsError] = useState<string | null>(null);
+    const [refreshNonce, setRefreshNonce] = useState(0);
+
     useEffect(() => {
       if (!config || !open) return;
       setCodexModel(config.agent?.codexModel || DEFAULT_CODEX_MODEL);
@@ -50,7 +65,42 @@ export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettings
       );
       setMaxConcurrentTasks(config.agent?.maxConcurrentTasks ?? 2);
       setTimeoutMinutes(config.agent?.timeoutMinutes ?? 20);
+
+      const rc = config.repoConfig || {};
+      const nextMode: CodexSessionMode =
+        rc.codexSessionMode === 'fork' || rc.codexSessionMode === 'resume'
+          ? rc.codexSessionMode
+          : 'new';
+      setCodexProjectId(rc.codexProjectId || '');
+      setCodexSessionMode(nextMode);
+      setCodexSessionId(rc.codexSessionId || '');
+      setCodexSessionTitle(rc.codexSessionTitle || '');
     }, [config, open]);
+
+    useEffect(() => {
+      if (!open || hidden || !config?.activeRepoPath) return;
+      let cancelled = false;
+      setLoadingSessions(true);
+      setSessionsError(null);
+      api
+        .getCodexSessions({
+          projectId: codexProjectId.trim() || undefined,
+        })
+        .then((res) => {
+          if (cancelled) return;
+          setSessionsData(res);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setSessionsError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingSessions(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [open, hidden, config?.activeRepoPath, codexProjectId, refreshNonce]);
 
     useImperativeHandle(
       ref,
@@ -61,8 +111,35 @@ export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettings
           maxConcurrentTasks: Math.max(1, Math.min(8, Math.round(Number(maxConcurrentTasks) || 2))),
           timeoutMinutes: Math.max(1, Math.min(120, Math.round(Number(timeoutMinutes) || 20))),
         }),
+        getRepoCodexPayload: () => {
+          const project = codexProjectId.trim();
+          const trimmedId = codexSessionId.trim();
+          if (codexSessionMode === 'new') {
+            return {
+              codexProjectId: project,
+              codexSessionMode: 'new',
+              codexSessionId: '',
+              codexSessionTitle: '',
+            };
+          }
+          return {
+            codexProjectId: project,
+            codexSessionMode,
+            codexSessionId: trimmedId,
+            codexSessionTitle: codexSessionTitle.trim(),
+          };
+        },
       }),
-      [codexModel, codexReasoningEffort, maxConcurrentTasks, timeoutMinutes],
+      [
+        codexModel,
+        codexReasoningEffort,
+        maxConcurrentTasks,
+        timeoutMinutes,
+        codexProjectId,
+        codexSessionMode,
+        codexSessionId,
+        codexSessionTitle,
+      ],
     );
 
     const activeModelDisplay = agentStatus?.codex.model || codexModel || DEFAULT_CODEX_MODEL;
@@ -206,6 +283,29 @@ export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettings
             />
           </div>
         </div>
+
+        {config?.activeRepoPath ? (
+          <CodexSessionBindingFields
+            data={sessionsData}
+            loading={loadingSessions}
+            error={sessionsError}
+            projectId={codexProjectId}
+            sessionMode={codexSessionMode}
+            sessionId={codexSessionId}
+            sessionTitle={codexSessionTitle}
+            onProjectIdChange={setCodexProjectId}
+            onSessionModeChange={setCodexSessionMode}
+            onSelectSession={(id, title) => {
+              setCodexSessionId(id);
+              setCodexSessionTitle(title);
+            }}
+            onRefresh={() => setRefreshNonce((n) => n + 1)}
+          />
+        ) : (
+          <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
+            选择仓库后，可在此配置当前仓库默认关联的 Codex 项目与历史对话。
+          </div>
+        )}
       </div>
     );
   },

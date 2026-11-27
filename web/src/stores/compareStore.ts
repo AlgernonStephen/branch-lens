@@ -291,6 +291,7 @@ registerStoreBridge({
     useCompareStore.setState({
       compareBaseRef: baseBranch,
       compareTargetRef: null,
+      route: '/',
       compareTargets: [],
       allRoutes: [],
       changeSummary: null,

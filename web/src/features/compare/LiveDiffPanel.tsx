@@ -1,6 +1,7 @@
 import React from 'react';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import type { CompareTarget, DiscoveredPageRoute } from '../../types';
+import { RouteBar } from '../shell/RouteBar';
 import { RouteCatalogPopover } from './RouteCatalogPopover';
 import type { LiveDiffSpot } from './lib/computeLiveDiffs';
 
@@ -59,19 +60,6 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
   onToggleSync,
   onClearSession,
 }) => {
-  if (
-    compareTargets.length === 0 &&
-    allRoutes.length === 0 &&
-    liveDiffs.length === 0 &&
-    !hasSavedSession &&
-    !isOnLoginScreen &&
-    !mockAuthEnabled &&
-    !canAutoLogin &&
-    !onToggleMockAuth
-  ) {
-    return null;
-  }
-
   return (
     <div
       className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-20"
@@ -80,8 +68,18 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
         background: 'var(--surface)',
       }}
     >
-      {/* 左：自动检测的改动页面直达胶囊 + 全仓页面目录 */}
-      <div className="flex items-center gap-2 flex-wrap min-w-0">
+      {/* 左：手动路由输入 + 自动检测的改动页面直达胶囊 + 全仓页面目录 */}
+      <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+        <RouteBar route={route} onRouteApply={onRouteChange} />
+
+        {(compareTargets.length > 0 || allRoutes.length > 0) && (
+          <span
+            className="h-4 w-px shrink-0"
+            style={{ background: 'var(--hair-strong)' }}
+            aria-hidden="true"
+          />
+        )}
+
         {compareTargets.length > 0 && <span className="caps shrink-0">改动直达</span>}
         {compareTargets.slice(0, 5).map((t) => {
           const active = route === t.route;

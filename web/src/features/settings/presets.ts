@@ -53,22 +53,30 @@ export const AI_PROVIDER_OPTIONS: ReadonlyArray<{ id: AiProviderType; label: str
 
 export const EXPLAIN_SOURCE_MODE_OPTIONS: ReadonlyArray<{
   id: ExplainSourceMode;
+  title: string;
+  badge: string;
   label: string;
   hint: string;
 }> = [
   {
     id: 'agent-first',
+    title: '外部 Agent 优先',
+    badge: '推荐',
     label: '外部 Agent 优先（推荐）',
     hint: '优先展示开发 Agent 上传的当前提交说明；若无报告或代码已更新，自动回退内置引擎。',
   },
   {
     id: 'agent-only',
+    title: '仅外部 Agent',
+    badge: '零 API',
     label: '仅外部 Agent（零 API）',
     hint: '仅使用开发 Agent 提供的说明文档，缺报告时降级本地静态摘要，不触发外部大模型 API 调用。',
   },
   {
     id: 'builtin',
-    label: '仅内置解读引擎',
+    title: '仅内置引擎',
+    badge: 'API / 本地',
+    label: '仅内置引擎（API / 本地）',
     hint: '忽略外部 Agent 说明，始终使用下方配置的内置模型或本机 Codex Agent 解读分支差异。',
   },
 ];

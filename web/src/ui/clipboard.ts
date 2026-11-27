@@ -24,3 +24,5 @@ export async function copyText(text: string): Promise<boolean> {
     return false;
   }
 }
+
+export const copyTextToClipboard = copyText;

@@ -5,6 +5,7 @@ import type {
   AgentStatusResponse,
   AgentTask,
   ApproveTaskPlanRequest,
+  CodexSessionsResponse,
   CreateRaceRequest,
   CreateRaceResponse,
   CreateTaskRequest,
@@ -17,6 +18,14 @@ import { request } from './client';
 
 export const tasksApi = {
   getAgentStatus: () => request<AgentStatusResponse>('/api/agent/status'),
+
+  getCodexSessions: (opts?: { projectId?: string; all?: boolean }) => {
+    const params = new URLSearchParams();
+    if (opts?.projectId) params.set('projectId', opts.projectId);
+    if (opts?.all) params.set('all', '1');
+    const qs = params.toString();
+    return request<CodexSessionsResponse>(`/api/agent/codex-sessions${qs ? `?${qs}` : ''}`);
+  },
 
   listTasks: () => request<AgentTask[]>('/api/tasks'),
 

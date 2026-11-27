@@ -502,3 +502,67 @@
   border-color: rgba(255, 255, 255, 0.16);
   box-shadow: none;
 }
+
+/* 顶栏紧凑图标按钮（如外观与主题菜单） */
+.bl-icon-pill {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+[data-style="sheet"] .bl-icon-pill {
+  padding: 0;
+}
+
+[data-style="glass"] .bl-icon-pill {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+/* 外观菜单双分段开关（液态玻璃 / 图纸纸墨 & 浅色 / 深色） */
+.bl-appearance-segment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bl-appearance-option {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--hair-strong);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  transition: all 0.18s var(--spring);
+}
+
+.bl-appearance-option:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+.bl-appearance-option[data-active="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+[data-style="glass"] .bl-appearance-option {
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-appearance-option {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
+[data-style="glass"] .bl-appearance-option[data-active="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}

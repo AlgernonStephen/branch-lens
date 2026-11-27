@@ -120,7 +120,7 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
         <div>
           <div className="caps mb-2">差异说明来源策略</div>
           <div
-            className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-stretch"
             role="radiogroup"
             aria-label="差异说明来源策略"
           >
@@ -135,9 +135,10 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
                   data-explain-source-mode={item.id}
                   data-active={active ? 'true' : undefined}
                   onClick={() => setExplainSourceMode(item.id)}
-                  className="bl-choice-btn text-left text-[11.5px]"
+                  className="bl-choice-btn bl-strategy-card w-full"
                 >
-                  {item.label}
+                  <span className="bl-strategy-title">{item.title}</span>
+                  <span className="bl-strategy-badge">{item.badge}</span>
                 </button>
               );
             })}

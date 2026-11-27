@@ -177,6 +177,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const cfg = await api.getConfig();
     set({ config: cfg });
     storeBridge.syncMockAuthEnabled?.(!!cfg.repoConfig?.auth?.mockAuthEnabled);
+    if (cfg.repoConfig?.defaultRoute) {
+      storeBridge.setDefaultRoute?.(cfg.repoConfig.defaultRoute);
+    }
     void storeBridge.loadTasks?.();
     void storeBridge.refreshAgentStatus?.();
   },

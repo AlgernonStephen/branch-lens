@@ -3,9 +3,10 @@ import React, { useEffect, useState } from 'react';
 interface RouteBarProps {
   route: string;
   onRouteApply: (route: string) => void;
+  className?: string;
 }
 
-export const RouteBar: React.FC<RouteBarProps> = ({ route, onRouteApply }) => {
+export const RouteBar: React.FC<RouteBarProps> = ({ route, onRouteApply, className }) => {
   const [routeInput, setRouteInput] = useState(route);
 
   useEffect(() => {
@@ -21,15 +22,16 @@ export const RouteBar: React.FC<RouteBarProps> = ({ route, onRouteApply }) => {
   };
 
   return (
-    <form onSubmit={submitRoute} className="hidden xl:flex items-center gap-1.5 mr-1">
+    <form onSubmit={submitRoute} className={`flex items-center gap-1.5 shrink-0 ${className || ''}`}>
       <span className="caps">路由</span>
       <input
         type="text"
         value={routeInput}
         onChange={(e) => setRouteInput(e.target.value)}
         placeholder="/"
+        title={routeInput}
         aria-label="同步路由路径"
-        className="sheet-input w-28 h-8 text-xs mono"
+        className="sheet-input w-44 sm:w-56 h-7 text-xs mono"
       />
     </form>
   );

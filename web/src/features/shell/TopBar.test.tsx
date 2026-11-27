@@ -1,0 +1,250 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../../stores';
+import { LiveDiffPanel } from '../compare/LiveDiffPanel';
+import { TopBar } from './TopBar';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 RouteBar', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const originalResizeObserver = globalThis.ResizeObserver;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    if (typeof globalThis.ResizeObserver === 'undefined') {
+      globalThis.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+    }
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    useUiStore.setState({
+      mode: 'tree',
+      theme: 'light',
+      visualStyle: 'glass',
+      logOpen: false,
+      taskPanelOpen: false,
+      settingsOpen: false,
+      settingsTab: 'ai',
+    });
+    useCompareStore.setState({ route: '/' });
+    useRepoStore.setState({
+      repo: {
+        repoPath: '/tmp/demo',
+        repoHash: 'aabbccddeeff',
+        repoName: 'demo',
+        baseBranch: 'main',
+        currentBranch: 'main',
+        framework: 'vite',
+        packageManager: 'npm',
+        detectedDevCommand: 'npm run dev',
+        branches: [],
+        instances: {},
+      },
+      config: {
+        activeRepoPath: '/tmp/demo',
+        recentRepos: [],
+        repoConfig: {},
+        ai: {
+          provider: 'none',
+          baseUrl: '',
+          model: '',
+          hasApiKey: false,
+          apiKeyMasked: '',
+          autoAnalyzeNewBranches: false,
+        },
+        agent: {
+          codexModel: 'gpt-6.2-astra',
+          codexReasoningEffort: 'xhigh',
+          maxConcurrentTasks: 2,
+          timeoutMinutes: 20,
+        },
+        chromePath: null,
+      },
+      instances: {},
+    });
+    useTaskStore.getState().resetTaskState();
+    useTaskStore.setState({
+      agentStatus: {
+        codex: {
+          installed: true,
+          version: 'codex-cli 0.172.0',
+          model: 'gpt-6.2-astra',
+          reasoningEffort: 'xhigh',
+        },
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    globalThis.ResizeObserver = originalResizeObserver;
+  });
+
+  it('TopBar 在 tree / compare / annotate 三种模式下均不再渲染同步路由输入框与平铺风格按钮', async () => {
+    for (const mode of ['tree', 'compare', 'annotate'] as const) {
+      await act(async () => {
+        useUiStore.setState({ mode });
+        root.render(<TopBar />);
+      });
+      expect(container.querySelector('input[aria-label="同步路由路径"]')).toBeNull();
+      expect(container.textContent).not.toContain('切换图纸风');
+      expect(container.textContent).not.toContain('切换液态玻璃');
+    }
+  });
+
+  it('CodexStatusPill 默认保持紧凑，点击展开详情显示版本/模型/推理强度并支持跳转 Agent 设置及 Escape 关闭', async () => {
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const pill = container.querySelector('[data-codex-state="ready"]') as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+    expect(pill.textContent?.trim()).toBe('Codex');
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => {
+      pill.click();
+    });
+
+    const dialog = container.querySelector('[role="dialog"][aria-label="Codex 状态详情"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('0.172.0');
+    expect(dialog?.textContent).toContain('gpt-6.2-astra');
+    expect(dialog?.textContent).toContain('推理强度');
+    expect(dialog?.textContent).toContain('xhigh');
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => {
+      pill.click();
+    });
+    const goSettingsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Agent 设置'),
+    );
+    expect(goSettingsBtn).toBeDefined();
+    await act(async () => {
+      goSettingsBtn!.click();
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('agent');
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('CodexStatusPill 未配置模型时默认兜底为 gpt-6.2-astra 与 high 推理强度', async () => {
+    useRepoStore.setState({ config: null });
+    useTaskStore.setState({
+      agentStatus: {
+        codex: { installed: true, version: 'codex-cli 0.172.0', model: '' },
+      },
+    });
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+    const pill = container.querySelector('[data-codex-state="ready"]') as HTMLButtonElement;
+    await act(async () => {
+      pill.click();
+    });
+    const dialog = container.querySelector('[role="dialog"][aria-label="Codex 状态详情"]');
+    expect(dialog?.textContent).toContain('gpt-6.2-astra');
+    expect(dialog?.textContent).toContain('high');
+  });
+
+  it('AppearanceMenu 合并视觉风格与明暗模式 4 套主题切换并支持 Escape 关闭', async () => {
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const trigger = container.querySelector('[data-testid="appearance-trigger"]') as HTMLButtonElement;
+    expect(trigger).not.toBeNull();
+
+    await act(async () => {
+      trigger.click();
+    });
+
+    const menu = container.querySelector('[role="menu"][aria-label="外观与主题设置"]');
+    expect(menu).not.toBeNull();
+
+    const findOpt = (label: string) =>
+      Array.from(menu!.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes(label),
+      ) as HTMLButtonElement;
+
+    await act(async () => {
+      findOpt('图纸纸墨').click();
+      findOpt('深色').click();
+    });
+    expect(useUiStore.getState().visualStyle).toBe('sheet');
+    expect(useUiStore.getState().theme).toBe('dark');
+
+    await act(async () => {
+      findOpt('液态玻璃').click();
+      findOpt('浅色').click();
+    });
+    expect(useUiStore.getState().visualStyle).toBe('glass');
+    expect(useUiStore.getState().theme).toBe('light');
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it('LiveDiffPanel 即使在无自动推荐改动页面时也始终展示 RouteBar，并可提交规范化路由', async () => {
+    const onRouteChange = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <LiveDiffPanel
+          route="/"
+          onRouteChange={onRouteChange}
+          compareTargets={[]}
+          liveDiffs={[]}
+          activeDiffIdx={0}
+          baseUrl={null}
+          targetUrl={null}
+          spotlightEnabled={true}
+          syncEnabled={true}
+          hasSavedSession={false}
+          isOnLoginScreen={false}
+          onFocusDiffSpot={vi.fn()}
+          onToggleSpotlight={vi.fn()}
+          onTriggerRescan={vi.fn()}
+          onToggleSync={vi.fn()}
+          onClearSession={vi.fn()}
+        />,
+      );
+    });
+
+    const input = container.querySelector('input[aria-label="同步路由路径"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(input, 'design-review/room');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    const form = input.closest('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(onRouteChange).toHaveBeenCalledWith('/design-review/room');
+  });
+});

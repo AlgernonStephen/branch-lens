@@ -47,6 +47,25 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(api, 'getCodexSessions').mockResolvedValue({
+      available: true,
+      codexHome: '/tmp/.codex',
+      repoPath: '/tmp/demo',
+      matchedProjects: [{ id: 'proj-1', name: 'branch-lens', roots: ['/tmp/demo'], matchedCurrentRepo: true }],
+      allProjects: [{ id: 'proj-1', name: 'branch-lens', roots: ['/tmp/demo'], matchedCurrentRepo: true }],
+      sessions: [
+        {
+          id: 'sess-history-1',
+          title: '修好顶栏布局与分支树性能',
+          cwd: '/tmp/demo',
+          projectId: 'proj-1',
+          projectName: 'branch-lens',
+          gitBranch: 'dev/agent-integration',
+          updatedAt: '2026-11-27T06:00:00.000Z',
+          matchedCurrentRepo: true,
+        },
+      ],
+    });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -263,6 +282,27 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       '[data-reasoning-effort="xhigh"]',
     ) as HTMLButtonElement;
 
+    const agentSection = container.querySelector('[data-settings-tab="agent"]')!;
+    const expectedPresets = [
+      'gpt-6.2-astra',
+      'gpt-6.2-sol',
+      'gpt-6.1-terra',
+      'gpt-6.1-sol',
+      'gpt-6-astra',
+      'gpt-6-sol',
+      'gpt-6-luna',
+    ];
+    for (const preset of expectedPresets) {
+      const btn = Array.from(agentSection.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === preset,
+      );
+      expect(btn, `预设模型按钮 ${preset} 应存在`).toBeDefined();
+    }
+    expect(agentSection.textContent).not.toContain('gpt-5-codex');
+    expect(
+      Array.from(agentSection.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'o3'),
+    ).toBeUndefined();
+
     expect(modelInput.value).toBe('gpt-6.2-astra');
     expect(highEffortBtn.getAttribute('aria-checked')).toBe('true');
 
@@ -435,11 +475,17 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       root.render(<SettingsModal />);
     });
 
-    // 1. 默认选中 agent-first，支持切换到 agent-only 与 builtin
+    // 1. 默认选中 agent-first，且展示 REQ-007 双层主标题与副标签，支持切换到 agent-only 与 builtin
     const agentFirstBtn = container.querySelector('[data-explain-source-mode="agent-first"]') as HTMLButtonElement;
     const agentOnlyBtn = container.querySelector('[data-explain-source-mode="agent-only"]') as HTMLButtonElement;
     const builtinBtn = container.querySelector('[data-explain-source-mode="builtin"]') as HTMLButtonElement;
     expect(agentFirstBtn.getAttribute('aria-checked')).toBe('true');
+    expect(agentFirstBtn.textContent).toContain('外部 Agent 优先');
+    expect(agentFirstBtn.textContent).toContain('推荐');
+    expect(agentOnlyBtn.textContent).toContain('仅外部 Agent');
+    expect(agentOnlyBtn.textContent).toContain('零 API');
+    expect(builtinBtn.textContent).toContain('仅内置引擎');
+    expect(builtinBtn.textContent).toContain('API / 本地');
 
     await act(async () => {
       builtinBtn.click();
@@ -518,5 +564,88 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       container.querySelector('[data-explain-source-mode="agent-only"]')?.getAttribute('aria-checked'),
     ).toBe('true');
     expect(container.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it('REQ-006 Agent（Codex）支持切换关联模式（分叉继承 / 直接续接 / 清空独立）并保存默认 Codex 项目与历史对话', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Agent（Codex）',
+    )!;
+    await act(async () => {
+      agentTabBtn.click();
+    });
+
+    const agentSection = container.querySelector('[data-settings-tab="agent"]')!;
+    expect(agentSection.textContent).toContain('匹配项目：branch-lens');
+
+    // 切到「分叉继承」并从下拉列表选中历史对话
+    const forkBtn = Array.from(agentSection.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('分叉继承'),
+    )!;
+    await act(async () => {
+      forkBtn.click();
+    });
+    expect(agentSection.textContent).toContain('thread/fork');
+    expect(agentSection.textContent).not.toContain('codex exec fork');
+
+    const sessionSelect = agentSection.querySelector(
+      'select[aria-label="关联 Codex 对话"]',
+    ) as HTMLSelectElement;
+    expect(sessionSelect).not.toBeNull();
+    await act(async () => {
+      sessionSelect.value = 'sess-history-1';
+      sessionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // 切到「直接续接」并提交保存
+    const resumeBtn = Array.from(agentSection.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('直接续接'),
+    )!;
+    await act(async () => {
+      resumeBtn.click();
+    });
+    expect(agentSection.textContent).toContain('thread/resume');
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        repoConfig: expect.objectContaining({
+          codexSessionMode: 'resume',
+          codexSessionId: 'sess-history-1',
+          codexSessionTitle: '修好顶栏布局与分支树性能',
+        }),
+      }),
+    );
+
+    // 切回「独立新会话」提交应清空关联会话 ID 与标题
+    const newBtn = Array.from(agentSection.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('独立新会话'),
+    )!;
+    await act(async () => {
+      newBtn.click();
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        repoConfig: expect.objectContaining({
+          codexSessionMode: 'new',
+          codexSessionId: '',
+          codexSessionTitle: '',
+        }),
+      }),
+    );
   });
 });

@@ -9,6 +9,7 @@ import type {
   CompareTargetsResponse,
   PrDraftRequest,
 } from '../../types';
+import { RouteBar } from '../shell/RouteBar';
 import { AnnotatorCanvas } from './AnnotatorCanvas';
 import { AnnotatorSidebar } from './AnnotatorSidebar';
 import type { VerificationOverlayConfig } from './RegionOverlay';
@@ -303,16 +304,26 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         </div>
       )}
 
-      {/* 改动页面直达切换条 */}
-      {compareTargets.length > 0 && (
+      {/* 路由输入与改动页面直达切换条 */}
+      {!verificationHeader && (
         <div
-          className="px-6 py-2 shrink-0 flex items-center gap-2 flex-wrap text-xs z-10"
+          className="px-6 py-2 shrink-0 flex items-center gap-2.5 flex-wrap text-xs z-10"
           style={{
             borderBottom: '1px solid var(--hair)',
             background: 'var(--surface)',
           }}
         >
-          <span className="caps shrink-0">改动页面</span>
+          <RouteBar route={route} onRouteApply={onRouteChange} />
+          {compareTargets.length > 0 && (
+            <>
+              <span
+                className="h-4 w-px shrink-0"
+                style={{ background: 'var(--hair-strong)' }}
+                aria-hidden="true"
+              />
+              <span className="caps shrink-0">改动页面</span>
+            </>
+          )}
           {compareTargets.slice(0, 6).map((t) => {
             const active = route === t.route;
             return (

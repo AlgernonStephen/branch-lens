@@ -51,6 +51,25 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(api, 'getCodexSessions').mockResolvedValue({
+      available: true,
+      codexHome: '/tmp/.codex',
+      repoPath: '/tmp/demo',
+      matchedProjects: [{ id: 'proj-1', name: 'branch-lens', roots: ['/tmp/demo'], matchedCurrentRepo: true }],
+      allProjects: [{ id: 'proj-1', name: 'branch-lens', roots: ['/tmp/demo'], matchedCurrentRepo: true }],
+      sessions: [
+        {
+          id: 'sess-base-01',
+          title: '原始功能开发对话',
+          cwd: '/tmp/demo',
+          projectId: 'proj-1',
+          projectName: 'branch-lens',
+          gitBranch: 'main',
+          updatedAt: '2026-11-27T06:00:00.000Z',
+          matchedCurrentRepo: true,
+        },
+      ],
+    });
     if (typeof globalThis.ResizeObserver === 'undefined') {
       globalThis.ResizeObserver = class {
         observe() {}
@@ -454,14 +473,31 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
     });
     expect(container.textContent).toContain('Codex 未安装');
 
-    // 2. 已安装且正常（同时显示版本与模型）
+    // 2. 已安装且正常（顶栏保持紧凑 Codex 胶囊，悬停 title 与点击弹层展示版本、模型与推理强度）
     await act(async () => {
       useTaskStore.setState({
-        agentStatus: { codex: { installed: true, version: 'codex-cli 0.165.0', model: 'gpt-6.1-terra' } },
+        agentStatus: {
+          codex: {
+            installed: true,
+            version: 'codex-cli 0.165.0',
+            model: 'gpt-6.2-astra',
+            reasoningEffort: 'high',
+          },
+        },
         tasks: [],
       });
     });
-    expect(container.textContent).toContain('Codex 0.165.0 · gpt-6.1-terra');
+    const readyBtn = container.querySelector('[data-codex-state="ready"]') as HTMLButtonElement;
+    expect(readyBtn).not.toBeNull();
+    expect(readyBtn.textContent?.trim()).toBe('Codex');
+    expect(readyBtn.getAttribute('title')).toContain('0.165.0');
+    expect(readyBtn.getAttribute('title')).toContain('gpt-6.2-astra');
+    await act(async () => {
+      readyBtn.click();
+    });
+    expect(container.textContent).toContain('0.165.0');
+    expect(container.textContent).toContain('gpt-6.2-astra');
+    expect(container.textContent).toContain('high');
 
     // 3. 最近失败任务报错含 "not supported" → 提示模型不可用，点击跳转 Agent 设置页
     await act(async () => {
@@ -578,5 +614,146 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
     ) as HTMLButtonElement;
     expect(cancelBtn.disabled).toBe(true);
     expect(container.textContent).toContain('任务正在采纳合入，无法取消');
+  });
+
+  it('REQ-006 TaskComposer 继承仓库默认会话、支持切换 new/fork/resume 与赛马 resume→fork 隔离提示，TaskPanel 展示绑定状态并复用剪贴板复制 codex resume', async () => {
+    useRepoStore.setState({
+      config: {
+        activeRepoPath: '/tmp/demo',
+        recentRepos: [],
+        repoConfig: {
+          codexProjectId: 'proj-1',
+          codexSessionMode: 'fork',
+          codexSessionId: 'sess-base-01',
+          codexSessionTitle: '原始功能开发对话',
+        },
+        ai: {
+          provider: 'none',
+          baseUrl: '',
+          model: '',
+          hasApiKey: false,
+          apiKeyMasked: '',
+          autoAnalyzeNewBranches: false,
+        },
+        chromePath: null,
+      },
+    });
+    const createSpy = vi.spyOn(api, 'createTask').mockResolvedValue(
+      makeTask('tlink', 'done', {
+        sessionMode: 'resume',
+        baseSessionId: 'sess-base-01',
+        baseSessionTitle: '原始功能开发对话',
+        usedSessionMode: 'resume',
+        codexSessionId: 'sess-base-01',
+        version: 2,
+      }),
+    );
+    const createRaceSpy = vi.spyOn(api, 'createRace').mockResolvedValue({
+      raceId: 'race-session',
+      tasks: [
+        makeTask('tr1', 'running', { raceId: 'race-session', raceIndex: 0, raceTotal: 2 }),
+        makeTask('tr2', 'running', { raceId: 'race-session', raceIndex: 1, raceTotal: 2 }),
+      ],
+    });
+
+    await act(async () => {
+      useTaskStore.getState().openComposer({
+        sourceRef: 'main',
+        regions: [],
+        defaultTitle: '延续修改样式',
+        defaultInstruction: '将按钮圆角统一为 999px',
+      });
+      root.render(<TaskComposer />);
+    });
+
+    const findBtn = (text: string) =>
+      Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes(text),
+      ) as HTMLButtonElement;
+
+    // 1. 默认继承仓库分叉配置
+    expect(findBtn('分叉继承').getAttribute('data-active')).toBe('true');
+
+    // 2. 切为「直接续接」并切到「多方案赛马」：弹出赛马将自动改为分叉继承的提示，提交 createRace 以 fork 隔离
+    await act(async () => {
+      findBtn('直接续接').click();
+      findBtn('多方案赛马').click();
+    });
+    expect(container.querySelector('[data-race-resume-notice="true"]')).not.toBeNull();
+    expect(container.textContent).toContain('自动改为「分叉继承」');
+
+    await act(async () => {
+      (container.querySelector('button[type="submit"]') as HTMLButtonElement).click();
+    });
+    expect(createRaceSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionMode: 'fork',
+        baseSessionId: 'sess-base-01',
+        baseSessionTitle: '原始功能开发对话',
+      }),
+    );
+
+    // 3. 重新打开派发弹窗：单方案下切为「直接续接」提交
+    await act(async () => {
+      useTaskStore.getState().openComposer({
+        sourceRef: 'main',
+        regions: [],
+        defaultTitle: '单方案续接',
+        defaultInstruction: '调整标题字重',
+      });
+    });
+    await act(async () => {
+      findBtn('直接续接').click();
+    });
+    await act(async () => {
+      (container.querySelector('button[type="submit"]') as HTMLButtonElement).click();
+    });
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionMode: 'resume',
+        baseSessionId: 'sess-base-01',
+        baseSessionTitle: '原始功能开发对话',
+      }),
+    );
+
+    // 4. TaskPanel 展示分叉继承状态条，复制 codex resume 成功与失败均正确反馈
+    const writeTextMock = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const forkedTask = makeTask('tfork', 'done', {
+      sessionMode: 'fork',
+      baseSessionId: 'sess-base-01',
+      baseSessionTitle: '原始功能开发对话',
+      usedSessionMode: 'fork',
+      codexSessionId: 'sess-child-99',
+      version: 3,
+    });
+    await act(async () => {
+      useTaskStore.setState({
+        tasks: [forkedTask],
+        selectedTaskId: 'tfork',
+        historyLoaded: { tfork: true },
+      });
+      root.render(<TaskPanel />);
+    });
+
+    expect(container.textContent).toContain('分叉继承');
+    expect(container.textContent).toContain('原始功能开发对话');
+
+    const copyBtn = findBtn('复制 codex resume');
+    await act(async () => {
+      copyBtn.click();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('codex resume sess-child-99');
+    expect(container.textContent).toContain('已复制');
+
+    // 第二次触发剪贴板拒绝（且 jsdom 无 execCommand 降级）→ 反馈「复制失败」
+    await act(async () => {
+      copyBtn.click();
+    });
+    expect(container.textContent).toContain('复制失败');
   });
 });
