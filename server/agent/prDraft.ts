@@ -3,9 +3,10 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { explainBranchDiff } from '../ai/diffExplain.js';
 import { classifyFile } from '../git/fileClassifier.js';
-import { getBranchDiff, git, repoHash, validRef } from '../git/tree.js';
+import { getBranchDiff, git, localBranchExists, repoHash, validRef } from '../git/tree.js';
 import { parseOptionalBoolean } from '../http/body.js';
 import { HttpError } from '../http/errors.js';
+import { getStoredBranchReport, isReportFresh, resolveBranchReport } from '../store/branchReportStore.js';
 import { dataHome, writePrivateText, type ConfigStore } from '../store/configStore.js';
 import {
     normalizeVerification, type AgentTask, type AnnotationResult, type ChangedFileStat, type DiffExplanationResult,
@@ -143,16 +144,30 @@ export async function generatePrDraft(repoPath: string, req: PrDraftRequest, dep
     const annotation = key ? await readAnnotation(hash, key) : verification?.annotation;
     const assets = annotation ? await annotationAssets(hash, annotation) : [];
     let explanation: DiffExplanationResult | undefined;
+    let attribution: { headline: string; agentName: string; attentionPoints: string[] } | undefined;
     if (!task && includeExplain && changedFiles.length) {
         try {
             explanation = await (deps.explainDiffFn ?? explainBranchDiff)(root, baseRef, targetRef, deps.store, false);
+            if (explanation.sourceKind === 'external-agent' && explanation.plainSummary && explanation.agentName) {
+                attribution = { ...explanation.plainSummary, agentName: explanation.agentName };
+            }
         } catch {
             // 讲解是可选信息，草稿仍使用已读取的 Git 差异。
+        }
+    } else if (includeExplain && (!task || (task.taskBranch && ['done', 'accepted'].includes(task.status)))
+        && (await deps.store.effectiveAi()).explainSourceMode !== 'builtin') {
+        // 采纳后任务分支可能已删除，使用任务记录中的最后一次提交恢复说明。
+        if (!task || await localBranchExists(root, targetRef)) {
+            const report = await resolveBranchReport(root, targetRef);
+            if (report && !report.stale) attribution = report;
+        } else if (task.taskBranchSha) {
+            const archived = await getStoredBranchReport(root, targetRef);
+            if (archived && isReportFresh(archived.headSha, task.taskBranchSha)) attribution = archived;
         }
     }
 
     const firstSentence = explanation?.overview.trim().split(/[。！？\r\n]|[.!?](?:\s|$)/, 1)[0];
-    const title = (task?.title || firstSentence || `${targetRef} → ${baseRef}`).replace(/\s+/g, ' ').trim();
+    const title = (task?.title || attribution?.headline || firstSentence || `${targetRef} → ${baseRef}`).replace(/\s+/g, ' ').trim();
     const lines = [`# ${inline(title)}`, '', '## 变更摘要', '', `- ${task ? '源分支' : '基准分支'}：${inline(baseRef)}`, `- 目标分支：${inline(targetRef)}`];
     if (task) {
         lines.push(`- 来源任务：${inline(task.id)}${task.raceLabel ? `（${inline(task.raceLabel)}）` : ''}`);
@@ -162,6 +177,11 @@ export async function generatePrDraft(repoPath: string, req: PrDraftRequest, dep
         }
         if (task.resultSummary) lines.push('', inline(task.resultSummary));
         if (task.notes) lines.push('', `注意点：${inline(task.notes)}`);
+    }
+    if (attribution) {
+        lines.push('', `开发说明来自 ${inline(attribution.agentName)}。`);
+        if (attribution.headline !== title) lines.push('', inline(attribution.headline));
+        if (attribution.attentionPoints.length) lines.push('', '验收要点', '', ...attribution.attentionPoints.map(point => '- ' + inline(point)));
     }
     if (explanation?.overview) lines.push('', inline(explanation.overview));
 

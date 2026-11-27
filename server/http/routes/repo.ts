@@ -7,6 +7,7 @@ import { explainBranchDiff } from '../../ai/diffExplain.js';
 import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
 import { parseOptionalBoolean, readJsonObjectBody } from '../body.js';
 import { HttpError } from '../errors.js';
+import { deleteBranchReport, listResolvedBranchReports, resolveBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
 
 export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/repo/select', async (c) => {
@@ -23,6 +24,28 @@ export function register(app: Hono, ctx: AppContext): void {
         return c.json(full);
     });
     app.get('/api/repo/tree', async (c) => c.json(await ctx.tree(true, c.req.query('refresh') === '1')));
+    app.get('/api/repo/branch-reports', async c => {
+        const root = await ctx.repo(), ref = c.req.query('ref');
+        if (ref !== undefined) return c.json(await resolveBranchReport(root, ref));
+        const heads = await git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)', 'refs/heads');
+        const branches = heads.split('\n').filter(Boolean).map(line => {
+            const [ref, sha] = line.split('\0');
+            return { ref, sha };
+        });
+        return c.json({ reports: await listResolvedBranchReports(root, [{ ref: '__working__' }, ...branches]) });
+    });
+    app.post('/api/repo/branch-reports', async c => {
+        const root = await ctx.repo();
+        const report = await saveBranchReport(root, await readJsonObjectBody(c.req));
+        await ctx.publishReportUpdate(root, report.ref);
+        return c.json({ ok: true, report }, 201);
+    });
+    app.delete('/api/repo/branch-reports', async c => {
+        const root = await ctx.repo();
+        await deleteBranchReport(root, c.req.query('ref'));
+        await ctx.publishReportUpdate(root);
+        return c.json({ ok: true });
+    });
     app.get('/api/repo/diff', async (c) => c.json(await getBranchDiff(await ctx.repo(), c.req.query('base') || '', c.req.query('target') || '', c.req.query('file'))));
     app.get('/api/repo/compare-targets', async (c) => {
         const r = await ctx.repo();

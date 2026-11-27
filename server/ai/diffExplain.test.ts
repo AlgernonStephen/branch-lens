@@ -6,7 +6,12 @@ import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'n
 import os from 'node:os';
 import path from 'node:path';
 import { ConfigStore } from '../store/configStore.js';
-import { repoHash } from '../git/tree.js';
+import { saveBranchReport, deleteBranchReport } from '../store/branchReportStore.js';
+import { analyzeBranchEvolution } from './branchAnalysis.js';
+import { explainCodeDiffWithCodex } from './codexExplain.js';
+import { testEnv } from '../test/reportFixture.js';
+import { readCodexTraffic } from '../../test/fixtures/codexTraffic.js';
+import { inspectRepo, repoHash } from '../git/tree.js';
 import type { AiConfigInput } from '../types.js';
 import { explainBranchDiff } from './diffExplain.js';
 
@@ -218,7 +223,7 @@ test('模拟 Anthropic 中文讲解，规范化字段、过滤多报文件、补
     assert.ok(prompt.length < 14500);
     t.diagnostic(`实测提示词长度 ${prompt.length} 字符`);
     assert.doesNotMatch(prompt, /片段末尾标记|文件 README\.md/);
-    const key = createHash('sha256').update(JSON.stringify(['v2', repoHash(f.repo), result.baseSha, result.targetSha, 'anthropic', 'fixture', true])).digest('hex').slice(0, 16);
+    const key = createHash('sha256').update(JSON.stringify(['v3', repoHash(f.repo), result.baseSha, result.targetSha, 'anthropic', 'fixture', true, 'agent-first'])).digest('hex').slice(0, 16);
     assert.equal(result.cacheKey, key);
     assert.deepEqual(await f.explain(), { ...result, cached: true });
     assert.equal(mock.mock.callCount(), 1);
@@ -277,4 +282,145 @@ test('服务错误与无效 JSON 返回静态讲解，切换密钥状态与模�
     assert.notEqual(badJson.cacheKey, failed.cacheKey);
     assert.deepEqual(badJson.contractChanges, noKey.contractChanges);
     assert.equal(mock.mock.callCount(), 2);
+});
+
+
+test('agent-first 优先当次外部说明，保留 Git 文件；重交、过期和删除及时生效，builtin 独立缓存', async t => {
+    const f = await fixture(t);
+    const ref = '__working__';
+    const ai = { provider: 'openai', apiKey: 'fixture', model: 'test' } as const;
+    await f.configure(ai);
+    const http = t.mock.method(globalThis, 'fetch', async () => Response.json({
+        choices: [{ message: { content: JSON.stringify({ overview: '来自 HTTP 的概述', files: [] }) } }]
+    }));
+    const report = await saveBranchReport(f.repo, { ref, source: 'mcp', agentName: '开发团队', overview: '可以查找成员。',
+        contractChanges: ['返回成员'], risks: ['核对旧入口'], attentionPoints: ['查询一个成员'] });
+    const fresh = await f.explain();
+    assert.deepEqual([fresh.aiPowered, fresh.sourceKind, fresh.agentName, fresh.reportSource, fresh.reportStale, fresh.reportSha],
+        [true, 'external-agent', '开发团队', 'mcp', false, report.headSha]);
+    assert.deepEqual([fresh.reportMarkdown, fresh.overview, fresh.contractChanges, fresh.risks],
+        [report.markdown, report.overview, report.contractChanges, report.risks]);
+    assert.equal(fresh.plainSummary?.headline, report.headline);
+    assert.ok(fresh.plainSummary?.highlights.length);
+    assert.deepEqual(fresh.plainSummary.attentionPoints, ['查询一个成员']);
+    assert.deepEqual(fresh.files.map(file => file.path), [f.api, f.ui]);
+    assert.match(fresh.files[0].afterLogic, /allMembers/);
+    assert.deepEqual(await f.explain(), { ...fresh, cached: true });
+    const updated = await saveBranchReport(f.repo, { ref, headline: '改写同一版本的说明' });
+    assert.equal((await f.explain()).plainSummary?.headline, updated.headline);
+    assert.equal(http.mock.callCount(), 0);
+
+    await f.configure({ ...ai, explainSourceMode: 'builtin' });
+    const builtin = await f.explain();
+    assert.equal(builtin.sourceKind, 'builtin-api');
+    assert.equal(builtin.reportMarkdown, undefined);
+    assert.equal(builtin.staleReport, undefined);
+    assert.equal(builtin.explainSourceMode, 'builtin');
+    await f.configure(ai);
+    await f.write(f.ui, 'export const title = "已更新";\n');
+    const fallback = await f.explain();
+    assert.equal(fallback.sourceKind, 'builtin-api');
+    assert.equal(fallback.reportStale, true);
+    assert.equal(fallback.reportSha, updated.headSha);
+    assert.equal(fallback.staleReport?.id, updated.id);
+    assert.equal(fallback.staleReport?.currentHeadSha, fallback.targetSha);
+    assert.deepEqual(await f.explain(), { ...fallback, cached: true });
+    assert.equal(http.mock.callCount(), 2);
+    await deleteBranchReport(f.repo, ref);
+    assert.equal((await f.explain()).staleReport, undefined);
+});
+
+test('agent-only 对缺失和过期报告都只生成静态解读、分支摘要，HTTP 与 Codex 调用数均为零', async t => {
+    const f = await fixture(t);
+    const log = path.join(path.dirname(f.repo), 'traffic');
+    testEnv(t, 'BRANCH_LENS_CODEX_BIN', path.resolve('test/fixtures/fake-codex.mjs'));
+    testEnv(t, 'FAKE_CODEX_LOG_FILE', log);
+    const http = t.mock.method(globalThis, 'fetch', async () => { throw new Error('不应调用 HTTP'); });
+    const tree = await inspectRepo(f.repo), branch = tree.branches.find(b => b.isWorkingTree)!;
+    for (const provider of ['openai', 'codex-agent'] as const) {
+        await f.configure({ provider, apiKey: 'fixture', explainSourceMode: 'agent-only' });
+        for (const stale of [false, true]) {
+            if (stale) await saveBranchReport(f.repo, { ref: branch.ref, headSha: f.sha, headline: '旧版说明' });
+            const diff = await f.explain(true);
+            const branchAnalysis = await analyzeBranchEvolution(f.repo, branch, tree.branches, tree.baseBranch, f.store, true);
+            for (const result of [diff, branchAnalysis]) {
+                assert.deepEqual([result.sourceKind, result.aiPowered], ['static', false]);
+                assert.match(result.fallbackReason!, stale ? /旧提交/ : /尚未收到/);
+                assert.equal(result.reportStale, stale ? true : undefined);
+                assert.equal(result.reportSha, stale ? f.sha : undefined);
+            }
+            assert.equal(diff.explainSourceMode, 'agent-only');
+            assert.equal(diff.staleReport?.headline, stale ? '旧版说明' : undefined);
+        }
+        await deleteBranchReport(f.repo, branch.ref);
+    }
+    assert.equal(http.mock.callCount(), 0);
+    await assert.rejects(readFile(log), { code: 'ENOENT' });
+});
+
+test('本机 Codex 无密钥只读握手、分支与差异 Schema、配置模型与推理强度、失败降级及进程回收', async t => {
+    const f = await fixture(t);
+    const dir = path.dirname(f.repo), log = path.join(dir, 'traffic'), script = path.join(dir, 'script.json');
+    const orphan = path.join(dir, 'child.pid');
+    testEnv(t, 'BRANCH_LENS_CODEX_BIN', path.resolve('test/fixtures/fake-codex.mjs'));
+    testEnv(t, 'FAKE_CODEX_LOG_FILE', log);
+    testEnv(t, 'FAKE_CODEX_SCRIPT_FILE', script);
+    const resultJson = { overview: '只读引擎概述', contractChanges: [], risks: [], files: [] };
+    await writeFile(script, JSON.stringify([
+        { resultJson, orphanPidFile: orphan }, { resultJson: { summary: '只读分支摘要', highlights: ['已更新成员列表'], tags: ['逻辑调整'] } },
+        { turnError: '模拟错误' }, { holdMs: 5000 }
+    ]));
+    await f.store.update({ ai: { provider: 'codex-agent' }, agent: { codexModel: 'test-codex', codexReasoningEffort: 'low' } });
+    const external = await saveBranchReport(f.repo, { ref: '__working__', headline: '外部说明' });
+    const tree = await inspectRepo(f.repo), branch = tree.branches.find(b => b.isWorkingTree)!;
+    const analyze = () => analyzeBranchEvolution(f.repo, branch, tree.branches, tree.baseBranch, f.store);
+    assert.equal((await f.explain()).sourceKind, 'external-agent');
+    assert.equal((await analyze()).reportSha, external.headSha);
+    await assert.rejects(readFile(log), { code: 'ENOENT' });
+
+    // 工作区继续变化，agent-first 自动转用只读 Codex。
+    await f.write(f.ui, 'export const title = "新成员";\n');
+    const oldStatus = f.git('status', '--porcelain');
+    const diff = await f.explain();
+    assert.deepEqual([diff.sourceKind, diff.aiPowered, diff.aiModel, diff.agentName], ['builtin-agent', true, 'test-codex', 'Codex (本地只读 Agent)']);
+    assert.equal(diff.overview, resultJson.overview);
+    assert.equal(diff.staleReport?.headSha, external.headSha);
+    assert.ok(diff.plainSummary?.highlights.length);
+    assert.equal((await f.explain()).cached, true);
+    const analysis = await analyze();
+    assert.deepEqual([analysis.sourceKind, analysis.summary, analysis.usedScreenshots, analysis.reportStale], ['builtin-agent', '只读分支摘要', false, true]);
+    await f.store.update({ ai: { model: 'custom-codex' } });
+    const failed = await f.explain();
+    assert.equal(failed.sourceKind, 'static');
+    assert.equal(failed.aiPowered, false);
+    assert.match(failed.fallbackReason!, /Codex/);
+    assert.equal(failed.reportStale, true);
+    await assert.rejects(explainCodeDiffWithCodex(f.repo, branch.ref, { paths: [], patch: '' },
+        { model: 'test-codex', effort: 'low', timeoutMs: 2000 }), /Codex/);
+
+    const traffic = await readCodexTraffic(log);
+    const starts = traffic.filter(m => m.method === 'thread/start');
+    assert.equal(starts.length, 4);
+    for (const start of starts) {
+        assert.equal(start.params.sandbox, 'read-only');
+        assert.equal(start.params.approvalPolicy, 'never');
+        assert.equal(start.params.config.model_reasoning_effort, 'low');
+        assert.equal(start.params.cwd, f.repo);
+        assert.deepEqual(start.argv, ['app-server', '--stdio']);
+        assert.throws(() => process.kill(start.pid, 0), { code: 'ESRCH' });
+    }
+    const orphanPid = await readFile(orphan, 'utf8');
+    assert.throws(() => process.kill(Number(orphanPid), 0), { code: 'ESRCH' });
+    const turns = traffic.filter(m => m.method === 'turn/start');
+    for (const turn of turns) {
+        assert.equal(turn.params.approvalPolicy, 'never');
+        assert.deepEqual(turn.params.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+        assert.equal(turn.params.effort, 'low');
+    }
+    assert.equal(turns[2].params.model, 'custom-codex');
+    assert.match(turns[0].params.input[0].text, /allMembers/);
+    assert.match(JSON.stringify(turns[0].params.outputSchema), /plainSummary/);
+    assert.match(JSON.stringify(turns[1].params.outputSchema), /highlights/);
+    assert.ok(traffic.some(m => m.method === 'thread/name/set' && m.params.name.startsWith('[枝镜解读] ')));
+    assert.equal(f.git('status', '--porcelain'), oldStatus);
 });

@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
+import { reportFixture, testEnv } from '../test/reportFixture.js';
+import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, RepoTreeResponse } from '../types.js';
 import type { BusEvent } from '../events/bus.js';
 import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult } from '../types.js';
 
@@ -16,6 +18,9 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/events' },
     { method: 'POST', path: '/api/repo/select' },
     { method: 'GET', path: '/api/repo/tree' },
+    { method: 'GET', path: '/api/repo/branch-reports' },
+    { method: 'POST', path: '/api/repo/branch-reports' },
+    { method: 'DELETE', path: '/api/repo/branch-reports' },
     { method: 'GET', path: '/api/repo/diff' },
     { method: 'GET', path: '/api/repo/compare-targets' },
     { method: 'POST', path: '/api/repo/diff-explain' },
@@ -53,6 +58,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'POST', path: '/api/snapshots/batch' },
     { method: 'GET', path: '/api/assets/:kind/:hash/:folder/:filename' },
     { method: 'ALL', path: '/api/mcp/*' },
+    { method: 'POST', path: '/api/mcp/branch-reports' },
     { method: 'GET', path: '/api/mcp/tasks' },
     { method: 'GET', path: '/api/mcp/tasks/:id' },
     { method: 'GET', path: '/api/mcp/annotations/:cacheKey' },
@@ -68,6 +74,147 @@ test('路由表包含自动登录接口，兜底路由 /* 排在最后', () => {
     const actual = app.routes.map(route => ({ method: route.method, path: route.path }));
     assert.deepEqual(actual, EXPECTED_ROUTES);
     assert.deepEqual(actual[actual.length - 1], { method: 'GET', path: '/*' });
+});
+
+
+test('分支说明 HTTP 增删查、配置迁移、树节点鲜度和本机 Codex 连通检查', async t => {
+    const f = await reportFixture(t);
+    testEnv(t, 'BRANCH_LENS_CODEX_BIN', path.resolve('test/fixtures/fake-codex.mjs'));
+    const { app, store, taskRunner, bus } = createApp({ serverPort: 4950 });
+    await taskRunner.ensureRecovered();
+    await store.select(f.repo);
+    const events: BusEvent[] = [];
+    t.after(bus.subscribe(e => events.push(e)));
+    const put = (body: unknown) => app.request('/api/config', { method: 'PUT', body: JSON.stringify(body) });
+    const route = '/api/repo/branch-reports';
+    const post = (body: unknown) => app.request(route, { method: 'POST', body: JSON.stringify(body) });
+    const treeNode = async () => ((await (await app.request('/api/repo/tree')).json()) as RepoTreeResponse).branches.find(b => b.ref === 'main')!;
+    const analyze = async () => ((await (await app.request('/api/branches/analyze', {
+        method: 'POST', body: JSON.stringify({ refs: ['main'] })
+    })).json()) as BranchAnalysis[])[0];
+    const byRef = async () => await (await app.request(route + '?ref=main')).json() as BranchChangeReport | null;
+    const config = await store.read();
+    delete config.ai.explainSourceMode;
+    await store.save(config);
+    assert.equal((await store.public()).ai.explainSourceMode, 'agent-first');
+    const update = await put({ ai: { provider: 'codex-agent', explainSourceMode: 'agent-only', autoAnalyzeNewBranches: true },
+        agent: { codexModel: 'test-local' } });
+    assert.equal(update.status, 200);
+    const { ai } = await update.json() as AppConfigResponse;
+    assert.deepEqual([ai.explainSourceMode, ai.provider, ai.hasApiKey], ['agent-only', 'codex-agent', false]);
+    assert.equal((await put({ ai: { explainSourceMode: 'unknown' } })).status, 400);
+    assert.equal((await put({ ai: { model: '--invalid' } })).status, 400);
+    const connection = await app.request('/api/ai/test', { method: 'POST', body: '{}' });
+    assert.equal(connection.status, 200);
+    const probe = await connection.json() as { ok: boolean; provider: string; model: string; latencyMs: number };
+    assert.deepEqual([probe.ok, probe.provider, probe.model], [true, 'codex-agent', 'test-local']);
+    assert.ok(probe.latencyMs >= 0);
+    process.env.BRANCH_LENS_CODEX_BIN = path.join(f.dir, 'missing');
+    const unavailable = await app.request('/api/ai/test', { method: 'POST', body: '{}' });
+    assert.equal(unavailable.status, 400);
+    assert.match((await unavailable.json() as { error: string }).error, /未检测到本地 Codex CLI，请先安装并登录 Codex/);
+
+    assert.equal(await byRef(), null);
+    const missing = await app.request(route + '?ref=missing');
+    assert.equal(missing.status, 200);
+    assert.equal(await missing.json(), null);
+    assert.equal((await post({ ref: '../main', headline: '错误' })).status, 400);
+    assert.equal((await post({ ref: 'main' })).status, 400);
+    assert.equal((await post({ ref: 'main', headline: '错误', plainChanges: [{}] })).status, 400);
+    assert.equal((await post({ ref: 'main', headline: '错误', source: 'other' })).status, 400);
+    assert.equal((await app.request(route + '?ref=')).status, 400);
+    const created = await post({ ref: 'main', agentName: '接口团队', headline: '报告已就绪', overview: '可查询变更说明。' });
+    assert.equal(created.status, 201);
+    const { report } = await created.json() as { report: BranchChangeReport };
+    assert.deepEqual([report.source, report.headSha, report.overview], ['cli', f.base, '可查询变更说明。']);
+    const fresh = await byRef();
+    assert.equal(fresh?.stale, false);
+    assert.deepEqual((await (await app.request(route)).json() as { reports: BranchChangeReport[] }).reports, [fresh]);
+    const node = await treeNode();
+    assert.equal(node.agentReport?.headline, report.headline);
+    assert.equal(node.aiAnalysis?.sourceKind, 'external-agent');
+    assert.equal((await analyze()).sourceKind, 'external-agent');
+    assert.ok(events.some(e => e.type === 'analysis:update') && events.some(e => e.type === 'repo:update'));
+
+    await put({ ai: { provider: 'none', explainSourceMode: 'builtin' } });
+    const builtin = await treeNode();
+    assert.equal(builtin.agentReport?.stale, false);
+    assert.notEqual(builtin.aiAnalysis?.sourceKind, 'external-agent');
+    assert.equal((await analyze()).sourceKind, 'static');
+    await put({ ai: { provider: 'codex-agent', explainSourceMode: 'agent-only' } });
+    await f.write('src/index.ts', 'export const count = 2;\n');
+    const next = await f.commit('未更新说明');
+    assert.deepEqual([(await byRef())?.headSha, (await byRef())?.currentHeadSha], [f.base, next]);
+    assert.equal((await treeNode()).agentReport?.stale, true);
+    const stale = await analyze();
+    assert.deepEqual([stale.sourceKind, stale.reportStale, stale.reportSha], ['static', true, f.base]);
+    assert.equal((await treeNode()).aiAnalysis?.reportStale, true);
+    events.length = 0;
+    const deleted = await app.request(route + '?ref=main', { method: 'DELETE' });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(events.map(e => e.type), ['repo:update']);
+    assert.equal(await byRef(), null);
+    assert.equal((await treeNode()).agentReport, null);
+    assert.equal((await treeNode()).aiAnalysis?.reportSha, undefined);
+});
+
+
+test('自动分析可无密钥启动本地 Codex，仅调度尚无新鲜报告的分支', { timeout: 10_000 }, async t => {
+    const f = await reportFixture(t);
+    await f.run('branch', 'feature/covered');
+    await f.run('branch', 'feature/new');
+    testEnv(t, 'BRANCH_LENS_CODEX_BIN', path.resolve('test/fixtures/fake-codex.mjs'));
+    testEnv(t, 'FAKE_CODEX_RESULT_JSON', JSON.stringify({ summary: '内置分支解读', highlights: [], tags: [] }));
+    const { app, store, taskRunner, bus } = createApp({ serverPort: 4950 });
+    await taskRunner.ensureRecovered();
+    await store.select(f.repo);
+    await store.update({ ai: { provider: 'codex-agent', explainSourceMode: 'agent-first' } });
+    for (const ref of ['feature/covered', '__working__']) {
+        const res = await app.request('/api/repo/branch-reports', { method: 'POST', body: JSON.stringify({ ref, headline: '开发说明' }) });
+        assert.equal(res.status, 201);
+    }
+    const started: string[] = [];
+    const completed = new Promise<BranchAnalysis>((resolve, reject) => {
+        t.after(bus.subscribe(event => {
+            if (event.type !== 'analysis:update') return;
+            const { ref, status, analysis, error } = event.data as { ref: string; status: string; analysis: BranchAnalysis; error?: string };
+            if (status === 'analyzing') started.push(ref);
+            if (status === 'ok' && ref === 'feature/new') resolve(analysis);
+            if (status === 'error') reject(new Error(error));
+        }));
+    });
+    await app.request('/api/repo/tree');
+    assert.equal((await completed).sourceKind, 'builtin-agent');
+    assert.deepEqual(started, ['feature/new']);
+});
+
+test('报告存储失败时保留任务的完成状态与实际提交', async t => {
+    const f = await reportFixture(t);
+    const { app, store, taskRunner } = createApp({
+        serverPort: 4950,
+        codexAdapter: {
+            id: 'codex', detect: async () => ({ installed: true }), cancel: async () => false,
+            run: async options => {
+                await writeFile(path.join(options.worktreePath, 'result.txt'), '任务已交付');
+                return { status: 'succeeded', exitCode: 0, processExitConfirmed: true, structured: { summary: '交付成功' } };
+            }
+        }
+    });
+    await taskRunner.ensureRecovered();
+    await store.select(f.repo);
+    await writeFile(path.join(f.home, 'branch-reports'), '此处无法创建目录');
+    const errors = t.mock.method(console, 'error', () => {});
+    const res = await app.request('/api/tasks', { method: 'POST', body: JSON.stringify({
+        kind: 'code-change', sourceRef: 'main', title: '交付文本', instruction: '添加结果文件', mode: 'direct'
+    }) });
+    const { id } = await res.json() as { id: string };
+    await taskRunner.waitForIdle();
+    const task = await (await app.request('/api/tasks/' + id)).json() as { status: string; taskBranch: string; taskBranchSha: string; resultSummary: string };
+    assert.equal(task.status, 'done');
+    assert.equal(task.resultSummary, '交付成功');
+    assert.equal(await f.run('rev-parse', task.taskBranch), task.taskBranchSha);
+    assert.equal(await f.run('show', task.taskBranch + ':result.txt'), '任务已交付');
+    assert.ok(errors.mock.calls.some(call => String(call.arguments[0]).includes('分支说明保存失败')));
 });
 
 test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下覆盖全部 GET 与安全写接口', async () => {

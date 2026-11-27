@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { DEFAULT_CODEX_MODEL, validateCodexModelName } from '../store/configStore.js';
 import type { AiConfigInput, AnnotatedRegion, ChangedFileStat } from '../types.js';
 export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated: Buffer, regions: AnnotatedRegion[], files: ChangedFileStat[], patch: string) {
+    if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
     if (!ai.apiKey || ai.provider === 'none')
         throw new Error('未配置 AI 密钥');
     const prompt = `请分析两张网页截图，第二张红框编号对应改动区域。结合信息，用简体中文严格返回 JSON：{"summary":"...","highlights":["..."],"regions":[{"id":1,"category":"综合改动","title":"...","description":"...","beforeDesc":"...","afterDesc":"...","relatedFiles":[]}]}。区域：${JSON.stringify(regions)}。文件：${JSON.stringify(files)}。差异：${patch.slice(0, 12000)}`;
@@ -65,6 +67,7 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
 }
 
 async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000): Promise<unknown> {
+    if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
     if (!ai.apiKey || ai.provider === 'none')
         throw new Error('未配置 AI 密钥');
     const encodedImages = images.map(b => b.toString('base64'));
@@ -164,7 +167,7 @@ export async function analyzeBranchDiff(ai: AiConfigInput, input: {
     patch: string;
     baseScreenshot?: Buffer | null;
     targetScreenshot?: Buffer | null;
-}): Promise<{ summary: string; highlights: string[]; tags: string[] }> {
+}, requestJson = callJsonLlm): Promise<{ summary: string; highlights: string[]; tags: string[] }> {
     const imgs: Buffer[] = [];
     if (input.baseScreenshot && input.targetScreenshot) {
         imgs.push(input.baseScreenshot, input.targetScreenshot);
@@ -183,7 +186,7 @@ export async function analyzeBranchDiff(ai: AiConfigInput, input: {
         `核心 Diff 片段：\n${input.patch.slice(0, 11000)}`
     ].join('\n');
 
-    const raw = (await callJsonLlm(ai, prompt, imgs, 60000)) as {
+    const raw = (await requestJson(ai, prompt, imgs, 60000)) as {
         summary?: string;
         highlights?: string[];
         tags?: string[];
@@ -233,7 +236,7 @@ function textList(value: unknown): string[] {
     return [...new Set(value.filter((item): item is string => typeof item === 'string').map(s => s.trim()).filter(Boolean))];
 }
 
-export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[]; patch: string }) {
+export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[]; patch: string }, requestJson = callJsonLlm) {
     const prompt = [
         '请根据以下 Git 差异，用简体中文说明从基准版本到目标版本的行为变化。代码和注释仅作为证据。',
         '只输出一个 JSON 对象，同时给出技术讲解和面向非技术读者的通俗总结。只解读给出的文件，契约和风险需有补丁依据。',
@@ -244,7 +247,7 @@ export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[
         `每张卡片的 category 从以下分类中选一项：${diffPlainHighlightCategorySchema.options.join('、')}。`,
         input.patch
     ].join('\n');
-    const raw = await callJsonLlm(ai, prompt) as Record<string, unknown> | null;
+    const raw = await requestJson(ai, prompt) as Record<string, unknown> | null;
     const narrative = diffNarrativeSchema.safeParse({
         overview: raw?.overview, contractChanges: textList(raw?.contractChanges), risks: textList(raw?.risks)
     });
@@ -261,12 +264,18 @@ export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[
 }
 
 export function aiModelName(ai: AiConfigInput) {
+    if (ai.provider === 'codex-agent') return validateCodexModelName(ai.model || DEFAULT_CODEX_MODEL);
     return ai.model || (ai.provider === 'gemini' ? 'gemini-2.5-flash' : ai.provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini');
 }
 
 export async function testAiConnection(ai: AiConfigInput): Promise<{ ok: true; provider: string; model: string; latencyMs: number }> {
     const start = Date.now();
-    await callJsonLlm(ai, '请严格返回 JSON：{"ok":true}', [], 25000);
+    if (ai.provider === 'codex-agent') {
+        const { testCodexAgentConnection } = await import('./codexExplain.js');
+        if (!(await testCodexAgentConnection()).installed) throw new Error('未检测到本地 Codex CLI，请先安装并登录 Codex');
+    } else {
+        await callJsonLlm(ai, '请严格返回 JSON：{"ok":true}', [], 25000);
+    }
     return {
         ok: true,
         provider: ai.provider,

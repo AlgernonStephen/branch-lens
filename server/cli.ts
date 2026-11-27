@@ -7,11 +7,20 @@ import { inspectRepo } from './git/tree.js';
 import { closeBrowser } from './ai/capture.js';
 import { resolveDevMode } from './runner/proxy.js';
 import { generateMcpToken, removeRuntimeInfo, writeRuntimeInfo } from './mcp/runtime.js';
+import { runReportSubmitCli } from './cli/reportCommand.js';
 import { startMcpStdioServer } from './mcp/stdio.js';
 
 const args = process.argv.slice(2);
 
-if (args[0] === 'mcp') {
+if (args[0] === 'report' && args[1] === 'submit') {
+    try {
+        await runReportSubmitCli(args.slice(2));
+    } catch (error) {
+        console.error('提交分支说明失败：' + (error instanceof Error ? error.message : String(error)));
+        process.exitCode = 1;
+    }
+}
+else if (args[0] === 'mcp') {
     await startMcpStdioServer();
 }
 else {

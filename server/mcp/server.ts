@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { reportToolSchema } from '../store/branchReportStore.js';
 import { validateTaskId } from '../agent/taskStore.js';
 import { validateBranchRef } from '../git/hygiene.js';
 import type { AgentEventBrief, AgentTask, AnnotatedRegion, AnnotationResult } from '../types.js';
@@ -10,6 +11,7 @@ import { BranchLensMcpClient, type McpHttpClientOptions } from './client.js';
  * 严格遵循 docs/plan/PROMPT_DRAFTS.md B7 节的 MCP 工具文案。
  */
 export const MCP_TOOL_DESCRIPTIONS = {
+    submit_branch_report: '提交指定分支的开发说明。可提供 Markdown 或结构化业务变化、契约、风险与验收要点，枝镜按提交版本校验鲜度。',
     list_tasks: '列出 BranchLens 中的 Agent 任务。可以按状态过滤（例如 `awaiting`、`running`）。用于查看用户在可视化界面中给你派了哪些任务。',
     get_task: '获取单个任务的完整上下文：用户指令、视觉批注区域、点选的元素及源码位置、截图（以图片形式返回）。开始处理任务前**必须先调用**。',
     get_annotation: '获取某次视觉批注的详细结果：每个差异区域的位置、类别、改前改后描述、相关文件。',
@@ -344,6 +346,15 @@ export function createBranchLensMcpServer(options: CreateMcpServerOptions = {}):
             };
         })
     );
+
+    server.registerTool('submit_branch_report', {
+        description: MCP_TOOL_DESCRIPTIONS.submit_branch_report,
+        inputSchema: reportToolSchema.shape
+    }, async input => runTool(async () => {
+        validateRefParam(input.ref);
+        const result = await client.request('POST', '/api/mcp/branch-reports', input);
+        return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+    }));
 
     return server;
 }

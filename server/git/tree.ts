@@ -6,8 +6,11 @@ import { createReadStream, promises as fs } from 'node:fs';
 import { classifyFile, summarizeFileChanges } from './fileClassifier.js';
 import type { BranchNode, BranchDiffResponse, ChangedFileStat, CommitBrief, RepoTreeResponse } from '../types.js';
 const exec = promisify(execFile);
+export async function gitRaw(repo: string, ...args: string[]) {
+    return (await exec('git', ['-C', repo, ...args], { maxBuffer: 20 * 1024 * 1024 })).stdout;
+}
 export async function git(repo: string, ...args: string[]) {
-    return (await exec('git', ['-C', repo, ...args], { maxBuffer: 20 * 1024 * 1024 })).stdout.trimEnd();
+    return (await gitRaw(repo, ...args)).trimEnd();
 }
 
 export async function localBranchExists(repo: string, ref: string): Promise<boolean> {
@@ -22,6 +25,14 @@ export async function localBranchExists(repo: string, ref: string): Promise<bool
 }
 
 export const repoHash = (repo: string) => createHash('sha1').update(repo).digest('hex').slice(0, 12);
+export const safeRefName = (ref: string) => ref.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+export function refFileStem(ref: string): string {
+    return `${safeRefName(ref)}_${createHash('sha256').update(ref).digest('hex').slice(0, 8)}`;
+}
+export function snapshotFolder(ref: string, sha: string): string {
+    return `${refFileStem(ref)}_${sha.startsWith('working-') ? sha : sha.slice(0, 7)}`;
+}
+
 export function validRef(ref: string) {
     if (!ref || ref.startsWith('-') || /[\x00-\x20~^:?*\[\\]/.test(ref) || ref.includes('..') || ref.includes('@{'))
         throw new Error('无效的 Git 引用');
@@ -38,6 +49,8 @@ async function workingFileDigest(repo: string, file: string) {
     for await (const chunk of createReadStream(fullPath)) digest.update(chunk);
     return digest.digest('hex');
 }
+
+export class GitRefNotFoundError extends Error {}
 
 export async function resolveRefToSha(repo: string, ref: string) {
     if (ref === '__working__') {
@@ -56,7 +69,7 @@ export async function resolveRefToSha(repo: string, ref: string) {
     }
     validRef(ref);
     return git(repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`).catch(error => {
-        if (error.code === 1) throw new Error(`Git 引用不存在或未指向提交：${ref}`);
+        if (error.code === 1) throw new GitRefNotFoundError(`Git 引用不存在或未指向提交：${ref}`);
         throw error;
     });
 }

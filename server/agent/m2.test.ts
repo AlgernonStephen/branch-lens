@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
+import { resolveBranchReport } from '../store/branchReportStore.js';
 import { readCodexTraffic } from '../../test/fixtures/codexTraffic.js';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
@@ -360,6 +361,11 @@ test('M2 完整闭环：plan-first 方案 → 确认 → thread/resume 执行 �
         const doneTask = await (await app.request(`/api/tasks/${created.id}`)).json() as AgentTask;
         assert.equal(doneTask.status, 'done');
         assert.ok(doneTask.taskBranch.startsWith('bl/task-'));
+        const report = await resolveBranchReport(fx.repoDir, doneTask.taskBranch);
+        assert.deepEqual([report?.source, report?.agentName, report?.baseRef, report?.baseSha, report?.headSha, report?.stale],
+            ['task', 'Codex (BranchLens)', doneTask.sourceRef, oldSourceSha, doneTask.taskBranchSha, false]);
+        assert.match(report!.markdown, /新版欢迎语/);
+        assert.match(report!.markdown, /src\/Banner.tsx/);
         const doneVer = normalizeVerification(doneTask.verification);
         assert.equal(doneVer?.skipped, true, '纯代码任务未关联批注区域应跳过视觉验收');
         assert.match(doneVer?.reason || '', /纯代码任务|跳过/);
@@ -727,6 +733,9 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
         assert.equal(fuVer?.sideEffects.length, 0);
 
         const shaAfterFollowUp = gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFollowUp.taskBranch}`]);
+        const followUpReport = await resolveBranchReport(fx.repoDir, afterFollowUp.taskBranch);
+        assert.deepEqual([followUpReport?.headSha, followUpReport?.source, followUpReport?.overview, followUpReport?.stale],
+            [shaAfterFollowUp, 'task', '追问后已消除副作用', false]);
         assert.notEqual(shaAfterFollowUp, shaAfterFirst, '追问应提交新 commit 并推进任务分支');
         assert.equal(gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFollowUp.taskBranch}~1`]), shaAfterFirst);
 

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { PNG } from 'pngjs';
 import { git, localBranchExists, repoHash } from '../git/tree.js';
+import { saveBranchReport } from '../store/branchReportStore.js';
 import { ConfigStore, writePrivateJson } from '../store/configStore.js';
 import type { AgentTask, AnnotationResult, DiffExplanationResult, PrDraftRequest } from '../types.js';
 import { generatePrDraft, type GeneratePrDraftDeps } from './prDraft.js';
@@ -69,6 +70,25 @@ async function fixture(t: TestContext) {
         generatePrDraft(sourceDir, req, { store, taskStore, explainDiffFn });
     return { repo, home, hash, cacheDir, store, taskStore, annotation, task, draft };
 }
+
+
+test('分支与已采纳任务草稿引用新鲜报告标题、验收要点及来源，遵循 builtin 与显式关闭开关', async t => {
+    const f = await fixture(t);
+    const report = await saveBranchReport(f.repo, { ref: targetRef, agentName: '开发助手', headline: '统一卡片对齐',
+        attentionPoints: ['复核多行标题'], source: 'task' });
+    const pair = await f.draft({ baseRef, targetRef });
+    assert.equal(pair.title, report.headline);
+    for (const content of [report.headline, report.agentName, '复核多行标题']) assert.ok(pair.markdown.includes(content));
+    await f.taskStore.create({ ...f.task, status: 'accepted', taskBranchSha: report.headSha });
+    await git(f.repo, 'branch', '-D', '--', targetRef);
+    const taskDraft = await f.draft({ taskId: f.task.id });
+    assert.equal(taskDraft.title, '调整 卡片标题');
+    assert.match(taskDraft.markdown, /统一卡片对齐/);
+    assert.match(taskDraft.markdown, /复核多行标题/);
+    assert.doesNotMatch((await f.draft({ taskId: f.task.id, includeDiffExplain: false })).markdown, /开发助手/);
+    await f.store.update({ ai: { explainSourceMode: 'builtin' } });
+    assert.doesNotMatch((await f.draft({ taskId: f.task.id })).markdown, /开发助手/);
+});
 
 test('已完成任务优先使用持久化结果和批注，只为实际存在的 PNG 提供本地路径', async t => {
     const f = await fixture(t);

@@ -22,10 +22,13 @@ export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/ai/test', async (c) => {
         const body = await c.req.json().catch(() => ({}));
         const effective = await ctx.store.effectiveAi();
+        const provider = body.provider || effective.provider;
+        let model = body.model ?? (provider === 'codex-agent' && effective.provider !== provider ? undefined : effective.model);
+        if (provider === 'codex-agent' && !model) model = (await ctx.store.effectiveAgent()).codexModel;
         const probe = {
-            provider: body.provider || effective.provider,
+            provider,
             baseUrl: body.baseUrl !== undefined ? body.baseUrl : effective.baseUrl,
-            model: body.model !== undefined ? body.model : effective.model,
+            model,
             apiKey: body.apiKey && !/^\S*\*+\S*$/.test(body.apiKey) ? body.apiKey : effective.apiKey
         };
         return c.json(await testAiConnection(probe));

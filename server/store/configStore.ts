@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import type { AgentConfig, AiConfigInput, AppConfigResponse, CodexReasoningEffort, RecentRepoItem, RepoAuthConfig, RepoOverrideConfig } from '../types.js';
+import type { AgentConfig, AiConfigInput, AppConfigResponse, CodexReasoningEffort, ExplainSourceMode, RecentRepoItem, RepoAuthConfig, RepoOverrideConfig } from '../types.js';
 import { findChrome } from '../ai/capture.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
@@ -25,6 +25,7 @@ const defaults = (): Config => ({
         provider: 'gemini',
         baseUrl: 'https://generativelanguage.googleapis.com',
         model: 'gemini-2.5-flash',
+        explainSourceMode: 'agent-first',
         autoAnalyzeNewBranches: true
     },
     agent: {
@@ -50,6 +51,22 @@ export function validateCodexReasoningEffort(value: unknown): CodexReasoningEffo
         case 'low': case 'medium': case 'high': case 'xhigh': case 'max': return value;
         default: throw new Error('Codex 推理强度仅支持 low、medium、high、xhigh 或 max');
     }
+}
+
+export function validateExplainSourceMode(value: unknown): ExplainSourceMode {
+    switch (value) {
+        case 'agent-first': case 'agent-only': case 'builtin': return value;
+        default: throw new Error('解读来源仅支持 agent-first、agent-only 或 builtin');
+    }
+}
+
+function normalizeAi(ai: AiConfigInput): AiConfigInput {
+    if (!['openai', 'gemini', 'anthropic', 'codex-agent', 'none'].includes(ai.provider))
+        throw new Error('不支持的 AI 服务商');
+    if (ai.provider === 'codex-agent' && ai.model !== undefined) {
+        ai.model = typeof ai.model === 'string' && !ai.model.trim() ? '' : validateCodexModelName(ai.model);
+    }
+    return { ...ai, explainSourceMode: validateExplainSourceMode(ai.explainSourceMode === undefined ? 'agent-first' : ai.explainSourceMode) };
 }
 
 export async function writePrivateText(file: string, content: string) {
@@ -112,7 +129,8 @@ function effectiveAiConfig(a: AiConfigInput) {
                 : undefined;
     return {
         ...a,
-        apiKey: a.apiKey === undefined || a.apiKey === '' ? env : a.apiKey,
+        explainSourceMode: a.explainSourceMode || 'agent-first',
+        apiKey: a.provider === 'codex-agent' ? undefined : a.apiKey || env,
         autoAnalyzeNewBranches: a.autoAnalyzeNewBranches !== false
     };
 }
@@ -126,7 +144,7 @@ export class ConfigStore {
             return {
                 ...base,
                 ...parsed,
-                ai: { ...base.ai, ...(parsed.ai || {}) },
+                ai: normalizeAi({ ...base.ai, ...(parsed.ai?.provider === 'codex-agent' ? { model: '', baseUrl: '' } : {}), ...parsed.ai }),
                 agent: {
                     codexModel: validateCodexModelName(agent?.codexModel || DEFAULT_CODEX_MODEL),
                     codexReasoningEffort: validateCodexReasoningEffort(agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT),
@@ -168,7 +186,11 @@ export class ConfigStore {
             const ai = { ...input.ai };
             if (ai.apiKey === undefined || /^\S*\*+\S*$/.test(ai.apiKey))
                 delete ai.apiKey;
-            c.ai = { ...c.ai, ...ai };
+            if (ai.provider === 'codex-agent' && c.ai.provider !== ai.provider) {
+                ai.model ??= '';
+                ai.baseUrl ??= '';
+            }
+            c.ai = normalizeAi({ ...c.ai, ...ai });
         }
         if (input.repoConfig) {
             const patch = input.repoConfig;
@@ -247,6 +269,7 @@ export class ConfigStore {
             repoConfig: c.activeRepoPath ? c.repoConfigs[c.activeRepoPath] || {} : {},
             ai: {
                 provider: ai.provider,
+                explainSourceMode: ai.explainSourceMode,
                 baseUrl: ai.baseUrl || '',
                 model: ai.model || '',
                 hasApiKey: !!key,

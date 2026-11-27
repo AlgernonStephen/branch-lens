@@ -1,8 +1,10 @@
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
+import { saveBranchReport } from '../store/branchReportStore.js';
+import { renderBranchReportMarkdown } from '../store/branchReportMarkdown.js';
 import { inspectRepo } from '../git/tree.js';
 import { isCurrentProcessRuntimeLive } from '../mcp/runtime.js';
-import type { AgentEventBrief, AgentTask, PickedElement, TaskCompletionIntent, TaskStatus, TaskVerification } from '../types.js';
+import type { AgentEventBrief, AgentTask, BranchChangeReport, PickedElement, TaskCompletionIntent, TaskStatus, TaskVerification } from '../types.js';
 import type { TaskRunnerOptions } from './taskRunner.js';
 import type { CodexStructuredResult } from './adapters/codex.js';
 import { CANCELLABLE_TASK_STATUSES } from './stateMachine.js';
@@ -434,6 +436,30 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 needsHuman: merged.needsHuman
             }, '未产生代码改动');
             return;
+        }
+
+        if (commitRes.commitSha && commitRes.taskBranch) {
+            try {
+                const paths = commitRes.changedFiles.map(file => file.path);
+                const overview = merged.summary || `已更新 ${paths.length} 个文件。`;
+                const content = {
+                    headline: task.title, overview,
+                    plainChanges: [{ title: task.title, whatChanged: overview, userImpact: task.planStructured?.summary || overview,
+                        category: task.kind === 'visual-fix' ? '问题修复' : '体验与逻辑优化', relatedFiles: paths }],
+                    contractChanges: [], risks: task.planStructured?.risks ?? [],
+                    attentionPoints: [merged.notes, merged.needsHuman].filter(note => note !== null),
+                    affectedRoutes: task.context.route ? [task.context.route] : []
+                } satisfies Partial<BranchChangeReport>;
+                const files = commitRes.changedFiles.map(f => `- ${f.path}（+${f.additions} / -${f.deletions}）`);
+                const markdown = [renderBranchReportMarkdown(content), '## 已提交文件', '', ...files,
+                    ...(task.planStructured ? ['', '## 任务方案', '', formatPlanMarkdown(task.planStructured)] : [])].join('\n');
+                await saveBranchReport(repoPath, {
+                    ...content, markdown, source: 'task', agentName: 'Codex (BranchLens)', ref: commitRes.taskBranch,
+                    headSha: commitRes.commitSha, baseRef: task.sourceRef, baseSha: task.sourceSha
+                });
+            } catch (error) {
+                console.error(`任务 ${taskId} 已提交，分支说明保存失败`, error);
+            }
         }
 
         // 提交完成后释放仓库锁，再执行自动视觉验收。

@@ -13,6 +13,7 @@ import { verifyMcpToken } from '../../mcp/runtime.js';
 import { dataHome } from '../../store/configStore.js';
 import { HttpError } from '../errors.js';
 import type { AnnotationResult, TaskStatus } from '../../types.js';
+import { getStoredBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
 
 const VALID_TASK_STATUSES = new Set<string>(Object.keys(TASK_TRANSITIONS));
 
@@ -190,6 +191,21 @@ export function register(app: Hono, ctx: AppContext): void {
         }
         return { inst, refLabel: validRef, taskId: undefined };
     };
+
+    app.post('/api/mcp/branch-reports', async c => {
+        const body = await readJsonObjectBody(c.req);
+        const { root, hash } = await activeRepoInfo();
+        if (body.storedReportId !== undefined) {
+            if (body.repoHash !== hash) throw new HttpError(409, '活动仓库与报告仓库不同');
+            const report = await getStoredBranchReport(root, body.ref);
+            if (!report || report.id !== body.storedReportId) throw new HttpError(409, '本地报告版本已变化');
+            await ctx.publishReportUpdate(root, report.ref);
+            return c.json({ ok: true, report });
+        }
+        const report = await saveBranchReport(root, { ...body, source: 'mcp' });
+        await ctx.publishReportUpdate(root, report.ref);
+        return c.json({ ok: true, report }, 201);
+    });
 
     app.get('/api/mcp/tasks', async (c) => {
         await ctx.taskRunner.ensureRecovered();

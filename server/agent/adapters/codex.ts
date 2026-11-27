@@ -42,7 +42,7 @@ export interface CodexRunOptions {
     fallbackPrompt?: string;
     /** resume 退回新开会话时使用的附图列表（默认沿用 options.images） */
     fallbackImages?: string[];
-    /** 是否向 Codex CLI 注入 BranchLens MCP Server 及 7 个工具逐项放行配置 */
+    /** 是否向 Codex CLI 注入 BranchLens MCP Server 及工具逐项放行配置 */
     enableMcp?: boolean;
     /** 可选覆盖 MCP `-c` 参数（用于测试或自定义入口） */
     mcpConfigArgs?: string[];
@@ -52,6 +52,14 @@ export interface CodexRunOptions {
     onEvent?: (rawLine: string, brief: AgentEventBrief) => void | Promise<void>;
     onSessionId?: (sessionId: string) => void | Promise<void>;
 }
+
+type ReadOnlyExplanationOptions = Omit<CodexRunOptions, 'schemaPath' | 'resultPath'> & {
+    sandbox: 'read-only';
+    enableMcp?: false;
+    outputSchema: object;
+    threadName: string;
+};
+type AppServerRunOptions = CodexRunOptions | ReadOnlyExplanationOptions;
 
 export interface CodexRunOutcome {
     status: 'succeeded' | 'failed' | 'cancelled';
@@ -146,13 +154,13 @@ export class CodexAdapter implements AgentAdapter {
         return true;
     }
 
-    async run(options: CodexRunOptions): Promise<CodexRunOutcome> {
+    async run(options: AppServerRunOptions): Promise<CodexRunOutcome> {
         const active: ActiveCodexProcess = { cancelled: false };
         this.active.set(options.taskId, active);
         try {
             let outputSchema: unknown;
             try {
-                outputSchema = JSON.parse(await fs.readFile(options.schemaPath, 'utf8'));
+                outputSchema = 'outputSchema' in options ? options.outputSchema : JSON.parse(await fs.readFile(options.schemaPath, 'utf8'));
             }
             catch (error) {
                 return { status: 'failed', exitCode: null, processExitConfirmed: true, error: `读取 Codex 输出模式失败：${(error as Error).message}` };
@@ -183,7 +191,7 @@ export class CodexAdapter implements AgentAdapter {
     }
 
     private async executeOnce(
-        options: CodexRunOptions, active: ActiveCodexProcess, outputSchema: unknown, resumeId?: string
+        options: AppServerRunOptions, active: ActiveCodexProcess, outputSchema: unknown, resumeId?: string
     ): Promise<{ outcome: CodexRunOutcome; resumeFailed?: boolean }> {
         if (active.cancelled) return { outcome: { status: 'cancelled', exitCode: null, processExitConfirmed: true } };
         const repoPath = options.repoPath || options.worktreePath;
@@ -268,11 +276,12 @@ export class CodexAdapter implements AgentAdapter {
             }
             else {
                 const { thread } = await rpc.request<ThreadResult>('thread/start', {
-                    ...common, cwd: repoPath, ephemeral: false, config: { model_reasoning_effort: effort }
+                    ...common, cwd: repoPath, ephemeral: false,
+                    config: { model_reasoning_effort: effort, ...('outputSchema' in options ? { mcp_servers: {} } : {}) }
                 });
                 rpc.threadId = thread.id;
                 enqueue(() => options.onSessionId?.(thread.id));
-                await rpc.request('thread/name/set', { threadId: thread.id, name: `[枝镜] ${options.title || options.taskId}` });
+                await rpc.request('thread/name/set', { threadId: thread.id, name: 'threadName' in options ? options.threadName : `[枝镜] ${options.title || options.taskId}` });
             }
             const sandboxPolicy = options.sandbox === 'read-only'
                 ? { type: 'readOnly', networkAccess: false }
@@ -298,7 +307,14 @@ export class CodexAdapter implements AgentAdapter {
             catch {}
         }
         child.stdin.end();
-        scheduleTermination();
+        const explanationComplete = 'outputSchema' in options && rpc.completed;
+        if ('outputSchema' in options) {
+            // 解读轮次结果已在内存中。服务可能因派生进程持有管道而不能自行退出。
+            rpc.close();
+            await terminate();
+        } else {
+            scheduleTermination();
+        }
         const exit = await exited;
         clearTimeout(shutdownTimer);
         clearTimeout(timer);
@@ -323,7 +339,7 @@ export class CodexAdapter implements AgentAdapter {
                 ? '未检测到 codex 命令，请先安装 Codex CLI'
                 : `启动 Codex 失败：${exit.spawnError.message}`;
         }
-        else if (protocolError || exit.code !== 0) {
+        else if (protocolError || (!explanationComplete && exit.code !== 0)) {
             outcome.error = `Codex 执行失败：${protocolError?.message ?? `退出码 ${exit.code}`}${stderrText.trim() ? `\n${stderrText.trim()}` : ''}`;
         }
         else if (eventError) outcome.error = `保存任务事件失败：${eventError.message}`;
@@ -331,10 +347,10 @@ export class CodexAdapter implements AgentAdapter {
             try {
                 const text = rpc.finalMessage;
                 if (text?.trim()) {
-                    await fs.writeFile(options.resultPath, text, 'utf8');
+                    if ('resultPath' in options) await fs.writeFile(options.resultPath, text, 'utf8');
                     Object.assign(outcome, parseOutput(text.trim()));
                 }
-                else {
+                else if ('resultPath' in options) {
                     // 追问复用 resultPath，仅有 MCP 完成意图的轮次不能沿用上轮结果。
                     await fs.rm(options.resultPath, { force: true });
                 }

@@ -20,7 +20,20 @@ export interface CommitBrief {
   relativeDate: string;
 }
 
-export interface BranchAnalysis {
+export type ExplainSourceMode = 'agent-first' | 'agent-only' | 'builtin';
+export type ExplainOrigin = 'external-agent' | 'builtin-agent' | 'builtin-api' | 'static';
+export type BranchReportSource = 'mcp' | 'cli' | 'repo-file' | 'task';
+
+interface ExplanationSource {
+  sourceKind?: ExplainOrigin;
+  agentName?: string;
+  reportSource?: BranchReportSource;
+  reportMarkdown?: string;
+  reportStale?: boolean;
+  reportSha?: string;
+}
+
+export interface BranchAnalysis extends ExplanationSource {
   ref: string;
   sha: string;
   comparedToRef: string;
@@ -72,6 +85,14 @@ export interface BranchNode {
   thumbnailUrl?: string | null;
   aiSummary?: string | null;
   aiAnalysis?: BranchAnalysis | null;
+  agentReport?: {
+    agentName: string;
+    source: BranchReportSource;
+    headSha: string;
+    stale: boolean;
+    headline: string;
+    createdAt: string;
+  } | null;
   /** 若该分支为 BranchLens Agent 任务分支（bl/task-*），关联对应的任务 ID */
   taskId?: string;
 }
@@ -205,7 +226,7 @@ export interface ResponsiveMatrixResult {
   createdAt: string;
 }
 
-export type AiProviderType = 'openai' | 'gemini' | 'anthropic' | 'none';
+export type AiProviderType = 'openai' | 'gemini' | 'anthropic' | 'codex-agent' | 'none';
 
 export interface AiConfigInput {
   provider: AiProviderType;
@@ -213,6 +234,7 @@ export interface AiConfigInput {
   baseUrl?: string;
   model?: string;
   autoAnalyzeNewBranches?: boolean;
+  explainSourceMode?: ExplainSourceMode;
 }
 
 export interface AiConfigPublic {
@@ -222,6 +244,7 @@ export interface AiConfigPublic {
   hasApiKey: boolean;
   apiKeyMasked: string;
   autoAnalyzeNewBranches: boolean;
+  explainSourceMode?: ExplainSourceMode;
 }
 
 export interface RepoAuthConfig {
@@ -319,7 +342,30 @@ export interface DiffPlainSummary {
   attentionPoints: string[];
 }
 
-export interface DiffExplanationResult {
+export interface BranchChangeReport {
+  id: string;
+  repoHash: string;
+  ref: string;
+  headSha: string;
+  baseRef?: string;
+  baseSha?: string;
+  agentName: string;
+  source: BranchReportSource;
+  headline: string;
+  overview: string;
+  plainChanges: DiffPlainHighlight[];
+  contractChanges: string[];
+  risks: string[];
+  attentionPoints: string[];
+  affectedRoutes?: string[];
+  tags?: string[];
+  markdown: string;
+  createdAt: string;
+  stale?: boolean;
+  currentHeadSha?: string;
+}
+
+export interface DiffExplanationResult extends ExplanationSource {
   cacheKey: string;
   cached: boolean;
   aiPowered: boolean;
@@ -335,6 +381,8 @@ export interface DiffExplanationResult {
   risks: string[];
   files: DiffFileExplanation[];
   plainSummary?: DiffPlainSummary;
+  staleReport?: BranchChangeReport;
+  explainSourceMode?: ExplainSourceMode;
   createdAt: string;
 }
 

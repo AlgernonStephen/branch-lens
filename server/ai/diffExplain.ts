@@ -2,17 +2,25 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { AiConfigInput, ChangedFileStat, DiffExplanationResult, DiffFileExplanation, DiffPlainHighlight, DiffPlainSummary, FileCategory } from '../types.js';
+import type { AiConfigInput, BranchChangeReport, ChangedFileStat, DiffExplanationResult, DiffFileExplanation, DiffPlainHighlight, DiffPlainSummary, FileCategory } from '../types.js';
 import { dataHome, writePrivateJson, type ConfigStore } from '../store/configStore.js';
 import { classifyFile, isVisualFrontendFile } from '../git/fileClassifier.js';
 import { getBranchDiff, getFilePatch, mapLimit, repoHash, resolveRefToSha } from '../git/tree.js';
-import { aiModelName, diffFileTextSchema, diffNarrativeSchema, diffPlainSummarySchema, explainCodeDiff } from './providers.js';
+import { aiModelName, diffFileTextSchema, diffPlainHighlightSchema, diffNarrativeSchema, diffPlainSummarySchema, explainCodeDiff } from './providers.js';
+
+import { branchReportSchema, reportSourceSchema, resolveBranchReport } from '../store/branchReportStore.js';
+import { agentOnlyReason, externalReportSource } from './reportAnalysis.js';
+import { codexExplainOptions, explainCodeDiffWithCodex, LOCAL_CODEX_NAME } from './codexExplain.js';
 
 const cachedResult = diffNarrativeSchema.extend({
     cacheKey: z.string(), cached: z.boolean(), aiPowered: z.boolean(), aiProvider: z.string().optional(),
     aiModel: z.string().optional(), fallbackReason: z.string().optional(), createdAt: z.iso.datetime(),
     baseRef: z.string(), targetRef: z.string(), baseSha: z.string(), targetSha: z.string(),
-    plainSummary: diffPlainSummarySchema,
+    sourceKind: z.enum(['external-agent', 'builtin-agent', 'builtin-api', 'static']).optional(),
+    agentName: z.string().optional(), reportSource: reportSourceSchema.optional(), reportMarkdown: z.string().optional(),
+    reportStale: z.boolean().optional(), reportSha: z.string().optional(), staleReport: branchReportSchema.optional(),
+    explainSourceMode: z.enum(['agent-first', 'agent-only', 'builtin']).optional(),
+    plainSummary: diffPlainSummarySchema.extend({ highlights: z.array(diffPlainHighlightSchema) }),
     files: z.array(diffFileTextSchema.extend({ category: z.enum(['frontend', 'backend', 'config', 'test', 'other']) }))
 });
 
@@ -285,18 +293,29 @@ function failureReason(error: unknown) {
     return 'AI 调用未成功，已使用本地差异讲解。';
 }
 
-async function explainEvidence(ai: AiConfigInput, evidence: Evidence) {
+async function explainEvidence(
+    repo: string, targetRef: string, ai: AiConfigInput, evidence: Evidence, report: BranchChangeReport | null,
+    codex: Awaited<ReturnType<typeof codexExplainOptions>> | undefined
+) {
     const local = staticExplanation(evidence);
-    if (ai.provider === 'none' || !ai.apiKey) {
-        return { ...local, aiPowered: false, fallbackReason: '未配置可用的 AI 密钥，已使用本地差异讲解。' };
+    if (report && !report.stale) return {
+        ...externalReportSource(report), overview: report.overview, contractChanges: report.contractChanges, risks: report.risks, files: local.files,
+        plainSummary: { headline: report.headline, attentionPoints: report.attentionPoints, highlights: report.plainChanges.length
+            ? report.plainChanges : [{ title: report.headline, whatChanged: report.overview, userImpact: report.overview, category: '体验与逻辑优化' as const }] }
+    };
+    const fallback = { ...local, sourceKind: 'static' as const, aiPowered: false };
+    if (ai.explainSourceMode === 'agent-only') return { ...fallback, fallbackReason: agentOnlyReason(report) };
+    if (!codex && (ai.provider === 'none' || !ai.apiKey)) {
+        return { ...fallback, fallbackReason: '未配置可用的 AI 密钥，已使用本地差异讲解。' };
     }
-    if (!evidence.length) return { ...local, aiPowered: false };
+    if (!evidence.length) return fallback;
 
     let analysis: Awaited<ReturnType<typeof explainCodeDiff>>;
     try {
-        analysis = await explainCodeDiff(ai, promptInput(evidence));
+        const input = promptInput(evidence);
+        analysis = codex ? await explainCodeDiffWithCodex(repo, targetRef, input, codex) : await explainCodeDiff(ai, input);
     } catch (error) {
-        return { ...local, aiPowered: false, fallbackReason: failureReason(error) };
+        return { ...fallback, fallbackReason: codex ? '本地 Codex 解读失败，已使用本地差异讲解。' : failureReason(error) };
     }
     const byPath = new Map(analysis.files.map(file => [file.path, file]));
     const uncovered = evidence.filter(item => !byPath.has(item.explanation.path));
@@ -310,7 +329,8 @@ async function explainEvidence(ai: AiConfigInput, evidence: Evidence) {
     return {
         overview: analysis.overview, contractChanges: completeList(analysis.contractChanges, 'contract'),
         risks: completeList(analysis.risks, 'risk'), files, plainSummary: analysis.plainSummary ?? local.plainSummary,
-        aiPowered: true, aiProvider: ai.provider, aiModel: aiModelName(ai)
+        aiPowered: true, aiProvider: ai.provider, aiModel: codex?.model ?? aiModelName(ai),
+        ...(codex ? { sourceKind: 'builtin-agent' as const, agentName: LOCAL_CODEX_NAME } : { sourceKind: 'builtin-api' as const })
     };
 }
 
@@ -319,7 +339,14 @@ export async function explainBranchDiff(repo: string, baseRef: string, targetRef
     const [baseSha, targetSha, config] = await Promise.all([base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), store.effectiveAi()]);
     const ai = { ...config, apiKey: config.apiKey?.trim() };
     const hash = repoHash(repo);
-    const cacheKey = createHash('sha256').update(JSON.stringify(['v2', hash, baseSha, targetSha, ai.provider, ai.model || '', !!ai.apiKey])).digest('hex').slice(0, 16);
+    const sourceMode = ai.explainSourceMode ?? 'agent-first';
+    const report = sourceMode === 'builtin' ? null : await resolveBranchReport(repo, targetRef, targetSha);
+    const codex = ai.provider === 'codex-agent' && sourceMode !== 'agent-only' && (!report || report.stale)
+        ? await codexExplainOptions(ai, store) : undefined;
+    const cacheKey = createHash('sha256').update(JSON.stringify([
+        'v3', hash, baseSha, targetSha, ai.provider, ai.model || '', !!ai.apiKey, sourceMode,
+        ...(report ? [report.id] : []), ...(codex ? [codex.model, codex.effort] : [])
+    ])).digest('hex').slice(0, 16);
     const cacheFile = path.join(dataHome(), 'diff-explain', hash, `${cacheKey}.json`);
     if (!forceRefresh) {
         const cached = await readCached(cacheFile, cacheKey, baseSha, targetSha);
@@ -332,7 +359,9 @@ export async function explainBranchDiff(repo: string, baseRef: string, targetRef
     if (workingSha && await resolveRefToSha(repo, '__working__') !== workingSha) throw new Error('读取差异期间工作区已变更，请重试');
     const result: DiffExplanationResult = {
         cacheKey, cached: false, baseRef, baseSha, targetRef, targetSha,
-        ...await explainEvidence(ai, evidence), createdAt: new Date().toISOString()
+        ...await explainEvidence(repo, targetRef, ai, evidence, report, codex), explainSourceMode: sourceMode,
+        ...(report?.stale ? { reportStale: true, reportSha: report.headSha, staleReport: report } : {}),
+        createdAt: new Date().toISOString()
     };
     await writePrivateJson(cacheFile, result);
     return result;

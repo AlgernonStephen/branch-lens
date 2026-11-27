@@ -9,5 +9,10 @@ export function register(app: Hono, ctx: AppContext): void {
         activeRepoPath: (await ctx.store.public()).activeRepoPath
     }));
     app.get('/api/config', async (c) => c.json(await ctx.store.public()));
-    app.put('/api/config', async (c) => c.json(await ctx.store.update(await readJsonObjectBody(c.req))));
+    app.put('/api/config', async c => {
+        const body = await readJsonObjectBody(c.req);
+        const config = await ctx.store.update(body);
+        if (body.ai || body.agent) ctx.invalidateRepoCache();
+        return c.json(config);
+    });
 }
