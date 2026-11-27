@@ -173,6 +173,38 @@ export interface AnnotationResult {
   createdAt: string;
 }
 
+export interface ResponsiveViewportSpec {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+}
+
+export interface ResponsiveMatrixRequest {
+  baseRef: string;
+  targetRef: string;
+  routes?: string[];
+  viewports?: ResponsiveViewportSpec[];
+  forceRefresh?: boolean;
+}
+
+export interface ResponsiveMatrixCell {
+  route: string;
+  viewport: ResponsiveViewportSpec;
+  status: 'ok' | 'error';
+  error?: string;
+  annotation?: AnnotationResult;
+}
+
+export interface ResponsiveMatrixResult {
+  baseRef: string;
+  targetRef: string;
+  routes: string[];
+  viewports: ResponsiveViewportSpec[];
+  cells: ResponsiveMatrixCell[];
+  createdAt: string;
+}
+
 export type AiProviderType = 'openai' | 'gemini' | 'anthropic' | 'none';
 
 export interface AiConfigInput {

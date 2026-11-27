@@ -3,6 +3,8 @@ import type { AppContext } from '../../context.js';
 import { repoHash } from '../../git/tree.js';
 import { annotate } from '../../ai/annotate.js';
 import { testAiConnection } from '../../ai/providers.js';
+import { runResponsiveMatrix } from '../../ai/responsiveMatrix.js';
+import { readJsonObjectBody } from '../body.js';
 
 export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/annotate', async (c) => {
@@ -10,6 +12,12 @@ export function register(app: Hono, ctx: AppContext): void {
         const r = await ctx.repo();
         const session = await ctx.sessionStore.get(repoHash(r));
         return c.json(await annotate(r, ctx.pool, ctx.store, input, message => ctx.emit('ai:progress', { message }), session));
+    });
+    app.post('/api/annotate/matrix', async (c) => {
+        const body = await readJsonObjectBody(c.req);
+        const r = await ctx.repo();
+        const session = await ctx.sessionStore.get(repoHash(r));
+        return c.json(await runResponsiveMatrix(r, ctx.pool, ctx.store, body, message => ctx.emit('ai:progress', { message }), session));
     });
     app.post('/api/ai/test', async (c) => {
         const body = await c.req.json().catch(() => ({}));

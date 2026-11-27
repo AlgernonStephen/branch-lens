@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import type { BusEvent } from '../events/bus.js';
-import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult } from '../types.js';
+import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, ResponsiveMatrixResult } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/health' },
@@ -29,6 +29,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'POST', path: '/api/instances/stop' },
     { method: 'POST', path: '/api/worktrees/clean' },
     { method: 'POST', path: '/api/annotate' },
+    { method: 'POST', path: '/api/annotate/matrix' },
     { method: 'POST', path: '/api/ai/test' },
     { method: 'POST', path: '/api/branches/analyze' },
     { method: 'GET', path: '/api/branches/stale' },
@@ -331,6 +332,26 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal(cleanRes.status, 200);
             assert.deepEqual(await cleanRes.json(), { cleaned: 0 });
 
+            const post = (url: string, body: unknown) => app.request(url, { method: 'POST', body: JSON.stringify(body) });
+            for (const [body, message] of [
+                [[], /JSON 对象/], [{}, /baseRef/], [{ baseRef: 'main', targetRef: '__working__', routes: ['bad'] }, /路由/]
+            ] as const) {
+                const invalid = await post('/api/annotate/matrix', body);
+                assert.equal(invalid.status, 400);
+                assert.match((await invalid.json() as { error: string }).error, message);
+            }
+
+            const eventStart = events.length;
+            const viewport = { id: 'mobile', label: '手机', width: 375, height: 812 };
+            const matrix = await post('/api/annotate/matrix', { baseRef: 'main', targetRef: 'missing', viewports: [viewport] });
+            assert.equal(matrix.status, 200);
+            const { cells } = await matrix.json() as ResponsiveMatrixResult;
+            assert.equal(cells.length, 1);
+            assert.equal(cells[0].status, 'error');
+            assert.match(cells[0].error!, /引用不存在/);
+            assert.deepEqual(events.slice(eventStart).filter(e => e.type === 'ai:progress').map(e => e.data),
+                [{ message: '响应式矩阵 1/1：/ · 手机' }]);
+
             // 9. POST /api/ai/test（未配置密钥时返回中文报错）
             const aiTestRes = await app.request('/api/ai/test', {
                 method: 'POST',
@@ -385,7 +406,6 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal((await agentStatus.json() as AgentStatusResponse).codex.reasoningEffort, 'xhigh');
 
             const raceBody = { kind: 'code-change', sourceRef: 'feature/hero', instruction: '调整首页', count: 2 };
-            const post = (url: string, body: unknown) => app.request(url, { method: 'POST', body: JSON.stringify(body) });
             const badRace = await post('/api/tasks/race', { ...raceBody, count: 1 });
             assert.equal(badRace.status, 400);
             assert.match((await badRace.json() as { error: string }).error, /赛马候选数量/);
