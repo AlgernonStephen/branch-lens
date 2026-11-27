@@ -19,7 +19,8 @@ export interface BranchLensVitePlugin {
 
 const DEFAULT_ATTR = 'data-bl-source';
 const JSX_EXT_PATTERN = /\.[jt]sx$/;
-const EXPR_START_KEYWORDS = new Set([
+
+const EXPR_PREFIX_KEYWORDS = new Set([
     'return',
     'yield',
     'await',
@@ -33,9 +34,14 @@ const EXPR_START_KEYWORDS = new Set([
     'in',
     'of',
     'instanceof',
+    'new',
+    'delete',
     'export'
 ]);
-const NON_JSX_PRECEDING_CHARS = new Set([')', ']']);
+
+const REGEX_ALLOWED_PUNCT = new Set([
+    '(', '[', '{', ',', ';', ':', '?', '=', '!', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>'
+]);
 
 function isIdentStart(ch: string): boolean {
     const c = ch.charCodeAt(0);
@@ -55,83 +61,24 @@ function isWhitespace(ch: string): boolean {
     return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f';
 }
 
-function skipString(code: string, start: number, quote: string): number {
-    let i = start + 1;
-    while (i < code.length) {
-        const ch = code[i];
-        if (ch === '\\') {
-            i += 2;
-            continue;
-        }
-        if (ch === quote) {
-            return i + 1;
-        }
-        i++;
-    }
-    return code.length;
+function isFragmentTag(tagName: string): boolean {
+    return tagName === 'Fragment' || tagName.endsWith('.Fragment');
 }
 
-function skipTemplateLiteral(code: string, start: number): number {
-    let i = start + 1;
-    while (i < code.length) {
-        const ch = code[i];
-        if (ch === '\\') {
-            i += 2;
-            continue;
-        }
-        if (ch === '`') {
-            return i + 1;
-        }
-        if (ch === '$' && code[i + 1] === '{') {
-            i = skipBalanced(code, i + 1, '{', '}');
-            continue;
-        }
-        i++;
-    }
-    return code.length;
-}
-
-function skipBalanced(code: string, start: number, openCh: string, closeCh: string): number {
-    let depth = 0;
-    let i = start;
-    while (i < code.length) {
-        const ch = code[i];
-        if (ch === '\'' || ch === '"') {
-            i = skipString(code, i, ch);
-            continue;
-        }
-        if (ch === '`') {
-            i = skipTemplateLiteral(code, i);
-            continue;
-        }
-        if (ch === '/' && code[i + 1] === '/') {
-            const nl = code.indexOf('\n', i + 2);
-            i = nl === -1 ? code.length : nl + 1;
-            continue;
-        }
-        if (ch === '/' && code[i + 1] === '*') {
-            const end = code.indexOf('*/', i + 2);
-            i = end === -1 ? code.length : end + 2;
-            continue;
-        }
-        if (ch === openCh) {
-            depth++;
-        }
-        else if (ch === closeCh) {
-            depth--;
-            if (depth === 0) {
-                return i + 1;
-            }
-        }
-        i++;
-    }
-    return code.length;
-}
-
+/**
+ * 兼容 `\r\n`、单独 `\r` 与 `\n` 三种换行符，精确计算每行起始偏移。
+ */
 function computeLineStarts(code: string): number[] {
     const starts = [0];
     for (let i = 0; i < code.length; i++) {
-        if (code[i] === '\n') {
+        const ch = code[i];
+        if (ch === '\r') {
+            if (code[i + 1] === '\n') {
+                i++;
+            }
+            starts.push(i + 1);
+        }
+        else if (ch === '\n') {
             starts.push(i + 1);
         }
     }
@@ -157,168 +104,119 @@ function offsetToLineCol(lineStarts: number[], offset: number): { line: number; 
     };
 }
 
-function canPrecedeJsx(code: string, ltIndex: number): boolean {
-    let i = ltIndex - 1;
-    while (i >= 0 && isWhitespace(code[i])) {
-        i--;
-    }
-    if (i < 0)
-        return true;
-
-    const prev = code[i];
-    if (NON_JSX_PRECEDING_CHARS.has(prev))
-        return false;
-    // 数字或字符串字面量后紧跟 `<` 是比较运算符
-    if ((prev >= '0' && prev <= '9') || prev === '\'' || prev === '"' || prev === '`') {
-        return false;
-    }
-    if (isIdentPart(prev)) {
-        let start = i;
-        while (start > 0 && isIdentPart(code[start - 1])) {
-            start--;
-        }
-        const word = code.slice(start, i + 1);
-        return EXPR_START_KEYWORDS.has(word);
-    }
-    return true;
-}
-
-function isFragmentTag(tagName: string): boolean {
-    return tagName === 'Fragment' || tagName.endsWith('.Fragment');
-}
-
-interface ParsedOpeningTag {
-    insertOffset: number;
-    endOffset: number;
-    hasAttribute: boolean;
-}
-
-/**
- * 尝试从 `<` 位置解析一个合法的 JSX 开始标签（支持属性、表达式、`{...spread}`、组件泛型参数）。
- * 若语法不符合 JSX 开始标签（例如 TypeScript 泛型 `<T extends Foo>` 或比较表达式 `a < b`），返回 null。
- */
-function parseJsxOpeningTag(code: string, ltIndex: number, attrName: string): ParsedOpeningTag | null {
-    const n = code.length;
-    let i = ltIndex + 1;
-    if (i >= n || !isIdentStart(code[i])) {
-        return null;
-    }
-
-    const nameStart = i;
-    while (i < n && isTagNamePart(code[i])) {
-        i++;
-    }
-    const tagName = code.slice(nameStart, i);
-    if (!tagName || isFragmentTag(tagName)) {
-        return null;
-    }
-
-    // 紧跟标签名后可以是空白、`/`、`>` 或 TSX 组件泛型 `<Select<Item> ...>`
-    let insertOffset = i;
-    if (i < n && code[i] === '<') {
-        const afterGenerics = skipBalanced(code, i, '<', '>');
-        if (afterGenerics >= n)
-            return null;
-        i = afterGenerics;
-        insertOffset = i;
-    }
-
-    if (i < n && !isWhitespace(code[i]) && code[i] !== '>' && code[i] !== '/') {
-        return null;
-    }
-
-    let hasAttribute = false;
-    let attrCount = 0;
-
-    while (i < n) {
-        while (i < n && isWhitespace(code[i])) {
-            i++;
-        }
-        if (i >= n)
-            return null;
-
+function skipString(code: string, start: number, quote: string): number {
+    let i = start + 1;
+    while (i < code.length) {
         const ch = code[i];
-        if (ch === '>') {
-            // 排除函数类型或无属性泛型 `<T>(x: T) => ...`
-            if (attrCount === 0) {
-                let k = i + 1;
-                while (k < n && isWhitespace(code[k])) k++;
-                if (k < n && code[k] === '(') {
-                    const closingMarker = `</${tagName}`;
-                    if (!code.includes(closingMarker, i + 1)) {
-                        return null;
-                    }
-                }
-            }
-            return { insertOffset, endOffset: i + 1, hasAttribute };
-        }
-        if (ch === '/' && code[i + 1] === '>') {
-            return { insertOffset, endOffset: i + 2, hasAttribute };
-        }
-        if (ch === '{') {
-            // 仅允许 JSX 展开属性 `{...props}`
-            let inner = i + 1;
-            while (inner < n && isWhitespace(code[inner])) inner++;
-            if (code.slice(inner, inner + 3) !== '...') {
-                return null;
-            }
-            i = skipBalanced(code, i, '{', '}');
-            attrCount++;
+        if (ch === '\\') {
+            i += 2;
             continue;
         }
-        if (!isIdentStart(ch)) {
-            // 遇到 `,`、`;`、`(`、`)`、`&`、`|` 等非属性字符说明不是 JSX 开始标签
-            return null;
+        if (ch === quote) {
+            return i + 1;
         }
-
-        const attrStart = i;
-        while (i < n && (isIdentPart(code[i]) || code[i] === '-' || code[i] === ':')) {
-            i++;
-        }
-        const parsedAttr = code.slice(attrStart, i);
-        // 排除 `<T extends Foo>` 泛型参数语法
-        if (parsedAttr === 'extends' || parsedAttr === 'in' || parsedAttr === 'out') {
-            let look = i;
-            while (look < n && isWhitespace(code[look])) look++;
-            if (look < n && code[look] !== '=' && code[look] !== '>' && code[look] !== '/') {
-                return null;
-            }
-        }
-        if (parsedAttr === attrName) {
-            hasAttribute = true;
-        }
-        attrCount++;
-
-        while (i < n && isWhitespace(code[i])) {
-            i++;
-        }
-        if (i < n && code[i] === '=') {
-            i++;
-            while (i < n && isWhitespace(code[i])) {
-                i++;
-            }
-            if (i >= n)
-                return null;
-            const valCh = code[i];
-            if (valCh === '"' || valCh === '\'') {
-                i = skipString(code, i, valCh);
-            }
-            else if (valCh === '{') {
-                i = skipBalanced(code, i, '{', '}');
-            }
-            else {
-                // JSX 属性值只允许字符串字面量或 `{expr}`，否则大概率是泛型默认值 `<T = string>`
-                return null;
-            }
-        }
+        i++;
     }
-
-    return null;
+    return code.length;
 }
 
 /**
- * 纯函数实现：为 TSX/JSX 源码中的每个 JSX 开始标签注入 `data-bl-source="<relPath>:<line>:<col>"`。
- * 保持原始换行不变，因此不改变后续任何代码行号。
+ * 跳过 JS/TS 正则字面量 `/pattern/flags`：
+ * - 正确处理反斜杠转义与字符类 `[...]`（字符类内的未转义 `/` 不结束正则）；
+ * - 若在闭合 `/` 之前遇到未转义换行符，说明并非合法正则字面量，返回 -1 回退按除法处理。
+ */
+function skipRegexLiteral(code: string, start: number): number {
+    const n = code.length;
+    let i = start + 1;
+    let inCharClass = false;
+    while (i < n) {
+        const ch = code[i];
+        if (ch === '\n' || ch === '\r') {
+            return -1;
+        }
+        if (ch === '\\') {
+            if (i + 1 >= n || code[i + 1] === '\n' || code[i + 1] === '\r') {
+                return -1;
+            }
+            i += 2;
+            continue;
+        }
+        if (ch === '[') {
+            inCharClass = true;
+            i++;
+            continue;
+        }
+        if (ch === ']') {
+            inCharClass = false;
+            i++;
+            continue;
+        }
+        if (ch === '/' && !inCharClass) {
+            i++;
+            while (i < n && isIdentStart(code[i])) {
+                i++;
+            }
+            return i;
+        }
+        i++;
+    }
+    return -1;
+}
+
+function skipLineComment(code: string, start: number): number {
+    let i = start + 2;
+    while (i < code.length && code[i] !== '\n' && code[i] !== '\r') {
+        i++;
+    }
+    return i;
+}
+
+function skipBlockComment(code: string, start: number): number {
+    const end = code.indexOf('*/', start + 2);
+    return end === -1 ? code.length : end + 2;
+}
+
+/**
+ * 跳过 JSX 组件泛型参数 `<Select<Item>>` 中的平衡尖括号（含字符串与注释）。
+ */
+function skipBalancedAngle(code: string, start: number): number {
+    const n = code.length;
+    let depth = 0;
+    let i = start;
+    while (i < n) {
+        const ch = code[i];
+        if (ch === '\'' || ch === '"') {
+            i = skipString(code, i, ch);
+            continue;
+        }
+        if (ch === '/' && code[i + 1] === '/') {
+            i = skipLineComment(code, i);
+            continue;
+        }
+        if (ch === '/' && code[i + 1] === '*') {
+            i = skipBlockComment(code, i);
+            continue;
+        }
+        if (ch === '<') {
+            depth++;
+        }
+        else if (ch === '>') {
+            depth--;
+            if (depth === 0) {
+                return i + 1;
+            }
+        }
+        i++;
+    }
+    return n;
+}
+
+/**
+ * 纯函数实现：统一双模式（JS/TS 代码模式 ↔ JSX 子节点模式）单遍递归下降扫描 TSX/JSX 源码，
+ * 为每个合法 JSX 开始标签注入 `data-bl-source="<relPath>:<line>:<col>"`：
+ * - 正确区分正则字面量（含字符类 `[...]` 内未转义 `/`）与除法运算符；
+ * - 在 `{...}` 属性表达式与 `${...}` 模板插值内统一调用同一扫描器，完整支持多层嵌套 JSX 与 JSX 文本中的单引号/斜杠；
+ * - 兼容 `\r\n`、`\r`、`\n` 行号且保持原文件换行不变。
  */
 export function transformJsxSource(
     code: string,
@@ -330,52 +228,374 @@ export function transformJsxSource(
         return null;
     }
 
+    const n = code.length;
     const lineStarts = computeLineStarts(code);
     const insertions: Array<{ offset: number; text: string }> = [];
-    const n = code.length;
-    let i = 0;
 
-    while (i < n) {
-        const ch = code[i];
-        if (ch === '\'' || ch === '"') {
-            i = skipString(code, i, ch);
-            continue;
+    const parseOpeningTag = (ltIndex: number): {
+        tagName: string;
+        insertOffset: number;
+        endOffset: number;
+        selfClosing: boolean;
+        hasAttribute: boolean;
+    } | null => {
+        const savedInsertionsLen = insertions.length;
+        const fail = () => {
+            insertions.length = savedInsertionsLen;
+            return null;
+        };
+
+        let i = ltIndex + 1;
+        if (i >= n || !isIdentStart(code[i])) {
+            return fail();
         }
-        if (ch === '`') {
-            i = skipTemplateLiteral(code, i);
-            continue;
+
+        const nameStart = i;
+        while (i < n && isTagNamePart(code[i])) {
+            i++;
         }
-        if (ch === '/' && code[i + 1] === '/') {
-            const nl = code.indexOf('\n', i + 2);
-            i = nl === -1 ? n : nl + 1;
-            continue;
+        const tagName = code.slice(nameStart, i);
+        if (!tagName) {
+            return fail();
         }
-        if (ch === '/' && code[i + 1] === '*') {
-            const end = code.indexOf('*/', i + 2);
-            i = end === -1 ? n : end + 2;
-            continue;
+
+        let insertOffset = i;
+        if (i < n && code[i] === '<') {
+            const afterGenerics = skipBalancedAngle(code, i);
+            if (afterGenerics >= n) {
+                return fail();
+            }
+            i = afterGenerics;
+            insertOffset = i;
         }
-        if (ch === '<' && canPrecedeJsx(code, i)) {
-            const parsed = parseJsxOpeningTag(code, i, attribute);
-            if (parsed) {
-                if (!parsed.hasAttribute) {
-                    const { line, col } = offsetToLineCol(lineStarts, i);
-                    const escaped = `${cleanRel}:${line}:${col}`.replace(/"/g, '&quot;');
-                    insertions.push({
-                        offset: parsed.insertOffset,
-                        text: ` ${attribute}="${escaped}"`
-                    });
+
+        if (i < n && !isWhitespace(code[i]) && code[i] !== '>' && code[i] !== '/') {
+            return fail();
+        }
+
+        let hasAttribute = false;
+        let attrCount = 0;
+
+        while (i < n) {
+            while (i < n && isWhitespace(code[i])) {
+                i++;
+            }
+            if (i >= n) {
+                return fail();
+            }
+
+            const ch = code[i];
+            if (ch === '>') {
+                // 排除函数类型或无属性泛型 `<T>(x: T) => ...`
+                if (attrCount === 0) {
+                    let k = i + 1;
+                    while (k < n && isWhitespace(code[k])) k++;
+                    if (k < n && code[k] === '(') {
+                        const closingMarker = `</${tagName}`;
+                        if (!code.includes(closingMarker, i + 1)) {
+                            return fail();
+                        }
+                    }
                 }
-                i = parsed.endOffset;
+                return {
+                    tagName,
+                    insertOffset,
+                    endOffset: i + 1,
+                    selfClosing: false,
+                    hasAttribute
+                };
+            }
+            if (ch === '/' && code[i + 1] === '>') {
+                return {
+                    tagName,
+                    insertOffset,
+                    endOffset: i + 2,
+                    selfClosing: true,
+                    hasAttribute
+                };
+            }
+            if (ch === '{') {
+                let inner = i + 1;
+                while (inner < n && isWhitespace(code[inner])) inner++;
+                if (code.slice(inner, inner + 3) !== '...') {
+                    return fail();
+                }
+                const afterBrace = scanCode(i + 1, true);
+                if (afterBrace === -1) {
+                    return fail();
+                }
+                i = afterBrace;
+                attrCount++;
                 continue;
             }
+            if (!isIdentStart(ch)) {
+                return fail();
+            }
+
+            const attrStart = i;
+            while (i < n && (isIdentPart(code[i]) || code[i] === '-' || code[i] === ':')) {
+                i++;
+            }
+            const parsedAttr = code.slice(attrStart, i);
+            // 排除 `<T extends Foo>` 泛型参数语法
+            if (parsedAttr === 'extends' || parsedAttr === 'in' || parsedAttr === 'out') {
+                let look = i;
+                while (look < n && isWhitespace(code[look])) look++;
+                if (look < n && code[look] !== '=' && code[look] !== '>' && code[look] !== '/') {
+                    return fail();
+                }
+            }
+            if (parsedAttr === attribute) {
+                hasAttribute = true;
+            }
+            attrCount++;
+
+            while (i < n && isWhitespace(code[i])) {
+                i++;
+            }
+            if (i < n && code[i] === '=') {
+                i++;
+                while (i < n && isWhitespace(code[i])) {
+                    i++;
+                }
+                if (i >= n) return fail();
+                const valCh = code[i];
+                if (valCh === '"' || valCh === '\'') {
+                    i = skipString(code, i, valCh);
+                }
+                else if (valCh === '{') {
+                    // 递归调用完整 scanCode，确保属性表达式中的嵌套 JSX（如 extra={<Badge />}）也被扫描注入
+                    const afterBrace = scanCode(i + 1, true);
+                    if (afterBrace === -1) {
+                        return fail();
+                    }
+                    i = afterBrace;
+                }
+                else {
+                    // JSX 属性值只允许字符串字面量或 `{expr}`，否则大概率是泛型默认值 `<T = string>`
+                    return fail();
+                }
+            }
         }
-        i++;
-    }
+
+        return fail();
+    };
+
+    const recordTag = (ltIndex: number, parsed: { tagName: string; insertOffset: number; hasAttribute: boolean }) => {
+        if (!parsed.hasAttribute && !isFragmentTag(parsed.tagName)) {
+            const { line, col } = offsetToLineCol(lineStarts, ltIndex);
+            const escaped = `${cleanRel}:${line}:${col}`.replace(/"/g, '&quot;');
+            insertions.push({
+                offset: parsed.insertOffset,
+                text: ` ${attribute}="${escaped}"`
+            });
+        }
+    };
+
+    const scanJsxChildren = (start: number, expectedTag: string): number => {
+        let i = start;
+        while (i < n) {
+            const ch = code[i];
+            if (ch === '{') {
+                const afterBrace = scanCode(i + 1, true);
+                if (afterBrace === -1) return n;
+                i = afterBrace;
+                continue;
+            }
+            if (ch === '<') {
+                if (code[i + 1] === '/') {
+                    let k = i + 2;
+                    while (k < n && isWhitespace(code[k])) k++;
+                    const closeNameStart = k;
+                    while (k < n && isTagNamePart(code[k])) k++;
+                    const closeName = code.slice(closeNameStart, k);
+                    while (k < n && isWhitespace(code[k])) k++;
+                    if (k < n && code[k] === '>') {
+                        const afterClose = k + 1;
+                        if (closeName === expectedTag) {
+                            return afterClose;
+                        }
+                        i = afterClose;
+                        continue;
+                    }
+                }
+                if (code[i + 1] === '>') {
+                    i = scanJsxChildren(i + 2, '');
+                    continue;
+                }
+                const parsed = parseOpeningTag(i);
+                if (parsed) {
+                    recordTag(i, parsed);
+                    if (parsed.selfClosing) {
+                        i = parsed.endOffset;
+                    }
+                    else {
+                        i = scanJsxChildren(parsed.endOffset, parsed.tagName);
+                    }
+                    continue;
+                }
+            }
+            i++;
+        }
+        return n;
+    };
+
+    const scanTemplate = (start: number): number => {
+        let i = start + 1;
+        while (i < n) {
+            const ch = code[i];
+            if (ch === '\\') {
+                i += 2;
+                continue;
+            }
+            if (ch === '`') {
+                return i + 1;
+            }
+            if (ch === '$' && code[i + 1] === '{') {
+                const afterBrace = scanCode(i + 2, true);
+                if (afterBrace === -1) return n;
+                i = afterBrace;
+                continue;
+            }
+            i++;
+        }
+        return n;
+    };
+
+    /**
+     * 扫描 JS/TS 代码段；若 `stopOnBrace` 为 true，则在遇到匹配的顶层 `}` 时返回 `}` 之后的索引，未闭合返回 -1。
+     */
+    const scanCode = (start: number, stopOnBrace: boolean): number => {
+        let i = start;
+        let braceDepth = stopOnBrace ? 1 : 0;
+        let canRegex = true;
+        let canJsx = true;
+
+        while (i < n) {
+            const ch = code[i];
+            if (isWhitespace(ch)) {
+                i++;
+                continue;
+            }
+            if (ch === '\'' || ch === '"') {
+                i = skipString(code, i, ch);
+                canRegex = false;
+                canJsx = false;
+                continue;
+            }
+            if (ch === '`') {
+                i = scanTemplate(i);
+                canRegex = false;
+                canJsx = false;
+                continue;
+            }
+            if (ch === '/' && code[i + 1] === '/') {
+                i = skipLineComment(code, i);
+                continue;
+            }
+            if (ch === '/' && code[i + 1] === '*') {
+                i = skipBlockComment(code, i);
+                continue;
+            }
+            if (ch === '/' && canRegex) {
+                const reEnd = skipRegexLiteral(code, i);
+                if (reEnd !== -1) {
+                    i = reEnd;
+                    canRegex = false;
+                    canJsx = false;
+                    continue;
+                }
+            }
+            if (ch === '{') {
+                if (stopOnBrace) braceDepth++;
+                canRegex = true;
+                canJsx = true;
+                i++;
+                continue;
+            }
+            if (ch === '}') {
+                if (stopOnBrace) {
+                    braceDepth--;
+                    if (braceDepth === 0) {
+                        return i + 1;
+                    }
+                }
+                canRegex = true;
+                canJsx = true;
+                i++;
+                continue;
+            }
+            if (ch === '<' && canJsx) {
+                if (code[i + 1] === '>') {
+                    i = scanJsxChildren(i + 2, '');
+                    canRegex = false;
+                    canJsx = false;
+                    continue;
+                }
+                const parsed = parseOpeningTag(i);
+                if (parsed) {
+                    recordTag(i, parsed);
+                    if (parsed.selfClosing) {
+                        i = parsed.endOffset;
+                    }
+                    else {
+                        i = scanJsxChildren(parsed.endOffset, parsed.tagName);
+                    }
+                    canRegex = false;
+                    canJsx = false;
+                    continue;
+                }
+            }
+            if (isIdentStart(ch)) {
+                const s = i;
+                i++;
+                while (i < n && isIdentPart(code[i])) i++;
+                const word = code.slice(s, i);
+                const allowsExpr = EXPR_PREFIX_KEYWORDS.has(word);
+                canRegex = allowsExpr;
+                canJsx = allowsExpr;
+                continue;
+            }
+            if (ch >= '0' && ch <= '9') {
+                i++;
+                while (i < n && (isIdentPart(code[i]) || code[i] === '.')) i++;
+                canRegex = false;
+                canJsx = false;
+                continue;
+            }
+            if (ch === ')' || ch === ']') {
+                canRegex = false;
+                canJsx = false;
+                i++;
+                continue;
+            }
+            if ((ch === '+' && code[i + 1] === '+') || (ch === '-' && code[i + 1] === '-')) {
+                canRegex = false;
+                canJsx = false;
+                i += 2;
+                continue;
+            }
+            if (ch === '=' && code[i + 1] === '>') {
+                canRegex = true;
+                canJsx = true;
+                i += 2;
+                continue;
+            }
+            const allowsExpr = REGEX_ALLOWED_PUNCT.has(ch);
+            canRegex = allowsExpr;
+            canJsx = allowsExpr;
+            i++;
+        }
+        return stopOnBrace ? -1 : n;
+    };
+
+    scanCode(0, false);
 
     if (insertions.length === 0) {
         return null;
     }
+
+    insertions.sort((a, b) => a.offset - b.offset);
 
     let out = '';
     let cursor = 0;

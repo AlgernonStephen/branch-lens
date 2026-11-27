@@ -24,7 +24,7 @@ export const PICKED_ELEMENT_STYLE_WHITELIST = [
 ] as const;
 
 const STYLE_WHITELIST_SET = new Set<string>(PICKED_ELEMENT_STYLE_WHITELIST);
-const SENSITIVE_TAGS = new Set<string>(['input', 'textarea', 'select']);
+const SENSITIVE_TAGS = new Set<string>(['input', 'textarea', 'select', 'option', 'optgroup']);
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/g;
 const URI_OR_DRIVE_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 export const PICKED_TEXT_MAX_LENGTH = 80;

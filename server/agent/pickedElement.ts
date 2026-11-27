@@ -29,7 +29,7 @@ export const PICKED_ELEMENT_STYLE_WHITELIST = [
 ] as const;
 
 const STYLE_WHITELIST_SET = new Set<string>(PICKED_ELEMENT_STYLE_WHITELIST);
-const SENSITIVE_TAGS = new Set<string>(['input', 'textarea', 'select']);
+const SENSITIVE_TAGS = new Set<string>(['input', 'textarea', 'select', 'option', 'optgroup']);
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/g;
 const URI_OR_DRIVE_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const MAX_PICKED_ELEMENTS = 20;
@@ -52,6 +52,11 @@ function truncateCodePoints(input: string, maxLen: number): string {
 function isInsideRoot(candidateReal: string, rootReal: string): boolean {
     const normalizedRoot = rootReal.endsWith(path.sep) ? rootReal.slice(0, -1) : rootReal;
     return candidateReal.startsWith(`${normalizedRoot}${path.sep}`);
+}
+
+function isSameOrInsideRoot(candidateReal: string, rootReal: string): boolean {
+    const normalizedRoot = rootReal.endsWith(path.sep) ? rootReal.slice(0, -1) : rootReal;
+    return candidateReal === normalizedRoot || candidateReal.startsWith(`${normalizedRoot}${path.sep}`);
 }
 
 /**
@@ -98,7 +103,10 @@ export function normalizeRelativeSourcePath(raw: unknown): string | null {
 }
 
 /**
- * 检查相对路径 `relPosix` 在给定 `rootDir` 下解析（含符号链接）后是否严格保持在 `rootDir` 之内。
+ * 检查相对路径 `relPosix` 在给定 `rootDir` 下解析（含符号链接）后是否严格保持在 `rootDir` 之内：
+ * - 任意路径段为符号链接时，必须经 `fs.realpath` 成功解析且落于 `rootReal` 之内；悬空/不可解析软链直接拒绝；
+ * - 遇到 `ENOENT`（例如目标分支尚未检出或新建文件）时，必须先经 `fs.realpath` 确认最长存在祖先在 `rootReal` 内，
+ *   且剩余后缀不含 `..`、解析结果严格落于 `rootReal` 之内。
  */
 async function verifyContainedInRoot(relPosix: string, rootDir: string): Promise<boolean> {
     let rootReal: string;
@@ -106,13 +114,19 @@ async function verifyContainedInRoot(relPosix: string, rootDir: string): Promise
         rootReal = await fs.realpath(rootDir);
     }
     catch {
-        rootReal = path.resolve(rootDir);
+        return false;
     }
 
     const segments = relPosix.split('/');
     let current = rootReal;
+    let deepestExisting = rootReal;
+
     for (let i = 0; i < segments.length; i++) {
-        current = path.join(current, segments[i]);
+        const seg = segments[i];
+        if (!seg || seg === '.' || seg === '..') {
+            return false;
+        }
+        current = path.join(current, seg);
         let stat;
         try {
             stat = await fs.lstat(current);
@@ -120,34 +134,41 @@ async function verifyContainedInRoot(relPosix: string, rootDir: string): Promise
         catch (err) {
             const code = (err as NodeJS.ErrnoException).code;
             if (code === 'ENOENT') {
-                // 尚未在当前检出分支出现的路径（例如其它分支新增文件）：已校验过的祖先均在根内且词法无越界
-                const resolvedTail = path.resolve(rootReal, relPosix);
+                // 仅在最长存在祖先已 realpath 确认位于 rootReal 内（或即 rootReal）且剩余后缀无 `..` 时放行
+                let realAncestor: string;
+                try {
+                    realAncestor = await fs.realpath(deepestExisting);
+                }
+                catch {
+                    return false;
+                }
+                if (!isSameOrInsideRoot(realAncestor, rootReal)) {
+                    return false;
+                }
+                const remaining = segments.slice(i);
+                if (remaining.some(s => !s || s === '.' || s === '..')) {
+                    return false;
+                }
+                const resolvedTail = path.resolve(realAncestor, ...remaining);
                 return isInsideRoot(resolvedTail, rootReal);
             }
             return false;
         }
 
         if (stat.isSymbolicLink()) {
+            // 悬空或不可解析的软链直接拒绝，绝不做词法 readlink 兜底
+            let targetReal: string;
             try {
-                const targetReal = await fs.realpath(current);
-                if (!isInsideRoot(targetReal, rootReal)) {
-                    return false;
-                }
+                targetReal = await fs.realpath(current);
             }
             catch {
-                // 悬空软链：读取链接目标并确认不会越出根目录
-                try {
-                    const linkTarget = await fs.readlink(current);
-                    const resolvedLink = path.resolve(path.dirname(current), linkTarget);
-                    if (!isInsideRoot(resolvedLink, rootReal)) {
-                        return false;
-                    }
-                }
-                catch {
-                    return false;
-                }
+                return false;
+            }
+            if (!isInsideRoot(targetReal, rootReal)) {
+                return false;
             }
         }
+        deepestExisting = current;
     }
 
     try {

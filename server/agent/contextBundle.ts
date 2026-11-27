@@ -30,6 +30,7 @@ export interface ContextBundleOutput {
     contextMdPath: string;
     screenshots: string[];
     regions: AnnotatedRegion[];
+    pickedElements: PickedElement[];
     outOfBoundsRegionIds: number[];
 }
 
@@ -172,10 +173,14 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
             .join('\n')
         : '（当前分支相对主干暂无文件差异）';
 
-    const allowedRoots = [task.worktreePath, input.repoPath].filter(
-        (p): p is string => typeof p === 'string' && p.trim().length > 0
+    // 严格按单一根校验：若任务工作树已存在，仅以 task.worktreePath 校验，严禁回退主仓库覆盖 worktree 的拒绝
+    const validationRoot = typeof task.worktreePath === 'string' && task.worktreePath.trim()
+        ? task.worktreePath.trim()
+        : (typeof input.repoPath === 'string' && input.repoPath.trim() ? input.repoPath.trim() : '');
+    const sanitizedPickedElements = await sanitizePickedElements(
+        task.context.pickedElements,
+        validationRoot ? [validationRoot] : []
     );
-    const sanitizedPickedElements = await sanitizePickedElements(task.context.pickedElements, allowedRoots);
 
     const template = await loadPromptTemplate('context.md');
     const rendered = renderTemplate(template, {
@@ -206,6 +211,7 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
         contextMdPath,
         screenshots,
         regions,
+        pickedElements: sanitizedPickedElements,
         outOfBoundsRegionIds: [...outOfBoundsIds]
     };
 }

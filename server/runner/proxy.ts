@@ -368,15 +368,16 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
   const extractSafeText = (el) => {
     if (!el || el.nodeType !== 1) return '';
     const tag = (el.tagName || '').toLowerCase();
-    // 明确跳过 input / textarea / select 与 password 字段，避免泄露表单或密码等敏感值
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return '';
+    // 明确跳过 input / textarea / select / option / optgroup 与 password 字段及其后代，避免泄露表单或密码等敏感值
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'option' || tag === 'optgroup') return '';
+    if (el.closest && el.closest('input,textarea,select,[type="password"]')) return '';
     const typeAttr = (el.getAttribute && (el.getAttribute('type') || '')).toLowerCase();
     if (typeAttr === 'password') return '';
     const ac = (el.getAttribute && (el.getAttribute('autocomplete') || '')).toLowerCase();
     if (ac === 'current-password' || ac === 'new-password') return '';
 
     const chunks = [];
-    const SKIP_TAGS = { INPUT: 1, TEXTAREA: 1, SELECT: 1, SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1 };
+    const SKIP_TAGS = { INPUT: 1, TEXTAREA: 1, SELECT: 1, OPTION: 1, OPTGROUP: 1, SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1 };
     const walk = (node) => {
       if (!node) return;
       if (node.nodeType === 3) {

@@ -389,8 +389,12 @@ export class TaskRunner {
         const title = deriveTitle(req);
         const plannedBranch = req.kind === 'review' ? '' : buildTaskBranchName(id, title);
         const now = new Date().toISOString();
+        const previewInst = this.pool?.instances.get(sourceRef);
+        const preValidationRoot = previewInst?.status === 'ready' && previewInst.worktreePath
+            ? previewInst.worktreePath
+            : root;
         const sanitizedPickedElements = req.context?.pickedElements !== undefined
-            ? await sanitizePickedElements(req.context.pickedElements, [root])
+            ? await sanitizePickedElements(req.context.pickedElements, [preValidationRoot])
             : undefined;
 
         const nextContext = {
@@ -1599,7 +1603,10 @@ export class TaskRunner {
                     context: {
                         ...task.context,
                         regions: bundle.regions,
-                        screenshots: bundle.screenshots
+                        screenshots: bundle.screenshots,
+                        ...(task.context.pickedElements !== undefined
+                            ? { pickedElements: bundle.pickedElements }
+                            : {})
                     }
                 });
             }

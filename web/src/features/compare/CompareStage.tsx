@@ -77,8 +77,10 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const baseLabel = branches.find((b) => b.ref === baseRef)?.label || baseRef || '未选择';
   const targetLabel = branches.find((b) => b.ref === targetRef)?.label || targetRef || '未选择';
 
-  const baseUrl = buildFrameUrl(baseInst?.status === 'ready' ? baseInst.previewUrl : null, route, reloadNonce, 'a');
-  const targetUrl = buildFrameUrl(targetInst?.status === 'ready' ? targetInst.previewUrl : null, route, reloadNonce, 'b');
+  const trustedBasePreviewUrl = baseInst?.status === 'ready' ? baseInst.previewUrl : null;
+  const trustedTargetPreviewUrl = targetInst?.status === 'ready' ? targetInst.previewUrl : null;
+  const baseUrl = buildFrameUrl(trustedBasePreviewUrl, route, reloadNonce, 'a');
+  const targetUrl = buildFrameUrl(trustedTargetPreviewUrl, route, reloadNonce, 'b');
   const hiddenSlots = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
   const anySlotHidden = hiddenSlots.a || hiddenSlots.b;
 
@@ -120,8 +122,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   } = useElementPicker({
     iframeARef,
     iframeBRef,
-    baseUrl,
-    targetUrl,
+    basePreviewUrl: trustedBasePreviewUrl,
+    targetPreviewUrl: trustedTargetPreviewUrl,
     baseRef,
     targetRef,
     route,
@@ -137,10 +139,17 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       const repoBase = useRepoStore.getState().repo?.baseBranch;
       const nonWorking = (ref: string | null | undefined) =>
         ref && ref !== '__working__' ? ref : null;
-      const pickedSlotRef = nonWorking(entries[0]?.ref);
+
+      // 若待派发元素全部来自同一具体分支槽位（含单卡“单独派发”），优先以该槽位分支作为源分支
+      const uniqueSlots = new Set(entries.map((e) => e.slot));
+      const uniformSlotRef =
+        uniqueSlots.size === 1
+          ? nonWorking(entries[0]?.slot === 'a' ? baseRef : targetRef) || nonWorking(entries[0]?.ref)
+          : null;
+
       const sourceRef =
+        uniformSlotRef ||
         nonWorking(targetRef) ||
-        pickedSlotRef ||
         nonWorking(baseRef) ||
         repoBase ||
         'main';

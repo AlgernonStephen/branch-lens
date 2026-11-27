@@ -1,6 +1,7 @@
 import type {
   BranchDiffResponse,
   CompareTargetsResponse,
+  PickedElement,
   RepoSessionData,
   RepoTreeResponse,
 } from '../types';
@@ -43,5 +44,11 @@ export const repoApi = {
   clearRepoSession: () =>
     request<{ hasSession: boolean }>('/api/repo/session', {
       method: 'DELETE',
+    }),
+
+  sanitizePickedElements: (payload: { ref?: string; elements: PickedElement[] }) =>
+    request<{ elements: PickedElement[] }>('/api/repo/sanitize-picked-elements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };

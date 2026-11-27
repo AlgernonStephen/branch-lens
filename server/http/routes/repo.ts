@@ -3,6 +3,8 @@ import path from 'node:path';
 import type { AppContext } from '../../context.js';
 import { getBranchDiff, repoHash, git } from '../../git/tree.js';
 import { discoverCompareTargets } from '../../git/routeFinder.js';
+import { sanitizePickedElements } from '../../agent/pickedElement.js';
+import { HttpError } from '../errors.js';
 
 export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/repo/select', async (c) => {
@@ -35,5 +37,24 @@ export function register(app: Hono, ctx: AppContext): void {
             ...found,
             hasSavedSession
         });
+    });
+    app.post('/api/repo/sanitize-picked-elements', async (c) => {
+        const body = await c.req.json().catch(() => null);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            throw new HttpError(400, '请求体必须为合法的 JSON 对象');
+        }
+        const record = body as Record<string, unknown>;
+        if (!Array.isArray(record.elements)) {
+            throw new HttpError(400, 'elements 必须为数组');
+        }
+        const ref = typeof record.ref === 'string' ? record.ref.trim() : '';
+        const root = await git(await ctx.repo(), 'rev-parse', '--show-toplevel');
+        const inst = ref ? ctx.pool.instances.get(ref) : undefined;
+        // 优先使用对应分支已就绪预览实例的 worktree 作为单一校验根，无实例时回退仓库根目录
+        const validationRoot = inst?.status === 'ready' && inst.worktreePath
+            ? inst.worktreePath
+            : root;
+        const elements = await sanitizePickedElements(record.elements, [validationRoot]);
+        return c.json({ elements });
     });
 }

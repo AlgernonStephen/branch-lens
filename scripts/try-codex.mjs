@@ -91,6 +91,7 @@ async function main() {
             break;
         }
         catch (err) {
+            await appCtx.pool.dispose().catch(() => {});
             if (err && err.code === 'EADDRINUSE' && attempt < 4) {
                 continue;
             }

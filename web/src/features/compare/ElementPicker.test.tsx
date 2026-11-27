@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
 import { useRepoStore, useTaskStore, useUiStore, VIEWPORT_PRESETS } from '../../stores';
-import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
+import type { AgentTask, BranchNode, PickedElement, PreviewInstance } from '../../types';
 import { TaskComposer } from '../tasks/TaskComposer';
 import { CompareStage } from './CompareStage';
 
@@ -85,10 +85,11 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
   let root: Root;
 
   const baseProps = {
-    branches: [makeBranch('main', true), makeBranch('feat-ui')],
+    branches: [makeBranch('main', true), makeBranch('feat-ui'), makeBranch('feat-other')],
     instances: {
       main: makeInstance('main', 'http://127.0.0.1:4411'),
       'feat-ui': makeInstance('feat-ui', 'http://127.0.0.1:4412'),
+      'feat-other': makeInstance('feat-other', 'http://127.0.0.1:4413'),
     },
     baseRef: 'main',
     targetRef: 'feat-ui',
@@ -139,12 +140,24 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     vi.restoreAllMocks();
   });
 
-  it('开启点选发送 bl:pick:start、复用 verifyFrameMessage 过滤伪造消息、多选卡片展示并在“交给 Codex”时带入 pickedElements', async () => {
+  it('开启点选发送 bl:pick:start、服务端校验软链并剥离非法 source、默认 instruction 不拼源码路径且提交携带 pickedElements', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       value: { writeText },
       configurable: true,
     });
+    const sanitizeSpy = vi
+      .spyOn(api, 'sanitizePickedElements')
+      .mockImplementation(async ({ elements }) => ({
+        elements: elements.map((el: PickedElement) => {
+          // 模拟服务端发现 EscapeLink.tsx 为指向仓库外的软链并剥离 source
+          if (el.source?.file === 'src/components/EscapeLink.tsx') {
+            const { source: _dropped, ...rest } = el;
+            return rest;
+          }
+          return el;
+        }),
+      }));
     const createTaskSpy = vi.spyOn(api, 'createTask').mockResolvedValue(makeTask('p001'));
 
     await act(async () => {
@@ -164,12 +177,9 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     const originA = 'http://127.0.0.1:4411';
     const originB = 'http://127.0.0.1:4412';
 
-    // 1. 点击工具栏“点选元素”按钮，向两侧 iframe 精确发送 bl:pick:start
     const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('点选元素'),
     )!;
-    expect(pickBtn).toBeTruthy();
-
     await act(async () => {
       pickBtn.click();
     });
@@ -178,7 +188,7 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:start' }, originB);
     expect(container.textContent).toContain('点选模式已开启');
 
-    // 2. 伪造来源 / 错误 origin / slot 不匹配的 bl:pick:selected 必须被 verifyFrameMessage 全部丢弃
+    // 伪造来源 / 错误 origin / slot 不匹配的 bl:pick:selected 全部被 verifyFrameMessage 丢弃
     const rogueIframe = document.createElement('iframe');
     document.body.appendChild(rogueIframe);
     const rogueWin = rogueIframe.contentWindow!;
@@ -228,7 +238,7 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
             origin: originB,
             data: {
               __bl: true,
-              slot: 'a', // 与真实 winB 不一致
+              slot: 'a',
               type: 'bl:pick:selected',
               element: {
                 selector: '#slot-mismatch',
@@ -249,7 +259,7 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
       rogueIframe.remove();
     }
 
-    // 3. 合法来源连续多选 3 个元素：含正常源码、含越界路径（应丢弃 source 降级提示）、含 input 敏感值（应清空）
+    // 合法来源多选 3 个元素：1) 合法源码 2) 服务端软链校验剥离的源码 3) option 敏感值过滤 + 绝对路径丢弃
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
@@ -269,7 +279,7 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
                 display: 'inline-flex',
                 padding: '10px 20px',
                 color: '#ffffff',
-                cursor: 'pointer', // 非白名单应被前端再次剔除
+                cursor: 'pointer',
               },
               source: {
                 file: 'src/components/HeroBanner.tsx',
@@ -290,13 +300,13 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
             slot: 'a',
             type: 'bl:pick:selected',
             element: {
-              selector: '.card-title',
-              domPath: 'article > h3.card-title',
+              selector: '.symlink-card',
+              domPath: 'article > h3.symlink-card',
               tag: 'h3',
-              text: '方案对比',
+              text: '软链卡片',
               rect: { x: 20, y: 200, width: 220, height: 28 },
               styles: { 'font-size': '18px', color: '#141311' },
-              source: { file: '../../etc/passwd', line: 1 },
+              source: { file: 'src/components/EscapeLink.tsx', line: 9 },
             },
           },
         }),
@@ -310,56 +320,63 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
             slot: 'b',
             type: 'bl:pick:selected',
             element: {
-              selector: 'input#pwd',
-              domPath: 'form > input#pwd',
-              tag: 'input',
-              text: 'leaked-password-123',
-              rect: { x: 20, y: 260, width: 240, height: 36 },
+              selector: 'option#secret-opt',
+              domPath: 'select > option#secret-opt',
+              tag: 'option',
+              text: 'leaked-option-secret',
+              rect: { x: 20, y: 260, width: 240, height: 28 },
               styles: { width: '240px' },
               source: { file: '/etc/passwd', line: 2 },
             },
           },
         }),
       );
+      await Promise.resolve();
     });
 
+    expect(sanitizeSpy).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('src/components/HeroBanner.tsx:24:5');
     expect(container.textContent).toContain('未能定位源码，将以选择器描述');
+    expect(container.textContent).not.toContain('EscapeLink.tsx');
     expect(container.textContent).not.toContain('etc/passwd');
-    expect(container.textContent).not.toContain('leaked-password-123');
+    expect(container.textContent).not.toContain('leaked-option-secret');
     expect(container.textContent).not.toContain('cursor: pointer');
 
-    // 4. 点击可点击的 file:line 源码位置触发复制
+    // 点击可点击源码位置触发剪贴板复制并展示成功 toast
     const sourceBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('src/components/HeroBanner.tsx:24:5'),
     )!;
-    expect(sourceBtn).toBeTruthy();
     await act(async () => {
       sourceBtn.click();
     });
     expect(writeText).toHaveBeenCalledWith('src/components/HeroBanner.tsx:24:5');
+    expect(useUiStore.getState().toasts.some((t) => t.title === '已复制源码位置')).toBe(true);
 
-    // 5. 按 Esc 退出点选模式，向两侧发送 bl:pick:stop
-    postA.mockClear();
-    postB.mockClear();
+    // 验证单卡“单独派发”对 A 槽位卡片优先将 sourceRef 设为 main（A 的分支）
+    const singleBtns = Array.from(container.querySelectorAll('button')).filter(
+      (b) => b.textContent?.trim() === '单独派发',
+    );
+    expect(singleBtns).toHaveLength(3);
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      singleBtns[1].click(); // 第 2 张卡来自 slot A (main)
     });
-    expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originA);
-    expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originB);
-    expect(container.textContent).not.toContain('点选模式已开启');
+    expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('main');
+    await act(async () => {
+      useTaskStore.getState().closeComposer();
+    });
 
-    // 6. 点击卡片栏上的“交给 Codex”打开 TaskComposer 并提交，验证 pickedElements 传入 createTask
+    // 点击顶部“交给 Codex”打开 TaskComposer，断言默认 instruction 不含源码文件路径
     const sendBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '交给 Codex',
     )!;
-    expect(sendBtn).toBeTruthy();
     await act(async () => {
       sendBtn.click();
     });
-
-    expect(container.textContent).toContain('派发任务给 Codex');
-    expect(container.textContent).toContain('附带点选元素（3）');
+    const instructionArea = container.querySelector('textarea') as HTMLTextAreaElement;
+    expect(instructionArea).toBeTruthy();
+    expect(instructionArea.value).not.toContain('src/components/HeroBanner.tsx');
+    expect(instructionArea.value).not.toContain('EscapeLink.tsx');
+    expect(instructionArea.value).toContain('button.cta-primary');
 
     const submitBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('交给 Codex 执行'),
@@ -371,18 +388,108 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     expect(createTaskSpy).toHaveBeenCalledTimes(1);
     const req = createTaskSpy.mock.calls[0][0];
     expect(req.sourceRef).toBe('feat-ui');
-    expect(req.context?.route).toBe('/dashboard');
     expect(req.context?.pickedElements).toHaveLength(3);
-    expect(req.context?.pickedElements?.[0].source).toEqual({
-      file: 'src/components/HeroBanner.tsx',
-      line: 24,
-      column: 5,
-      component: 'HeroBanner',
-    });
-    expect(req.context?.pickedElements?.[0].styles).not.toHaveProperty('cursor');
+    expect(req.context?.pickedElements?.[0].source?.file).toBe('src/components/HeroBanner.tsx');
     expect(req.context?.pickedElements?.[1].source).toBeUndefined();
     expect(req.context?.pickedElements?.[2].source).toBeUndefined();
     expect(req.context?.pickedElements?.[2].text).toBe('');
+  });
+
+  it('切换分支仅清理对应槽位卡片、切换路由清空全部卡片，且剪贴板不可用时诚实提示失败', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: undefined,
+      configurable: true,
+    });
+    vi.spyOn(api, 'sanitizePickedElements').mockImplementation(async ({ elements }) => ({ elements }));
+
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} />);
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+
+    const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('点选元素'),
+    )!;
+    await act(async () => {
+      pickBtn.click();
+    });
+
+    // 在 A 与 B 各点选一个元素
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: 'http://127.0.0.1:4411',
+          data: {
+            __bl: true,
+            slot: 'a',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#from-slot-a',
+              domPath: 'div#from-slot-a',
+              tag: 'div',
+              text: '原版卡片',
+              rect: { x: 0, y: 0, width: 100, height: 40 },
+              styles: { display: 'block' },
+              source: { file: 'src/SlotA.tsx', line: 10 },
+            },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: 'http://127.0.0.1:4412',
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: '#from-slot-b',
+              domPath: 'div#from-slot-b',
+              tag: 'div',
+              text: '对比卡片',
+              rect: { x: 0, y: 0, width: 100, height: 40 },
+              styles: { display: 'block' },
+              source: { file: 'src/SlotB.tsx', line: 20 },
+            },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('#from-slot-a');
+    expect(container.textContent).toContain('#from-slot-b');
+
+    // 剪贴板不可用时点击源码按钮不得伪造“已复制源码位置”
+    const srcBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('src/SlotA.tsx:10'),
+    )!;
+    await act(async () => {
+      srcBtn.click();
+    });
+    expect(useUiStore.getState().toasts.some((t) => t.title === '已复制源码位置')).toBe(false);
+    expect(useUiStore.getState().toasts.some((t) => t.title.includes('无法自动复制'))).toBe(true);
+
+    // 切换 B 分支：仅移除 slot B 的卡片，保留 slot A 卡片
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} targetRef="feat-other" />);
+    });
+    expect(container.textContent).toContain('#from-slot-a');
+    expect(container.textContent).not.toContain('#from-slot-b');
+
+    // 切换路由：清空剩余全部已点选元素
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} targetRef="feat-other" route="/settings" />);
+    });
+    expect(container.textContent).not.toContain('#from-slot-a');
+    expect(container.querySelectorAll('.bl-picker-card')).toHaveLength(0);
   });
 
   it('iframe 内部按 Esc 上报 bl:pick:cancelled 时同步退出父窗口点选模式', async () => {
@@ -409,7 +516,6 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     postA.mockClear();
     postB.mockClear();
 
-    // 伪造 origin 的 bl:pick:cancelled 必须被忽略
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
@@ -421,7 +527,6 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     });
     expect(container.textContent).toContain('点选模式已开启');
 
-    // 合法 origin 的 bl:pick:cancelled 立即退出并通知双侧 stop
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {

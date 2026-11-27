@@ -157,10 +157,13 @@ export class InstancePool extends EventEmitter {
     private abortedIds = new Set<string>();
     private cancelReasons = new Map<string, string>();
     private reserved = new Set<number>();
+    private reservedBy = new Map<number, string>();
     private sessionStore?: RepoSessionStore;
     private readonly allowedParentOrigins: readonly string[];
     private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>;
     private readonly allocatePortFn: (reserved: Set<number>) => Promise<number>;
+    private readonly exitCleanup: () => void;
+    private exitListenerAttached = false;
     constructor(
         sessionStore?: RepoSessionStore,
         allowedParentOrigins: readonly string[] = [],
@@ -172,7 +175,8 @@ export class InstancePool extends EventEmitter {
         this.allowedParentOrigins = Object.freeze([...allowedParentOrigins]);
         this.terminateOptions = terminateOptions;
         this.allocatePortFn = allocatePortFn;
-        const cleanup = () => {
+        this.exitCleanup = () => {
+            this.exitListenerAttached = false;
             for (const ac of this.installControllers.values())
                 ac.abort();
             const pgids = new Set<number>();
@@ -190,13 +194,61 @@ export class InstancePool extends EventEmitter {
             for (const p of this.proxies.values())
                 void p.close();
         };
-        process.once('exit', cleanup);
+    }
+    private attachExitListener() {
+        if (!this.exitListenerAttached) {
+            this.exitListenerAttached = true;
+            process.once('exit', this.exitCleanup);
+        }
+    }
+    private detachExitListener() {
+        if (this.exitListenerAttached) {
+            this.exitListenerAttached = false;
+            process.off('exit', this.exitCleanup);
+        }
+    }
+    get reservedCount(): number {
+        return this.reserved.size;
+    }
+    get proxyCount(): number {
+        return this.proxies.size;
+    }
+    private releasePort(port: number | null | undefined, ownerId?: string) {
+        if (!port)
+            return;
+        if (ownerId && this.reservedBy.get(port) !== ownerId)
+            return;
+        this.reservedBy.delete(port);
+        this.reserved.delete(port);
+    }
+    /**
+     * 原子预留上游端口：基于共享 `this.reserved` 在无 await 的临界区内检查并登记归属 `ownerId`，
+     * 避免并发启动的两个实例基于旧快照分配到同一端口或互相释放对方的预留。
+     */
+    private async reservePortAtomically(ownerId: string, busyPorts: ReadonlySet<number>): Promise<number> {
+        for (let spin = 0; spin < 32; spin++) {
+            const exclude = new Set<number>([...this.reserved, ...busyPorts]);
+            const candidate = await this.allocatePortFn(exclude);
+            if (!Number.isInteger(candidate) || candidate < 1 || candidate > 65535) {
+                continue;
+            }
+            if (this.reserved.has(candidate)) {
+                continue;
+            }
+            this.reserved.add(candidate);
+            this.reservedBy.set(candidate, ownerId);
+            return candidate;
+        }
+        throw new Error('并发端口预留冲突过多，未能获取空闲端口');
     }
     getAllowedParentOrigins(): readonly string[] {
         return this.allowedParentOrigins;
     }
     hasPendingGroup(ref: string): boolean {
         return this.pendingGroups.has(ref);
+    }
+    getPendingGroupPgid(ref: string): number | null {
+        return this.pendingGroups.get(ref)?.pgid ?? null;
     }
     private isProcessGroupGone(pgid: number): boolean {
         if (process.platform === 'win32' && !this.terminateOptions?.killFn) {
@@ -240,6 +292,7 @@ export class InstancePool extends EventEmitter {
         }
         if (existing || this.pendingGroups.has(ref))
             await this.stop(ref);
+        this.attachExitListener();
         const i: PreviewInstance = {
             id: randomUUID(),
             ref,
@@ -298,6 +351,7 @@ export class InstancePool extends EventEmitter {
         }
         if (existing || this.pendingGroups.has(key))
             await this.stop(key);
+        this.attachExitListener();
 
         const i: PreviewInstance = {
             id: randomUUID(),
@@ -440,17 +494,18 @@ export class InstancePool extends EventEmitter {
             if (isAborted())
                 return;
 
-            const attemptReserved = new Set<number>([...this.reserved, ...busyPorts]);
-            const upstream = await this.allocatePortFn(attemptReserved);
-            this.reserved.add(upstream);
+            const upstream = await this.reservePortAtomically(i.id, busyPorts);
             if (isAborted()) {
-                this.reserved.delete(upstream);
+                this.releasePort(upstream, i.id);
                 return;
             }
 
-            // 在启动前做一次绑定校验；若端口在 findFreePort 到真正监听之间被其他进程抢占（EADDRINUSE），重新分配端口并重试
+            // 在启动前做一次绑定校验；若端口在分配到真正监听之间被外部进程抢占（EADDRINUSE），释放并换端口重试
             if (!(await probePortBindable(upstream))) {
-                this.reserved.delete(upstream);
+                this.releasePort(upstream, i.id);
+                i.upstreamPort = null;
+                i.proxyPort = null;
+                i.previewUrl = null;
                 busyPorts.add(upstream);
                 if (attempt + 1 < MAX_PORT_RETRIES) {
                     this.log(i, `端口 ${upstream} 已被占用，正在重新分配端口重试（第 ${attempt + 1}/${MAX_PORT_RETRIES} 次）`);
@@ -459,173 +514,254 @@ export class InstancePool extends EventEmitter {
                 throw new Error(`端口 ${upstream} 已被占用（EADDRINUSE），重试 ${MAX_PORT_RETRIES} 次后仍无法启动预览`);
             }
 
-            i.upstreamPort = upstream;
-            const proxy = await createProxy(
-                upstream,
-                0,
-                this.sessionStore ? { repoHash: sessionRepoHash || repoHash(repo), sessionStore: this.sessionStore } : undefined,
-                this.allowedParentOrigins,
-                { maxRetries: MAX_PORT_RETRIES }
-            );
-            if (isAborted()) {
-                await proxy.close();
-                this.reserved.delete(upstream);
-                return;
-            }
-            this.proxies.set(i.ref, proxy);
-            i.proxyPort = proxy.port;
-            i.previewUrl = `http://127.0.0.1:${proxy.port}`;
-
-            let command: string, args: string[];
-            let shell = false;
-            if (config.devCommand) {
-                command = config.devCommand.replaceAll('{port}', String(upstream));
-                args = [];
-                shell = true;
-            }
-            else if (isVite) {
-                const bin = path.join(cwd, 'node_modules/.bin/vite');
-                try {
-                    await fs.access(bin);
-                    command = bin;
-                    args = [];
+            let proxy: Awaited<ReturnType<typeof createProxy>> | null = null;
+            const cleanupAttemptResources = async () => {
+                if (proxy) {
+                    if (this.proxies.get(i.ref) === proxy) {
+                        this.proxies.delete(i.ref);
+                    }
+                    await proxy.close().catch(() => {});
+                    proxy = null;
                 }
-                catch {
-                    command = 'npx';
-                    args = ['vite'];
-                }
-                args.push('--port', String(upstream), '--host', '127.0.0.1', '--strictPort');
-            }
-            else {
-                command = 'npm';
-                args = ['run', 'dev', '--', '--port', String(upstream), '--host', '127.0.0.1'];
-            }
-            if (isAborted()) {
-                await proxy.close();
-                this.proxies.delete(i.ref);
-                this.reserved.delete(upstream);
-                return;
-            }
-            this.update(i, 'starting', '正在启动预览服务');
-            const child = spawn(command, args, {
-                cwd,
-                env: {
-                    ...process.env,
-                    PORT: String(upstream),
-                    HOST: '127.0.0.1'
-                },
-                detached: true,
-                shell,
-                stdio: ['ignore', 'pipe', 'pipe']
-            });
-            this.children.set(i.ref, child);
-            if (child.pid && child.pid > 0) {
-                this.pendingGroups.set(i.ref, { pgid: child.pid, worktreePath: cwd });
-            }
-            let sawAddrInUse = false;
-            let exitedDuringStart = false;
-            let retryingPortConflict = false;
-            const exitDone = new Promise<void>((resolve) => {
-                child.once('close', () => resolve());
-                child.once('error', () => resolve());
-            });
-            this.childExits.set(i.ref, exitDone);
-            const onOutput = (d: unknown) => {
-                const text = String(d);
-                if (ADDR_IN_USE_PATTERN.test(text)) {
-                    sawAddrInUse = true;
-                }
-                this.log(i, text);
+                this.releasePort(upstream, i.id);
+                i.upstreamPort = null;
+                i.proxyPort = null;
+                i.previewUrl = null;
             };
-            child.stdout?.on('data', onOutput);
-            child.stderr?.on('data', onOutput);
-            child.on('error', e => {
-                if (isAborted() || retryingPortConflict)
+
+            try {
+                i.upstreamPort = upstream;
+                proxy = await createProxy(
+                    upstream,
+                    0,
+                    this.sessionStore ? { repoHash: sessionRepoHash || repoHash(repo), sessionStore: this.sessionStore } : undefined,
+                    this.allowedParentOrigins,
+                    { maxRetries: MAX_PORT_RETRIES }
+                );
+                if (isAborted()) {
+                    await cleanupAttemptResources();
                     return;
-                i.error = e.message;
-                this.update(i, 'error', '预览进程启动失败');
-            });
-            child.on('exit', () => {
-                if (this.children.get(i.ref) === child)
-                    this.children.delete(i.ref);
-                if (this.childExits.get(i.ref) === exitDone)
-                    this.childExits.delete(i.ref);
-                // 仅当整个进程组返回 ESRCH 时才移除 pendingGroups，否则保留 pgid 供 stopUnlocked/stopByWorktreePath 清理残留子孙进程
-                if (child.pid && this.pendingGroups.get(i.ref)?.pgid === child.pid && this.isProcessGroupGone(child.pid)) {
-                    this.pendingGroups.delete(i.ref);
                 }
-                if (i.status === 'starting') {
+                this.proxies.set(i.ref, proxy);
+                i.proxyPort = proxy.port;
+                i.previewUrl = `http://127.0.0.1:${proxy.port}`;
+
+                let command: string, args: string[];
+                let shell = false;
+                if (config.devCommand) {
+                    command = config.devCommand.replaceAll('{port}', String(upstream));
+                    args = [];
+                    shell = true;
+                }
+                else if (isVite) {
+                    const bin = path.join(cwd, 'node_modules/.bin/vite');
+                    try {
+                        await fs.access(bin);
+                        command = bin;
+                        args = [];
+                    }
+                    catch {
+                        command = 'npx';
+                        args = ['vite'];
+                    }
+                    args.push('--port', String(upstream), '--host', '127.0.0.1', '--strictPort');
+                }
+                else {
+                    command = 'npm';
+                    args = ['run', 'dev', '--', '--port', String(upstream), '--host', '127.0.0.1'];
+                }
+                if (isAborted()) {
+                    await cleanupAttemptResources();
+                    return;
+                }
+                this.update(i, 'starting', '正在启动预览服务');
+                const child = spawn(command, args, {
+                    cwd,
+                    env: {
+                        ...process.env,
+                        PORT: String(upstream),
+                        HOST: '127.0.0.1'
+                    },
+                    detached: true,
+                    shell,
+                    stdio: ['ignore', 'pipe', 'pipe']
+                });
+                this.children.set(i.ref, child);
+                if (child.pid && child.pid > 0) {
+                    this.pendingGroups.set(i.ref, { pgid: child.pid, worktreePath: cwd });
+                }
+
+                let sawAddrInUse = false;
+                let hasChildOutput = false;
+                let exitedDuringStart = false;
+                let exitSettled = false;
+                let spawnError: Error | null = null;
+                let inStartupWindow = true;
+                const exitDone = new Promise<void>((resolve) => {
+                    const markSettled = () => {
+                        exitSettled = true;
+                        resolve();
+                    };
+                    child.once('close', markSettled);
+                    child.once('error', markSettled);
+                });
+                this.childExits.set(i.ref, exitDone);
+                const onOutput = (d: unknown) => {
+                    const text = String(d);
+                    hasChildOutput = true;
+                    if (ADDR_IN_USE_PATTERN.test(text)) {
+                        sawAddrInUse = true;
+                    }
+                    this.log(i, text);
+                };
+                child.stdout?.on('data', onOutput);
+                child.stderr?.on('data', onOutput);
+                child.on('error', e => {
+                    spawnError = e;
                     exitedDuringStart = true;
-                    if (sawAddrInUse && attempt + 1 < MAX_PORT_RETRIES) {
-                        retryingPortConflict = true;
+                    if (!inStartupWindow && !isAborted()) {
+                        i.error = e.message;
+                        this.update(i, 'error', '预览进程启动失败');
+                    }
+                });
+                child.on('exit', () => {
+                    if (this.children.get(i.ref) === child)
+                        this.children.delete(i.ref);
+                    if (this.childExits.get(i.ref) === exitDone)
+                        this.childExits.delete(i.ref);
+                    // 仅当整个进程组返回 ESRCH 时才移除 pendingGroups，否则保留 pgid 供清理残留子孙进程
+                    if (child.pid && this.pendingGroups.get(i.ref)?.pgid === child.pid && this.isProcessGroupGone(child.pid)) {
+                        this.pendingGroups.delete(i.ref);
+                    }
+                    if (inStartupWindow) {
+                        exitedDuringStart = true;
                         return;
                     }
-                }
-                if (!isAborted() && !retryingPortConflict && !['stopped', 'error'].includes(i.status)) {
-                    i.error = '预览进程已退出';
-                    this.update(i, 'error', i.error);
-                }
-            });
-
-            const deadline = Date.now() + 45000;
-            while (Date.now() < deadline && i.status === 'starting' && !exitedDuringStart && !isAborted()) {
-                const ready = await new Promise<boolean>(r => {
-                    const req = http.get(
-                        `http://127.0.0.1:${upstream}/`,
-                        { agent: false, headers: { connection: 'close' } },
-                        res => {
-                            res.resume();
-                            r(true);
-                        }
-                    );
-                    req.on('error', () => r(false));
-                    req.setTimeout(500, () => req.destroy());
+                    if (!isAborted() && !['stopped', 'error'].includes(i.status)) {
+                        i.error = '预览进程已退出';
+                        this.update(i, 'error', i.error);
+                    }
                 });
-                if (ready && !exitedDuringStart && !sawAddrInUse && child.exitCode === null && !isAborted()) {
-                    this.update(i, 'ready', '预览已就绪');
-                    return;
+
+                const deadline = Date.now() + 45000;
+                while (Date.now() < deadline && i.status === 'starting' && !exitedDuringStart && !sawAddrInUse && !isAborted()) {
+                    const ready = await new Promise<boolean>(r => {
+                        const req = http.get(
+                            `http://127.0.0.1:${upstream}/`,
+                            { agent: false, headers: { connection: 'close' } },
+                            res => {
+                                res.resume();
+                                r(true);
+                            }
+                        );
+                        req.on('error', () => r(false));
+                        req.setTimeout(500, () => req.destroy());
+                    });
+                    if (ready && !exitedDuringStart && !sawAddrInUse && child.exitCode === null && !isAborted()) {
+                        // 防止端口被外部 HTTP 服务抢占时产生假 ready：等待短暂稳定窗口并复核子进程未报 EADDRINUSE 且存活
+                        const stabilizeMs = hasChildOutput ? 120 : 260;
+                        let stabTimer: ReturnType<typeof setTimeout> | undefined;
+                        await Promise.race([
+                            exitDone,
+                            new Promise<void>(r => {
+                                stabTimer = setTimeout(r, stabilizeMs);
+                            })
+                        ]);
+                        if (stabTimer) clearTimeout(stabTimer);
+                        if (!exitedDuringStart && !sawAddrInUse && child.exitCode === null && !isAborted()) {
+                            inStartupWindow = false;
+                            this.update(i, 'ready', '预览已就绪');
+                            return;
+                        }
+                        break;
+                    }
+                    if (exitedDuringStart || sawAddrInUse || isAborted())
+                        break;
+                    let pollTimer: ReturnType<typeof setTimeout> | undefined;
+                    await Promise.race([
+                        exitDone,
+                        new Promise<void>(r => {
+                            pollTimer = setTimeout(r, 200);
+                        })
+                    ]);
+                    if (pollTimer) clearTimeout(pollTimer);
                 }
-                await new Promise(r => setTimeout(r, 250));
-            }
 
-            if (isAborted())
-                return;
+                // 退出启动循环但未就绪（abort / 进程退出 / 报 EADDRINUSE / 超时）：
+                // 若管道已迅速关闭且并非 EADDRINUSE / 超时 / 取消，保留 pendingGroups 供上层 stop/reject 清理孤儿进程组；
+                // 凡需终止进程组（仍在运行、命中 EADDRINUSE、或子孙进程持有 stdio 管道未关闭）时，
+                // 必须先执行 terminateProcessTree 再等 exitDone，且绝不吞终止错误（失败时保留旧 pgid、归零资源并停止重试）。
+                inStartupWindow = false;
+                if (!sawAddrInUse && child.exitCode !== null && !isAborted() && !exitSettled) {
+                    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+                    await Promise.race([
+                        exitDone,
+                        new Promise<void>(r => {
+                            flushTimer = setTimeout(r, 60);
+                        })
+                    ]);
+                    if (flushTimer) clearTimeout(flushTimer);
+                }
 
-            // 子进程启动期命中 EADDRINUSE（TOCTOU 跨进程端口抢占）：清理本次代理并换新端口重试（最多 5 次）
-            if (exitedDuringStart) {
-                await exitDone;
-                if (sawAddrInUse && attempt + 1 < MAX_PORT_RETRIES) {
-                    if (child.pid && this.pendingGroups.get(i.ref)?.pgid === child.pid) {
+                const needsTerminateGroup = Boolean(
+                    child.pid
+                    && (
+                        child.exitCode === null
+                        || sawAddrInUse
+                        || isAborted()
+                        || !exitSettled
+                    )
+                    && (child.exitCode === null || this.pendingGroups.get(i.ref)?.pgid === child.pid)
+                );
+
+                if (needsTerminateGroup && child.pid) {
+                    try {
                         await terminateProcessTree(child.pid, {
                             graceMs: 1000,
                             ...this.terminateOptions,
                             initialSignal: 'SIGTERM'
-                        }).catch(() => {});
-                        if (this.pendingGroups.get(i.ref)?.pgid === child.pid && this.isProcessGroupGone(child.pid)) {
-                            this.pendingGroups.delete(i.ref);
-                        }
+                        });
                     }
-                    if (this.proxies.get(i.ref) === proxy) {
-                        await proxy.close();
-                        this.proxies.delete(i.ref);
+                    catch (termErr) {
+                        // 终止失败：严禁覆盖 pendingGroups 中的旧 pgid，立即关闭代理并归零资源后抛出终止重试
+                        await cleanupAttemptResources();
+                        throw termErr;
                     }
-                    this.reserved.delete(upstream);
+                    if (this.pendingGroups.get(i.ref)?.pgid === child.pid && this.isProcessGroupGone(child.pid)) {
+                        this.pendingGroups.delete(i.ref);
+                    }
+                }
+                await exitDone;
+
+                await cleanupAttemptResources();
+
+                if (isAborted())
+                    return;
+
+                if (sawAddrInUse && attempt + 1 < MAX_PORT_RETRIES) {
                     busyPorts.add(upstream);
                     this.log(i, `预览进程报告端口 ${upstream} 被占用（EADDRINUSE），正在换用新端口重试（第 ${attempt + 1}/${MAX_PORT_RETRIES} 次）`);
                     continue;
                 }
+
+                if (sawAddrInUse) {
+                    throw new Error(`端口 ${upstream} 已被占用（EADDRINUSE），重试 ${MAX_PORT_RETRIES} 次后仍启动失败`);
+                }
+                if (spawnError) {
+                    throw spawnError;
+                }
+                if (exitedDuringStart) {
+                    throw new Error('预览进程已退出');
+                }
                 if (i.status === 'starting') {
-                    i.error = sawAddrInUse
-                        ? `端口 ${upstream} 已被占用（EADDRINUSE），重试 ${MAX_PORT_RETRIES} 次后仍启动失败`
-                        : '预览进程已退出';
-                    this.update(i, 'error', i.error);
+                    throw new Error('预览服务启动超时');
                 }
                 return;
             }
-
-            if (i.status === 'starting')
-                throw new Error('预览服务启动超时');
-            return;
+            catch (err) {
+                await cleanupAttemptResources();
+                throw err;
+            }
         }
     }
 
@@ -827,13 +963,20 @@ export class InstancePool extends EventEmitter {
             await proxy.close();
             this.proxies.delete(ref);
         }
-        if (i?.upstreamPort)
-            this.reserved.delete(i.upstreamPort);
+        if (i) {
+            this.releasePort(i.upstreamPort, i.id);
+            i.upstreamPort = null;
+            i.proxyPort = null;
+            i.previewUrl = null;
+        }
         if (i && !cancelReason) {
             this.update(i, 'stopped', '预览已停止');
         }
         if (i && ref.startsWith('dir:')) {
             this.instances.delete(ref);
+        }
+        if (this.children.size === 0 && this.pendingGroups.size === 0 && this.proxies.size === 0) {
+            this.detachExitListener();
         }
     }
     async stop(ref: string) {
@@ -842,8 +985,15 @@ export class InstancePool extends EventEmitter {
     async stopAllUnlocked() {
         const allRefs = new Set<string>([...this.instances.keys(), ...this.pendingGroups.keys()]);
         await Promise.all([...allRefs].map(r => this.stopUnlocked(r)));
+        if (this.children.size === 0 && this.pendingGroups.size === 0 && this.proxies.size === 0) {
+            this.detachExitListener();
+        }
     }
     async stopAll() {
         return this.stopAllUnlocked();
+    }
+    async dispose() {
+        await this.stopAllUnlocked();
+        this.detachExitListener();
     }
 }

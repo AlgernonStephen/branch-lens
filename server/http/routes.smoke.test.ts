@@ -17,6 +17,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/repo/tree' },
     { method: 'GET', path: '/api/repo/diff' },
     { method: 'GET', path: '/api/repo/compare-targets' },
+    { method: 'POST', path: '/api/repo/sanitize-picked-elements' },
     { method: 'GET', path: '/api/repo/session' },
     { method: 'POST', path: '/api/repo/session' },
     { method: 'DELETE', path: '/api/repo/session' },

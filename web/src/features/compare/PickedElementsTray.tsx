@@ -27,10 +27,18 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
   if (!picking && items.length === 0) return null;
 
   const handleCopySource = async (entryId: string, locationText: string) => {
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+      pushToast({
+        tone: 'warning',
+        title: '无法自动复制源码位置',
+        detail: `当前环境不支持剪贴板写入，请手动复制：${locationText}`,
+        copyCommand: locationText,
+        durationMs: 4500,
+      });
+      return;
+    }
     try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(locationText);
-      }
+      await navigator.clipboard.writeText(locationText);
       setCopiedId(entryId);
       pushToast({
         tone: 'success',
@@ -43,11 +51,11 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
       }, 1800);
     } catch {
       pushToast({
-        tone: 'info',
-        title: '源码位置',
-        detail: locationText,
+        tone: 'warning',
+        title: '复制源码位置失败',
+        detail: `请手动复制：${locationText}`,
         copyCommand: locationText,
-        durationMs: 4000,
+        durationMs: 4500,
       });
     }
   };
@@ -189,7 +197,11 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
                       className="shrink-0"
                       style={{ color: sourceLoc ? 'var(--accent)' : 'var(--faint)' }}
                     />
-                    {sourceLoc ? (
+                    {entry.sourceVerifying ? (
+                      <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+                        正在校验源码路径…
+                      </span>
+                    ) : sourceLoc ? (
                       <button
                         type="button"
                         onClick={() => void handleCopySource(entry.id, sourceLoc)}

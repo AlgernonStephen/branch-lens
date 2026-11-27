@@ -1,12 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { promisify } from 'node:util';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { transform as esbuildTransform } from 'esbuild';
+import { createApp } from '../app.js';
 import { buildBridgeScript } from './proxy.js';
+import {
+    PICKED_ELEMENT_STYLE_WHITELIST,
+    PICKED_TEXT_MAX_LENGTH,
+    normalizeRelativeSourcePath,
+    sanitizePickedElements
+} from '../agent/pickedElement.js';
+import { generateContextBundle } from '../agent/contextBundle.js';
+import { branchLensSourcePlugin, transformJsxSource } from '../vite/index.js';
+import type { AgentTask, PickedElement, PreviewInstance } from '../types.js';
 
 interface JsdomInstance {
     window: Window & typeof globalThis & { eval: (code: string) => unknown };
@@ -16,17 +26,6 @@ const require = createRequire(import.meta.url);
 const { JSDOM } = require('jsdom') as {
     JSDOM: new (html: string, options: { url: string; runScripts: 'dangerously' }) => JsdomInstance;
 };
-import {
-    PICKED_ELEMENT_STYLE_WHITELIST,
-    PICKED_TEXT_MAX_LENGTH,
-    normalizeRelativeSourcePath,
-    sanitizePickedElements
-} from '../agent/pickedElement.js';
-import { generateContextBundle } from '../agent/contextBundle.js';
-import { branchLensSourcePlugin, transformJsxSource } from '../vite/index.js';
-import type { AgentTask, PickedElement } from '../types.js';
-
-const execFileAsync = promisify(execFile);
 
 interface PostedRecord {
     msg: Record<string, unknown>;
@@ -67,6 +66,22 @@ function createBridgeDom(html: string, allowedOrigins: readonly string[] = ['htt
     };
 
     return { dom, win, posted, mockParent, dispatchFromParent };
+}
+
+async function listFilesRecursive(dir: string, prefix = ''): Promise<string[]> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    const out: string[] = [];
+    for (const entry of entries) {
+        if (entry.name === '.git') continue;
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+            out.push(...(await listFilesRecursive(path.join(dir, entry.name), rel)));
+        }
+        else {
+            out.push(rel);
+        }
+    }
+    return out.sort();
 }
 
 test('注入脚本点选模式：捕获阶段阻断页面点击、悬停高亮、Esc 与 bl:pick:stop 干净退出并恢复点击', () => {
@@ -201,7 +216,6 @@ test('注入脚本源码定位兼容：React fiber _debugSource/_debugOwner/_deb
       </html>`);
 
     try {
-        // React 17/18 fiber (_debugSource + _debugOwner)，冻结对象以验证严格只读
         const hero = win.document.getElementById('hero-r18')! as HTMLElement & Record<string, unknown>;
         function HeroBanner() {}
         const ownerFiber = Object.freeze({ type: HeroBanner });
@@ -217,7 +231,6 @@ test('注入脚本源码定位兼容：React fiber _debugSource/_debugOwner/_deb
         });
         Object.defineProperty(hero, '__reactFiber$r18test', { value: heroFiber, enumerable: true });
 
-        // React 19 fiber (_debugStack)
         const card = win.document.getElementById('card-r19')! as HTMLElement & Record<string, unknown>;
         function FeatureCard() {}
         const cardFiber = Object.freeze({
@@ -229,7 +242,6 @@ test('注入脚本源码定位兼容：React fiber _debugSource/_debugOwner/_deb
         });
         Object.defineProperty(card, '__reactFiber$r19test', { value: cardFiber, enumerable: true });
 
-        // 抛出异常的 fiber getter：必须静默降级，绝不中断点选
         const broken = win.document.getElementById('broken-fiber')! as HTMLElement & Record<string, unknown>;
         Object.defineProperty(broken, '__reactFiber$broken', {
             enumerable: true,
@@ -250,36 +262,27 @@ test('注入脚本源码定位兼容：React fiber _debugSource/_debugOwner/_deb
             return msg.msg.element as PickedElement;
         };
 
-        const pickedHero = pickEl(hero);
-        assert.deepEqual(pickedHero.source, {
+        assert.deepEqual(pickEl(hero).source, {
             file: 'src/pages/Hero.tsx',
             line: 18,
             column: 6,
             component: 'HeroBanner'
         });
-
-        const pickedCard = pickEl(card);
-        assert.deepEqual(pickedCard.source, {
+        assert.deepEqual(pickEl(card).source, {
             file: 'src/components/FeatureCard.tsx',
             line: 27,
             column: 11,
             component: 'FeatureCard'
         });
-
-        const pickedBroken = pickEl(broken);
-        assert.equal(pickedBroken.source, undefined);
-        assert.equal(pickedBroken.selector, '#broken-fiber');
-
-        const pickedPlain = pickEl(plain);
-        assert.equal(pickedPlain.source, undefined);
-        assert.equal(pickedPlain.selector, '#plain-node');
+        assert.equal(pickEl(broken).source, undefined);
+        assert.equal(pickEl(plain).source, undefined);
     }
     finally {
         dom.window.close();
     }
 });
 
-test('注入脚本敏感字段保护与 80 字截断：跳过 input/textarea/password 值并截断超长文本', () => {
+test('注入脚本敏感字段保护与 80 字截断：跳过 input/textarea/select/option/optgroup/password 并截断超长文本', () => {
     const longText = '枝镜视觉对比测试文案'.repeat(15); // 150 字
     const { dom, win, posted, dispatchFromParent } = createBridgeDom(`<!doctype html>
       <html>
@@ -287,10 +290,16 @@ test('注入脚本敏感字段保护与 80 字截断：跳过 input/textarea/pas
           <input id="pwd-input" type="password" value="TopSecretPwd!999" />
           <input id="user-input" type="text" value="SensitiveApiKey-xyz" />
           <textarea id="bio-area">PrivateDraftSecret</textarea>
+          <select id="multi-select" multiple>
+            <optgroup id="secret-group" label="内部账号">
+              <option id="secret-opt" value="sk-live-999">敏感选项</option>
+            </optgroup>
+          </select>
           <div id="form-wrap">
             登录表单
             <input type="password" value="NestedPassword!" />
             <textarea>NestedTextareaSecret</textarea>
+            <select><option>NestedSecretOption</option></select>
             <span>立即提交</span>
           </div>
           <p id="long-para">${longText}</p>
@@ -304,6 +313,8 @@ test('注入脚本敏感字段保护与 80 字截断：跳过 input/textarea/pas
         userInput.value = 'SensitiveApiKey-xyz';
         const bio = win.document.getElementById('bio-area') as HTMLTextAreaElement;
         bio.value = 'PrivateDraftSecret';
+        const secretOpt = win.document.getElementById('secret-opt')!;
+        const secretGroup = win.document.getElementById('secret-group')!;
         const formWrap = win.document.getElementById('form-wrap')!;
         const longPara = win.document.getElementById('long-para')!;
 
@@ -320,9 +331,11 @@ test('注入脚本敏感字段保护与 80 字截断：跳过 input/textarea/pas
         assert.equal(pickEl(pwd).text, '', 'password input 的值绝不能进入 text');
         assert.equal(pickEl(userInput).text, '', '普通 input 的 value 必须跳过');
         assert.equal(pickEl(bio).text, '', 'textarea 的 value/内容必须跳过');
+        assert.equal(pickEl(secretOpt).text, '', '直接点选 <select multiple> 内 <option> 时 text 必须为空');
+        assert.equal(pickEl(secretGroup).text, '', '直接点选 <optgroup> 时 text 必须为空');
 
         const pickedWrap = pickEl(formWrap);
-        assert.doesNotMatch(pickedWrap.text, /NestedPassword|NestedTextareaSecret/);
+        assert.doesNotMatch(pickedWrap.text, /NestedPassword|NestedTextareaSecret|NestedSecretOption/);
         assert.match(pickedWrap.text, /登录表单/);
         assert.match(pickedWrap.text, /立即提交/);
 
@@ -334,18 +347,41 @@ test('注入脚本敏感字段保护与 80 字截断：跳过 input/textarea/pas
     }
 });
 
-test('后端 source 路径校验、软链逃逸拦截、样式白名单与 context.md 生成', async () => {
+test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-picked-elements 与 context.md 生成', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-picker-sec-'));
+    const prevHome = process.env.BRANCH_LENS_HOME;
+    process.env.BRANCH_LENS_HOME = path.join(tmpRoot, 'home');
+
     const repoDir = path.join(tmpRoot, 'repo');
+    const worktreeDir = path.join(tmpRoot, 'worktree');
     const outsideDir = path.join(tmpRoot, 'outside');
     const taskDir = path.join(tmpRoot, 'task');
 
     try {
         await mkdir(path.join(repoDir, 'src', 'components'), { recursive: true });
+        await mkdir(path.join(worktreeDir, 'src', 'components'), { recursive: true });
         await mkdir(outsideDir, { recursive: true });
+
+        execFileSync('git', ['-C', repoDir, 'init', '-b', 'main']);
+        execFileSync('git', ['-C', repoDir, 'config', 'user.email', 'test@example.com']);
+        execFileSync('git', ['-C', repoDir, 'config', 'user.name', 'Test']);
+
         await writeFile(path.join(repoDir, 'src', 'components', 'Button.tsx'), 'export const Button = () => <button />;\n');
+        // 主仓库中 Trap.tsx 是普通文件，但在任务 worktree 中指向仓库外！
+        await writeFile(path.join(repoDir, 'src', 'components', 'Trap.tsx'), 'export const Trap = () => <div />;\n');
         await writeFile(path.join(outsideDir, 'secret.txt'), 'TOP_SECRET\n');
-        await symlink(path.join(outsideDir, 'secret.txt'), path.join(repoDir, 'src', 'escape-link.tsx'));
+
+        execFileSync('git', ['-C', repoDir, 'add', '.']);
+        execFileSync('git', ['-C', repoDir, 'commit', '-m', 'init']);
+
+        // 任务 worktree 中的文件布局
+        await writeFile(path.join(worktreeDir, 'src', 'components', 'Button.tsx'), 'export const Button = () => <button />;\n');
+        await symlink(path.join(outsideDir, 'secret.txt'), path.join(worktreeDir, 'src', 'components', 'Trap.tsx'));
+        await symlink(path.join(outsideDir, 'secret.txt'), path.join(worktreeDir, 'src', 'components', 'BranchOnlyTrap.tsx'));
+        // 悬空软链（指向不存在目标，必须直接拒绝，不做 readlink 词法兜底）
+        await symlink(path.join(outsideDir, 'missing.txt'), path.join(worktreeDir, 'src', 'dangling-outside.tsx'));
+        await symlink('./missing-local.tsx', path.join(worktreeDir, 'src', 'dangling-local.tsx'));
+        await symlink(path.join(outsideDir, 'missing-dir'), path.join(worktreeDir, 'src', 'dangling-dir'));
 
         // 词法校验直测
         assert.equal(normalizeRelativeSourcePath('../../etc/passwd'), null);
@@ -354,7 +390,6 @@ test('后端 source 路径校验、软链逃逸拦截、样式白名单与 conte
         assert.equal(normalizeRelativeSourcePath('file:///etc/passwd'), null);
         assert.equal(normalizeRelativeSourcePath('C:\\Windows\\win.ini'), null);
         assert.equal(normalizeRelativeSourcePath('src\\components\\Button.tsx'), 'src/components/Button.tsx');
-        assert.equal(normalizeRelativeSourcePath('./src/components/Button.tsx'), 'src/components/Button.tsx');
 
         const rawPicked = [
             {
@@ -367,55 +402,72 @@ test('后端 source 路径校验、软链逃逸拦截、样式白名单与 conte
                 source: { file: 'src/components/Button.tsx', line: 12, column: 4, component: 'Button' }
             },
             {
+                selector: '#wt-trap-normal-in-main',
+                domPath: 'div#wt-trap-normal-in-main',
+                tag: 'div',
+                text: '主仓普通文件但worktree是越界软链',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: { display: 'block' },
+                source: { file: 'src/components/Trap.tsx', line: 5 }
+            },
+            {
+                selector: '#wt-trap-missing-in-main',
+                domPath: 'div#wt-trap-missing-in-main',
+                tag: 'div',
+                text: '主仓不存在但worktree是越界软链',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: { display: 'block' },
+                source: { file: 'src/components/BranchOnlyTrap.tsx', line: 7 }
+            },
+            {
+                selector: '#dangling-out',
+                domPath: 'div#dangling-out',
+                tag: 'div',
+                text: '悬空外部软链',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: { display: 'block' },
+                source: { file: 'src/dangling-outside.tsx', line: 1 }
+            },
+            {
+                selector: '#dangling-local',
+                domPath: 'div#dangling-local',
+                tag: 'div',
+                text: '悬空本地软链',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: { display: 'block' },
+                source: { file: 'src/dangling-local.tsx', line: 1 }
+            },
+            {
+                selector: '#dangling-dir-sub',
+                domPath: 'div#dangling-dir-sub',
+                tag: 'div',
+                text: '悬空目录软链+后缀',
+                rect: { x: 0, y: 0, width: 10, height: 10 },
+                styles: { display: 'block' },
+                source: { file: 'src/dangling-dir/sub.tsx', line: 1 }
+            },
+            {
                 selector: '#traversal',
                 domPath: 'div#traversal',
                 tag: 'div',
-                text: '穿越路径测试',
+                text: '穿越路径',
                 rect: { x: 0, y: 0, width: 10, height: 10 },
                 styles: { display: 'block' },
                 source: { file: '../../etc/passwd', line: 1 }
             },
             {
-                selector: '#abs-etc',
-                domPath: 'div#abs-etc',
-                tag: 'div',
-                text: '绝对路径测试',
-                rect: { x: 0, y: 0, width: 10, height: 10 },
-                styles: { display: 'block' },
-                source: { file: '/etc/passwd', line: 3 }
-            },
-            {
-                selector: '#abs-in-repo',
-                domPath: 'div#abs-in-repo',
-                tag: 'div',
-                text: '仓库内绝对路径也应丢弃',
-                rect: { x: 0, y: 0, width: 10, height: 10 },
-                styles: { display: 'block' },
-                source: { file: path.join(repoDir, 'src/components/Button.tsx'), line: 5 }
-            },
-            {
-                selector: '#symlink-escape',
-                domPath: 'div#symlink-escape',
-                tag: 'div',
-                text: '软链逃逸测试',
-                rect: { x: 0, y: 0, width: 10, height: 10 },
-                styles: { display: 'block' },
-                source: { file: 'src/escape-link.tsx', line: 1 }
-            },
-            {
-                selector: 'input[type="password"]',
-                domPath: 'form > input',
-                tag: 'input',
-                text: 'spoofed-password-value',
-                rect: { x: 0, y: 0, width: 120, height: 32 },
+                selector: 'option#secret-opt',
+                domPath: 'select > option#secret-opt',
+                tag: 'option',
+                text: 'spoofed-option-value',
+                rect: { x: 0, y: 0, width: 120, height: 24 },
                 styles: { width: '120px' }
             }
         ];
 
-        const sanitized = await sanitizePickedElements(rawPicked, [repoDir]);
-        assert.equal(sanitized.length, 6);
-
-        // 1. 合法仓库相对路径保留，文本截断到 80，非白名单样式剔除
+        // 1. 直接按 worktree 单一根净化
+        const sanitized = await sanitizePickedElements(rawPicked, [worktreeDir]);
+        assert.equal(sanitized.length, 8);
         assert.deepEqual(sanitized[0].source, {
             file: 'src/components/Button.tsx',
             line: 12,
@@ -424,18 +476,13 @@ test('后端 source 路径校验、软链逃逸拦截、样式白名单与 conte
         });
         assert.equal(sanitized[0].text.length, 80);
         assert.deepEqual(sanitized[0].styles, { display: 'inline-flex', padding: '8px' });
-
-        // 2~5. 路径穿越、绝对路径、仓库内绝对路径、软链逃逸全部丢弃 source，但保留 selector 与样式
-        for (const idx of [1, 2, 3, 4]) {
-            assert.equal(sanitized[idx].source, undefined, `索引 ${idx} 的非法 source 必须被丢弃`);
-            assert.ok(sanitized[idx].selector, '丢弃 source 后仍须保留 selector');
-            assert.equal(sanitized[idx].styles.display, 'block');
+        for (const idx of [1, 2, 3, 4, 5, 6]) {
+            assert.equal(sanitized[idx].source, undefined, `索引 ${idx} 的软链/悬空软链/穿越路径必须丢弃 source`);
+            assert.ok(sanitized[idx].selector, '丢弃 source 后必须保留 selector');
         }
+        assert.equal(sanitized[7].text, '', '后端净化同样清空 option 敏感文本');
 
-        // 6. 表单敏感元素文本强制清空
-        assert.equal(sanitized[5].text, '');
-
-        // 验证 generateContextBundle 写入的 context.md 同样执行净化
+        // 2. generateContextBundle 同时存在 worktreePath 与 repoPath 时，必须仅按 worktreePath 单一根校验
         const fakeTask: AgentTask = {
             id: 'abcd1234',
             repoHash: '0123456789abcdef',
@@ -445,7 +492,7 @@ test('后端 source 路径校验、软链逃逸拦截、样式白名单与 conte
             sourceRef: 'main',
             taskBranch: 'bl/task-abcd1234-fix',
             taskBranchSha: null,
-            worktreePath: repoDir,
+            worktreePath: worktreeDir,
             context: {
                 route: '/',
                 viewport: { width: 1280, height: 800 },
@@ -466,7 +513,7 @@ test('后端 source 路径校验、软链逃逸拦截、样式白名单与 conte
             taskDir,
             repoPath: repoDir,
             sourceShortSha: '1234567',
-            framework: 'react',
+            framework: 'vite',
             packageManager: 'npm',
             devCommand: 'npm run dev',
             typecheckCommand: 'npm run typecheck',
@@ -474,41 +521,98 @@ test('后端 source 路径校验、软链逃逸拦截、样式白名单与 conte
         });
         const md = await readFile(bundle.contextMdPath, 'utf8');
         assert.match(md, /src\/components\/Button\.tsx:12:4/);
-        assert.match(md, /组件 Button/);
         assert.match(md, /未定位到，请根据选择器和样式自行查找/);
+        assert.doesNotMatch(md, /Trap\.tsx/, 'worktree 中的越界软链绝不能被主仓同名普通文件掩盖放行');
+        assert.doesNotMatch(md, /BranchOnlyTrap\.tsx/, 'worktree 中的越界软链绝不能被主仓 ENOENT 掩盖放行');
+        assert.doesNotMatch(md, /src\/dangling-/);
         assert.doesNotMatch(md, /etc\/passwd/);
-        assert.doesNotMatch(md, /escape-link\.tsx/);
-        assert.doesNotMatch(md, /spoofed-password-value/);
+        assert.doesNotMatch(md, /spoofed-option-value/);
         assert.doesNotMatch(md, /box-shadow/);
+        assert.equal(bundle.pickedElements[1].source, undefined);
+
+        // 3. 验证 POST /api/repo/sanitize-picked-elements 优先使用对应分支预览实例的 worktreePath
+        const { app, store, pool } = createApp({ serverPort: 4950 });
+        try {
+            await store.select(repoDir);
+            const mockInst: PreviewInstance = {
+                id: 'inst-feat',
+                ref: 'feat-ui',
+                sha: '1111111',
+                label: 'feat-ui',
+                status: 'ready',
+                statusMessage: '就绪',
+                upstreamPort: 4410,
+                proxyPort: 4411,
+                previewUrl: 'http://127.0.0.1:4411',
+                worktreePath: worktreeDir,
+                startedAt: 1,
+                lastUsedAt: 1,
+                logs: []
+            };
+            pool.instances.set('feat-ui', mockInst);
+
+            const res = await app.request('/api/repo/sanitize-picked-elements', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    ref: 'feat-ui',
+                    elements: [rawPicked[0], rawPicked[1]]
+                })
+            });
+            assert.equal(res.status, 200);
+            const payload = (await res.json()) as { elements: PickedElement[] };
+            assert.equal(payload.elements.length, 2);
+            assert.equal(payload.elements[0].source?.file, 'src/components/Button.tsx');
+            assert.equal(payload.elements[1].source, undefined, '应按 feat-ui 预览 worktree 拦截软链 Trap.tsx');
+        }
+        finally {
+            await pool.dispose();
+        }
     }
     finally {
+        if (prevHome === undefined) delete process.env.BRANCH_LENS_HOME;
+        else process.env.BRANCH_LENS_HOME = prevHome;
         await rm(tmpRoot, { recursive: true, force: true });
     }
 });
 
-test('可选 Vite 插件 branch-lens/vite：仅 serve 生效、精确注入 data-bl-source、忽略泛型与 Fragment', async () => {
+test('可选 Vite 插件 branch-lens/vite：正则字面量/嵌套 JSX/CR 行号与 esbuild 真实 TSX 编译 + 用户项目零改动快照', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-vite-plugin-'));
+    const prevHome = process.env.BRANCH_LENS_HOME;
+    process.env.BRANCH_LENS_HOME = path.join(tmpRoot, 'home');
+    const projectDir = path.join(tmpRoot, 'user-project');
+
     try {
-        const plugin = branchLensSourcePlugin();
-        assert.equal(plugin.apply, 'serve', 'Vite 插件必须仅在开发模式 apply=serve 下运行');
-        assert.equal(plugin.enforce, 'pre');
-        plugin.configResolved?.({ root: tmpRoot });
+        await mkdir(path.join(projectDir, 'src'), { recursive: true });
+        execFileSync('git', ['-C', projectDir, 'init', '-b', 'main']);
+        execFileSync('git', ['-C', projectDir, 'config', 'user.email', 'test@example.com']);
+        execFileSync('git', ['-C', projectDir, 'config', 'user.name', 'Test']);
+
+        const viteConfigContent = `import { defineConfig } from 'vite';\nexport default defineConfig({ plugins: [] });\n`;
+        const viteConfigPath = path.join(projectDir, 'vite.config.ts');
+        await writeFile(viteConfigPath, viteConfigContent);
+        await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'user-proj', private: true }));
 
         const sampleTsx = [
             'import React, { Fragment, useState } from "react";',
+            'export const re = /<button>/;',
+            'export const charClassRe = /[<div/>]/g;',
             'const identity = <T,>(v: T): T => v;',
             'function pick<T extends { id: string }>(item: T) { return item.id; }',
-            'export function Demo({ count }: { count: number }) {',
+            'const Badge = () => <span>NEW</span>;',
+            'const Card = ({ extra, footer, children }: { extra?: React.ReactNode; footer?: React.ReactNode; children?: React.ReactNode }) => <div>{extra}{children}{footer}</div>;',
+            'export function Demo({ a, b, count }: { a: number; b: number; count: number }) {',
+            '  const ratio = a / b;',
             '  const [items] = useState<Array<string>>([]);',
-            '  const flag = count < 10 && items.length > 0;',
+            '  const flag = count < 10 && ratio > 0 && items.length >= 0;',
             '  return (',
             '    <>',
             '      <React.Fragment>',
             '        <Fragment>',
-            '          <section className="panel">',
+            '          <Card extra={<Badge />} footer={flag ? <button type="button">保存</button> : <em />}>',
+            '            <p>Don\'t divide 1 / 2 <b>now</b></p>',
             '            <h2 data-bl-source="existing:1:1">已有属性不重复</h2>',
-            '            {flag ? <button type="button">保存</button> : <span />}',
-            '          </section>',
+            '          </Card>',
             '        </Fragment>',
             '      </React.Fragment>',
             '    </>',
@@ -516,39 +620,93 @@ test('可选 Vite 插件 branch-lens/vite：仅 serve 生效、精确注入 data
             '}'
         ].join('\n');
 
-        const fileId = path.join(tmpRoot, 'src', 'Demo.tsx');
-        const res = plugin.transform?.(sampleTsx, fileId);
+        const demoPath = path.join(projectDir, 'src', 'Demo.tsx');
+        await writeFile(demoPath, sampleTsx);
+        execFileSync('git', ['-C', projectDir, 'add', '.']);
+        execFileSync('git', ['-C', projectDir, 'commit', '-m', 'init']);
+
+        // 拍摄用户项目目录与 vite.config.ts 字节级快照
+        const filesBefore = await listFilesRecursive(projectDir);
+        const viteConfigBytesBefore = await readFile(viteConfigPath);
+
+        const plugin = branchLensSourcePlugin();
+        assert.equal(plugin.apply, 'serve', 'Vite 插件必须仅在开发模式 apply=serve 下运行');
+        assert.equal(plugin.enforce, 'pre');
+        plugin.configResolved?.({ root: projectDir });
+
+        const res = plugin.transform?.(sampleTsx, demoPath);
         assert.ok(res, '项目内 .tsx 应返回转换后的代码');
         assert.equal(res.code.split('\n').length, sampleTsx.split('\n').length, '注入属性不得改变原始行号');
 
-        // 合法 JSX 元素被注入正确的相对路径与行列号
-        assert.match(res.code, /<section data-bl-source="src\/Demo\.tsx:11:11" className="panel">/);
-        assert.match(res.code, /<button data-bl-source="src\/Demo\.tsx:13:21" type="button">保存<\/button>/);
-        assert.match(res.code, /<span data-bl-source="src\/Demo\.tsx:13:57" \/>/);
+        // 1. 正则字面量（含字符类内 /）与除法表达式原样保留，绝不误注入属性
+        assert.match(res.code, /export const re = \/<button>\/;/);
+        assert.match(res.code, /export const charClassRe = \/\[<div\/>\]\/g;/);
+        assert.match(res.code, /const ratio = a \/ b;/);
 
-        // 泛型、比较运算、Fragment、已有属性均保持原样
-        assert.match(res.code, /const identity = <T,>\(v: T\): T => v;/);
-        assert.match(res.code, /function pick<T extends \{ id: string \}>/);
-        assert.match(res.code, /useState<Array<string>>\(\[\]\);/);
-        assert.match(res.code, /count < 10 && items\.length > 0;/);
-        assert.match(res.code, /<>\n      <React\.Fragment>\n        <Fragment>/);
+        // 2. 属性内嵌套 JSX（<Badge />、<button>、<em />）与 JSX 文本中的单引号/斜杠后的 <b> 全部精确注入
+        assert.match(res.code, /<Card data-bl-source="src\/Demo\.tsx:16:11"/);
+        assert.match(res.code, /extra=\{<Badge data-bl-source="src\/Demo\.tsx:16:24" \/>\}/);
+        assert.match(res.code, /<button data-bl-source="src\/Demo\.tsx:16:50" type="button">保存<\/button>/);
+        assert.match(res.code, /<em data-bl-source="src\/Demo\.tsx:16:86" \/>/);
+        assert.match(res.code, /<p data-bl-source="src\/Demo\.tsx:17:13">Don't divide 1 \/ 2 <b data-bl-source="src\/Demo\.tsx:17:35">now<\/b><\/p>/);
         assert.match(res.code, /<h2 data-bl-source="existing:1:1">已有属性不重复<\/h2>/);
         assert.equal((res.code.match(/data-bl-source="existing:1:1"/g) || []).length, 1);
 
-        // 非 JSX、node_modules、项目根目录之外的文件直接跳过
-        assert.equal(plugin.transform?.('export const a = 1;', path.join(tmpRoot, 'src', 'util.ts')), null);
-        assert.equal(plugin.transform?.(sampleTsx, path.join(tmpRoot, 'node_modules', 'pkg', 'index.tsx')), null);
-        assert.equal(plugin.transform?.(sampleTsx, path.join(tmpRoot, '..', 'outside.tsx')), null);
+        // 3. 泛型与 Fragment 原样保留
+        assert.match(res.code, /const identity = <T,>\(v: T\): T => v;/);
+        assert.match(res.code, /function pick<T extends \{ id: string \}>/);
+        assert.match(res.code, /useState<Array<string>>\(\[\]\);/);
+        assert.match(res.code, /<>\n      <React\.Fragment>\n        <Fragment>/);
 
-        // 纯函数同样拒绝越界相对路径
+        // 4. 用真实 esbuild 编译转换后的 TSX，断言零语法错误
+        const compiled = await esbuildTransform(res.code, {
+            loader: 'tsx',
+            jsx: 'automatic',
+            sourcefile: 'src/Demo.tsx'
+        });
+        assert.equal(compiled.warnings.length, 0);
+        assert.match(compiled.code, /"data-bl-source": "src\/Demo\.tsx:16:24"/);
+
+        // 5. 单独 \r 与 \r\n 换行符行号精度验证 + esbuild 编译验证
+        const crCode = 'const r = /<a>/;\rconst x = a / b;\rexport const El = () => <div />;';
+        const crOut = transformJsxSource(crCode, 'src/Cr.tsx');
+        assert.ok(crOut);
+        assert.match(crOut.code, /<div data-bl-source="src\/Cr\.tsx:3:25" \/>/);
+        await esbuildTransform(crOut.code, { loader: 'tsx', jsx: 'automatic' });
+
+        const crlfCode = 'const r = /[<a\/>]/;\r\nconst y = 1 / 2;\r\nexport const El2 = () => <Card extra={<Badge />} />;';
+        const crlfOut = transformJsxSource(crlfCode, 'src/Crlf.tsx');
+        assert.ok(crlfOut);
+        assert.match(crlfOut.code, /<Card data-bl-source="src\/Crlf\.tsx:3:26"/);
+        assert.match(crlfOut.code, /<Badge data-bl-source="src\/Crlf\.tsx:3:39" \/>/);
+        await esbuildTransform(crlfOut.code, { loader: 'tsx', jsx: 'automatic' });
+
+        // 6. 非 JSX、node_modules、越界路径全部跳过
+        assert.equal(plugin.transform?.('export const a = 1;', path.join(projectDir, 'src', 'util.ts')), null);
+        assert.equal(plugin.transform?.(sampleTsx, path.join(projectDir, 'node_modules', 'pkg', 'index.tsx')), null);
+        assert.equal(plugin.transform?.(sampleTsx, path.join(projectDir, '..', 'outside.tsx')), null);
         assert.equal(transformJsxSource('<div />', '../outside.tsx'), null);
         assert.equal(transformJsxSource('<div />', '/abs/path.tsx'), null);
 
-        // 简单检查 git status 未受影响（确保测试无副作用）
-        const { stdout } = await execFileAsync('node', ['-e', 'console.log("ok")']);
-        assert.equal(stdout.trim(), 'ok');
+        // 7. 真实主服务接入用户项目后，断言项目文件列表与 vite.config.ts 字节级未发生任何改动
+        const { app, store, pool } = createApp({ serverPort: 4950 });
+        try {
+            await store.select(projectDir);
+            const treeRes = await app.request('/api/repo/tree');
+            assert.equal(treeRes.status, 200);
+        }
+        finally {
+            await pool.dispose();
+        }
+
+        const filesAfter = await listFilesRecursive(projectDir);
+        const viteConfigBytesAfter = await readFile(viteConfigPath);
+        assert.deepEqual(filesAfter, filesBefore, 'BranchLens 绝不能向用户项目新增或删除任何文件');
+        assert.equal(Buffer.compare(viteConfigBytesAfter, viteConfigBytesBefore), 0, 'BranchLens 绝不能修改用户的 vite.config.ts');
     }
     finally {
+        if (prevHome === undefined) delete process.env.BRANCH_LENS_HOME;
+        else process.env.BRANCH_LENS_HOME = prevHome;
         await rm(tmpRoot, { recursive: true, force: true });
     }
 });

@@ -37,12 +37,11 @@ function buildDefaultInstruction(
     sections.push(`请根据批注定位并修复以下视觉问题：\n${lines.join('\n')}`);
   }
   if (pickedElements && pickedElements.length > 0) {
+    // 默认指令不拼接自由文本源码路径，避免未经过 worktree 校验的路径滞留于 instruction；
+    // 经服务端净化的源码位置统一由 context.md 的 pickedElements 结构化段落承载。
     const lines = pickedElements.map((el, idx) => {
-      const loc = el.source
-        ? `${formatPickedSourceLocation(el.source)}${el.source.component ? `（组件 ${el.source.component}）` : ''}`
-        : '未定位源码（按选择器查找）';
       const label = el.text ? `「${el.text}」` : '';
-      return `${idx + 1}. <${el.tag}>${label} · 选择器 \`${el.selector}\` · ${loc}`;
+      return `${idx + 1}. <${el.tag}>${label} · 选择器 \`${el.selector}\``;
     });
     sections.push(`请定位并修改以下点选元素：\n${lines.join('\n')}`);
   }
