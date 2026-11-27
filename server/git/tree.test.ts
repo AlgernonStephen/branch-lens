@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { inspectRepo, getBranchDiff } from './tree.js';
-import { classifyFile, isFrontendFile, summarizeFileChanges } from './fileClassifier.js';
+import { classifyFile, isFrontendFile, isVisualFrontendFile, summarizeFileChanges } from './fileClassifier.js';
 import type { FileCategory } from '../types.js';
 test('真实仓库的分支关系、分叉点和工作区差异', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-test-'));
@@ -77,7 +77,28 @@ test('按测试、后端、配置、前端的优先顺序分类，并统一路�
     }
     assert.equal(summarizeFileChanges([]).mode, 'visual');
     assert.deepEqual(summarizeFileChanges([{ isFrontend: true }, { category: 'backend', isFrontend: false }]), {
-        totalFiles: 2, frontendFiles: 1, backendFiles: 1, configOrTestFiles: 0, mode: 'mixed'
+        totalFiles: 2, frontendFiles: 1, visualFrontendFiles: 1, backendFiles: 1, configOrTestFiles: 0, mode: 'mixed'
+    });
+});
+
+test('视觉前端包含组件、样式和入口，类型及数据处理仍计入前端文件数', () => {
+    for (const file of ['web/src/App.tsx', 'src/styles/main.css', 'src/ui.ts', './client/index.js',
+        '.\\client\\index.js', 'web/src/stores/Card.tsx', 'web/src/api/icon.svg']) {
+        assert.equal(isVisualFrontendFile(file), true, file);
+    }
+    const glue = ['web/src/types.ts', 'web/src/api/tasks.ts', 'web/src/stores/app.ts', 'src/utils/fmt.ts', 'src/env.d.ts',
+        '.\\web\\src\\client\\request.mjs', 'src/interfaces.js', 'web/schema.ts', 'src/constants.ts'];
+    for (const file of glue) {
+        assert.equal(isFrontendFile(file), true, file);
+        assert.equal(isVisualFrontendFile(file), false, file);
+    }
+    for (const file of ['server/Page.tsx', 'src/styles/theme.test.css', 'README.md']) {
+        assert.equal(isVisualFrontendFile(file), false, file);
+    }
+    const files = glue.map(path => ({ path, isFrontend: true, category: classifyFile(path) }));
+    assert.equal(summarizeFileChanges(files).mode, 'visual');
+    assert.deepEqual(summarizeFileChanges([...files, { path: 'server/tasks.ts', category: 'backend', isFrontend: false }]), {
+        totalFiles: files.length + 1, frontendFiles: files.length, visualFrontendFiles: 0, backendFiles: 1, configOrTestFiles: 0, mode: 'code'
     });
 });
 

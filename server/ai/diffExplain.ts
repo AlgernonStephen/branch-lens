@@ -2,16 +2,17 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { AiConfigInput, ChangedFileStat, DiffExplanationResult, DiffFileExplanation, FileCategory } from '../types.js';
+import type { AiConfigInput, ChangedFileStat, DiffExplanationResult, DiffFileExplanation, DiffPlainHighlight, DiffPlainSummary, FileCategory } from '../types.js';
 import { dataHome, writePrivateJson, type ConfigStore } from '../store/configStore.js';
-import { classifyFile } from '../git/fileClassifier.js';
+import { classifyFile, isVisualFrontendFile } from '../git/fileClassifier.js';
 import { getBranchDiff, getFilePatch, mapLimit, repoHash, resolveRefToSha } from '../git/tree.js';
-import { aiModelName, diffFileTextSchema, diffNarrativeSchema, explainCodeDiff } from './providers.js';
+import { aiModelName, diffFileTextSchema, diffNarrativeSchema, diffPlainSummarySchema, explainCodeDiff } from './providers.js';
 
 const cachedResult = diffNarrativeSchema.extend({
     cacheKey: z.string(), cached: z.boolean(), aiPowered: z.boolean(), aiProvider: z.string().optional(),
     aiModel: z.string().optional(), fallbackReason: z.string().optional(), createdAt: z.iso.datetime(),
     baseRef: z.string(), targetRef: z.string(), baseSha: z.string(), targetSha: z.string(),
+    plainSummary: diffPlainSummarySchema,
     files: z.array(diffFileTextSchema.extend({ category: z.enum(['frontend', 'backend', 'config', 'test', 'other']) }))
 });
 
@@ -54,11 +55,19 @@ function* changedLines(patch: string[], sign: '+' | '-') {
 const declaration = /(?:^|\s)(function\s*\*?|class|interface|type|enum|const|let|def|func|fn|struct|trait|model)\s+([\p{L}_$][\p{L}\w$]*)/u;
 const endpoint = /\b(?:[\w$]*(?:app|router)|server|fastify)\.(get|post|put|patch|delete|head|options|all)\s*\(\s*['"`]([^'"`]+)['"`]/i;
 
+function mentionsAccess(text: string) {
+    const words = text.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
+    return /登录|登出|权限|鉴权|授权|认证|身份验证|安全|\b(?:auth|oauth2?|login|logout|sign[ -]?(?:in|out)|permissions?|authenticated?|authentication|authorized?|authorization|security)\b/i.test(words);
+}
+
 function describeLines(patch: string[], sign: '+' | '-') {
     const symbols = new Set<string>();
     const contracts = new Map<string, string>();
+    const routes: string[] = [];
+    let touchesAccess = false;
     let example: string | undefined;
     for (const { line, owner } of changedLines(patch, sign)) {
+        touchesAccess ||= mentionsAccess(line);
         if (!example && /[\p{L}\d]/u.test(line)) example = line.slice(0, 140);
         const member = owner && /^(?:readonly\s+)?([\w$]+)\??\s*:/.exec(line);
         if (member) {
@@ -69,6 +78,7 @@ function describeLines(patch: string[], sign: '+' | '-') {
         const route = endpoint.exec(line);
         if (route) {
             const name = `${route[1].toUpperCase()} ${route[2]}`;
+            routes.push(name);
             contracts.set(name, name);
             symbols.add(name);
         }
@@ -83,7 +93,7 @@ function describeLines(patch: string[], sign: '+' | '-') {
         const exports = /^export\s*\{([^}]+)\}/.exec(line);
         if (exports) for (const name of exports[1].split(',').map(n => n.trim()).filter(Boolean)) contracts.set(name, name);
     }
-    return { symbols: [...symbols], contracts, example };
+    return { symbols: [...symbols], contracts, example, routes, touchesAccess };
 }
 
 function sideLogic(side: ReturnType<typeof describeLines>, count: number, added: boolean) {
@@ -123,7 +133,11 @@ function explainFile(file: ChangedFileStat, patch: string) {
     const risk = removed.length ? `仍引用 ${removed.join('、')} 的调用方可能失效。`
         : revised.length ? `需核对 ${revised.join('、')} 的新声明与现有调用是否兼容。`
         : isDeleted ? '仍引用此文件的位置可能无法正常加载。' : '';
-    return { explanation, contract: contracts && `${file.path}：${contracts}。`, risk: risk && `${file.path}：${risk}` };
+    return {
+        explanation, contract: contracts && `${file.path}：${contracts}。`, risk: risk && `${file.path}：${risk}`, action,
+        beforeRoutes: before.routes, afterRoutes: after.routes,
+        touchesAccess: before.touchesAccess || after.touchesAccess || mentionsAccess(file.path)
+    };
 }
 
 async function collectEvidence(repo: string, base: string, target: string) {
@@ -142,12 +156,111 @@ function promptInput(evidence: Evidence) {
     const paths: string[] = [];
     for (const { explanation, snippet } of [...evidence].sort((a, b) => priority(a) - priority(b))) {
         const header = `\n文件 ${explanation.path}（${categories[explanation.category].label}）\n`;
-        const remaining = 14000 - patch.length - header.length;
+        const remaining = 13200 - patch.length - header.length;
         if (remaining <= 0) break;
         paths.push(explanation.path);
         patch += header + snippet.slice(0, remaining);
     }
     return { paths, patch };
+}
+
+function businessHighlight(items: Evidence, touchesAccess: boolean): DiffPlainHighlight {
+    const backend = items.filter(item => item.explanation.category === 'backend');
+    // 按整份差异比较入口，跨文件移动也能识别为同一个办理入口。
+    const before = new Set(backend.flatMap(item => item.beforeRoutes));
+    const after = new Set(backend.flatMap(item => item.afterRoutes));
+    const adds = [...after].some(route => !before.has(route));
+    const removes = [...before].some(route => !after.has(route));
+    let title = backend.length ? '后台办理业务的步骤有调整' : '页面整理和传递资料的方式有调整';
+    let whatChanged = backend.length ? '新版调整了后台接收业务后执行的步骤。' : '新版调整了页面准备或传递资料时所依据的规则。';
+    let userImpact = backend.length ? '提交相同的资料时，得到的结果或后续办理步骤可能与以前不同。' : '填写的内容能否传到下一步，取决于各个环节能否按相同的规则接收资料。';
+    if (adds || removes) {
+        title = adds && removes ? '后台更换了部分业务入口' : adds ? '后台新增了业务入口' : '后台撤下了部分业务入口';
+        whatChanged = [removes && '部分原有的办理入口已撤下', adds && '新版提供了新的办理入口'].filter(Boolean).join('，') + '。';
+        userImpact = removes ? '仍从旧入口办理的业务可能会中断。' : '要查询或提交资料时，页面或其他系统现在多了一个可用入口。';
+    } else if (touchesAccess) {
+        title = (backend.length ? '后台' : '页面') + '核对身份或权限的步骤有调整';
+        whatChanged = '新版调整了与登录身份或操作权限有关的处理。';
+        userImpact = '使用不同身份办理同一件事时，能看到的资料或能执行的操作可能有变化。';
+    } else if (before.size) {
+        title = '后台沿用了原有业务入口';
+        whatChanged = '新版保留了原有的办理入口，后台接手这些请求的部分有调整。';
+        userImpact = '仍可从熟悉的入口发起办理，提交资料后收到的结果需要核对。';
+    } else if (backend.some(item => item.contract)) {
+        title = '后台与其他功能的衔接方式有调整';
+        whatChanged = '原先供其他功能使用的数据格式或办理方式有了调整。';
+        userImpact = '沿用旧方式提交或读取资料时，可能收不到预期的结果。';
+    }
+    if (backend.length && backend.length < items.length) {
+        title += '，页面传递资料的方式也有调整';
+        whatChanged += '页面整理或传递资料的步骤也有调整。';
+    }
+    return {
+        title, whatChanged, userImpact, relatedFiles: items.map(item => item.explanation.path),
+        category: touchesAccess ? '权限与安全' : adds && !removes ? '功能新增' : '体验与逻辑优化'
+    };
+}
+
+function staticPlainSummary(evidence: Evidence): DiffPlainSummary {
+    if (!evidence.length) return {
+        headline: '两个版本暂无功能与行为差异。', highlights: [], attentionPoints: ['本次无需额外回归验证。']
+    };
+
+    const business: Evidence = [], visual: string[] = [], maintenance: Evidence = [], tests: Evidence = [];
+    for (const item of evidence) {
+        const { category, path } = item.explanation;
+        if (category === 'frontend' && isVisualFrontendFile(path)) visual.push(path);
+        else if (category === 'backend' || category === 'frontend') business.push(item);
+        else if (category === 'test') tests.push(item);
+        else maintenance.push(item);
+    }
+
+    const highlights: DiffPlainHighlight[] = [];
+    const attentionPoints: string[] = [];
+    if (business.length) {
+        const touchesAccess = business.some(item => item.touchesAccess);
+        highlights.push(businessHighlight(business, touchesAccess));
+        attentionPoints.push(business.some(item => item.risk)
+            ? '用旧版已有的资料走一遍原来的办理流程，核对每一步和最终结果。'
+            : '用一笔熟悉的业务资料走完流程，核对收到的内容和实际办理结果。');
+        if (touchesAccess) attentionPoints.push('分别使用有权限和无权限的账号操作，核对各自能看到和办理的内容。');
+    }
+    if (visual.length) {
+        const stylesOnly = visual.every(file => /\.(?:css|scss|sass|less)$/i.test(file));
+        highlights.push({
+            title: stylesOnly ? '页面样式有调整' : '页面展示或操作方式有调整',
+            whatChanged: stylesOnly ? '同一页面现在按新版样式显示，内容的外观或排列可能与原版不同。' : '新版调整了页面呈现内容或响应操作的方式。',
+            userImpact: stylesOnly ? '在不同大小的屏幕上，阅读内容和点选按钮的体验可能有变化。' : '用户在原来的页面上可能看到不同的内容，或在操作后收到不同的反馈。',
+            category: '体验与逻辑优化', relatedFiles: visual
+        });
+        attentionPoints.push('打开受影响的页面，核对显示内容，再完成一次常用操作。');
+    }
+    const primary = highlights.map(card => card.title);
+    if (maintenance.length) {
+        const topics = new Set(maintenance.map(({ explanation }) => explanation.category === 'other' ? '配套资料'
+            : /\.(?:mdx?|txt)$/i.test(explanation.path) ? '使用说明' : '运行设置'));
+        const subject = [...topics].join('、');
+        const action = maintenance.every(item => item.action === '新增') ? '补充' : maintenance.every(item => item.action === '删除') ? '移除' : '修订';
+        highlights.push({
+            title: `${subject}有更新`, whatChanged: `相比旧版，这次${action}了部分${subject}。`,
+            userImpact: topics.has('运行设置') ? '沿用旧设置的环境可能需要调整才能按预期运行。' : '查阅或使用这些资料时，旧版内容可能已经不适用。',
+            category: topics.has('运行设置') ? '性能与稳定性' : '体验与逻辑优化',
+            relatedFiles: maintenance.map(item => item.explanation.path)
+        });
+        attentionPoints.push(topics.has('运行设置') ? '按新版设置实际启动一次，核对常用功能是否可用。' : '对照更新的资料走一遍常用流程，核对说明与实际结果。');
+    }
+    if (tests.length) {
+        const added = tests.every(item => item.action === '新增'), removed = tests.every(item => item.action === '删除');
+        highlights.push({
+            title: '发布前的自动检查有调整',
+            whatChanged: added ? '新版增加了自动核对业务结果的检查。' : removed ? '原先用于核对结果的部分自动检查已移除。' : '新版调整了自动检查的步骤或对正确结果的判断。',
+            userImpact: '发布前会按新版检查判断业务是否正常，能被提前发现的问题取决于这些检查覆盖的情形。',
+            category: '性能与稳定性', relatedFiles: tests.map(item => item.explanation.path)
+        });
+        attentionPoints.push('运行新版的自动检查，核对关键业务仍有对应的检查结果。');
+    }
+    const headline = (primary.length ? primary : highlights.map(card => card.title)).join('，') + '。';
+    return { headline, highlights, attentionPoints: attentionPoints.slice(0, 3) };
 }
 
 function staticExplanation(evidence: Evidence) {
@@ -160,7 +273,7 @@ function staticExplanation(evidence: Evidence) {
         return count ? `${categories[category].label} ${count} 个` : '';
     }).filter(Boolean);
     const overview = files.length ? `共改动 ${files.length} 个文件（${counts.join('、')}）。${contractChanges[0] || files[0].summary}` : '两个版本之间没有文件差异。';
-    return { overview, contractChanges, risks, files };
+    return { overview, contractChanges, risks, files, plainSummary: staticPlainSummary(evidence) };
 }
 
 function failureReason(error: unknown) {
@@ -196,7 +309,8 @@ async function explainEvidence(ai: AiConfigInput, evidence: Evidence) {
     });
     return {
         overview: analysis.overview, contractChanges: completeList(analysis.contractChanges, 'contract'),
-        risks: completeList(analysis.risks, 'risk'), files, aiPowered: true, aiProvider: ai.provider, aiModel: aiModelName(ai)
+        risks: completeList(analysis.risks, 'risk'), files, plainSummary: analysis.plainSummary ?? local.plainSummary,
+        aiPowered: true, aiProvider: ai.provider, aiModel: aiModelName(ai)
     };
 }
 
@@ -205,7 +319,7 @@ export async function explainBranchDiff(repo: string, baseRef: string, targetRef
     const [baseSha, targetSha, config] = await Promise.all([base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), store.effectiveAi()]);
     const ai = { ...config, apiKey: config.apiKey?.trim() };
     const hash = repoHash(repo);
-    const cacheKey = createHash('sha256').update(JSON.stringify(['v1', hash, baseSha, targetSha, ai.provider, ai.model || '', !!ai.apiKey])).digest('hex').slice(0, 16);
+    const cacheKey = createHash('sha256').update(JSON.stringify(['v2', hash, baseSha, targetSha, ai.provider, ai.model || '', !!ai.apiKey])).digest('hex').slice(0, 16);
     const cacheFile = path.join(dataHome(), 'diff-explain', hash, `${cacheKey}.json`);
     if (!forceRefresh) {
         const cached = await readCached(cacheFile, cacheKey, baseSha, targetSha);

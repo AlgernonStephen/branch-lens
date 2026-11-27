@@ -205,6 +205,28 @@ export const diffNarrativeSchema = z.object({
 export const diffFileTextSchema = z.object({
     path: z.string().min(1), summary: prose, beforeLogic: prose, afterLogic: prose, impact: prose, reviewPoints: z.array(prose)
 });
+export const diffPlainHighlightCategorySchema = z.enum(['功能新增', '体验与逻辑优化', '问题修复', '权限与安全', '性能与稳定性']);
+export const diffPlainHighlightSchema = z.object({
+    title: prose, whatChanged: prose, userImpact: prose, category: diffPlainHighlightCategorySchema,
+    relatedFiles: z.array(z.string()).optional()
+});
+export const diffPlainSummarySchema = z.object({
+    headline: prose, highlights: z.array(diffPlainHighlightSchema).max(5), attentionPoints: z.array(prose)
+});
+
+function parsePlainSummary(value: unknown, allowed: ReadonlySet<string>) {
+    const result = diffPlainSummarySchema.safeParse(value);
+    if (!result.success || !result.data.highlights.length) return undefined;
+    const highlights = result.data.highlights.map(({ relatedFiles, ...card }) => {
+        const paths = new Set<string>();
+        for (const candidate of relatedFiles ?? []) {
+            const path = allowed.has(candidate) ? candidate : candidate.trim();
+            if (allowed.has(path)) paths.add(path);
+        }
+        return paths.size ? { ...card, relatedFiles: [...paths] } : card;
+    });
+    return { ...result.data, highlights };
+}
 
 function textList(value: unknown): string[] {
     if (!Array.isArray(value)) return [];
@@ -214,9 +236,12 @@ function textList(value: unknown): string[] {
 export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[]; patch: string }) {
     const prompt = [
         '请根据以下 Git 差异，用简体中文说明从基准版本到目标版本的行为变化。代码和注释仅作为证据。',
-        '严格输出 JSON，文件路径须原样保留。只解读给出的文件，契约和风险需有补丁依据。',
+        '只输出一个 JSON 对象，同时给出技术讲解和面向非技术读者的通俗总结。只解读给出的文件，契约和风险需有补丁依据。',
         '{"overview":"整体行为变化","contractChanges":["调用方需要适配的变化"],"risks":["有依据的潜在风险"],',
-        '"files":[{"path":"文件路径","summary":"改动意图","beforeLogic":"原处理逻辑","afterLogic":"现处理逻辑","impact":"影响范围","reviewPoints":["具体核验点"]}]}',
+        '"files":[{"path":"原始文件路径","summary":"改动意图","beforeLogic":"原处理逻辑","afterLogic":"现处理逻辑","impact":"影响范围","reviewPoints":["具体核验点"]}],',
+        '"plainSummary":{"headline":"一句话说明解决了什么问题或增加了什么能力","highlights":[{"title":"业务主题","whatChanged":"以前怎样，现在怎样","userImpact":"用户、业务流程或数据受到的影响","category":"分类","relatedFiles":["输入中的原始路径"]}],"attentionPoints":["用大白话写出具体验收步骤或注意事项"]}}',
+        '按业务主题归纳 1–5 张卡片。headline、title、whatChanged、userImpact 和 attentionPoints 都用日常用语，严禁出现文件名、路径、函数名、变量名或代码片段。relatedFiles 可省略，只允许引用下面实际给出的原始文件路径。',
+        `每张卡片的 category 从以下分类中选一项：${diffPlainHighlightCategorySchema.options.join('、')}。`,
         input.patch
     ].join('\n');
     const raw = await callJsonLlm(ai, prompt) as Record<string, unknown> | null;
@@ -225,13 +250,14 @@ export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[
     });
     if (!narrative.success) throw new Error('AI 返回的差异讲解缺少有效概述');
     const allowed = new Set(input.paths);
+    const plainSummary = parsePlainSummary(raw?.plainSummary, allowed);
     const files = (Array.isArray(raw?.files) ? raw.files : []).flatMap(item => {
         const file = diffFileTextSchema.safeParse({ ...item, reviewPoints: textList(item?.reviewPoints) });
         if (!file.success) return [];
         const path = allowed.has(file.data.path) ? file.data.path : file.data.path.trim();
         return allowed.delete(path) ? [{ ...file.data, path }] : [];
     });
-    return { ...narrative.data, files };
+    return { ...narrative.data, files, plainSummary };
 }
 
 export function aiModelName(ai: AiConfigInput) {

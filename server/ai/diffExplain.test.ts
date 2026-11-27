@@ -1,7 +1,8 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ConfigStore } from '../store/configStore.js';
@@ -41,7 +42,7 @@ async function fixture(t: TestContext) {
     await configure({ provider: 'openai', model: 'fixture' });
     const explain = (force = false) => explainBranchDiff(repo, 'main', '__working__', store, force);
     const cacheFile = (key: string) => path.join(home, 'diff-explain', repoHash(repo), key + '.json');
-    return { repo, api, ui, store, configure, explain, write, cacheFile, sha };
+    return { repo, api, ui, store, configure, explain, write, cacheFile, sha, git };
 }
 
 test('无密钥时用实际路由和导出声明解读前后逻辑，校验磁盘命中、强制刷新及损坏缓存重算', async t => {
@@ -59,6 +60,19 @@ test('无密钥时用实际路由和导出声明解读前后逻辑，校验磁�
     assert.match(first.contractChanges.join('\n'), /User\.displayName/);
     assert.match(first.contractChanges.join('\n'), /User\.id/);
     assert.match(first.risks.join('\n'), /allUsers/);
+    const plain = first.plainSummary;
+    assert.ok(plain?.headline);
+    assert.match(plain.headline, /后台.*页面/);
+    assert.ok(plain.highlights.length >= 1 && plain.highlights.length <= 4);
+    assert.ok(plain.attentionPoints.length >= 1 && plain.attentionPoints.length <= 3);
+    assert.deepEqual(new Set(plain.highlights.flatMap(card => card.relatedFiles ?? [])), new Set([f.api, f.ui]));
+    const business = plain.highlights.find(card => card.relatedFiles?.includes(f.api))!;
+    assert.match(business.whatChanged, /旧|原有/);
+    assert.match(business.whatChanged, /新/);
+    for (const text of [plain.headline, ...plain.attentionPoints, ...plain.highlights.flatMap(card => [card.title, card.whatChanged, card.userImpact])]) {
+        assert.match(text, /\p{Script=Han}/u);
+        assert.doesNotMatch(text, /server\/users\.ts|web\/src\/App\.tsx|allUsers|allMembers|User\.(?:name|displayName|id)|\/(?:users|members)/);
+    }
     assert.equal(first.baseSha, f.sha);
     const api = first.files.find(file => file.path === f.api)!;
     assert.equal(api.category, 'backend');
@@ -84,6 +98,48 @@ test('无密钥时用实际路由和导出声明解读前后逻辑，校验磁�
     const repaired = await f.explain();
     assert.equal(repaired.cached, false);
     assert.deepEqual(repaired.files, first.files);
+});
+
+test('静态总结区分空差异、维护工作和带权限的后台与页面数据变更', async t => {
+    const f = await fixture(t);
+    f.git('restore', '--', f.api, f.ui);
+    const empty = (await f.explain()).plainSummary;
+    assert.ok(empty);
+    assert.match(empty.headline, /暂无.*差异/);
+    assert.deepEqual(empty.highlights, []);
+    assert.match(empty.attentionPoints.join(''), /无需额外回归/);
+    assert.equal((await f.explain()).cached, true);
+
+    await f.write('README.md', '使用说明\n');
+    await f.write('tests/members.test.ts', 'export {};\n');
+    const maintenance = (await f.explain()).plainSummary!;
+    assert.match(maintenance.headline, /使用说明/);
+    assert.match(maintenance.headline, /自动检查/);
+    assert.match(maintenance.highlights.find(card => card.relatedFiles?.includes('tests/members.test.ts'))!.whatChanged, /增加/);
+
+    const service = 'server/access.ts', client = 'web/src/api/members.ts';
+    await f.write(service, "router.get('/members/list', requirePermission, listMembers);\n");
+    await f.write(client, "export const list = () => fetch('/members/list');\n");
+    const plain = (await f.explain()).plainSummary!;
+    assert.match(plain.headline, /后台.*页面.*资料/);
+    assert.doesNotMatch(plain.headline, /样式|页面展示/);
+    const access = plain.highlights.find(card => card.category === '权限与安全')!;
+    assert.deepEqual(new Set(access.relatedFiles), new Set([service, client]));
+    assert.match(access.whatChanged, /新的办理入口/);
+    assert.match(plain.attentionPoints.join(''), /有权限和无权限/);
+    assert.ok(plain.attentionPoints.length <= 3);
+});
+
+test('原业务入口迁到另一个文件时，通俗总结仍将它视作已有入口', async t => {
+    const f = await fixture(t);
+    f.git('restore', '--', f.api, f.ui);
+    const moved = 'server/members.ts';
+    await rename(path.join(f.repo, f.api), path.join(f.repo, moved));
+    const plain = (await f.explain()).plainSummary!;
+    const card = plain.highlights[0];
+    assert.deepEqual(new Set(card.relatedFiles), new Set([f.api, moved]));
+    assert.match(card.whatChanged, /沿用|保留/);
+    assert.doesNotMatch(card.whatChanged + card.userImpact, /撤下|停用|新的办理入口/);
 });
 
 test('未暂存内容继续编辑、同大小同时间戳的未跟踪文件改变都会使旧讲解失效', async t => {
@@ -115,9 +171,25 @@ test('模拟 Anthropic 中文讲解，规范化字段、过滤多报文件、补
     for (let i = 0; i < 6; i++) await f.write(`server/module${i}.ts`, 'export const startsHere = 1;\n' + '// 说明\n'.repeat(800) + '// 片段末尾标记\n');
     const modelFile = { path: f.api, category: 'config', summary: ' 调整成员接口 ', beforeLogic: '原入口读取用户。',
         afterLogic: '新入口读取成员。', impact: '调用方需要使用新入口。', reviewPoints: [' 检查调用方 ', '', 1, '检查调用方'] };
+    const plain = {
+        headline: '成员名单换了查询入口。',
+        highlights: [
+            { title: '查询名单', whatChanged: '以前从旧入口查找用户，现在从新入口查找成员。', userImpact: '仍使用旧入口的人可能查不到名单。', category: '体验与逻辑优化', relatedFiles: [f.api] },
+            { title: '统一称呼', whatChanged: '页面上的用户改称成员。', userImpact: '查找名单时会看到新的称呼。', category: '体验与逻辑优化' }
+        ],
+        attentionPoints: ['核对名单是否齐全。']
+    };
     const content = JSON.stringify({
         overview: ' 更新成员接口和页面文案 ', contractChanges: [' 使用新的入口 ', null], risks: [false, ' 旧入口仍可能被引用 '],
-        files: [modelFile, { ...modelFile, path: '不存在.ts' }, { path: f.ui, summary: '缺少其余讲解字段' }]
+        files: [modelFile, { ...modelFile, path: '不存在.ts' }, { path: f.ui, summary: '缺少其余讲解字段' }],
+        plainSummary: {
+            headline: ` ${plain.headline} `, attentionPoints: [' 核对名单是否齐全。 '],
+            highlights: [
+                { ...plain.highlights[0], title: ' 查询名单 ', whatChanged: ` ${plain.highlights[0].whatChanged} `, userImpact: ` ${plain.highlights[0].userImpact} `,
+                    relatedFiles: [` ${f.api} `, f.api, '不存在.ts', 'README.md'] },
+                { ...plain.highlights[1], relatedFiles: ['不存在.ts'] }
+            ]
+        }
     });
     const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ content: [{ text: content }] }));
     const result = await f.explain();
@@ -125,6 +197,7 @@ test('模拟 Anthropic 中文讲解，规范化字段、过滤多报文件、补
     assert.equal(result.aiProvider, 'anthropic');
     assert.equal(result.aiModel, 'fixture');
     assert.equal(result.overview, '更新成员接口和页面文案');
+    assert.deepEqual(result.plainSummary, plain);
     assert.equal(result.contractChanges[0], '使用新的入口');
     assert.match(result.contractChanges.join('\n'), /web\/src\/App\.tsx.*title/);
     assert.equal(result.risks[0], '旧入口仍可能被引用');
@@ -138,14 +211,52 @@ test('模拟 Anthropic 中文讲解，规范化字段、过滤多报文件、补
     const request = JSON.parse(String(mock.mock.calls[0].arguments[1]?.body));
     assert.equal(request.max_tokens, 4096);
     const prompt = request.messages[0].content[0].text as string;
+    assert.match(prompt, /plainSummary/);
     assert.match(prompt, /GET|allUsers/);
+    assert.match(prompt, /-router\.get\('\/users', allUsers\)/);
+    assert.match(prompt, /\+router\.get\('\/members', allMembers\)/);
     assert.ok(prompt.length < 14500);
+    t.diagnostic(`实测提示词长度 ${prompt.length} 字符`);
     assert.doesNotMatch(prompt, /片段末尾标记|文件 README\.md/);
-    assert.equal((await f.explain()).cached, true);
+    const key = createHash('sha256').update(JSON.stringify(['v2', repoHash(f.repo), result.baseSha, result.targetSha, 'anthropic', 'fixture', true])).digest('hex').slice(0, 16);
+    assert.equal(result.cacheKey, key);
+    assert.deepEqual(await f.explain(), { ...result, cached: true });
     assert.equal(mock.mock.callCount(), 1);
     assert.equal((await f.explain(true)).cached, false);
     assert.equal(mock.mock.callCount(), 2);
     assert.notEqual(noKey.cacheKey, result.cacheKey);
+    const file = f.cacheFile(key);
+    await writeFile(file, JSON.stringify({ ...result, plainSummary: undefined }));
+    const repaired = await f.explain();
+    assert.equal(repaired.cached, false);
+    assert.deepEqual(repaired.plainSummary, plain);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).plainSummary, plain);
+    assert.equal(mock.mock.callCount(), 3);
+});
+
+test('AI 通俗总结缺失、不完整或卡片无效时只补齐通俗部分', async t => {
+    const f = await fixture(t);
+    const local = await f.explain();
+    assert.ok(local.plainSummary);
+    await f.configure({ provider: 'openai', model: 'fixture', apiKey: 'fixture-only' });
+    const modelFile = { ...local.files.find(file => file.path === f.api)!, summary: '模型给出的成员入口说明' };
+    const narrative = { overview: '模型概述了成员入口变动。', contractChanges: ['改用成员入口'], risks: ['旧入口需要迁移'], files: [modelFile] };
+    const mock = t.mock.method(globalThis, 'fetch');
+    const invalid = [undefined, { headline: '缺少清单', highlights: local.plainSummary.highlights },
+        { ...local.plainSummary, highlights: [] }, { ...local.plainSummary, highlights: [{ ...local.plainSummary.highlights[0], category: '其他' }] }];
+    for (const plainSummary of invalid) {
+        mock.mock.mockImplementation(async () => Response.json({
+            choices: [{ message: { content: JSON.stringify({ ...narrative, plainSummary }) } }]
+        }));
+        const result = await f.explain(true);
+        assert.equal(result.aiPowered, true);
+        assert.equal(result.overview, narrative.overview);
+        assert.equal(result.contractChanges[0], narrative.contractChanges[0]);
+        assert.equal(result.risks[0], narrative.risks[0]);
+        assert.deepEqual(result.files.find(file => file.path === f.api), modelFile);
+        assert.deepEqual(result.plainSummary, local.plainSummary);
+    }
+    assert.equal(mock.mock.callCount(), invalid.length);
 });
 
 test('服务错误与无效 JSON 返回静态讲解，切换密钥状态与模型分别生成新缓存', async t => {

@@ -228,7 +228,7 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal(targetsData.mockAuthEnabled, true);
             assert.equal(targetsData.hasSavedSession, false);
             assert.deepEqual(targetsData.changeSummary, {
-                totalFiles: 1, frontendFiles: 1, backendFiles: 0, configOrTestFiles: 0, mode: 'visual'
+                totalFiles: 1, frontendFiles: 1, visualFrontendFiles: 1, backendFiles: 0, configOrTestFiles: 0, mode: 'visual'
             });
 
             const workingSummary = async () => {
@@ -240,13 +240,13 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             await mkdir(path.join(repoDir, 'server'));
             await writeFile(path.join(repoDir, 'server/users.ts'), 'export function users() { return []; }\n');
             assert.deepEqual(await workingSummary(), {
-                totalFiles: 1, frontendFiles: 0, backendFiles: 1, configOrTestFiles: 0, mode: 'code'
+                totalFiles: 1, frontendFiles: 0, visualFrontendFiles: 0, backendFiles: 1, configOrTestFiles: 0, mode: 'code'
             });
             await writeFile(path.join(repoDir, 'src/ui.ts'), 'export const label = "用户";\n');
             await writeFile(path.join(repoDir, 'src/ui.test.ts'), 'export {};\n');
             await writeFile(path.join(repoDir, 'README.md'), '使用说明\n');
             assert.deepEqual(await workingSummary(), {
-                totalFiles: 4, frontendFiles: 1, backendFiles: 1, configOrTestFiles: 2, mode: 'mixed'
+                totalFiles: 4, frontendFiles: 1, visualFrontendFiles: 1, backendFiles: 1, configOrTestFiles: 2, mode: 'mixed'
             });
             const sameTip = await app.request('/api/repo/compare-targets?base=feature/hero&target=feature/hero');
             assert.deepEqual((await sameTip.json() as CompareTargetsResponse).changeSummary, targetsData.changeSummary);
@@ -259,6 +259,8 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             const explanation = await explained.json() as DiffExplanationResult;
             assert.equal(explanation.aiPowered, false);
             assert.equal(explanation.files.length, 4);
+            assert.ok(explanation.plainSummary);
+            assert.ok(explanation.plainSummary.headline.trim() && explanation.plainSummary.highlights.length > 0);
             assert.match(explanation.files.find(f => f.path === 'server/users.ts')!.afterLogic, /users/);
             const committed = await explain({ baseRef: 'main', targetRef: 'feature/hero' });
             assert.equal(committed.status, 200);

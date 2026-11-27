@@ -298,6 +298,27 @@ export interface DiffFileExplanation {
   reviewPoints: string[];
 }
 
+export type DiffPlainHighlightCategory =
+  | '功能新增'
+  | '体验与逻辑优化'
+  | '问题修复'
+  | '权限与安全'
+  | '性能与稳定性';
+
+export interface DiffPlainHighlight {
+  title: string;
+  whatChanged: string;
+  userImpact: string;
+  category: DiffPlainHighlightCategory;
+  relatedFiles?: string[];
+}
+
+export interface DiffPlainSummary {
+  headline: string;
+  highlights: DiffPlainHighlight[];
+  attentionPoints: string[];
+}
+
 export interface DiffExplanationResult {
   cacheKey: string;
   cached: boolean;
@@ -313,6 +334,7 @@ export interface DiffExplanationResult {
   contractChanges: string[];
   risks: string[];
   files: DiffFileExplanation[];
+  plainSummary?: DiffPlainSummary;
   createdAt: string;
 }
 
@@ -387,6 +409,7 @@ export interface CompareTargetsResponse {
   changeSummary?: {
     totalFiles: number;
     frontendFiles: number;
+    visualFrontendFiles?: number;
     backendFiles: number;
     configOrTestFiles: number;
     mode: 'visual' | 'code' | 'mixed';
