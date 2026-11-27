@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { dispatchServerEvent } from '../hooks/useServerEvents';
 import {
+  CODE_DIFF_MODE_STORAGE_KEY,
   STYLE_STORAGE_KEY,
   THEME_STORAGE_KEY,
   useAnalysisStore,
@@ -104,6 +105,7 @@ describe('R2 domain stores & SSE dispatch', () => {
       allRoutes: [],
       changeSummary: null,
       compareSurface: 'visual',
+      codeDiffMode: 'plain',
       hasSavedSession: false,
       mockAuthEnabled: false,
       sessionSyncVersion: 0,
@@ -530,5 +532,50 @@ describe('R2 domain stores & SSE dispatch', () => {
     expect(useCompareStore.getState().changeSummary?.mode).toBe('mixed');
     expect(useCompareStore.getState().route).toBe('/orders');
     expect(startSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('REQ-004 codeDiffMode 默认 plain、持久化到 localStorage，openBackendDiff 零预览启动直达后端差异舞台', () => {
+    const store = new Map<string, string>();
+    (globalThis as unknown as { window: { localStorage: Storage } }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => store.clear(),
+        key: () => null,
+        length: 0,
+      },
+    };
+    const startSpy = vi.spyOn(api, 'startInstance');
+
+    expect(useCompareStore.getState().codeDiffMode).toBe('plain');
+
+    useCompareStore.getState().setCodeDiffMode('code');
+    expect(useCompareStore.getState().codeDiffMode).toBe('code');
+    expect(store.get(CODE_DIFF_MODE_STORAGE_KEY)).toBe('code');
+
+    useUiStore.setState({ mode: 'annotate' });
+    useCompareStore.setState({
+      compareBaseRef: 'main',
+      compareTargetRef: 'feat-api',
+      compareSurface: 'visual',
+    });
+
+    useCompareStore.getState().openBackendDiff('plain');
+    expect(useUiStore.getState().mode).toBe('compare');
+    expect(useCompareStore.getState().compareSurface).toBe('code');
+    expect(useCompareStore.getState().codeDiffMode).toBe('plain');
+    expect(store.get(CODE_DIFF_MODE_STORAGE_KEY)).toBe('plain');
+    expect(startSpy).not.toHaveBeenCalled();
+
+    useCompareStore.getState().openBackendDiff('code');
+    expect(useCompareStore.getState().compareSurface).toBe('code');
+    expect(useCompareStore.getState().codeDiffMode).toBe('code');
+    expect(store.get(CODE_DIFF_MODE_STORAGE_KEY)).toBe('code');
+    expect(startSpy).not.toHaveBeenCalled();
   });
 });

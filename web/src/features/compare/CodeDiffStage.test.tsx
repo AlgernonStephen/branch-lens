@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
-import { VIEWPORT_PRESETS } from '../../stores';
+import { CODE_DIFF_MODE_STORAGE_KEY, VIEWPORT_PRESETS } from '../../stores';
 import type {
   BranchDiffResponse,
   BranchNode,
@@ -77,6 +77,29 @@ const SAMPLE_EXPLAIN: DiffExplanationResult = {
   overview: '为订单列表接口引入分页查询并同步更新前端卡片标题。',
   contractChanges: ['GET /api/orders 新增 limit 分页参数'],
   risks: ['旧客户端若依赖全量返回需适配分页游标'],
+  plainSummary: {
+    headline: '订单列表现在每次只加载 50 条记录，页面打开更快，不会一次拉取全部历史数据。',
+    highlights: [
+      {
+        title: '订单列表改为分页加载',
+        category: '性能与稳定性',
+        whatChanged: '原来每次打开订单页都会一次查出整张表；现在默认每页只查 50 条。',
+        userImpact: '订单多的时候页面不再卡顿，翻页加载更流畅。',
+        relatedFiles: ['server/routes/orders.ts'],
+      },
+      {
+        title: '订单卡片标题同步说明 <script>alert(2)</script>',
+        category: '体验与逻辑优化',
+        whatChanged: '原来卡片顶部写着「旧订单」；现在更新为「分页订单」。',
+        userImpact: '运营人员一眼就能区分已切换为分页列表。',
+        relatedFiles: ['web/src/OrderCard.tsx'],
+      },
+    ],
+    attentionPoints: [
+      '打开订单页确认首屏只展示 50 条，并测试翻到下一页是否正常。',
+      '通知旧版导出脚本检查是否需要传分页参数。',
+    ],
+  },
   files: [
     {
       path: 'server/routes/orders.ts',
@@ -147,11 +170,47 @@ function makeInstance(ref: string, previewUrl: string): PreviewInstance {
   };
 }
 
-describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换', () => {
+function mockDiffApi() {
+  return vi
+    .spyOn(api, 'getBranchDiff')
+    .mockImplementation(async (baseRef, targetRef, file): Promise<BranchDiffResponse> => {
+      if (!file) {
+        return {
+          baseRef,
+          targetRef,
+          files: SAMPLE_FILES,
+          selectedFile: 'server/routes/orders.ts',
+          patch: ORDERS_PATCH,
+          truncated: false,
+        };
+      }
+      if (file === 'web/src/OrderCard.tsx') {
+        return {
+          baseRef,
+          targetRef,
+          files: SAMPLE_FILES,
+          selectedFile: file,
+          patch: CARD_PATCH,
+          truncated: true,
+        };
+      }
+      return {
+        baseRef,
+        targetRef,
+        files: SAMPLE_FILES,
+        selectedFile: file,
+        patch: ORDERS_PATCH,
+        truncated: false,
+      };
+    });
+}
+
+describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异引导', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
+    window.localStorage.clear();
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -162,43 +221,109 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
       root.unmount();
     });
     container.remove();
+    window.localStorage.clear();
     vi.restoreAllMocks();
   });
 
-  it('三栏联动：分组筛选、Split/Unified 切换、单文件 patch 缓存与截断提示、AI 讲解缓存/兜底/刷新及双向高亮', async () => {
-    const diffSpy = vi
-      .spyOn(api, 'getBranchDiff')
-      .mockImplementation(async (baseRef, targetRef, file): Promise<BranchDiffResponse> => {
-        if (!file) {
-          return {
-            baseRef,
-            targetRef,
-            files: SAMPLE_FILES,
-            selectedFile: 'server/routes/orders.ts',
-            patch: ORDERS_PATCH,
-            truncated: false,
-          };
-        }
-        if (file === 'web/src/OrderCard.tsx') {
-          return {
-            baseRef,
-            targetRef,
-            files: SAMPLE_FILES,
-            selectedFile: file,
-            patch: CARD_PATCH,
-            truncated: true,
-          };
-        }
-        return {
-          baseRef,
-          targetRef,
-          files: SAMPLE_FILES,
-          selectedFile: file,
-          patch: ORDERS_PATCH,
-          truncated: false,
-        };
+  it('首次默认进入「AI 通俗总结」模式（隐藏代码墙）、支持静态兜底提示，且展开技术文件点击直达「代码差异」对应文件', async () => {
+    const diffSpy = mockDiffApi();
+    const explainSpy = vi
+      .spyOn(api, 'explainBranchDiff')
+      .mockResolvedValueOnce(SAMPLE_EXPLAIN)
+      .mockResolvedValueOnce({
+        ...SAMPLE_EXPLAIN,
+        cached: false,
+        aiPowered: false,
+        fallbackReason: '未配置 AI API Key，已降级为本地静态结构化总结',
       });
 
+    await act(async () => {
+      root.render(
+        <CodeDiffStage
+          baseRef="main"
+          targetRef="feat/orders"
+          changeSummary={{
+            totalFiles: 3,
+            frontendFiles: 1,
+            visualFrontendFiles: 0,
+            backendFiles: 1,
+            configOrTestFiles: 1,
+            mode: 'code',
+          }}
+        />,
+      );
+      await Promise.resolve();
+    });
+
+    // 1. 默认处于 AI 通俗总结模式，不渲染任何代码补丁墙或文件目录树
+    expect(container.querySelector('[data-diff-display="plain"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-plain-summary-view="true"]')).not.toBeNull();
+    expect(container.querySelector('[data-diff-mode]')).toBeNull();
+    expect(container.querySelector('[data-diff-file]')).toBeNull();
+
+    // 2. 正确渲染大白话结论、分类胶囊、原来 vs 现在、业务影响、注意事项与来源徽标，且零 XSS
+    expect(container.textContent).toContain('AI 总结');
+    expect(container.textContent).toContain('已命中缓存');
+    expect(container.textContent).toContain('订单列表现在每次只加载 50 条记录');
+    expect(container.textContent).toContain('性能与稳定性');
+    expect(container.textContent).toContain('原来每次打开订单页都会一次查出整张表');
+    expect(container.textContent).toContain('订单多的时候页面不再卡顿');
+    expect(container.textContent).toContain('打开订单页确认首屏只展示 50 条');
+    expect(container.textContent).toContain('<script>alert(2)</script>');
+    expect(container.querySelectorAll('script')).toHaveLength(0);
+
+    // 3. 在通俗模式下点击「刷新 AI 讲解」可切换展示本地静态总结与 fallbackReason
+    const refreshBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('刷新 AI 讲解'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      refreshBtn.click();
+      await Promise.resolve();
+    });
+    expect(explainSpy).toHaveBeenLastCalledWith({
+      baseRef: 'main',
+      targetRef: 'feat/orders',
+      forceRefresh: true,
+    });
+    expect(container.textContent).toContain('本地静态总结');
+    expect(container.textContent).toContain('未配置 AI API Key，已降级为本地静态结构化总结');
+
+    // 4. 底部技术改动文件默认折叠，展开后点击 web/src/OrderCard.tsx 自动切至「代码差异」并定位该文件
+    const drawerToggle = container.querySelector(
+      '[data-plain-files-drawer="true"] button[aria-expanded]',
+    ) as HTMLButtonElement;
+    expect(drawerToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(drawerToggle.textContent).toContain('涉及 3 个技术改动文件');
+    expect(container.querySelector('[data-plain-jump-file="web/src/OrderCard.tsx"]')).toBeNull();
+
+    await act(async () => {
+      drawerToggle.click();
+    });
+    expect(drawerToggle.getAttribute('aria-expanded')).toBe('true');
+
+    const jumpCardBtn = container.querySelector(
+      '[data-plain-jump-file="web/src/OrderCard.tsx"]',
+    ) as HTMLButtonElement;
+    expect(jumpCardBtn).not.toBeNull();
+
+    await act(async () => {
+      jumpCardBtn.click();
+      await Promise.resolve();
+    });
+
+    // 已切换为代码差异模式、持久化偏好，且选中 web/src/OrderCard.tsx（未被 preferBackendRef 覆盖）
+    expect(container.querySelector('[data-diff-display="code"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(window.localStorage.getItem(CODE_DIFF_MODE_STORAGE_KEY)).toBe('code');
+    expect(diffSpy).toHaveBeenCalledWith('main', 'feat/orders', 'web/src/OrderCard.tsx');
+    expect(container.querySelector('[data-diff-mode="split"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-active-file-explain="web/src/OrderCard.tsx"]')?.textContent,
+    ).toContain('展示新标题「分页订单」');
+  });
+
+  it('偏好持久化到 localStorage 且完整保留三栏联动、Split/Unified、分组筛选、patch 缓存/截断与 XSS 安全', async () => {
+    window.localStorage.setItem(CODE_DIFF_MODE_STORAGE_KEY, 'code');
+    const diffSpy = mockDiffApi();
     const explainSpy = vi
       .spyOn(api, 'explainBranchDiff')
       .mockResolvedValueOnce(SAMPLE_EXPLAIN)
@@ -226,7 +351,7 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
       await Promise.resolve();
     });
 
-    // 初始加载：Split 模式、缓存徽标、AI 全局概述/契约/风险与当前选中后端文件对应讲解
+    // 因 localStorage 已保存 'code'，重新挂载直接进入三栏代码差异模式
     expect(diffSpy).toHaveBeenCalledTimes(1);
     expect(explainSpy).toHaveBeenCalledWith({ baseRef: 'main', targetRef: 'feat/orders' });
     expect(container.querySelector('[data-diff-mode="split"]')).not.toBeNull();
@@ -237,7 +362,6 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
     expect(
       container.querySelector('[data-active-file-explain="server/routes/orders.ts"]')?.textContent,
     ).toContain('改为调用 queryPaged({ limit: 50 }) 控制单页体积');
-    // XSS 安全：patch 中的 <script> 仅作为纯文本展示，绝不注入 script DOM
     expect(container.querySelectorAll('script')).toHaveLength(0);
     expect(container.textContent).toContain('<script>alert(1)</script>');
 
@@ -274,7 +398,7 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
       container.querySelector('[data-active-file-explain="web/src/OrderCard.tsx"]')?.textContent,
     ).toContain('展示新标题「分页订单」');
 
-    // 从右栏「逐文件讲解索引」点回 server/routes/orders.ts：双向联动且命中前端缓存不重复请求 getBranchDiff
+    // 从右栏「逐文件讲解索引」点回 server/routes/orders.ts：双向联动且命中前端缓存不重复请求
     const callsBeforeSwitchBack = diffSpy.mock.calls.length;
     const explainIdxBtn = container.querySelector(
       '[data-explain-index="server/routes/orders.ts"]',
@@ -288,7 +412,7 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
       container.querySelector('[data-active-file-explain="server/routes/orders.ts"]'),
     ).not.toBeNull();
 
-    // 点击「刷新 AI 讲解」携带 forceRefresh: true，并正确展示静态兜底 fallbackReason
+    // 点击「刷新 AI 讲解」携带 forceRefresh: true，并展示静态兜底与 fallbackReason
     const refreshBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('刷新 AI 讲解'),
     )!;
@@ -305,20 +429,16 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
     expect(container.textContent).toContain('未配置 AI API Key，已降级为本地静态结构化总结');
   });
 
-  it('混合分支默认在界面对比展示「代码对比 + AI 讲解（含 N 个后端文件）」Tab，切换至 code 舞台时不渲染预览 iframe', async () => {
-    vi.spyOn(api, 'getBranchDiff').mockResolvedValue({
-      baseRef: 'main',
-      targetRef: 'feat/mixed',
-      files: SAMPLE_FILES,
-      selectedFile: 'server/routes/orders.ts',
-      patch: ORDERS_PATCH,
-    });
+  it('CompareStage 双端 DOM 一致且含后端变动时展示无视觉差异引导横幅，点击直达对应模式（等待懒加载）；有 DOM 差异时隐藏横幅', async () => {
+    mockDiffApi();
     vi.spyOn(api, 'explainBranchDiff').mockResolvedValue(SAMPLE_EXPLAIN);
 
     const onCompareSurfaceChange = vi.fn();
+    const onCodeDiffModeChange = vi.fn();
     const mixedSummary = {
       totalFiles: 3,
       frontendFiles: 1,
+      visualFrontendFiles: 1,
       backendFiles: 2,
       configOrTestFiles: 0,
       mode: 'mixed' as const,
@@ -335,6 +455,7 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
       compareSurface: 'visual' as const,
       changeSummary: mixedSummary,
       onCompareSurfaceChange,
+      onCodeDiffModeChange,
       route: '/orders',
       onRouteChange: vi.fn(),
       compareTargets: [],
@@ -356,25 +477,103 @@ describe('REQ-002 CodeDiffStage 三栏工作台与混合分支舞台 Tab 切换'
       root.render(<CompareStage {...props} />);
     });
 
-    // 默认在界面对比模式，渲染双预览 iframe 且顶栏醒目标注后端文件数
-    expect(container.querySelectorAll('iframe')).toHaveLength(2);
-    const codeTab = Array.from(container.querySelectorAll('[role="tab"]')).find((b) =>
-      b.textContent?.includes('代码对比 + AI 讲解（含 2 个后端文件）'),
-    ) as HTMLButtonElement;
-    expect(codeTab).toBeTruthy();
+    // 预览尚未上报双端 DOM 快照前绝不误报横幅
+    const iframes = Array.from(container.querySelectorAll('iframe'));
+    expect(iframes).toHaveLength(2);
+    expect(container.querySelector('[data-testid="no-visual-diff-banner"]')).toBeNull();
 
+    const sameItems = [
+      { key: 'h1:订单', tag: 'h1', text: '订单管理', x: 20, y: 20, w: 200, h: 32, bg: '#fff', color: '#111', fontSize: '20px' },
+    ];
+
+    // 双端 iframe 上报一致的 DOM 快照 -> liveDiffs.length === 0 且 backendFiles === 2 -> 展示引导横幅
     await act(async () => {
-      codeTab.click();
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'http://127.0.0.1:4411',
+          source: iframes[0].contentWindow,
+          data: {
+            __bl: true,
+            type: 'bl:dom-snapshot',
+            slot: 'a',
+            route: '/orders',
+            isLoginLike: false,
+            scrollHeight: 800,
+            items: sameItems,
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'http://127.0.0.1:4412',
+          source: iframes[1].contentWindow,
+          data: {
+            __bl: true,
+            type: 'bl:dom-snapshot',
+            slot: 'b',
+            route: '/orders',
+            isLoginLike: false,
+            scrollHeight: 800,
+            items: sameItems,
+          },
+        }),
+      );
     });
-    expect(onCompareSurfaceChange).toHaveBeenCalledWith('code');
 
-    // 切到 code 舞台后：不渲染任何预览 iframe，直接展示三栏 CodeDiffStage
+    const banner = container.querySelector('[data-testid="no-visual-diff-banner"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('当前前端界面未发现明显视觉差异，检测到 2 处后端变动');
+
+    // 点击「查看 AI 通俗总结」与「查看代码差异」正确触发回调
+    const plainBtn = Array.from(banner!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('查看 AI 通俗总结'),
+    ) as HTMLButtonElement;
+    const codeBtn = Array.from(banner!.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('查看代码差异'),
+    ) as HTMLButtonElement;
+
     await act(async () => {
-      root.render(<CompareStage {...props} compareSurface="code" />);
+      plainBtn.click();
+    });
+    expect(onCodeDiffModeChange).toHaveBeenLastCalledWith('plain');
+    expect(onCompareSurfaceChange).toHaveBeenLastCalledWith('code');
+
+    await act(async () => {
+      codeBtn.click();
+    });
+    expect(onCodeDiffModeChange).toHaveBeenLastCalledWith('code');
+    expect(onCompareSurfaceChange).toHaveBeenLastCalledWith('code');
+
+    // 反向场景：B 端上报文字变动形成真实 DOM 差异 -> 横幅立即消失
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'http://127.0.0.1:4412',
+          source: iframes[1].contentWindow,
+          data: {
+            __bl: true,
+            type: 'bl:dom-snapshot',
+            slot: 'b',
+            route: '/orders',
+            isLoginLike: false,
+            scrollHeight: 800,
+            items: [
+              { key: 'h1:订单', tag: 'h1', text: '订单管理（新版）', x: 20, y: 20, w: 240, h: 32, bg: '#fff', color: '#111', fontSize: '20px' },
+            ],
+          },
+        }),
+      );
+    });
+    expect(container.querySelector('[data-testid="no-visual-diff-banner"]')).toBeNull();
+
+    // 切到 code 舞台后（等待 React.lazy CodeDiffStage 解析）：不渲染预览 iframe，且默认展示通俗总结
+    await act(async () => {
+      await import('./CodeDiffStage');
+      root.render(<CompareStage {...props} compareSurface="code" codeDiffMode="plain" />);
       await Promise.resolve();
     });
     expect(container.querySelectorAll('iframe')).toHaveLength(0);
-    expect(container.textContent).toContain('AI 对应讲解');
-    expect(container.textContent).toContain('server/routes/orders.ts');
+    expect(container.querySelector('[data-plain-summary-view="true"]')).not.toBeNull();
+    expect(container.textContent).toContain('订单列表现在每次只加载 50 条记录');
   });
 });

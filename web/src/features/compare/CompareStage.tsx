@@ -1,9 +1,12 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import {
   VIEWPORT_PRESETS,
   useRepoStore,
   useTaskStore,
   useUiStore,
+  writeStoredCodeDiffMode,
+  type CodeDiffDisplayMode,
   type CompareSurface,
   type ViewportPreset,
 } from '../../stores';
@@ -15,9 +18,11 @@ import type {
   PreviewInstance,
   ResponsiveViewportSpec,
 } from '../../types';
-import { CodeDiffStage } from './CodeDiffStage';
 import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
 
+const LazyCodeDiffStage = React.lazy(() =>
+  import('./CodeDiffStage').then((m) => ({ default: m.CodeDiffStage })),
+);
 const LazyResponsiveMatrixStage = React.lazy(() =>
   import('./ResponsiveMatrixStage').then((m) => ({ default: m.ResponsiveMatrixStage })),
 );
@@ -43,8 +48,11 @@ interface CompareStageProps {
   baseRef: string | null;
   targetRef: string | null;
   compareSurface?: CompareSurface;
+  codeDiffMode?: CodeDiffDisplayMode;
   changeSummary?: CompareTargetsResponse['changeSummary'] | null;
   onCompareSurfaceChange?: (surface: CompareSurface) => void;
+  onCodeDiffModeChange?: (mode: CodeDiffDisplayMode) => void;
+  onOpenBackendDiff?: (mode: CodeDiffDisplayMode) => void;
   route: string;
   onRouteChange: (route: string) => void;
   compareTargets: CompareTarget[];
@@ -77,8 +85,11 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   baseRef,
   targetRef,
   compareSurface = 'visual',
+  codeDiffMode,
   changeSummary,
   onCompareSurfaceChange,
+  onCodeDiffModeChange,
+  onOpenBackendDiff,
   route,
   onRouteChange,
   compareTargets,
@@ -113,6 +124,10 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [mockAuthBusy, setMockAuthBusy] = useState(false);
   const [autoLoginBusy, setAutoLoginBusy] = useState(false);
+  const [localCodeDiffMode, setLocalCodeDiffMode] = useState<CodeDiffDisplayMode | undefined>(
+    undefined,
+  );
+  const effectiveCodeDiffMode = codeDiffMode ?? localCodeDiffMode;
 
   const sliderContainerRef = useRef<HTMLDivElement>(null);
   const iframeARef = useRef<HTMLIFrameElement>(null);
@@ -323,6 +338,39 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     hiddenSlots,
   });
 
+  const handleCodeDiffModeChange = useCallback(
+    (mode: CodeDiffDisplayMode) => {
+      if (onCodeDiffModeChange) {
+        onCodeDiffModeChange(mode);
+      } else {
+        setLocalCodeDiffMode(mode);
+        writeStoredCodeDiffMode(mode);
+      }
+    },
+    [onCodeDiffModeChange],
+  );
+
+  const handleJumpBackendDiff = useCallback(
+    (mode: CodeDiffDisplayMode) => {
+      if (onOpenBackendDiff) {
+        onOpenBackendDiff(mode);
+        return;
+      }
+      handleCodeDiffModeChange(mode);
+      onCompareSurfaceChange?.('code');
+    },
+    [onOpenBackendDiff, handleCodeDiffModeChange, onCompareSurfaceChange],
+  );
+
+  const backendFilesCount = changeSummary?.backendFiles ?? 0;
+  const showNoVisualDiffBanner =
+    compareSurface === 'visual' &&
+    Boolean(bridgeA.snapshot && bridgeB.snapshot) &&
+    !anySlotHidden &&
+    liveDiffs.length === 0 &&
+    !isOnLoginScreen &&
+    backendFilesCount > 0;
+
   const handleJumpToViewport = useCallback(
     (nextRoute: string, spec: ResponsiveViewportSpec) => {
       onRouteChange(nextRoute);
@@ -403,13 +451,28 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       />
 
       {compareSurface === 'code' ? (
-        <CodeDiffStage
-          baseRef={baseRef}
-          targetRef={targetRef}
-          baseLabel={baseLabel}
-          targetLabel={targetLabel}
-          changeSummary={changeSummary}
-        />
+        <Suspense
+          fallback={
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+              <div className="bl-spinner" />
+              <span>正在加载后端差异与 AI 总结…</span>
+            </div>
+          }
+        >
+          <LazyCodeDiffStage
+            baseRef={baseRef}
+            targetRef={targetRef}
+            baseLabel={baseLabel}
+            targetLabel={targetLabel}
+            changeSummary={changeSummary}
+            displayMode={effectiveCodeDiffMode}
+            onDisplayModeChange={
+              onCodeDiffModeChange || localCodeDiffMode !== undefined
+                ? handleCodeDiffModeChange
+                : undefined
+            }
+          />
+        </Suspense>
       ) : compareSurface === 'matrix' ? (
         <Suspense
           fallback={
@@ -458,6 +521,37 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             onToggleSync={() => setSyncEnabled((v) => !v)}
             onClearSession={onClearSession}
           />
+
+          {showNoVisualDiffBanner && (
+            <div
+              role="status"
+              data-testid="no-visual-diff-banner"
+              className="bl-handoff-banner px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                <span className="font-medium" style={{ color: 'var(--ink)' }}>
+                  当前前端界面未发现明显视觉差异，检测到 {backendFilesCount} 处后端变动
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleJumpBackendDiff('plain')}
+                  className="sheet-btn sheet-btn-primary text-xs py-1 px-2.5"
+                >
+                  查看 AI 通俗总结
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleJumpBackendDiff('code')}
+                  className="sheet-btn text-xs py-1 px-2.5"
+                >
+                  查看代码差异
+                </button>
+              </div>
+            </div>
+          )}
 
           <PickedElementsTray
             picking={picking}

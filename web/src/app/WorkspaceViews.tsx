@@ -278,6 +278,9 @@ export const CompareStageContainer: React.FC = () => {
   const changeSummary = useCompareStore((s) => s.changeSummary);
   const compareSurface = useCompareStore((s) => s.compareSurface);
   const setCompareSurface = useCompareStore((s) => s.setCompareSurface);
+  const codeDiffMode = useCompareStore((s) => s.codeDiffMode);
+  const setCodeDiffMode = useCompareStore((s) => s.setCodeDiffMode);
+  const openBackendDiff = useCompareStore((s) => s.openBackendDiff);
   const hasSavedSession = useCompareStore((s) => s.hasSavedSession);
   const setHasSavedSession = useCompareStore((s) => s.setHasSavedSession);
   const mockAuthEnabled = useCompareStore((s) => s.mockAuthEnabled);
@@ -342,8 +345,11 @@ export const CompareStageContainer: React.FC = () => {
       baseRef={compareBaseRef}
       targetRef={compareTargetRef}
       compareSurface={compareSurface}
+      codeDiffMode={codeDiffMode}
       changeSummary={changeSummary}
       onCompareSurfaceChange={setCompareSurface}
+      onCodeDiffModeChange={setCodeDiffMode}
+      onOpenBackendDiff={openBackendDiff}
       route={route}
       onRouteChange={applyRoute}
       compareTargets={compareTargets}
@@ -399,7 +405,9 @@ export const AiAnnotatorContainer: React.FC = () => {
   const route = useCompareStore((s) => s.route);
   const applyRoute = useCompareStore((s) => s.applyRoute);
   const compareTargets = useCompareStore((s) => s.compareTargets);
+  const changeSummary = useCompareStore((s) => s.changeSummary);
   const enterCompare = useCompareStore((s) => s.enterCompare);
+  const openBackendDiff = useCompareStore((s) => s.openBackendDiff);
 
   const annotation = useAnnotationStore((s) => s.annotation);
   const annotating = useAnnotationStore((s) => s.annotating);
@@ -433,6 +441,7 @@ export const AiAnnotatorContainer: React.FC = () => {
         route={route}
         onRouteChange={applyRoute}
         compareTargets={compareTargets}
+        changeSummary={changeSummary}
         result={annotation}
         loading={annotating}
         progressText={annotateProgress}
@@ -469,6 +478,7 @@ export const AiAnnotatorContainer: React.FC = () => {
           });
         }}
         onOpenPrDraft={openPrDraft}
+        onOpenBackendDiff={openBackendDiff}
       />
     </Suspense>
   );

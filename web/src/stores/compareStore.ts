@@ -18,6 +18,25 @@ import { useRepoStore } from './repoStore';
 import { useUiStore } from './uiStore';
 
 export type CompareSurface = 'visual' | 'code' | 'matrix';
+export type CodeDiffDisplayMode = 'plain' | 'code';
+export const CODE_DIFF_MODE_STORAGE_KEY = 'branch-lens:code-diff-mode';
+
+export function readStoredCodeDiffMode(): CodeDiffDisplayMode {
+  try {
+    const raw = globalThis.window?.localStorage?.getItem(CODE_DIFF_MODE_STORAGE_KEY);
+    return raw === 'code' || raw === 'plain' ? raw : 'plain';
+  } catch {
+    return 'plain';
+  }
+}
+
+export function writeStoredCodeDiffMode(mode: CodeDiffDisplayMode): void {
+  try {
+    globalThis.window?.localStorage?.setItem(CODE_DIFF_MODE_STORAGE_KEY, mode);
+  } catch {
+    // 忽略无痕模式或受限环境的 storage 异常
+  }
+}
 
 export interface CompareState {
   compareBaseRef: string | null;
@@ -28,6 +47,7 @@ export interface CompareState {
   allRoutes: DiscoveredPageRoute[];
   changeSummary: CompareTargetsResponse['changeSummary'] | null;
   compareSurface: CompareSurface;
+  codeDiffMode: CodeDiffDisplayMode;
   hasSavedSession: boolean;
   mockAuthEnabled: boolean;
   sessionSyncVersion: number;
@@ -37,6 +57,8 @@ export interface CompareState {
   setRoute: (route: string) => void;
   setViewport: (viewport: ViewportPreset) => void;
   setCompareSurface: (surface: CompareSurface) => void;
+  setCodeDiffMode: (mode: CodeDiffDisplayMode) => void;
+  openBackendDiff: (displayMode?: CodeDiffDisplayMode) => void;
   startPreviewPair: () => Promise<void>;
   setHasSavedSession: (hasSavedSession: boolean) => void;
   setMockAuthEnabled: (mockAuthEnabled: boolean) => void;
@@ -64,6 +86,7 @@ export const useCompareStore = create<CompareState>((set, get) => ({
   allRoutes: [],
   changeSummary: null,
   compareSurface: 'visual',
+  codeDiffMode: readStoredCodeDiffMode(),
   hasSavedSession: false,
   mockAuthEnabled: false,
   sessionSyncVersion: 0,
@@ -77,6 +100,17 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     if (compareSurface === 'visual') {
       void get().startPreviewPair();
     }
+  },
+  setCodeDiffMode: (codeDiffMode) => {
+    set({ codeDiffMode });
+    writeStoredCodeDiffMode(codeDiffMode);
+  },
+  openBackendDiff: (displayMode) => {
+    if (displayMode) {
+      get().setCodeDiffMode(displayMode);
+    }
+    set({ compareSurface: 'code' });
+    useUiStore.getState().setMode('compare');
   },
   startPreviewPair: async () => {
     const { compareBaseRef, compareTargetRef } = get();

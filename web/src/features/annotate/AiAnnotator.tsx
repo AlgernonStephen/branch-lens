@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FileText } from 'lucide-react';
+import { FileText, Sparkles } from 'lucide-react';
+import type { CodeDiffDisplayMode } from '../../stores';
 import type {
   AnnotatedRegion,
   AnnotationResult,
   BranchNode,
   CompareTarget,
+  CompareTargetsResponse,
   PrDraftRequest,
 } from '../../types';
 import { AnnotatorCanvas } from './AnnotatorCanvas';
@@ -19,6 +21,7 @@ export interface AiAnnotatorProps {
   route: string;
   onRouteChange: (route: string) => void;
   compareTargets: CompareTarget[];
+  changeSummary?: CompareTargetsResponse['changeSummary'] | null;
   result: AnnotationResult | null;
   verificationOverlay?: VerificationOverlayConfig;
   verificationHeader?: React.ReactNode;
@@ -34,6 +37,7 @@ export interface AiAnnotatorProps {
   onBackToTree: () => void;
   onDispatchToCodex?: (regions: AnnotatedRegion[], annotation: AnnotationResult) => void;
   onOpenPrDraft?: (req: PrDraftRequest) => void;
+  onOpenBackendDiff?: (displayMode: CodeDiffDisplayMode) => void;
 }
 
 export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
@@ -43,6 +47,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   route,
   onRouteChange,
   compareTargets,
+  changeSummary,
   result,
   verificationOverlay,
   verificationHeader,
@@ -57,6 +62,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   onBackToTree,
   onDispatchToCodex,
   onOpenPrDraft,
+  onOpenBackendDiff,
 }) => {
   const [subMode, setSubMode] = useState<CanvasSubMode>('annotated');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -133,6 +139,17 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   }, [draggingSlider]);
 
   const effectiveMode: CanvasSubMode = holdingOriginal ? 'original' : subMode;
+  const backendFilesCount = result
+    ? Math.max(
+        changeSummary?.backendFiles ?? 0,
+        result.changedFiles.filter((f) => f.category === 'backend').length,
+      )
+    : 0;
+  const showNoVisualDiffBanner =
+    !loading &&
+    !!result &&
+    (result.regions.length === 0 || result.totalDiffRatio < 0.001) &&
+    backendFilesCount > 0;
 
   return (
     <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
@@ -253,6 +270,38 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           </div>
         )}
       </div>
+
+      {/* 无明显视觉差异但存在后端变动时的引导横幅 */}
+      {showNoVisualDiffBanner && (
+        <div
+          role="status"
+          data-testid="annotate-no-visual-diff-banner"
+          className="bl-handoff-banner px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-10"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
+            <span className="font-medium" style={{ color: 'var(--ink)' }}>
+              当前前端界面未发现明显视觉差异，检测到 {backendFilesCount} 处后端变动
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenBackendDiff?.('plain')}
+              className="sheet-btn sheet-btn-primary text-xs py-1 px-2.5"
+            >
+              查看 AI 通俗总结
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenBackendDiff?.('code')}
+              className="sheet-btn text-xs py-1 px-2.5"
+            >
+              查看代码差异
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 改动页面直达切换条 */}
       {compareTargets.length > 0 && (

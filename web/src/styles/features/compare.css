@@ -482,3 +482,28 @@
   background: var(--glass-bg-strong);
   border-color: var(--glass-border);
 }
+
+/* ==========================================================================
+   REQ-004：AI 通俗总结卡片与无明显视觉差异引导横幅（glass / sheet 双风格）
+   ========================================================================== */
+.bl-plain-card {
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+}
+
+[data-style="glass"] .bl-plain-card {
+  border-radius: 14px;
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+}
+
+.bl-handoff-banner {
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, var(--hair));
+}
+
+[data-style="glass"] .bl-handoff-banner {
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--glass-bg-strong));
+  border-bottom-color: color-mix(in srgb, var(--accent) 28%, var(--glass-border));
+}

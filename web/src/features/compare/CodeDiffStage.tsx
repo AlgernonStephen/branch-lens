@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Code2,
   Columns2,
   FileCode2,
   GitCompareArrows,
@@ -9,6 +10,11 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../../api';
+import {
+  readStoredCodeDiffMode,
+  writeStoredCodeDiffMode,
+  type CodeDiffDisplayMode,
+} from '../../stores';
 import type {
   ChangedFileStat,
   CompareTargetsResponse,
@@ -16,6 +22,7 @@ import type {
   DiffFileExplanation,
   FileCategory,
 } from '../../types';
+import { PlainDiffSummaryView } from './PlainDiffSummaryView';
 import { parseUnifiedDiff } from './lib/parseUnifiedDiff';
 
 export interface CodeDiffStageProps {
@@ -24,6 +31,8 @@ export interface CodeDiffStageProps {
   baseLabel?: string;
   targetLabel?: string;
   changeSummary?: CompareTargetsResponse['changeSummary'] | null;
+  displayMode?: CodeDiffDisplayMode;
+  onDisplayModeChange?: (mode: CodeDiffDisplayMode) => void;
 }
 
 type FileGroupFilter = 'all' | 'backend' | 'frontend' | 'config-test';
@@ -81,7 +90,14 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   baseLabel,
   targetLabel,
   changeSummary,
+  displayMode,
+  onDisplayModeChange,
 }) => {
+  const [localDisplayMode, setLocalDisplayMode] = useState<CodeDiffDisplayMode>(
+    readStoredCodeDiffMode,
+  );
+  const activeDisplayMode = displayMode ?? localDisplayMode;
+
   const [files, setFiles] = useState<ChangedFileStat[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
@@ -101,8 +117,21 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   const patchCacheRef = useRef<Map<string, CachedPatch>>(new Map());
   const pairSeqRef = useRef(0);
   const fileSeqRef = useRef(0);
+  const userPickedFileRef = useRef<string | null>(null);
   const preferBackendRef = useRef(changeSummary?.mode === 'code');
   preferBackendRef.current = changeSummary?.mode === 'code';
+
+  const handleDisplayModeChange = useCallback(
+    (next: CodeDiffDisplayMode) => {
+      if (onDisplayModeChange) {
+        onDisplayModeChange(next);
+      } else {
+        setLocalDisplayMode(next);
+        writeStoredCodeDiffMode(next);
+      }
+    },
+    [onDisplayModeChange],
+  );
 
   const loadFilePatch = useCallback(
     async (filePath: string, pairSeq: number) => {
@@ -167,6 +196,7 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   useEffect(() => {
     const pairSeq = ++pairSeqRef.current;
     fileSeqRef.current += 1;
+    userPickedFileRef.current = null;
     patchCacheRef.current = new Map();
     setFiles([]);
     setSelectedFile(null);
@@ -186,6 +216,9 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         if (pairSeq !== pairSeqRef.current) return;
         const list = res.files || [];
         setFiles(list);
+        if (userPickedFileRef.current) {
+          return;
+        }
         const preferred =
           (preferBackendRef.current
             ? list.find((f) => classifyGroup(f) === 'backend')?.path
@@ -219,10 +252,22 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
 
   const handleSelectFile = useCallback(
     (filePath: string) => {
+      userPickedFileRef.current = filePath;
       setSelectedFile(filePath);
       void loadFilePatch(filePath, pairSeqRef.current);
     },
     [loadFilePatch],
+  );
+
+  const handleJumpToFileCode = useCallback(
+    (filePath: string) => {
+      userPickedFileRef.current = filePath;
+      setFilter('all');
+      handleDisplayModeChange('code');
+      setSelectedFile(filePath);
+      void loadFilePatch(filePath, pairSeqRef.current);
+    },
+    [handleDisplayModeChange, loadFilePatch],
   );
 
   const groupCounts = useMemo(() => {
@@ -278,7 +323,108 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   }
 
   return (
-    <div className="bl-codediff-grid flex-1 min-h-0 overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden" data-code-diff-stage={activeDisplayMode}>
+      {/* 顶部双模式切换栏：AI 通俗总结 vs 代码差异 */}
+      <div
+        className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs"
+        style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}
+      >
+        <div className="flex items-center gap-3 flex-wrap">
+          <div
+            role="tablist"
+            aria-label="后端差异展示模式"
+            className="bl-surface-tabs inline-flex items-center gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDisplayMode === 'plain'}
+              data-diff-display="plain"
+              data-active={activeDisplayMode === 'plain' ? 'true' : undefined}
+              onClick={() => handleDisplayModeChange('plain')}
+              className="bl-surface-tab"
+            >
+              <Sparkles size={12} />
+              <span>AI 通俗总结</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeDisplayMode === 'code'}
+              data-diff-display="code"
+              data-active={activeDisplayMode === 'code' ? 'true' : undefined}
+              onClick={() => handleDisplayModeChange('code')}
+              className="bl-surface-tab"
+            >
+              <Code2 size={12} />
+              <span>代码差异</span>
+            </button>
+          </div>
+
+          <span className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+            {baseLabel || baseRef} → {targetLabel || targetRef}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {explanation?.cached && (
+            <span
+              className="mono text-[10.5px] px-2 py-0.5 rounded-full"
+              style={{
+                background: 'var(--bg)',
+                color: 'var(--muted)',
+                border: '1px solid var(--hair-strong)',
+              }}
+            >
+              已命中缓存
+            </span>
+          )}
+          {explanation && (
+            <span
+              className="mono text-[10.5px] px-2 py-0.5 rounded-full"
+              style={
+                explanation.aiPowered
+                  ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
+                  : {
+                      background: 'var(--bg)',
+                      color: 'var(--muted)',
+                      border: '1px solid var(--hair)',
+                    }
+              }
+            >
+              {explanation.aiPowered ? 'AI 总结' : '本地静态总结'}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={explainLoading}
+            onClick={() => void loadExplanation(true)}
+            className="bl-card-action inline-flex items-center gap-1 text-[11.5px] disabled:opacity-45"
+            style={{ color: 'var(--accent)' }}
+            title="忽略缓存，重新生成 AI 总结与代码对比讲解"
+          >
+            <RefreshCw size={11} className={explainLoading ? 'animate-spin' : undefined} />
+            <span>{explainLoading ? '生成中…' : '刷新 AI 讲解'}</span>
+          </button>
+        </div>
+      </div>
+
+      {activeDisplayMode === 'plain' ? (
+        <PlainDiffSummaryView
+          baseLabel={baseLabel || baseRef}
+          targetLabel={targetLabel || targetRef}
+          files={files}
+          filesLoading={filesLoading}
+          filesError={filesError}
+          explanation={explanation}
+          explainLoading={explainLoading}
+          explainError={explainError}
+          onRefreshExplanation={() => void loadExplanation(true)}
+          onJumpToFileCode={handleJumpToFileCode}
+          onSwitchToCode={() => handleDisplayModeChange('code')}
+        />
+      ) : (
+        <div className="bl-codediff-grid flex-1 min-h-0 overflow-hidden">
       {/* 左栏：改动文件导航 */}
       <aside className="bl-codediff-pane bl-codediff-nav flex flex-col min-h-0 overflow-hidden">
         <div
@@ -655,18 +801,6 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
               </span>
             )}
           </div>
-
-          <button
-            type="button"
-            disabled={explainLoading}
-            onClick={() => void loadExplanation(true)}
-            className="bl-card-action inline-flex items-center gap-1 text-[11px] disabled:opacity-45"
-            style={{ color: 'var(--accent)' }}
-            title="忽略缓存，重新生成 AI 代码对比讲解"
-          >
-            <RefreshCw size={11} className={explainLoading ? 'animate-spin' : undefined} />
-            <span>{explainLoading ? '生成中…' : '刷新 AI 讲解'}</span>
-          </button>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3.5 text-xs">
@@ -837,6 +971,8 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
           ) : null}
         </div>
       </aside>
+        </div>
+      )}
     </div>
   );
 };
