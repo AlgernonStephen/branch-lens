@@ -134,13 +134,7 @@ export async function createTaskWorktree(
                 await doCp(source, target, { recursive: true });
 
                 // 若该文件在 sourceSha 中未被跟踪，则记录为需排除的临时复制文件，绝不提交进任务分支
-                let tracked = '';
-                try {
-                    tracked = (await git(root, 'ls-tree', '-r', '--name-only', sourceSha, '--', relPosix)).trim();
-                }
-                catch {
-                    tracked = '';
-                }
+                const tracked = await git(root, 'ls-tree', '-r', '--name-only', sourceSha, '--', relPosix);
                 if (!tracked) {
                     untrackedCopiedFiles.push(relPosix);
                 }
@@ -209,96 +203,8 @@ export async function commitTaskWorkspace(
     excludeFiles: string[] = [],
     options: CommitTaskWorkspaceOptions = {}
 ): Promise<CommitTaskWorkspaceResult> {
-    const validBranch = validateBranchRef(taskBranch);
-    const root = await git(repo, 'rev-parse', '--show-toplevel');
-
-    return withRepoLock(root, async () => {
-        await options.beforeLockCheck?.();
-        if (options.tryBeginCommit) {
-            const allowed = await options.tryBeginCommit();
-            if (!allowed) {
-                return {
-                    cancelledBeforeCommit: true,
-                    hasChanges: false,
-                    changedFiles: []
-                };
-            }
-        }
-        await options.duringCommit?.();
-
-        const pathspecs = excludeFiles.length > 0
-            ? ['--', '.', ...excludeFiles.map(rel => `:(exclude,literal)${rel.split(path.sep).join('/')}`)]
-            : [];
-
-        const statusRaw = await git(worktreePath, 'status', '--porcelain=v1', ...pathspecs);
-        if (!statusRaw.trim()) {
-            return {
-                hasChanges: false,
-                changedFiles: []
-            };
-        }
-
-        await git(worktreePath, 'add', '-A', ...pathspecs);
-
-        const statusAfterAdd = await git(worktreePath, 'diff', '--cached', '--name-only');
-        if (!statusAfterAdd.trim()) {
-            return {
-                hasChanges: false,
-                changedFiles: []
-            };
-        }
-
-        const numstat = await git(worktreePath, 'diff', '--cached', '--numstat', '--no-renames');
-        const changedFiles: ChangedFileStat[] = numstat
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => {
-                const [a, d, ...parts] = line.split('\t');
-                const filePath = parts.join('\t');
-                const additions = Number(a) || 0;
-                const deletions = Number(d) || 0;
-                return {
-                    path: filePath,
-                    status: additions > 0 && deletions === 0 ? 'A' : deletions > 0 && additions === 0 ? 'D' : 'M',
-                    additions,
-                    deletions,
-                    isFrontend: FRONTEND_EXT.test(filePath)
-                };
-            });
-
-        // 保留用户已配置的 git 身份；若测试/裸环境未配置则使用临时兜底身份
-        let hasUserName = false;
-        let hasUserEmail = false;
-        try {
-            hasUserName = !!(await git(worktreePath, 'config', 'user.name')).trim();
-        }
-        catch {
-        }
-        try {
-            hasUserEmail = !!(await git(worktreePath, 'config', 'user.email')).trim();
-        }
-        catch {
-        }
-
-        const commitMsg = `bl: ${title.replace(/[\r\n]+/g, ' ').trim().slice(0, 100) || '自动任务修改'}`;
-        const commitArgs: string[] = [];
-        if (!hasUserName)
-            commitArgs.push('-c', 'user.name=BranchLens');
-        if (!hasUserEmail)
-            commitArgs.push('-c', 'user.email=branch-lens@local');
-        commitArgs.push('commit', '-m', commitMsg);
-
-        await git(worktreePath, ...commitArgs);
-        const headSha = await git(worktreePath, 'rev-parse', 'HEAD');
-        await git(root, 'branch', '--', validBranch, headSha);
-
-        return {
-            hasChanges: true,
-            commitSha: headSha,
-            taskBranch: validBranch,
-            changedFiles
-        };
-    });
+    const branch = assertTaskBranchPrefix(taskBranch);
+    return commitChanges(repo, worktreePath, branch, title, excludeFiles, options);
 }
 
 export async function removeTaskWorktree(repo: string, worktreePath: string): Promise<void> {
@@ -315,18 +221,8 @@ function buildExcludePathspecs(excludeFiles: string[]): string[] {
 }
 
 async function resolveCommitArgs(worktreePath: string, message: string): Promise<string[]> {
-    let hasUserName = false;
-    let hasUserEmail = false;
-    try {
-        hasUserName = !!(await git(worktreePath, 'config', 'user.name')).trim();
-    }
-    catch {
-    }
-    try {
-        hasUserEmail = !!(await git(worktreePath, 'config', 'user.email')).trim();
-    }
-    catch {
-    }
+    const [hasUserName, hasUserEmail] = await Promise.all(['user.name', 'user.email'].map(key =>
+        git(worktreePath, 'config', '--default', '', '--get', key)));
     const args: string[] = [];
     if (!hasUserName)
         args.push('-c', 'user.name=BranchLens');
@@ -375,9 +271,9 @@ export async function verifyWorktreeReadOnlyAndDiscard(
         .filter(Boolean);
 
     // 丢弃所有已跟踪修改，并移除非排除列表内的未跟踪文件
-    await git(worktreePath, 'reset', '--hard', 'HEAD').catch(() => {});
+    await git(worktreePath, 'reset', '--hard', 'HEAD');
     const cleanArgs = ['clean', '-fd', ...excludeFiles.flatMap(rel => ['-e', rel.split(path.sep).join('/')])];
-    await git(worktreePath, ...cleanArgs).catch(() => {});
+    await git(worktreePath, ...cleanArgs);
 
     return { clean: false, dirtyFiles };
 }
@@ -396,70 +292,48 @@ export async function commitFollowUpWorkspace(
     excludeFiles: string[] = [],
     options: CommitTaskWorkspaceOptions = {}
 ): Promise<CommitTaskWorkspaceResult> {
-    const validBranch = assertTaskBranchPrefix(taskBranch);
-    const validSource = validateBranchRef(sourceRef);
-    const root = await git(repo, 'rev-parse', '--show-toplevel');
+    const branch = assertTaskBranchPrefix(taskBranch);
+    return commitChanges(repo, worktreePath, branch, title, excludeFiles, options, {
+        source: validateBranchRef(sourceRef), oldSha: expectedOldSha
+    });
+}
 
+async function commitChanges(
+    repo: string, worktree: string, branch: string, title: string,
+    exclude: string[], options: CommitTaskWorkspaceOptions,
+    followUp?: { source: string; oldSha: string }
+): Promise<CommitTaskWorkspaceResult> {
+    const root = await git(repo, 'rev-parse', '--show-toplevel');
     return withRepoLock(root, async () => {
         await options.beforeLockCheck?.();
-        if (options.tryBeginCommit) {
-            const allowed = await options.tryBeginCommit();
-            if (!allowed) {
-                return {
-                    cancelledBeforeCommit: true,
-                    hasChanges: false,
-                    changedFiles: []
-                };
-            }
+        if (options.tryBeginCommit && !await options.tryBeginCommit()) {
+            return { cancelledBeforeCommit: true, hasChanges: false, changedFiles: [] };
         }
         await options.duringCommit?.();
-
-        const pathspecs = buildExcludePathspecs(excludeFiles);
-        const statusRaw = await git(worktreePath, 'status', '--porcelain=v1', ...pathspecs);
-        if (!statusRaw.trim()) {
-            const existingNumstat = await git(root, 'diff', '--numstat', '--no-renames', `${validSource}...${validBranch}`).catch(() => '');
-            return {
-                hasChanges: false,
-                commitSha: expectedOldSha,
-                taskBranch: validBranch,
-                changedFiles: parseNumstat(existingNumstat)
-            };
+        const paths = buildExcludePathspecs(exclude);
+        await git(worktree, 'add', '-A', ...paths);
+        const staged = await git(worktree, 'diff', '--cached', '--numstat', '--no-renames', ...paths);
+        let sha = followUp?.oldSha;
+        if (staged) {
+            const subject = title.replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
+            const message = followUp ? `bl(follow-up): ${subject || '追问修正'}` : `bl: ${subject || '自动任务修改'}`;
+            await git(worktree, ...await resolveCommitArgs(worktree, message), ...paths);
+            sha = await git(worktree, 'rev-parse', 'HEAD');
+            if (followUp) {
+                try {
+                    await git(root, 'update-ref', `refs/heads/${branch}`, sha, followUp.oldSha);
+                }
+                catch (error) {
+                    throw new HttpError(409, `任务分支「${branch}」在追问执行期间已发生变动（乐观锁校验失败）：${error}`);
+                }
+            }
+            else {
+                await git(root, 'branch', '--', branch, sha);
+            }
         }
-
-        await git(worktreePath, 'add', '-A', ...pathspecs);
-        const statusAfterAdd = await git(worktreePath, 'diff', '--cached', '--name-only');
-        if (!statusAfterAdd.trim()) {
-            return {
-                hasChanges: false,
-                commitSha: expectedOldSha,
-                taskBranch: validBranch,
-                changedFiles: []
-            };
-        }
-
-        const commitMsg = `bl(follow-up): ${title.replace(/[\r\n]+/g, ' ').trim().slice(0, 100) || '追问修正'}`;
-        const commitArgs = await resolveCommitArgs(worktreePath, commitMsg);
-        await git(worktreePath, ...commitArgs);
-        const newSha = await git(worktreePath, 'rev-parse', 'HEAD');
-
-        try {
-            await git(root, 'update-ref', `refs/heads/${validBranch}`, newSha, expectedOldSha);
-        }
-        catch (error) {
-            const detail = error instanceof Error ? error.message : String(error);
-            throw new HttpError(
-                409,
-                `任务分支「${validBranch}」在追问执行期间已发生变动（乐观锁校验失败），未能更新引用：${detail}`
-            );
-        }
-
-        const totalNumstat = await git(root, 'diff', '--numstat', '--no-renames', `${validSource}...${newSha}`).catch(() => '');
-        return {
-            hasChanges: true,
-            commitSha: newSha,
-            taskBranch: validBranch,
-            changedFiles: parseNumstat(totalNumstat)
-        };
+        if (!sha) return { hasChanges: false, changedFiles: [] };
+        const stats = followUp ? await git(root, 'diff', '--numstat', '--no-renames', `${followUp.source}...${staged ? sha : branch}`) : staged;
+        return { hasChanges: !!staged, commitSha: sha, taskBranch: branch, changedFiles: parseNumstat(stats) };
     });
 }
 
@@ -559,25 +433,8 @@ export async function squashAcceptTaskBranch(
                 await git(mergeWt, 'merge', '--squash', '--', validTaskBranch);
             }
             catch (mergeErr) {
-                let conflicts: string[] = [];
-                try {
-                    const unmerged = await git(mergeWt, 'diff', '--name-only', '--diff-filter=U');
-                    conflicts = unmerged.split('\n').map(s => s.trim()).filter(Boolean);
-                }
-                catch {
-                }
-                if (conflicts.length === 0) {
-                    try {
-                        const porcelain = await git(mergeWt, 'status', '--porcelain=v1');
-                        conflicts = porcelain
-                            .split('\n')
-                            .filter(l => /^(UU|AA|DD|DU|UD|AU|UA)\s/.test(l))
-                            .map(l => l.slice(3).trim())
-                            .filter(Boolean);
-                    }
-                    catch {
-                    }
-                }
+                const unmerged = await git(mergeWt, 'diff', '--name-only', '--diff-filter=U');
+                const conflicts = unmerged.split('\n').filter(Boolean);
                 const detail = mergeErr && typeof mergeErr === 'object' && 'stderr' in mergeErr
                     ? String((mergeErr as { stderr?: unknown }).stderr || '').trim()
                     : mergeErr instanceof Error ? mergeErr.message : String(mergeErr);

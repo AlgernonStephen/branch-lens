@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * 手动真实 Codex 验证脚本（不纳入 npm test）。
+ * 通过真实 codex app-server 验证任务。加 --keep 保留项目，可在 Codex Desktop 核对会话。
  * 用法：
  *   node --import tsx scripts/try-codex.mjs [--flow=direct|plan-first] [--keep]
- * 可选环境变量：CODEX_MODEL（默认 gpt-6.1-terra）
+ * 可选环境变量：CODEX_MODEL（默认 gpt-6.2-astra）
  */
 import { serve } from '@hono/node-server';
 import { execFileSync } from 'node:child_process';
@@ -11,6 +11,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { DEFAULT_CODEX_MODEL } from '../server/store/configStore.ts';
 import { createApp } from '../server/app.ts';
 import { generateMcpToken, removeRuntimeInfo, writeRuntimeInfo } from '../server/mcp/runtime.ts';
 
@@ -21,7 +22,7 @@ if (flow !== 'direct' && flow !== 'plan-first') {
     console.error(`不支持的 --flow 参数：${flow}（仅支持 direct 或 plan-first）`);
     process.exit(1);
 }
-const model = process.env.CODEX_MODEL || 'gpt-6.1-terra';
+const model = process.env.CODEX_MODEL || DEFAULT_CODEX_MODEL;
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-try-codex-'));
 const tempHome = path.join(root, 'home');
@@ -29,6 +30,11 @@ const repoDir = path.join(root, 'demo-repo');
 process.env.BRANCH_LENS_HOME = tempHome;
 
 const runGit = (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8' }).trim();
+
+function printDesktopThread(task) {
+    if (!task.codexSessionId) throw new Error(`任务未生成 codexSessionId（${task.error || task.status}）`);
+    console.log(`codexSessionId=${task.codexSessionId}\nCodex Desktop 项目目录：${repoDir}\n会话标题：[枝镜] ${task.title}`);
+}
 
 async function pickFreePort() {
     return new Promise((resolve, reject) => {
@@ -164,12 +170,13 @@ async function main() {
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
                     kind: 'code-change',
-                    title: 'update greeting',
+                    title: '更新问候语',
                     sourceRef,
                     mode: 'direct',
                     instruction: '把 src/hello.ts 中的 greeting 文本改为 "你好，枝镜"，并在顶部添加一行简短中文注释。'
                 })
             });
+            if (createRes.status !== 201) throw new Error(`创建任务失败：${await createRes.text()}`);
             const created = await createRes.json();
             console.log('[created]', created.id, created.status);
             await taskRunner.waitForIdle();
@@ -177,6 +184,8 @@ async function main() {
             const finalTask = await (await apiFetch(`/api/tasks/${created.id}`)).json();
             console.log('\n=== 最终任务结果 ===');
             console.log(JSON.stringify(finalTask, null, 2));
+            printDesktopThread(finalTask);
+            if (finalTask.status !== 'done') throw new Error(`任务执行失败：${finalTask.error || finalTask.status}`);
             if (finalTask.taskBranch) {
                 console.log('\n=== 任务分支最近提交 ===');
                 console.log(runGit('log', '-n', '2', '--stat', finalTask.taskBranch));
@@ -193,7 +202,7 @@ async function main() {
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
                 kind: 'code-change',
-                title: 'plan and update greeting',
+                title: '先出方案再更新问候语',
                 sourceRef,
                 mode: 'plan-first',
                 instruction: '把 src/hello.ts 中的 greeting 文本改为 "你好，枝镜（先出方案版）"，并在顶部添加一行简短中文注释。'
@@ -209,7 +218,7 @@ async function main() {
 
         const plannedTask = await (await apiFetch(`/api/tasks/${created.id}`)).json();
         console.log('\n=== [2/4] 方案阶段完成 ===');
-        console.log('status:', plannedTask.status, 'session:', plannedTask.codexSessionId);
+        printDesktopThread(plannedTask);
         console.log(plannedTask.plan || '(无方案文本)');
         if (plannedTask.status !== 'awaiting') {
             console.error('方案阶段未进入 awaiting：', plannedTask.error);
@@ -217,7 +226,7 @@ async function main() {
             return;
         }
 
-        console.log('\n=== [3/4] 确认方案并执行（优先 codex exec resume + -c sandbox_mode="workspace-write"） ===');
+        console.log('\n=== [3/4] 确认方案并通过 thread/resume 在任务工作区执行 ===');
         const approveRes = await apiFetch(`/api/tasks/${created.id}/approve`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -231,6 +240,8 @@ async function main() {
         await taskRunner.waitForIdle();
 
         const executedTask = await (await apiFetch(`/api/tasks/${created.id}`)).json();
+        printDesktopThread(executedTask);
+        console.log(executedTask.codexSessionId === plannedTask.codexSessionId ? '已续接方案会话' : '已退回新会话');
         console.log('\n=== 执行与自动验收结果 ===');
         console.log(JSON.stringify({
             status: executedTask.status,

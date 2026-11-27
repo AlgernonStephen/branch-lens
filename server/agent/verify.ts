@@ -271,6 +271,10 @@ function countDiffPixelsInPng(diffPngBuffer: Buffer): { changed: number; total: 
     return { changed, total, ratio: total > 0 ? changed / total : 0 };
 }
 
+export function skippedVerification(reason: string, passed = true): TaskVerification {
+    return { skipped: true, reason, passed, hitRegions: [], sideEffects: [], note: reason, verifiedAt: new Date().toISOString() };
+}
+
 /**
  * 任务自动视觉验收：
  * - 若任务未关联任何视觉批注区域（纯代码任务），直接跳过视觉验收并返回 `{ skipped: true, reason }`；
@@ -283,38 +287,11 @@ export async function verifyTask(
     task: AgentTask,
     deps: VerifyTaskDeps
 ): Promise<TaskVerification> {
-    const targetRegions = task.context?.regions || [];
-    if (targetRegions.length === 0) {
-        const reason = '任务未关联视觉批注区域（纯代码任务），已跳过自动视觉验收';
-        return {
-            skipped: true,
-            reason,
-            passed: true,
-            hitRegions: [],
-            sideEffects: [],
-            note: reason,
-            verifiedAt: new Date().toISOString()
-        };
-    }
-
-    if (!task.taskBranch) {
-        const reason = '任务未产生代码分支，已跳过自动视觉验收';
-        return {
-            skipped: true,
-            reason,
-            passed: true,
-            hitRegions: [],
-            sideEffects: [],
-            note: reason,
-            verifiedAt: new Date().toISOString()
-        };
-    }
-
-    const [pubConfig, agentConfig] = await Promise.all([
-        deps.store.public(),
-        deps.store.effectiveAgent()
-    ]);
-    const sideEffectRatio = agentConfig.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO;
+    const targetRegions = task.context.regions ?? [];
+    if (!targetRegions.length) return skippedVerification('任务未关联视觉批注区域（纯代码任务），已跳过自动视觉验收');
+    if (!task.taskBranch) return skippedVerification('任务未产生代码分支，已跳过自动视觉验收');
+    const pubConfig = await deps.store.public();
+    const sideEffectRatio = pubConfig.agent.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO;
     const primaryRoute = task.context.route || pubConfig.repoConfig.defaultRoute || '/';
     const width = task.context.viewport?.width || 1280;
     const height = task.context.viewport?.height || 800;
@@ -353,7 +330,7 @@ export async function verifyTask(
                 task.taskBranch,
                 pubConfig.repoConfig.devCommand
             );
-            const otherTargets = (discovered.targets || [])
+            const otherTargets = discovered.targets
                 .filter(t => t.route !== primaryRoute && t.noLogin && t.score > 1)
                 .slice(0, 3);
 
@@ -391,7 +368,7 @@ export async function verifyTask(
                             regionsCount: otherAnn.regions.length,
                             annotationCacheKey: otherAnn.cacheKey
                         });
-                        for (const r of otherAnn.regions || []) {
+                        for (const r of otherAnn.regions) {
                             extraSideEffectRegions.push({
                                 ...r,
                                 title: `[${other.route}] ${r.title}`

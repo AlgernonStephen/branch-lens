@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
+import { readCodexTraffic } from '../../test/fixtures/codexTraffic.js';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
 import { TaskStore } from './taskStore.js';
@@ -222,7 +223,6 @@ test('M2 状态机非法迁移拦截 + BACKLOG B2（review 任务清理期间取
         const scriptFile = path.join(fx.root, 'review-script.json');
         await writeFile(scriptFile, JSON.stringify([
             {
-                jsonl: [{ type: 'turn.started' }, { type: 'turn.completed' }],
                 resultJson: {
                     summary: '只读审查完成',
                     changedFiles: [],
@@ -280,7 +280,7 @@ test('M2 状态机非法迁移拦截 + BACKLOG B2（review 任务清理期间取
     }
 });
 
-test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执行 → 跳过纯代码验收 → squash 采纳并清理', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('M2 完整闭环：plan-first 方案 → 确认 → thread/resume 执行 → 跳过纯代码验收 → squash 采纳并清理', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupM2Fixture();
     try {
         const callLog = path.join(fx.root, 'calls.jsonl');
@@ -288,12 +288,8 @@ test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执�
         await writeFile(scriptFile, JSON.stringify([
             // 第 1 次：方案阶段（read-only）
             {
-                jsonl: [
-                    { type: 'thread.started', thread_id: 'thr_plan_001' },
-                    { type: 'turn.started' },
-                    { type: 'item.completed', item: { type: 'reasoning', text: '分析 Banner.tsx' } },
-                    { type: 'turn.completed' }
-                ],
+                threadId: 'thr_plan_001',
+                jsonl: [{ method: 'item/completed', params: { item: { type: 'reasoning', summary: ['分析 Banner.tsx'] } } }],
                 resultJson: {
                     summary: '修改 Banner 组件文案',
                     steps: [{ regionId: null, action: '更新文案', detail: '将横幅文字改为新版欢迎语' }],
@@ -305,11 +301,7 @@ test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执�
             },
             // 第 2 次：执行阶段（resume）
             {
-                jsonl: [
-                    { type: 'turn.started' },
-                    { type: 'item.completed', item: { type: 'file_change', changes: [{ kind: 'update', path: 'src/Banner.tsx' }] } },
-                    { type: 'turn.completed' }
-                ],
+                jsonl: [{ method: 'item/completed', params: { item: { type: 'fileChange', changes: [{ path: 'src/Banner.tsx' }] } } }],
                 editFile: 'src/Banner.tsx',
                 editContent: 'export const Banner = () => <div>新版横幅</div>;\n',
                 resultJson: {
@@ -329,6 +321,7 @@ test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执�
         activeRunners.add(taskRunner);
         await store.select(fx.repoDir);
 
+        await store.update({ agent: { codexReasoningEffort: 'max' } });
         const oldSourceSha = gitSync(fx.repoDir, ['rev-parse', 'refs/heads/feat/source']);
 
         // 1. 创建 plan-first 任务
@@ -371,27 +364,24 @@ test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执�
         assert.equal(doneVer?.skipped, true, '纯代码任务未关联批注区域应跳过视觉验收');
         assert.match(doneVer?.reason || '', /纯代码任务|跳过/);
 
-        // 校验两次调用参数：方案阶段用 -s read-only -C；执行阶段用 codex exec resume + -c sandbox_mode="workspace-write" + cwd（不含 -s/-C）
-        const calls = (await readFile(callLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l)) as Array<{
-            isResume: boolean;
-            resumeSessionId: string;
-            argv: string[];
-            sandbox: string;
-            configOverrides: string[];
-            cwd: string;
-        }>;
-        assert.equal(calls.length, 2);
-        assert.equal(calls[0].isResume, false);
-        assert.equal(calls[0].sandbox, 'read-only');
-        assert.ok(calls[0].argv.includes('-s'));
-        assert.ok(calls[0].argv.includes('-C'));
-
-        assert.equal(calls[1].isResume, true);
-        assert.equal(calls[1].resumeSessionId, 'thr_plan_001');
-        assert.ok(calls[1].configOverrides.includes('sandbox_mode="workspace-write"'));
-        assert.ok(!calls[1].argv.includes('-s'), 'resume 不应传 -s');
-        assert.ok(!calls[1].argv.includes('-C'), 'resume 不应传 -C');
-        assert.equal(await realpath(calls[1].cwd), await realpath(doneTask.worktreePath!));
+        const traffic = await readCodexTraffic(callLog);
+        const [start] = traffic.filter(m => m.method === 'thread/start');
+        const [resume] = traffic.filter(m => m.method === 'thread/resume');
+        const turns = traffic.filter(m => m.method === 'turn/start');
+        assert.equal(turns.length, 2);
+        assert.equal(start.params.cwd, fx.repoDir);
+        assert.equal(start.params.sandbox, 'read-only');
+        assert.equal(start.params.config.model_reasoning_effort, 'max');
+        assert.equal(turns[0].params.cwd, awaitingTask.worktreePath);
+        assert.deepEqual(turns[0].params.sandboxPolicy, { type: 'readOnly', networkAccess: false });
+        assert.deepEqual(turns[0].params.outputSchema, JSON.parse(await readFile('server/agent/prompts/plan.schema.json', 'utf8')));
+        assert.deepEqual(resume.params, {
+            threadId: awaitingTask.codexSessionId, cwd: doneTask.worktreePath, sandbox: 'workspace-write',
+            model: 'gpt-6.2-astra', approvalPolicy: 'never'
+        });
+        assert.equal(await realpath(resume.cwd), fx.repoDir);
+        assert.ok(turns.every(turn => turn.params.effort === 'max' && turn.params.threadId === awaitingTask.codexSessionId));
+        assert.deepEqual(turns[1].params.sandboxPolicy, { type: 'workspaceWrite', writableRoots: [doneTask.worktreePath], networkAccess: false });
 
         // 4. 分支树关联：bl/task-* 的 parentBranch 强制为 feat/source 且带 taskId
         const treeRes = await app.request('/api/repo/tree');
@@ -430,7 +420,7 @@ test('M2 完整闭环：plan-first 方案 → 确认 → codex exec resume 执�
     }
 });
 
-test('M2 方案打回重写（reject-plan）+ resume 参数不兼容时自动退回新开会话并附带修改后方案', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('M2 方案打回重写（reject-plan）+ 续接的对话不存在时自动退回新开会话并附带修改后方案', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupM2Fixture();
     try {
         const callLog = path.join(fx.root, 'reject-fallback.jsonl');
@@ -438,7 +428,7 @@ test('M2 方案打回重写（reject-plan）+ resume 参数不兼容时自动退
         await writeFile(scriptFile, JSON.stringify([
             // 1. 初版方案
             {
-                jsonl: [{ type: 'thread.started', thread_id: 'thr_v1' }, { type: 'turn.completed' }],
+                threadId: 'thr_v1',
                 resultJson: {
                     summary: '初版方案：重做整个布局',
                     steps: [],
@@ -450,7 +440,7 @@ test('M2 方案打回重写（reject-plan）+ resume 参数不兼容时自动退
             },
             // 2. 打回后第二版方案
             {
-                jsonl: [{ type: 'thread.started', thread_id: 'thr_v2' }, { type: 'turn.completed' }],
+                threadId: 'thr_v2',
                 resultJson: {
                     summary: '第二版方案：仅微调标题文案',
                     steps: [{ regionId: null, action: '微调标题', detail: '保持结构不变' }],
@@ -460,14 +450,13 @@ test('M2 方案打回重写（reject-plan）+ resume 参数不兼容时自动退
                     confidence: 'high'
                 }
             },
-            // 3. approve 后 resume 尝试失败（模拟 CLI 拒绝 sandbox_mode 配置项）
+            // 3. approve 后 resume 尝试失败（模拟持久化的会话无法找到）
             {
-                stderr: 'error: unknown config key sandbox_mode in resume',
-                exitCode: 2
+                resumeError: '找不到要续接的会话'
             },
-            // 4. adapter 自动退回新开会话（fresh exec -s workspace-write -C <wt>）成功完成
+            // 4. adapter 自动退回新开持久会话成功完成
             {
-                jsonl: [{ type: 'thread.started', thread_id: 'thr_fresh_fallback' }, { type: 'turn.completed' }],
+                threadId: 'thr_fresh_fallback',
                 editFile: 'src/App.tsx',
                 editContent: 'export const App = () => <h1>回退新会话修改成功</h1>;\n',
                 resultJson: {
@@ -526,17 +515,18 @@ test('M2 方案打回重写（reject-plan）+ resume 参数不兼容时自动退
         assert.equal(finalTask.status, 'done');
         assert.equal(finalTask.codexSessionId, 'thr_fresh_fallback');
 
-        const calls = (await readFile(callLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l)) as Array<{
-            isResume: boolean;
-            sandbox: string;
-            prompt: string;
-        }>;
-        assert.equal(calls.length, 4);
-        assert.match(calls[1].prompt, /不要重做布局，只改标题文字即可/, '重做方案提示词必须携带用户反馈');
-        assert.equal(calls[2].isResume, true, '第 3 次应先尝试 codex exec resume');
-        assert.equal(calls[3].isResume, false, '第 4 次应自动退回新开会话');
-        assert.equal(calls[3].sandbox, 'workspace-write');
-        assert.match(calls[3].prompt, /只把 h1 改为“回退新会话修改成功”/, '退回新会话的提示词必须包含已确认的方案全文');
+        const traffic = await readCodexTraffic(callLog);
+        const threads = traffic.filter(m => m.method === 'thread/start' || m.method === 'thread/resume');
+        assert.deepEqual(threads.map(m => m.method), ['thread/start', 'thread/start', 'thread/resume', 'thread/start']);
+        assert.equal(threads[3].params.cwd, fx.repoDir);
+        assert.equal(threads[3].params.sandbox, 'workspace-write');
+        const turns = traffic.filter(m => m.method === 'turn/start');
+        assert.equal(turns.length, 3);
+        assert.match(turns[1].params.input[0].text, /不要重做布局，只改标题文字即可/);
+        assert.match(turns[2].params.input[0].text, /只把 h1 改为“回退新会话修改成功”/);
+        assert.equal(turns[2].params.threadId, finalTask.codexSessionId);
+        assert.equal(turns[2].params.cwd, finalTask.worktreePath);
+        assert.throws(() => process.kill(threads[2].pid, 0), { code: 'ESRCH' });
     }
     finally {
         await fx.cleanup();
@@ -549,7 +539,6 @@ test('M2 方案阶段只读约束违规检测：修改 worktree 文件即判为 
         const scriptFile = path.join(fx.root, 'ro-violation.json');
         await writeFile(scriptFile, JSON.stringify([
             {
-                jsonl: [{ type: 'turn.started' }, { type: 'turn.completed' }],
                 // 模拟 Codex 在 plan 只读阶段违规写入文件
                 editFile: 'src/App.tsx',
                 editContent: 'export const App = () => <h1>违规改动</h1>;\n',
@@ -624,7 +613,7 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
         await writeFile(scriptFile, JSON.stringify([
             // 1. 首次 direct 执行（命中目标区域但带副作用）
             {
-                jsonl: [{ type: 'thread.started', thread_id: 'thr_fu_1' }, { type: 'turn.completed' }],
+                threadId: 'thr_fu_1',
                 editFile: 'src/App.tsx',
                 editContent: 'export const App = () => <h1 className="wide">第一次修改</h1>;\n',
                 resultJson: {
@@ -638,7 +627,6 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
             },
             // 2. 追问 1 次后消除副作用
             {
-                jsonl: [{ type: 'turn.completed' }],
                 editFile: 'src/App.tsx',
                 editContent: 'export const App = () => <h1>精准修复</h1>;\n',
                 resultJson: {
@@ -655,7 +643,7 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
         process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
 
         let verifyRound = 0;
-        const { app, store, taskRunner } = createApp({
+        const { app, store, taskStore, taskRunner } = createApp({
             serverPort: 4950,
             taskVerifyCheckOtherRoutes: false,
             taskVerifyAnnotateFn: async (_repo, _pool, _store, input) => {
@@ -743,17 +731,18 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
         assert.equal(gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFollowUp.taskBranch}~1`]), shaAfterFirst);
 
         // 校验追问调用使用了 resume 且附带 3 张验收截图
-        const calls = (await readFile(callLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l)) as Array<{
-            isResume: boolean;
-            resumeSessionId: string;
-            images: string[];
-            prompt: string;
-        }>;
-        assert.equal(calls.length, 2);
-        assert.equal(calls[1].isResume, true);
-        assert.equal(calls[1].resumeSessionId, 'thr_fu_1');
-        assert.equal(calls[1].images.length, 3);
-        assert.match(calls[1].prompt, /请消除底部偏移副作用/);
+        const traffic = await readCodexTraffic(callLog);
+        const [resume] = traffic.filter(m => m.method === 'thread/resume');
+        assert.equal(resume.params.threadId, 'thr_fu_1');
+        assert.equal(resume.params.cwd, afterFollowUp.worktreePath);
+        const turns = traffic.filter(m => m.method === 'turn/start');
+        assert.equal(turns.length, 2);
+        const followUp = turns[1].params;
+        assert.equal(followUp.threadId, resume.params.threadId);
+        assert.equal(followUp.cwd, afterFollowUp.worktreePath);
+        assert.deepEqual(followUp.input.map(item => item.type), ['text', 'localImage', 'localImage', 'localImage']);
+        assert.match(followUp.input[0].text, /请消除底部偏移副作用/);
+        assert.equal(JSON.parse(await readFile(taskStore.resultFilePath(fx.hash, created.id), 'utf8')).summary, afterFollowUp.resultSummary);
 
         // 超出 maxFollowUps=1 限制 → 返回 409
         const overLimitRes = await app.request(`/api/tasks/${created.id}/follow-up`, {
@@ -1019,7 +1008,7 @@ test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响�
         const scriptFile = path.join(fx.root, 'verify-extra.json');
         await writeFile(scriptFile, JSON.stringify([
             {
-                jsonl: [{ type: 'thread.started', thread_id: 'thr_vcfg' }, { type: 'turn.completed' }],
+                threadId: 'thr_vcfg',
                 editFile: 'src/App.tsx',
                 editContent: 'export const App = () => <h1>自定义阈值</h1>;\n',
                 resultJson: {
@@ -1032,7 +1021,6 @@ test('M2 自动验收阈值配置（agent.verify.sideEffectRatio）、受影响�
                 }
             },
             {
-                jsonl: [{ type: 'turn.completed' }],
                 editFile: 'src/App.tsx',
                 editContent: 'export const App = () => <h1>追问冲突提交</h1>;\n',
                 resultJson: {

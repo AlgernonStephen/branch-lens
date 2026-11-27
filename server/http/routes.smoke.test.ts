@@ -247,6 +247,13 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal(badStart.status, 400);
             assert.match((await badStart.json() as { error: string }).error, /请输入分支/);
 
+            const badStop = await app.request('/api/instances/stop', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ all: 'false' })
+            });
+            assert.equal(badStop.status, 400);
+
             const stopRes = await app.request('/api/instances/stop', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json' },

@@ -55,13 +55,7 @@ export function transformJsxSource(
                     prop => ts.isJsxAttribute(prop) && prop.name.getText(sf) === attribute
                 );
                 if (!alreadyHasAttr) {
-                    let insertOffset = node.tagName.end;
-                    if (node.typeArguments && node.typeArguments.length > 0) {
-                        const gtPos = sf.text.indexOf('>', node.typeArguments.end);
-                        if (gtPos !== -1) {
-                            insertOffset = gtPos + 1;
-                        }
-                    }
+                    const insertOffset = node.attributes.pos;
                     const startPos = node.getStart(sf);
                     const { line, character } = sf.getLineAndCharacterOfPosition(startPos);
                     const escaped = `${cleanRel}:${line + 1}:${character + 1}`.replace(/"/g, '&quot;');

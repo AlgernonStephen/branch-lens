@@ -4,7 +4,8 @@ import { promises as fs } from 'node:fs';
 import type { AgentConfig, AiConfigInput, AppConfigResponse, RecentRepoItem, RepoOverrideConfig } from '../types.js';
 import { findChrome } from '../ai/capture.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
-export const DEFAULT_CODEX_MODEL = 'gpt-6.1-terra';
+export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
+export const DEFAULT_CODEX_REASONING_EFFORT = 'high';
 export const DEFAULT_VERIFY_SIDE_EFFECT_RATIO = 0.005;
 export const DEFAULT_MAX_FOLLOW_UPS = 5;
 export const DEFAULT_ENABLE_MCP = true;
@@ -27,6 +28,7 @@ const defaults = (): Config => ({
     },
     agent: {
         codexModel: DEFAULT_CODEX_MODEL,
+        codexReasoningEffort: DEFAULT_CODEX_REASONING_EFFORT,
         maxFollowUps: DEFAULT_MAX_FOLLOW_UPS,
         enableMcp: DEFAULT_ENABLE_MCP,
         verify: {
@@ -42,22 +44,46 @@ function validateModelName(model: unknown): string {
         throw new Error('Codex 模型名称格式无效');
     return trimmed;
 }
+function reasoningEffort(value: unknown): NonNullable<AgentConfig['codexReasoningEffort']> {
+    switch (value) {
+        case 'low': case 'medium': case 'high': case 'xhigh': case 'max': return value;
+        default: throw new Error('Codex 推理强度仅支持 low、medium、high、xhigh 或 max');
+    }
+}
+
+function effectiveAiConfig(a: AiConfigInput) {
+    const env = a.provider === 'openai'
+        ? process.env.OPENAI_API_KEY
+        : a.provider === 'gemini'
+            ? (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
+            : a.provider === 'anthropic'
+                ? process.env.ANTHROPIC_API_KEY
+                : undefined;
+    return {
+        ...a,
+        apiKey: a.apiKey === undefined || a.apiKey === '' ? env : a.apiKey,
+        autoAnalyzeNewBranches: a.autoAnalyzeNewBranches !== false
+    };
+}
+
 export class ConfigStore {
     async read(): Promise<Config> {
         const base = defaults();
         try {
             const parsed = JSON.parse(await fs.readFile(path.join(dataHome(), 'config.json'), 'utf8')) as Partial<Config>;
+            const agent = parsed.agent;
             return {
                 ...base,
                 ...parsed,
                 ai: { ...base.ai, ...(parsed.ai || {}) },
                 agent: {
-                    ...base.agent,
-                    ...(parsed.agent || {}),
-                    verify: {
-                        ...base.agent.verify,
-                        ...(parsed.agent?.verify || {})
-                    }
+                    codexModel: validateModelName(agent?.codexModel || DEFAULT_CODEX_MODEL),
+                    codexReasoningEffort: reasoningEffort(agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT),
+                    maxConcurrentTasks: agent?.maxConcurrentTasks,
+                    timeoutMinutes: agent?.timeoutMinutes,
+                    maxFollowUps: agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
+                    enableMcp: agent?.enableMcp !== false,
+                    verify: { sideEffectRatio: agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO }
                 }
             };
         }
@@ -101,6 +127,9 @@ export class ConfigStore {
             if (input.agent.codexModel !== undefined) {
                 nextAgent.codexModel = validateModelName(input.agent.codexModel);
             }
+            if (input.agent.codexReasoningEffort !== undefined) {
+                nextAgent.codexReasoningEffort = reasoningEffort(input.agent.codexReasoningEffort);
+            }
             if (input.agent.maxConcurrentTasks !== undefined) {
                 const n = Number(input.agent.maxConcurrentTasks);
                 if (!Number.isInteger(n) || n < 1 || n > 8)
@@ -142,27 +171,16 @@ export class ConfigStore {
             c.agent = nextAgent;
         }
         await this.save(c);
-        return this.public();
+        return this.publicConfig(c);
     }
     async effectiveAi() {
-        const c = await this.read();
-        const a = c.ai;
-        const env = a.provider === 'openai'
-            ? process.env.OPENAI_API_KEY
-            : a.provider === 'gemini'
-                ? (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
-                : a.provider === 'anthropic'
-                    ? process.env.ANTHROPIC_API_KEY
-                    : undefined;
-        return {
-            ...a,
-            apiKey: a.apiKey === undefined || a.apiKey === '' ? env : a.apiKey,
-            autoAnalyzeNewBranches: a.autoAnalyzeNewBranches !== false
-        };
+        return effectiveAiConfig((await this.read()).ai);
     }
-    async public(): Promise<AppConfigResponse> {
-        const c = await this.read();
-        const ai = await this.effectiveAi();
+    async public() {
+        return this.publicConfig(await this.read());
+    }
+    private async publicConfig(c: Config): Promise<AppConfigResponse & { agent: AgentConfig }> {
+        const ai = effectiveAiConfig(c.ai);
         const key = ai.apiKey || '';
         return {
             activeRepoPath: c.activeRepoPath,
@@ -177,29 +195,10 @@ export class ConfigStore {
                 autoAnalyzeNewBranches: ai.autoAnalyzeNewBranches !== false
             },
             chromePath: await findChrome(),
-            agent: {
-                codexModel: c.agent?.codexModel || DEFAULT_CODEX_MODEL,
-                ...(c.agent?.maxConcurrentTasks !== undefined ? { maxConcurrentTasks: c.agent.maxConcurrentTasks } : {}),
-                ...(c.agent?.timeoutMinutes !== undefined ? { timeoutMinutes: c.agent.timeoutMinutes } : {}),
-                maxFollowUps: c.agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
-                enableMcp: c.agent?.enableMcp !== false,
-                verify: {
-                    sideEffectRatio: c.agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO
-                }
-            }
+            agent: c.agent
         };
     }
     async effectiveAgent(): Promise<AgentConfig> {
-        const c = await this.read();
-        return {
-            codexModel: c.agent?.codexModel || DEFAULT_CODEX_MODEL,
-            maxConcurrentTasks: c.agent?.maxConcurrentTasks,
-            timeoutMinutes: c.agent?.timeoutMinutes,
-            maxFollowUps: c.agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
-            enableMcp: c.agent?.enableMcp !== false,
-            verify: {
-                sideEffectRatio: c.agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO
-            }
-        };
+        return (await this.read()).agent;
     }
 }

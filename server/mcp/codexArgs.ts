@@ -107,7 +107,7 @@ export interface BuildCodexMcpConfigArgsOptions {
 }
 
 /**
- * 构造传递给 `codex exec` / `codex exec resume` 的 `-c` 参数列表：
+ * 构造传递给 `codex app-server` 的 `-c` 参数列表：
  * - 注入 `mcp_servers.branch-lens.{command,args,env}`；
  * - 严格按工具逐个放行 BranchLens 自身的 7 个工具（`approval_mode="approve"`）；
  * - 绝不修改全局 `approval_policy`、绝不使用 `default_tools_approval_mode`、绝不传 `--dangerously-*`。

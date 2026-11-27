@@ -4,13 +4,16 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, readFile, chmod, access, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { PassThrough } from 'node:stream';
 import { PNG } from 'pngjs';
+import { readCodexTraffic } from '../../test/fixtures/codexTraffic.js';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
 import { TaskStore } from './taskStore.js';
 import { generateContextBundle } from './contextBundle.js';
 import { TaskWorkspaceError, createTaskWorktree, removeTaskWorktree } from './taskWorkspace.js';
 import { CodexAdapter } from './adapters/codex.js';
+import { CodexAppServer } from './adapters/codexAppServer.js';
 import type { TaskRunner } from './taskRunner.js';
 import type { ProcessProbeState } from '../core/processTree.js';
 import type { BusEvent } from '../events/bus.js';
@@ -173,13 +176,13 @@ test('GET /api/agent/status、agent 配置（codexModel/maxFollowUps/verify）�
         activeRunners.add(taskRunner);
         await store.select(fx.repoDir);
 
-        // 1. 检测 fake-codex 版本与默认模型 gpt-6.1-terra
+        // 1. 检测 fake-codex 版本与默认模型 gpt-6.2-astra
         const statusRes = await app.request('/api/agent/status');
         assert.equal(statusRes.status, 200);
         const status = await statusRes.json() as AgentStatusResponse;
         assert.equal(status.codex.installed, true);
-        assert.equal(status.codex.version, 'codex-cli 0.165.0-fake');
-        assert.equal(status.codex.model, 'gpt-6.1-terra');
+        assert.equal(status.codex.version, 'codex-cli 0.172.0-fake');
+        assert.equal(status.codex.model, 'gpt-6.2-astra');
 
         // 2. 通过 PUT /api/config 修改 agent.codexModel / maxFollowUps / verify.sideEffectRatio，并拒绝非法值
         const putOk = await app.request('/api/config', {
@@ -206,6 +209,13 @@ test('GET /api/agent/status、agent 配置（codexModel/maxFollowUps/verify）�
             body: JSON.stringify({ agent: { codexModel: '--bad-flag' } })
         });
         assert.equal(putBad.status, 400);
+        const badEffort = await app.request('/api/config', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent: { codexReasoningEffort: 'unknown' } })
+        });
+        assert.equal(badEffort.status, 400);
+
 
         const putBadRatio = await app.request('/api/config', {
             method: 'PUT',
@@ -243,6 +253,42 @@ test('GET /api/agent/status、agent 配置（codexModel/maxFollowUps/verify）�
     finally {
         await fx.cleanup();
     }
+});
+
+test('app-server 忽略流式分片、遥测和无内容的条目，保留轮次与工作日志', async () => {
+    const stdout = new PassThrough();
+    const events: AgentEventBrief[] = [];
+    const rpc = new CodexAppServer({ stdin: new PassThrough(), stdout }, (_, event) => events.push(event));
+    const notify = (method: string, params = {}) => stdout.write(JSON.stringify({ method, params }) + '\n');
+
+    const initialized = rpc.request('initialize', {});
+    for (const method of ['item/agentMessage/delta', 'thread/tokenUsage/updated', 'mcpServer/startupStatus/updated',
+        'account/rateLimits/updated', 'turn/moderationMetadata', 'remoteControl/status/changed']) {
+        notify(method);
+    }
+    for (const item of [{ type: 'userMessage' }, { type: 'agentMessage', text: '输出中' }, { type: 'reasoning' }, { type: 'error' }]) {
+        notify('item/started', { item });
+    }
+    notify('item/completed', { item: { type: 'reasoning', summary: [' '] } });
+    notify('item/completed', { item: { type: 'agentMessage', text: '' } });
+    stdout.write('{"id":1,"result":{}}\n');
+    await initialized;
+    assert.equal(events.length, 0);
+    assert.equal(rpc.hadWorkProgress, true);
+
+    notify('turn/started', { turn: { id: 'turn-1' } });
+    notify('item/started', { item: { type: 'commandExecution', command: 'pwd' } });
+    notify('item/started', { item: { type: 'reasoning', summary: ['检查目录'] } });
+    notify('item/started', { item: { type: 'error', message: '启动提示' } });
+    notify('item/completed', { item: { type: 'agentMessage', text: '已完成' } });
+    notify('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+    stdout.end();
+    await rpc.waitForCompletion();
+    assert.deepEqual(events.map(e => [e.kind, e.text]), [
+        ['status', '开始执行任务轮次'], ['command', '执行命令：pwd'], ['thinking', '检查目录'],
+        ['status', '提示：启动提示'], ['message', '已完成'], ['status', '任务轮次执行完成']
+    ]);
+    assert.equal(rpc.finalMessage, '已完成');
 });
 
 test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=error 警告、安全参数校验并生成 bl/task-* 分支', { timeout: TEST_TIMEOUT_MS }, async () => {
@@ -291,23 +337,23 @@ test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=er
             createdAt: new Date().toISOString()
         }));
 
-        // 准备 JSONL 回放文件：包含启动期 item.type=error 警告、未知事件、常见事件与 session_id
-        const jsonlFile = path.join(fx.root, 'success.jsonl');
-        await writeFile(jsonlFile, [
-            JSON.stringify({ type: 'thread.started', thread_id: 'thr_demo_001' }),
-            JSON.stringify({ type: 'item.completed', item: { type: 'error', message: 'under-development features enabled; model metadata not found' } }),
-            JSON.stringify({ type: 'turn.started' }),
-            JSON.stringify({ type: 'item.completed', item: { type: 'reasoning', text: '正在定位 App.tsx' } }),
-            JSON.stringify({ type: 'item.completed', item: { type: 'file_change', changes: [{ kind: 'update', path: 'src/App.tsx' }] } }),
-            JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'npm run typecheck', exit_code: 0 } }),
-            JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '已完成修改并通过类型检查' } }),
-            JSON.stringify({ type: 'vendor.custom.heartbeat', ok: true }),
-            JSON.stringify({ type: 'turn.completed' })
-        ].join('\n'));
-
+        const scriptFile = path.join(fx.root, 'success.json');
+        await writeFile(scriptFile, JSON.stringify([{
+            threadId: 'thr_demo_001',
+            jsonl: [
+                { method: 'item/completed', params: { item: { type: 'error', message: '启动提示' } } },
+                { method: 'error', params: { error: { message: '连接暂时中断' }, willRetry: true } },
+                { method: 'item/completed', params: { item: { type: 'reasoning', summary: ['正在定位 App.tsx'] } } },
+                { method: 'item/started', params: { item: { type: 'fileChange', changes: [{ path: 'src/App.tsx' }] } } },
+                { method: 'item/completed', params: { item: { type: 'commandExecution', command: 'npm run typecheck', exitCode: 0 } } },
+                { method: 'item/completed', params: { item: { type: 'agentMessage', phase: 'commentary', text: '正在检查修改' } } },
+                { method: 'vendor.custom.heartbeat', params: {} },
+                { id: 'approval-1', method: 'item/commandExecution/requestApproval', params: {} }
+            ]
+        }]));
         const callLogFile = path.join(fx.root, 'codex-calls.jsonl');
         process.env.FAKE_CODEX_LOG_FILE = callLogFile;
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
+        process.env.FAKE_CODEX_SCRIPT_FILE = scriptFile;
         process.env.FAKE_CODEX_EDIT_FILE = 'src/App.tsx';
         process.env.FAKE_CODEX_EDIT_CONTENT = 'export const App = () => <h1>修复后的标题</h1>;\n';
         process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
@@ -430,27 +476,49 @@ test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=er
             // 主仓库仍停留在 main
             assert.equal(gitSync(fx.repoDir, ['branch', '--show-current']), 'main');
 
-            // 验证 fake-codex 收到的参数符合安全规范（-s workspace-write、-m gpt-6.1-terra、附图、无 bypass 标志）
-            const callRecord = JSON.parse((await readFile(callLogFile, 'utf8')).trim()) as {
-                argv: string[];
-                model: string;
-                sandbox: string;
-                images: string[];
-            };
-            assert.equal(callRecord.sandbox, 'workspace-write');
-            assert.equal(callRecord.model, 'gpt-6.1-terra');
-            assert.equal(callRecord.images.length, 2);
-            assert.ok(!callRecord.argv.includes('--dangerously-bypass-approvals-and-sandbox'));
+            const traffic = await readCodexTraffic(callLogFile, { includeCwdRestore: true });
+            assert.deepEqual(traffic.map(m => m.method), [
+                'initialize', 'initialized', 'thread/start', 'thread/name/set', 'turn/start', undefined,
+                'thread/unsubscribe', 'thread/resume'
+            ]);
+            assert.ok(traffic.every(m => m.jsonrpc === '2.0'));
+            assert.deepEqual(traffic[0].argv, ['app-server', '--stdio']);
+            assert.equal(await realpath(traffic[0].cwd), fx.repoDir);
+            const init = traffic.find(m => m.method === 'initialize')!;
+            assert.deepEqual(init.params, { clientInfo: { name: 'branch-lens', title: 'BranchLens', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+            assert.deepEqual(traffic.find(m => m.method === 'thread/start')?.params, {
+                cwd: fx.repoDir, model: 'gpt-6.2-astra', sandbox: 'workspace-write', approvalPolicy: 'never',
+                ephemeral: false, config: { model_reasoning_effort: 'high' }
+            });
+            assert.deepEqual(traffic.find(m => m.method === 'thread/name/set')?.params, { threadId: task.codexSessionId, name: '[枝镜] Fix Header Title' });
+            const turn = traffic.find(m => m.method === 'turn/start')!.params;
+            assert.equal(turn.threadId, task.codexSessionId);
+            assert.equal(turn.cwd, task.worktreePath);
+            assert.equal(turn.model, 'gpt-6.2-astra');
+            assert.equal(turn.effort, 'high');
+            assert.equal(turn.approvalPolicy, 'never');
+            assert.deepEqual(turn.sandboxPolicy, { type: 'workspaceWrite', writableRoots: [task.worktreePath], networkAccess: false });
+            assert.deepEqual(traffic.find(m => m.method === 'thread/unsubscribe')?.params, { threadId: task.codexSessionId });
+            assert.deepEqual(traffic.find(m => m.method === 'thread/resume')?.params, {
+                threadId: task.codexSessionId, cwd: fx.repoDir, model: turn.model, sandbox: 'read-only', approvalPolicy: 'never'
+            });
+            assert.deepEqual(turn.outputSchema, JSON.parse(await readFile('server/agent/prompts/result.schema.json', 'utf8')));
+            assert.equal(turn.input[0].type, 'text');
+            assert.ok(task.context.screenshots);
+            assert.deepEqual(turn.input.slice(1), task.context.screenshots.map(p => ({ type: 'localImage', path: p })));
+            assert.equal(task.context.screenshots.length, 2);
+            assert.equal(traffic.filter(m => m.method === undefined).find(m => m.id === 'approval-1')?.error.code, -32601);
+            assert.equal(JSON.parse(await readFile(taskStore.resultFilePath(fx.hash, task.id), 'utf8')).summary, task.resultSummary);
 
-            // 验证历史事件接口与 SSE 事件推送（未知事件映射为 status）
+            // 验证历史事件接口与 SSE 事件推送
             const eventsRes = await app.request(`/api/tasks/${created.id}/events`);
             assert.equal(eventsRes.status, 200);
             const history = await eventsRes.json() as AgentEventBrief[];
-            assert.ok(history.some(e => e.kind === 'thinking'));
-            assert.ok(history.some(e => e.kind === 'command'));
+            assert.ok(history.some(e => e.kind === 'thinking' && e.text.includes('正在定位 App.tsx')));
+            assert.ok(history.some(e => e.kind === 'command' && e.text.includes('退出码 0')));
             assert.ok(history.some(e => e.kind === 'file_change'));
             assert.ok(history.some(e => e.kind === 'message'));
-            assert.ok(history.some(e => e.kind === 'status' && e.text.includes('vendor.custom.heartbeat')));
+            assert.equal(history.some(e => e.text.includes('vendor.custom.heartbeat')), false);
             assert.ok(events.some(e => e.type === 'task:update'));
             assert.ok(events.some(e => e.type === 'task:log'));
             assert.ok(events.some(e => e.type === 'repo:update'));
@@ -472,12 +540,11 @@ test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=er
 test('无代码改动：不建分支，状态记为 done 并附“未产生代码改动”说明', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {
-        const jsonlFile = path.join(fx.root, 'noop.jsonl');
-        await writeFile(jsonlFile, [
-            JSON.stringify({ type: 'turn.started' }),
-            JSON.stringify({ type: 'turn.completed' })
-        ].join('\n'));
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
+        gitSync(fx.repoDir, ['switch', '-c', 'feature']);
+        await writeFile(path.join(fx.repoDir, 'src/Feature.tsx'), 'export const Feature = () => null;\n');
+        gitSync(fx.repoDir, ['add', 'src/Feature.tsx']);
+        gitSync(fx.repoDir, ['commit', '-m', 'feature only']);
+        gitSync(fx.repoDir, ['switch', 'main']);
         process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
             summary: '经核查无需修改',
             changedFiles: [],
@@ -498,7 +565,8 @@ test('无代码改动：不建分支，状态记为 done 并附“未产生代�
                 kind: 'code-change',
                 title: 'Noop Check',
                 instruction: '检查是否需要改动',
-                sourceRef: 'main'
+                sourceRef: 'feature',
+                context: { pickedElements: [{ selector: '#feature', route: '/feature', source: { file: 'src/Feature.tsx', line: 1 } }] }
             })
         })).json() as AgentTask;
 
@@ -509,16 +577,18 @@ test('无代码改动：不建分支，状态记为 done 并附“未产生代�
         assert.equal(task.taskBranch, '');
         assert.equal(task.worktreePath, null);
         assert.match(task.resultSummary || '', /未产生代码改动/);
+        assert.equal(task.context.pickedElements?.[0].source?.file, 'src/Feature.tsx');
+        assert.equal(task.context.pickedElements?.[0].route, '/feature');
 
         const branches = gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n');
-        assert.deepEqual(branches, ['main']);
+        assert.deepEqual(branches, ['feature', 'main']);
     }
     finally {
         await fx.cleanup();
     }
 });
 
-test('失败退出码与 turn.failed / 顶层 error：清晰提取失败原因，不建分支并清理 worktree', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('失败退出码与 turn/completed 失败状态、顶层 error：清晰提取失败原因，不建分支并清理 worktree', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {
         const { app, store, taskRunner } = createApp({ serverPort: 4950 });
@@ -528,7 +598,7 @@ test('失败退出码与 turn.failed / 顶层 error：清晰提取失败原因�
         // 1. 非零退出码 + 顶层 error 事件
         const errJsonl = path.join(fx.root, 'err.jsonl');
         await writeFile(errJsonl, [
-            JSON.stringify({ type: 'error', message: 'ChatGPT 账号不支持当前模型' })
+            JSON.stringify({ method: 'error', params: { error: { message: 'ChatGPT 账号不支持当前模型' }, willRetry: false } })
         ].join('\n'));
         process.env.FAKE_CODEX_JSONL_FILE = errJsonl;
         process.env.FAKE_CODEX_EXIT_CODE = '1';
@@ -549,21 +619,21 @@ test('失败退出码与 turn.failed / 顶层 error：清晰提取失败原因�
         assert.match(r1.error || '', /不支持当前模型/);
         assert.equal(r1.worktreePath, null);
 
-        // 2. 退出码为 0 但出现 turn.failed → 仍必须判定为 failed 并提取 message
-        const turnFailJsonl = path.join(fx.root, 'turn-fail.jsonl');
-        await writeFile(turnFailJsonl, [
-            JSON.stringify({ type: 'turn.started' }),
-            JSON.stringify({ type: 'turn.failed', error: { message: '模型不受支持：请切换至 gpt-6.1-terra' } })
-        ].join('\n'));
-        process.env.FAKE_CODEX_JSONL_FILE = turnFailJsonl;
-        process.env.FAKE_CODEX_EXIT_CODE = '0';
+        // 2. 协议报告轮次失败时提取 turn.error.message。
+        const failedTurn = path.join(fx.root, 'failed-turn.json');
+        const failedTurnLog = path.join(fx.root, 'failed-turn-rpc.jsonl');
+        await writeFile(failedTurn, JSON.stringify([{ turnError: '模型不受支持：请切换至 gpt-6.1-terra', resumeError: '归位请求失败' }]));
+        process.env.FAKE_CODEX_SCRIPT_FILE = failedTurn;
+        process.env.FAKE_CODEX_LOG_FILE = failedTurnLog;
+        delete process.env.FAKE_CODEX_JSONL_FILE;
+        delete process.env.FAKE_CODEX_EXIT_CODE;
 
         const t2 = await (await app.request('/api/tasks', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
                 kind: 'code-change',
-                instruction: '测试 turn.failed',
+                instruction: '测试轮次执行失败',
                 sourceRef: 'main'
             })
         })).json() as AgentTask;
@@ -572,6 +642,8 @@ test('失败退出码与 turn.failed / 顶层 error：清晰提取失败原因�
         const r2 = await (await app.request(`/api/tasks/${t2.id}`)).json() as AgentTask;
         assert.equal(r2.status, 'failed');
         assert.match(r2.error || '', /模型不受支持/);
+        const traffic = await readCodexTraffic(failedTurnLog, { includeCwdRestore: true });
+        assert.deepEqual(traffic.filter(m => m.method === 'thread/resume').map(m => m.params.cwd), [fx.repoDir]);
 
         const branches = gitSync(fx.repoDir, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']).split('\n');
         assert.deepEqual(branches, ['main']);
@@ -585,20 +657,29 @@ test('取消运行中的任务（含忽略 SIGINT 升级 SIGKILL）：进程彻�
     const fx = await setupAgentFixture();
     try {
         const pidFile = path.join(fx.root, 'codex.pid');
-        const jsonlFile = path.join(fx.root, 'slow.jsonl');
-        await writeFile(jsonlFile, JSON.stringify({ type: 'turn.started' }) + '\n');
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
+        const logFile = path.join(fx.root, 'cancel-rpc.jsonl');
+        const script = path.join(fx.root, 'cancel.json');
+        await writeFile(script, JSON.stringify([{ turnId: 'turn_cancel' }]));
+        process.env.FAKE_CODEX_SCRIPT_FILE = script;
+        process.env.FAKE_CODEX_LOG_FILE = logFile;
         process.env.FAKE_CODEX_PID_FILE = pidFile;
         process.env.FAKE_CODEX_HOLD_MS = '15000';
         process.env.FAKE_CODEX_IGNORE_SIGINT = '1';
 
-        const { app, store, taskRunner } = createApp({
+        const { app, bus, store, taskRunner } = createApp({
             serverPort: 4950,
             taskCancelGraceMs: 200
         });
         activeRunners.add(taskRunner);
         await store.select(fx.repoDir);
 
+        const turnStarted = deferred();
+        const unsubscribe = bus.subscribe(e => {
+            if (e.type === 'task:log' && (e.data as { event: AgentEventBrief }).event.text === '开始执行任务轮次') {
+                unsubscribe();
+                turnStarted.resolve();
+            }
+        });
         const created = await (await app.request('/api/tasks', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -610,22 +691,8 @@ test('取消运行中的任务（含忽略 SIGINT 升级 SIGKILL）：进程彻�
             })
         })).json() as AgentTask;
 
-        // 等 fake-codex 真正启动并写出 PID（高并发测试负载下留足启动等待时间）
-        let codexPid = 0;
-        const deadline = Date.now() + 15000;
-        while (Date.now() < deadline) {
-            try {
-                const parsed = Number((await readFile(pidFile, 'utf8')).trim());
-                if (Number.isInteger(parsed) && parsed > 0) {
-                    codexPid = parsed;
-                    break;
-                }
-            }
-            catch {
-            }
-            await new Promise(r => setTimeout(r, 20));
-        }
-        assert.ok(codexPid > 0, '应捕获 fake-codex PID');
+        await turnStarted.promise;
+        const codexPid = Number(await readFile(pidFile, 'utf8'));
         trackedPids.add(codexPid);
         assert.equal(isPidAlive(codexPid), true);
 
@@ -634,11 +701,47 @@ test('取消运行中的任务（含忽略 SIGINT 升级 SIGKILL）：进程彻�
         const cancelled = await cancelRes.json() as AgentTask;
         assert.equal(cancelled.status, 'cancelled');
         assert.equal(cancelled.worktreePath, null);
+        assert.equal(cancelled.processExitConfirmed, true);
+        const traffic = await readCodexTraffic(logFile, { includeCwdRestore: true });
+        const interrupt = traffic.find(m => m.method === 'turn/interrupt');
+        assert.equal(interrupt?.params.threadId, cancelled.codexSessionId);
+        assert.equal(interrupt?.params.turnId, 'turn_cancel');
+        assert.equal(traffic.some(m => m.method === 'thread/unsubscribe' || m.method === 'thread/resume'), false);
         assert.equal(isPidAlive(codexPid), false, '取消后 fake-codex 进程树必须已退出');
 
         await taskRunner.waitForIdle();
         const wtPath = path.join(fx.tempHome, 'projects', fx.hash, 'task-worktrees', created.id);
         assert.equal(await pathExists(wtPath), false);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('续接轮次已开始工作后服务异常退出，整组退出且不重放任务', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupAgentFixture();
+    try {
+        const script = path.join(fx.root, 'abrupt.json');
+        const log = path.join(fx.root, 'abrupt-rpc.jsonl');
+        const orphan = path.join(fx.root, 'orphan.pid');
+        await writeFile(script, JSON.stringify([{
+            jsonl: [{ method: 'item/started', params: { item: { type: 'commandExecution', command: 'node build.mjs' } } }],
+            orphanPidFile: orphan, exitBeforeComplete: true, exitCode: 0
+        }]));
+        process.env.FAKE_CODEX_SCRIPT_FILE = script;
+        process.env.FAKE_CODEX_LOG_FILE = log;
+        const outcome = await new CodexAdapter().run({
+            taskId: 'abrupt', worktreePath: fx.repoDir, sandbox: 'read-only', resumeSessionId: 'thr_abrupt',
+            prompt: '继续', fallbackPrompt: '完整上下文', images: [], schemaPath: 'server/agent/prompts/result.schema.json',
+            resultPath: path.join(fx.root, 'abrupt-result.json'), cancelGraceMs: 100, timeoutMs: 5000
+        });
+        const orphanPid = Number(await readFile(orphan, 'utf8'));
+        trackedPids.add(orphanPid);
+        assert.equal(outcome.status, 'failed');
+        assert.match(outcome.error ?? '', /协议完成前/);
+        assert.equal(outcome.processExitConfirmed, true);
+        assert.equal(isPidAlive(orphanPid), false);
+        assert.equal((await readCodexTraffic(log)).some(m => m.method === 'thread/start'), false);
     }
     finally {
         await fx.cleanup();
@@ -694,12 +797,9 @@ test('并发上限控制（默认 2）：同时提交 3 个任务时最大并行
     try {
         const concurrencyLog = path.join(fx.root, 'concurrency.log');
         const gateFile = path.join(fx.root, 'release.gate');
-        const jsonlFile = path.join(fx.root, 'ok.jsonl');
-        await writeFile(jsonlFile, JSON.stringify({ type: 'turn.completed' }) + '\n');
 
         process.env.FAKE_CODEX_CONCURRENCY_LOG = concurrencyLog;
         process.env.FAKE_CODEX_WAIT_FILE = gateFile;
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
 
         const { app, store, taskRunner } = createApp({ serverPort: 4950 });
         activeRunners.add(taskRunner);
@@ -771,14 +871,11 @@ test('并发上限控制（默认 2）：同时提交 3 个任务时最大并行
     }
 });
 
-test('review 任务使用只读沙箱（-s read-only）、不建分支并清理临时 worktree', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('review 任务使用只读沙箱、不建分支并清理临时 worktree', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {
         const callLogFile = path.join(fx.root, 'review-calls.jsonl');
-        const jsonlFile = path.join(fx.root, 'review.jsonl');
-        await writeFile(jsonlFile, JSON.stringify({ type: 'turn.completed' }) + '\n');
         process.env.FAKE_CODEX_LOG_FILE = callLogFile;
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
         process.env.FAKE_CODEX_RESULT_JSON = JSON.stringify({
             summary: '页面无明显视觉回归问题',
             changedFiles: [],
@@ -813,8 +910,9 @@ test('review 任务使用只读沙箱（-s read-only）、不建分支并清理�
         assert.equal(task.worktreePath, null);
         assert.equal(task.resultSummary, '页面无明显视觉回归问题');
 
-        const callRecord = JSON.parse((await readFile(callLogFile, 'utf8')).trim()) as { sandbox: string };
-        assert.equal(callRecord.sandbox, 'read-only');
+        const traffic = await readCodexTraffic(callLogFile);
+        assert.equal(traffic.find(m => m.method === 'thread/start')?.params.sandbox, 'read-only');
+        assert.deepEqual(traffic.find(m => m.method === 'turn/start')?.params.sandboxPolicy, { type: 'readOnly', networkAccess: false });
 
         const wtPath = path.join(fx.tempHome, 'projects', fx.hash, 'task-worktrees', created.id);
         assert.equal(await pathExists(wtPath), false);
@@ -834,10 +932,7 @@ test('回归（项1 + 无图提示词）：不向 worktree 写入 .branch-lens-t
         gitSync(fx.repoDir, ['commit', '-m', '添加用户自有 .branch-lens-task 文件']);
 
         const callLogFile = path.join(fx.root, 'no-image-call.jsonl');
-        const jsonlFile = path.join(fx.root, 'no-image.jsonl');
-        await writeFile(jsonlFile, JSON.stringify({ type: 'turn.completed' }) + '\n');
         process.env.FAKE_CODEX_LOG_FILE = callLogFile;
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
         process.env.FAKE_CODEX_EDIT_FILE = 'src/App.tsx';
         process.env.FAKE_CODEX_EDIT_CONTENT = 'export const App = () => <h1>保留用户文件</h1>;\n';
 
@@ -874,16 +969,13 @@ test('回归（项1 + 无图提示词）：不向 worktree 写入 .branch-lens-t
         const contextMd = await readFile(expectedContextPath, 'utf8');
         assert.doesNotMatch(contextMd, /附图 1/);
 
-        const callRecord = JSON.parse((await readFile(callLogFile, 'utf8')).trim()) as {
-            argv: string[];
-            images: string[];
-            prompt: string;
-        };
-        assert.equal(callRecord.images.length, 0);
-        assert.ok(callRecord.prompt.includes(expectedContextPath));
-        assert.doesNotMatch(callRecord.prompt, /附图/);
-        assert.doesNotMatch(callRecord.prompt, /\.branch-lens-task/);
-        assert.ok(!callRecord.argv.includes('--add-dir'));
+        const [turn] = (await readCodexTraffic(callLogFile)).filter(m => m.method === 'turn/start');
+        assert.equal(turn.params.input.length, 1);
+        const prompt = turn.params.input[0].text;
+        assert.ok(prompt.includes(expectedContextPath));
+        assert.doesNotMatch(prompt, /附图/);
+        assert.doesNotMatch(prompt, /\.branch-lens-task/);
+        assert.ok(!turn.argv.includes('--add-dir'));
     }
     finally {
         await fx.cleanup();
@@ -893,9 +985,6 @@ test('回归（项1 + 无图提示词）：不向 worktree 写入 .branch-lens-t
 test('提交阶段取消边界（项2）：提交前到达则取消且不建分支，提交中到达返回 409 且正常完成建分支', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {
-        const jsonlFile = path.join(fx.root, 'commit-race.jsonl');
-        await writeFile(jsonlFile, JSON.stringify({ type: 'turn.completed' }) + '\n');
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
         process.env.FAKE_CODEX_EDIT_FILE = 'src/App.tsx';
         process.env.FAKE_CODEX_EDIT_CONTENT = 'export const App = () => <h1>边界测试</h1>;\n';
 
@@ -1132,9 +1221,6 @@ test('创建 worktree 失败回滚与产物追踪（项3 + 原则 C）：非法�
 test('清理失败不吞错与重试接口（项4）：失败/无改动路径保留 worktreePath 与 cleanupError，POST /api/tasks/:id/cleanup 幂等清理', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {
-        const jsonlFile = path.join(fx.root, 'cleanup-fault.jsonl');
-        await writeFile(jsonlFile, JSON.stringify({ type: 'turn.completed' }) + '\n');
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
 
         let failCleanup = true;
         const { removeTaskWorktree } = await import('./taskWorkspace.js');
@@ -1256,9 +1342,6 @@ test('进程树终止失败与清理防护（项5 + 原则 B）：EPERM 终止�
     let codexPid = 0;
     try {
         const pidFile = path.join(fx.root, 'eperm.pid');
-        const jsonlFile = path.join(fx.root, 'eperm.jsonl');
-        await writeFile(jsonlFile, JSON.stringify({ type: 'turn.started' }) + '\n');
-        process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
         process.env.FAKE_CODEX_PID_FILE = pidFile;
         process.env.FAKE_CODEX_HOLD_MS = '15000';
 
@@ -1702,11 +1785,9 @@ test('AgentTask.version 与 AgentEventBrief.seq 单调递增（含 SSE 与持久
     try {
         const jsonlFile = path.join(fx.root, 'seq.jsonl');
         await writeFile(jsonlFile, [
-            JSON.stringify({ type: 'turn.started' }),
-            JSON.stringify({ type: 'item.completed', item: { type: 'reasoning', text: '步骤一' } }),
-            JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '步骤二' } }),
-            JSON.stringify({ type: 'turn.completed' })
-        ].join('\n'));
+            { method: 'item/completed', params: { item: { type: 'reasoning', summary: ['步骤一'] } } },
+            { method: 'item/completed', params: { item: { type: 'agent_message', text: '步骤二' } } }
+        ].map(line => JSON.stringify(line)).join('\n'));
         process.env.FAKE_CODEX_JSONL_FILE = jsonlFile;
 
         const { app, store, bus, taskRunner } = createApp({ serverPort: 4950 });

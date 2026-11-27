@@ -1,3 +1,4 @@
+import { readJsonObjectBody } from '../body.js';
 import type { Hono } from 'hono';
 import type { AppContext } from '../../context.js';
 import { git, repoHash } from '../../git/tree.js';
@@ -11,31 +12,6 @@ import type {
     FollowUpTaskRequest,
     RejectTaskPlanRequest
 } from '../../types.js';
-
-async function readJsonObjectBody(
-    req: { json: () => Promise<unknown>; text?: () => Promise<string> },
-    allowEmpty = false
-): Promise<Record<string, unknown>> {
-    let parsed: unknown;
-    try {
-        if (allowEmpty && typeof req.text === 'function') {
-            const raw = (await req.text()).trim();
-            if (!raw)
-                return {};
-            parsed = JSON.parse(raw);
-        }
-        else {
-            parsed = await req.json();
-        }
-    }
-    catch {
-        throw new HttpError(400, '请求体必须为合法的 JSON 对象');
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new HttpError(400, '请求体必须为 JSON 对象');
-    }
-    return parsed as Record<string, unknown>;
-}
 
 export function register(app: Hono, ctx: AppContext): void {
     const activeRepoInfo = async () => {

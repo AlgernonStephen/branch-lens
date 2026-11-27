@@ -3,7 +3,8 @@ import path from 'node:path';
 import type { AppContext } from '../../context.js';
 import { getBranchDiff, repoHash, git } from '../../git/tree.js';
 import { discoverCompareTargets } from '../../git/routeFinder.js';
-import { sanitizePickedElements } from '../../agent/pickedElement.js';
+import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
+import { readJsonObjectBody } from '../body.js';
 import { HttpError } from '../errors.js';
 
 export function register(app: Hono, ctx: AppContext): void {
@@ -39,45 +40,18 @@ export function register(app: Hono, ctx: AppContext): void {
         });
     });
     app.post('/api/repo/sanitize-picked-elements', async (c) => {
-        const body = await c.req.json().catch(() => null);
-        if (!body || typeof body !== 'object' || Array.isArray(body)) {
-            throw new HttpError(400, '请求体必须为合法的 JSON 对象');
+        const { ref, instanceId, elements } = await readJsonObjectBody(c.req);
+        if (ref !== undefined && typeof ref !== 'string') throw new HttpError(400, 'ref 必须为字符串');
+        if (instanceId !== undefined && (typeof instanceId !== 'string' || !instanceId.trim())) {
+            throw new HttpError(400, 'instanceId 必须为非空字符串');
         }
-        const record = body as Record<string, unknown>;
-        if (!Array.isArray(record.elements)) {
-            throw new HttpError(400, 'elements 必须为数组');
-        }
-        const ref = typeof record.ref === 'string' ? record.ref.trim() : '';
-        const instanceId = typeof record.instanceId === 'string' ? record.instanceId.trim() : '';
-        const root = await git(await ctx.repo(), 'rev-parse', '--show-toplevel');
+        if (!Array.isArray(elements)) throw new HttpError(400, 'elements 必须为数组');
 
-        if (ref === '__working__') {
-            const elements = await sanitizePickedElements(record.elements, [root]);
-            return c.json({ elements });
-        }
-
-        // 非工作树分支严格绑定对应预览实例身份（status=ready、worktreePath 存在、若传 instanceId 必须一致）；
-        // 若实例已停止/被替换或无 worktreePath，绝不回退主仓库 repoPath，直接剥离 source 仅保留选择器与样式
-        const inst = ref ? ctx.pool.instances.get(ref) : undefined;
-        const matchedWorktree = inst
-            && inst.status === 'ready'
-            && inst.worktreePath
-            && (!instanceId || inst.id === instanceId)
-            ? inst.worktreePath
-            : null;
-        if (!matchedWorktree) {
-            const stripped = record.elements.map((entry) => {
-                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-                    return entry;
-                }
-                const { source: _dropped, ...rest } = entry as Record<string, unknown>;
-                return rest;
-            });
-            const elements = await sanitizePickedElements(stripped, []);
-            return c.json({ elements });
-        }
-
-        const elements = await sanitizePickedElements(record.elements, [matchedWorktree]);
-        return c.json({ elements });
+        const repo = await ctx.repo();
+        const targetRef = ref?.trim() ?? '';
+        const inst = ctx.pool.instances.get(targetRef);
+        const match = inst?.status === 'ready' && (instanceId === undefined || inst.id === instanceId.trim());
+        const root = (match && inst.worktreePath) || (targetRef === '__working__' ? repo : undefined);
+        return c.json({ elements: await resolvePickedSources(parsePickedElements(elements), root) });
     });
 }

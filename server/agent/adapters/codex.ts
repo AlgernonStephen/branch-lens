@@ -1,9 +1,11 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { promisify } from 'node:util';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../../core/processTree.js';
 import { buildCodexMcpConfigArgs } from '../../mcp/codexArgs.js';
-import type { AgentEventBrief, TaskPlan } from '../../types.js';
+import { DEFAULT_CODEX_MODEL, DEFAULT_CODEX_REASONING_EFFORT } from '../../store/configStore.js';
+import type { AgentConfig, AgentEventBrief, TaskPlan } from '../../types.js';
+import { CodexAppServer } from './codexAppServer.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -25,26 +27,22 @@ export interface CodexStructuredResult {
 
 export interface CodexRunOptions {
     taskId: string;
+    repoPath?: string;
+    title?: string;
     worktreePath: string;
     sandbox: CodexSandboxMode;
-    model: string;
+    model?: string;
+    reasoningEffort?: AgentConfig['codexReasoningEffort'];
     prompt: string;
     images: string[];
     schemaPath: string;
     resultPath: string;
-    /**
-     * 若提供，优先调用 `codex exec resume` 续接已有会话：
-     * - 实测 `codex exec resume` 支持：`-m`、`-i`、`--json`、`--output-schema`、`-o`、`-c key=value`、`--ephemeral`；
-     * - 实测 `codex exec resume` 不支持：`-s`（sandbox）与 `-C`（工作目录）；
-     * - 因此 resume 时改用 `-c sandbox_mode="<sandbox>"` 配置沙箱，并通过 `spawn(..., { cwd: worktreePath })` 切换目录；
-     * - 若 CLI 拒绝该配置项或会话不可恢复，且提供了 `fallbackPrompt`，适配器会自动退回为新开会话（`codex exec -s <sandbox> -C <wt>`）并附带已确认方案全文。
-     */
     resumeSessionId?: string;
     /** resume 不可用时退回新开会话所使用的完整提示词（含已确认方案或完整上下文） */
     fallbackPrompt?: string;
     /** resume 退回新开会话时使用的附图列表（默认沿用 options.images） */
     fallbackImages?: string[];
-    /** 是否向 Codex CLI 注入 BranchLens MCP Server 及 7 个工具逐项放行配置（默认 true） */
+    /** 是否向 Codex CLI 注入 BranchLens MCP Server 及 7 个工具逐项放行配置 */
     enableMcp?: boolean;
     /** 可选覆盖 MCP `-c` 参数（用于测试或自定义入口） */
     mcpConfigArgs?: string[];
@@ -65,7 +63,7 @@ export interface CodexRunOutcome {
     error?: string;
     /** 若终止进程树本身发生错误（如 EPERM / taskkill 失败），设为 true，调用方严禁继续清理 worktree */
     terminationFailed?: boolean;
-    /** 本次是否实际经由 `codex exec resume` 完成 */
+    /** 本次是否实际经由 `thread/resume` 完成 */
     usedResume?: boolean;
     /** 若 resume 失败并自动退回新会话，记录退回原因供诊断 */
     fallbackReason?: string;
@@ -82,81 +80,6 @@ export interface AgentAdapter {
     cancel(taskId: string): Promise<boolean>;
 }
 
-interface ParsedCodexLine {
-    brief: AgentEventBrief;
-    sessionId?: string;
-    turnFailedMessage?: string;
-    topLevelErrorMessage?: string;
-    hasWorkProgress?: boolean;
-}
-
-function extractMessageText(value: unknown): string {
-    if (typeof value === 'string')
-        return value.trim();
-    if (value && typeof value === 'object') {
-        const obj = value as Record<string, unknown>;
-        if (typeof obj.message === 'string' && obj.message.trim())
-            return obj.message.trim();
-        if (typeof obj.text === 'string' && obj.text.trim())
-            return obj.text.trim();
-        if (obj.error)
-            return extractMessageText(obj.error);
-    }
-    return '';
-}
-
-function extractSessionId(obj: Record<string, unknown>): string | undefined {
-    for (const key of ['thread_id', 'session_id', 'sessionId']) {
-        if (typeof obj[key] === 'string' && (obj[key] as string).trim()) {
-            return (obj[key] as string).trim();
-        }
-    }
-    if (obj.thread && typeof obj.thread === 'object') {
-        const id = (obj.thread as Record<string, unknown>).id;
-        if (typeof id === 'string' && id.trim())
-            return id.trim();
-    }
-    return undefined;
-}
-
-function formatCommandItem(item: Record<string, unknown>): string {
-    const cmd = typeof item.command === 'string'
-        ? item.command
-        : Array.isArray(item.command)
-            ? item.command.map(String).join(' ')
-            : extractMessageText(item);
-    const exitCode = typeof item.exit_code === 'number' ? item.exit_code : typeof item.exitCode === 'number' ? item.exitCode : undefined;
-    if (exitCode !== undefined) {
-        return `执行命令：${cmd || '(未知命令)'}（退出码 ${exitCode}）`;
-    }
-    return `执行命令：${cmd || '(未知命令)'}`;
-}
-
-function formatFileChangeItem(item: Record<string, unknown>): string {
-    if (Array.isArray(item.changes) && item.changes.length > 0) {
-        const names = item.changes
-            .map(entry => {
-                if (typeof entry === 'string')
-                    return entry;
-                if (entry && typeof entry === 'object') {
-                    const e = entry as Record<string, unknown>;
-                    const p = typeof e.path === 'string' ? e.path : '';
-                    const kind = typeof e.kind === 'string' ? e.kind : '';
-                    return kind && p ? `${kind} ${p}` : p || kind;
-                }
-                return '';
-            })
-            .filter(Boolean)
-            .slice(0, 6);
-        if (names.length > 0)
-            return `文件改动：${names.join('、')}`;
-    }
-    if (typeof item.path === 'string' && item.path) {
-        return `文件改动：${item.path}`;
-    }
-    return `文件改动：${extractMessageText(item) || '已更新工作区文件'}`;
-}
-
 function isTaskPlanShape(value: unknown): value is TaskPlan {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         return false;
@@ -168,16 +91,6 @@ function isTaskPlanShape(value: unknown): value is TaskPlan {
         && Array.isArray(obj.questions);
 }
 
-/**
- * 判断一次 `codex exec resume` 失败是否属于 CLI 参数/配置项不兼容或会话无法续接，
- * 仅在此类“未产生实际改动的前置失败”下自动退回为新开会话，避免吞掉真实的执行失败。
- */
-function isRecoverableResumeError(reason: string, hadWorkProgress: boolean): boolean {
-    if (hadWorkProgress)
-        return false;
-    return /unknown|unexpected|unrecognized|invalid.*(arg|option|flag|config|override|sandbox|session|thread)|sandbox_mode|not\s+found.*(session|thread)|session.*not\s+found|thread.*not\s+found|cannot\s+resume|failed\s+to\s+resume|usage:\s*codex/i.test(reason);
-}
-
 function validateSafeSessionId(sessionId: string): string | undefined {
     const trimmed = sessionId.trim();
     if (!trimmed || trimmed.startsWith('-') || /[\x00-\x20\x7f]/.test(trimmed)) {
@@ -186,125 +99,9 @@ function validateSafeSessionId(sessionId: string): string | undefined {
     return trimmed;
 }
 
-/**
- * 解析单行 Codex `--json` 输出：
- * - 严格区分 `item.type === 'error'`（Codex 启动/运行期的非致命警告，不代表任务失败）与
- *   `type === 'turn.failed'` / 顶层 `type === 'error'`；
- * - 遇到无法识别的事件类型或非 JSON 文本时原样保留并映射为 `kind = 'status'`。
- */
-export function parseCodexJsonLine(rawLine: string): ParsedCodexLine {
-    const ts = new Date().toISOString();
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(rawLine);
-    }
-    catch {
-        return {
-            brief: { ts, kind: 'status', text: rawLine }
-        };
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return {
-            brief: { ts, kind: 'status', text: rawLine }
-        };
-    }
-
-    const obj = parsed as Record<string, unknown>;
-    const sessionId = extractSessionId(obj);
-    const type = typeof obj.type === 'string' ? obj.type : '';
-
-    if (type === 'thread.started') {
-        return {
-            sessionId,
-            brief: { ts, kind: 'status', text: sessionId ? `Codex 会话已启动（${sessionId}）` : 'Codex 会话已启动' }
-        };
-    }
-
-    if (type === 'turn.started') {
-        return {
-            sessionId,
-            brief: { ts, kind: 'status', text: '开始执行任务轮次' }
-        };
-    }
-
-    if (type === 'turn.completed') {
-        return {
-            sessionId,
-            hasWorkProgress: true,
-            brief: { ts, kind: 'status', text: '任务轮次执行完成' }
-        };
-    }
-
-    if (type === 'turn.failed') {
-        const msg = extractMessageText(obj.error) || extractMessageText(obj) || 'Codex 执行轮次失败';
-        return {
-            sessionId,
-            turnFailedMessage: msg,
-            brief: { ts, kind: 'error', text: msg }
-        };
-    }
-
-    if (type === 'error') {
-        const msg = extractMessageText(obj) || rawLine;
-        return {
-            sessionId,
-            topLevelErrorMessage: msg,
-            brief: { ts, kind: 'error', text: msg }
-        };
-    }
-
-    if ((type === 'item.completed' || type === 'item.started' || type === 'item.updated') && obj.item && typeof obj.item === 'object') {
-        const item = obj.item as Record<string, unknown>;
-        const itemType = typeof item.type === 'string' ? item.type : '';
-        if (itemType === 'reasoning' || itemType === 'thinking') {
-            return {
-                sessionId,
-                brief: { ts, kind: 'thinking', text: extractMessageText(item) || '正在思考分析…' }
-            };
-        }
-        if (itemType === 'command_execution') {
-            return {
-                sessionId,
-                hasWorkProgress: true,
-                brief: { ts, kind: 'command', text: formatCommandItem(item) }
-            };
-        }
-        if (itemType === 'file_change') {
-            return {
-                sessionId,
-                hasWorkProgress: true,
-                brief: { ts, kind: 'file_change', text: formatFileChangeItem(item) }
-            };
-        }
-        if (itemType === 'agent_message') {
-            return {
-                sessionId,
-                brief: { ts, kind: 'message', text: extractMessageText(item) || rawLine }
-            };
-        }
-        if (itemType === 'error') {
-            // Codex 启动期可能输出若干条 item.type=error 警告（如 feature/model metadata 提示），不是任务失败
-            const warn = extractMessageText(item) || rawLine;
-            return {
-                sessionId,
-                brief: { ts, kind: 'status', text: `提示：${warn}` }
-            };
-        }
-    }
-
-    return {
-        sessionId,
-        brief: { ts, kind: 'status', text: rawLine }
-    };
-}
-
 interface ActiveCodexProcess {
-    child: ChildProcess;
     cancelled: boolean;
-    cancelGraceMs: number;
-    cancelPromise?: Promise<void>;
-    terminationError?: Error;
-    onTerminationError?: (err: Error) => void;
+    stop?: () => Promise<Error | undefined>;
 }
 
 export interface CodexAdapterOptions {
@@ -312,19 +109,6 @@ export interface CodexAdapterOptions {
     terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
 }
 
-/**
- * Codex CLI 适配器：
- * - 方案阶段 / 新会话：`codex exec --json -m <model> -C <wt> -s <sandbox> [-i <img>...] --output-schema <schema> -o <out> <prompt>`
- * - 续接会话（执行 / 追问）：基于实测结果（codex-cli 0.165.0，验证日期 2026-11-27）：
- *   1. `codex exec resume` 支持 `-m`、`-i`、`--json`、`--output-schema`、`-o`、`-c key=value`、`--ephemeral`，
- *      但不支持 `-s` 与 `-C`，因此工作目录经由 `spawn(..., { cwd: worktreePath })` 绑定，沙箱经由 `-c sandbox_mode="<sandbox>"` 传入；
- *   2. 真实 CLI 沙箱生效性三组实测结论（codex-cli 0.165.0，2026-11-27）：
- *      - 实验 1：`-s read-only` 创建会话，resume 时带 `-c sandbox_mode="read-only"` 要求写文件 → 被拒绝（operation not permitted），文件未创建；
- *      - 实验 2：`-s workspace-write` 创建会话，resume 时带 `-c sandbox_mode="read-only"` 要求写文件 → 被拒绝，文件未创建（证明 `-c` 可收紧权限，并非沿用原会话设置）；
- *      - 实验 3（plan-first 全链路实跑）：`read-only` 创建会话，resume 时带 `-c sandbox_mode="workspace-write"` → 成功修改文件（证明 `-c` 可放宽权限）。
- *   3. 兼容性兜底：若未来 CLI 版本拒绝 `sandbox_mode` 配置项或会话不可恢复，自动退回为新开会话（`codex exec -s <sandbox> -C <wt>`）并在提示词中附带已确认的方案全文。
- * - 严禁传递 `--dangerously-bypass-approvals-and-sandbox`，所有参数均以数组传入（`shell: false`）。
- */
 export class CodexAdapter implements AgentAdapter {
     readonly id = 'codex' as const;
     private active = new Map<string, ActiveCodexProcess>();
@@ -357,387 +141,228 @@ export class CodexAdapter implements AgentAdapter {
         if (!proc)
             return false;
         proc.cancelled = true;
-        if (!proc.cancelPromise) {
-            proc.cancelPromise = terminateProcessTree(proc.child.pid, {
-                ...this.terminateOptions,
-                initialSignal: 'SIGINT',
-                graceMs: proc.cancelGraceMs
-            }).catch((err) => {
-                const error = err instanceof Error ? err : new Error(String(err));
-                proc.terminationError = error;
-                proc.onTerminationError?.(error);
-                throw error;
-            });
-            // 防止并发调用方尚未 await 时产生 unhandledRejection，同时保留拒绝状态给 await proc.cancelPromise
-            proc.cancelPromise.then(() => {}, () => {});
-        }
-        await proc.cancelPromise;
+        const error = await proc.stop?.();
+        if (error) throw error;
         return true;
     }
 
-    private resolveMcpArgs(options: CodexRunOptions): string[] {
-        // MCP 门禁已由上层 TaskRunner 统一判定一次并经由 options.enableMcp 下传；
-        // 适配器本身不再重复探测 runtime.json，且仅当显式为 true 时注入。
-        if (options.enableMcp !== true) {
-            return [];
-        }
-        return options.mcpConfigArgs ?? buildCodexMcpConfigArgs();
-    }
-
-    private buildFreshArgs(
-        model: string,
-        options: CodexRunOptions,
-        prompt: string,
-        images: string[],
-        mcpArgs: string[]
-    ): string[] {
-        return [
-            'exec',
-            '--json',
-            '-m', model,
-            '-C', options.worktreePath,
-            '-s', options.sandbox,
-            ...mcpArgs,
-            ...images.flatMap(img => ['-i', img]),
-            '--output-schema', options.schemaPath,
-            '-o', options.resultPath,
-            prompt
-        ];
-    }
-
-    private buildResumeArgs(
-        model: string,
-        options: CodexRunOptions,
-        sessionId: string,
-        mcpArgs: string[]
-    ): string[] {
-        // 注意：codex exec resume 不支持 -s 与 -C；工作目录通过 spawn 的 cwd 传入，沙箱通过 -c sandbox_mode="..." 传入；
-        // 将 --output-schema 与 -o 放在 -i 之后，避免 CLI 解析多值参数时误吞位置参数 sessionId。
-        return [
-            'exec',
-            'resume',
-            '--json',
-            '-m', model,
-            '-c', `sandbox_mode="${options.sandbox}"`,
-            ...mcpArgs,
-            ...options.images.flatMap(img => ['-i', img]),
-            '--output-schema', options.schemaPath,
-            '-o', options.resultPath,
-            sessionId,
-            options.prompt
-        ];
-    }
-
     async run(options: CodexRunOptions): Promise<CodexRunOutcome> {
-        if (options.sandbox !== 'workspace-write' && options.sandbox !== 'read-only') {
-            throw new Error(`不允许的 Codex 沙箱级别：${String(options.sandbox)}`);
-        }
-        const model = options.model.trim();
-        if (!model || model.startsWith('-') || /[\x00-\x20\x7f]/.test(model)) {
-            throw new Error(`无效的 Codex 模型名称：${options.model}`);
-        }
-
-        const mcpArgs = this.resolveMcpArgs(options);
-        const safeResumeId = options.resumeSessionId ? validateSafeSessionId(options.resumeSessionId) : undefined;
-        if (safeResumeId) {
-            const resumeArgs = this.buildResumeArgs(model, options, safeResumeId, mcpArgs);
-            const attempt = await this.executeOnce(options, resumeArgs, true);
-            if (
-                attempt.outcome.status === 'failed'
-                && !attempt.outcome.terminationFailed
-                && attempt.outcome.processExitConfirmed
-                && options.fallbackPrompt
-                && isRecoverableResumeError(attempt.outcome.error || '', attempt.hadWorkProgress)
-            ) {
-                const reason = attempt.outcome.error || 'resume 参数或会话不可用';
-                await options.onEvent?.(
-                    JSON.stringify({ type: 'branch_lens.resume_fallback', reason }),
-                    {
-                        ts: new Date().toISOString(),
-                        kind: 'status',
-                        text: `codex exec resume 不可用（${reason}），已自动退回为新开会话并附带已确认方案全文`
-                    }
-                );
-                const freshArgs = this.buildFreshArgs(
-                    model,
-                    options,
-                    options.fallbackPrompt,
-                    options.fallbackImages ?? options.images,
-                    mcpArgs
-                );
-                const fallbackAttempt = await this.executeOnce(options, freshArgs, false);
-                return {
-                    ...fallbackAttempt.outcome,
-                    usedResume: false,
-                    fallbackReason: reason
-                };
+        const active: ActiveCodexProcess = { cancelled: false };
+        this.active.set(options.taskId, active);
+        try {
+            let outputSchema: unknown;
+            try {
+                outputSchema = JSON.parse(await fs.readFile(options.schemaPath, 'utf8'));
             }
-            return attempt.outcome;
-        }
+            catch (error) {
+                return { status: 'failed', exitCode: null, processExitConfirmed: true, error: `读取 Codex 输出模式失败：${(error as Error).message}` };
+            }
 
-        const prompt = options.fallbackPrompt && options.resumeSessionId ? options.fallbackPrompt : options.prompt;
-        const images = options.fallbackPrompt && options.resumeSessionId
-            ? (options.fallbackImages ?? options.images)
-            : options.images;
-        const freshArgs = this.buildFreshArgs(model, options, prompt, images, mcpArgs);
-        const attempt = await this.executeOnce(options, freshArgs, false);
-        return attempt.outcome;
+            const session = options.resumeSessionId && validateSafeSessionId(options.resumeSessionId);
+            let fallbackReason: string | undefined;
+            if (session) {
+                const attempt = await this.executeOnce(options, active, outputSchema, session);
+                if (!attempt.resumeFailed || !attempt.outcome.processExitConfirmed || attempt.outcome.status !== 'failed'
+                    || !options.fallbackPrompt || active.cancelled) return attempt.outcome;
+                fallbackReason = attempt.outcome.error;
+                await options.onEvent?.(
+                    JSON.stringify({ type: 'branch_lens.resume_fallback', reason: fallbackReason }),
+                    { ts: new Date().toISOString(), kind: 'status', text: `无法续接 Codex 会话（${fallbackReason}），将新建会话并附上完整上下文` }
+                );
+            }
+
+            const fresh = options.resumeSessionId && options.fallbackPrompt
+                ? { ...options, prompt: options.fallbackPrompt, images: options.fallbackImages ?? options.images }
+                : options;
+            const { outcome } = await this.executeOnce(fresh, active, outputSchema);
+            return fallbackReason ? { ...outcome, fallbackReason } : outcome;
+        }
+        finally {
+            this.active.delete(options.taskId);
+        }
     }
 
     private async executeOnce(
-        options: CodexRunOptions,
-        args: string[],
-        usedResume: boolean
-    ): Promise<{ outcome: CodexRunOutcome; hadWorkProgress: boolean }> {
-        const timeoutMs = options.timeoutMs ?? 20 * 60 * 1000;
-        const cancelGraceMs = options.cancelGraceMs ?? 5000;
-
-        const child = spawn(this.binary, args, {
-            cwd: options.worktreePath,
-            shell: false,
-            detached: process.platform !== 'win32',
-            stdio: ['ignore', 'pipe', 'pipe']
+        options: CodexRunOptions, active: ActiveCodexProcess, outputSchema: unknown, resumeId?: string
+    ): Promise<{ outcome: CodexRunOutcome; resumeFailed?: boolean }> {
+        if (active.cancelled) return { outcome: { status: 'cancelled', exitCode: null, processExitConfirmed: true } };
+        const repoPath = options.repoPath || options.worktreePath;
+        const mcpArgs = options.enableMcp ? options.mcpConfigArgs ?? buildCodexMcpConfigArgs() : [];
+        const child = spawn(this.binary, ['app-server', ...mcpArgs, '--stdio'], {
+            cwd: repoPath, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe']
         });
-
-        const record: ActiveCodexProcess = {
-            child,
-            cancelled: false,
-            cancelGraceMs
+        let eventError: Error | undefined;
+        let queue = Promise.resolve();
+        const enqueue = (fn: () => void | Promise<void>) => {
+            queue = queue.then(fn).catch(error => { eventError ??= error; });
         };
-        this.active.set(options.taskId, record);
+        const pid = child.pid;
+        if (pid !== undefined) enqueue(() => options.onPid?.(pid));
+        const rpc = new CodexAppServer(child, (line, brief) => enqueue(() => options.onEvent?.(line, brief)));
 
-        const codexPid = typeof child.pid === 'number' && child.pid > 0 ? child.pid : undefined;
-        let codexSessionId: string | undefined = usedResume ? options.resumeSessionId : undefined;
-        let turnFailedMessage: string | undefined;
-        let topLevelErrorMessage: string | undefined;
-        let hadWorkProgress = false;
-        let timedOut = false;
-        let stdoutBuffer = '';
+        type Exit = { code: number | null; spawnError?: Error };
+        let finish!: (exit: Exit) => void;
+        const exited = new Promise<Exit>(resolve => { finish = resolve; });
+        child.once('error', spawnError => finish({ code: null, spawnError }));
+        child.once('close', code => finish({ code }));
+        let termination: Promise<Error | undefined> | undefined;
+        const graceMs = options.cancelGraceMs ?? 5000;
+        const terminate = () => termination ??= terminateProcessTree(pid, {
+            ...this.terminateOptions, initialSignal: 'SIGINT', graceMs
+        }).then(() => undefined, (error: Error) => {
+            // EPERM 时服务可能持续占用管道，解除读取等待并保留工作区。
+            rpc.close();
+            finish({ code: null });
+            return error;
+        });
+        let shutdownTimer: NodeJS.Timeout | undefined;
+        const scheduleTermination = () => shutdownTimer ??= setTimeout(() => { void terminate(); }, graceMs);
+        const stop = () => {
+            if (!shutdownTimer && !termination) {
+                if (!rpc.interrupt()) {
+                    rpc.close();
+                    return terminate();
+                }
+                // 给服务机会持久化中断的轮次；无应答时照常终止整个进程组。
+                scheduleTermination();
+            }
+            return exited.then(terminate);
+        };
+        active.stop = stop;
+        // 服务退出后仍可能留下持有 stdio 的同组子进程，不能只等 close。
+        child.once('exit', () => { void terminate(); });
+        let protocolError: Error | undefined;
+        child.stdin.on('error', error => {
+            protocolError ??= error;
+            rpc.close();
+        });
         let stderrText = '';
-        let eventQueue: Promise<void> = codexPid !== undefined
-            ? Promise.resolve().then(() => options.onPid?.(codexPid)).catch(() => {})
-            : Promise.resolve();
-
-        const handleLine = (line: string) => {
-            const trimmed = line.trim();
-            if (!trimmed)
-                return;
-            const parsed = parseCodexJsonLine(trimmed);
-            if (parsed.hasWorkProgress) {
-                hadWorkProgress = true;
-            }
-            if (parsed.sessionId && (!codexSessionId || !usedResume)) {
-                codexSessionId = parsed.sessionId;
-                const sid = codexSessionId;
-                eventQueue = eventQueue.then(() => options.onSessionId?.(sid)).catch(() => {});
-            }
-            if (parsed.turnFailedMessage) {
-                turnFailedMessage = parsed.turnFailedMessage;
-            }
-            if (parsed.topLevelErrorMessage) {
-                topLevelErrorMessage = parsed.topLevelErrorMessage;
-            }
-            eventQueue = eventQueue.then(() => options.onEvent?.(trimmed, parsed.brief)).catch(() => {});
-        };
-
-        child.stdout.on('data', (chunk: Buffer) => {
-            stdoutBuffer += chunk.toString('utf8');
-            const lines = stdoutBuffer.split(/\r?\n/);
-            stdoutBuffer = lines.pop() ?? '';
-            for (const line of lines) {
-                handleLine(line);
-            }
+        child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+            if (stderrText.length < 4000) stderrText += chunk.slice(0, 4000 - stderrText.length);
         });
 
-        child.stderr.on('data', (chunk: Buffer) => {
-            if (stderrText.length < 4000) {
-                stderrText += chunk.toString('utf8');
-            }
-        });
-
-        let timeoutPromise: Promise<void> | null = null;
-        let timeoutTerminationError: Error | undefined;
-        let resolveWait!: (res: { code: number | null; spawnErr?: Error; terminationErr?: Error }) => void;
-        let settled = false;
-        const settleWait = (res: { code: number | null; spawnErr?: Error; terminationErr?: Error }) => {
-            if (settled)
-                return;
-            settled = true;
-            resolveWait(res);
-        };
-
-        record.onTerminationError = (err) => {
-            settleWait({ code: null, terminationErr: err });
-        };
-
+        const timeoutMs = options.timeoutMs ?? 20 * 60 * 1000;
+        let timedOut = false;
         const timer = setTimeout(() => {
             timedOut = true;
-            timeoutPromise = terminateProcessTree(child.pid, {
-                ...this.terminateOptions,
-                initialSignal: 'SIGINT',
-                graceMs: cancelGraceMs
-            }).catch((err) => {
-                const error = err instanceof Error ? err : new Error(String(err));
-                timeoutTerminationError = error;
-                settleWait({ code: null, terminationErr: error });
-            });
+            void stop();
         }, timeoutMs);
-        timer.unref?.();
+        timer.unref();
 
-        const exitResult = await new Promise<{ code: number | null; spawnErr?: Error; terminationErr?: Error }>((resolve) => {
-            resolveWait = resolve;
-            child.once('error', (err) => {
-                settleWait({ code: null, spawnErr: err });
-            });
-            child.once('close', (code) => {
-                settleWait({ code });
-            });
-        });
-
-        clearTimeout(timer);
-
-        let terminationErr: Error | undefined = exitResult.terminationErr || record.terminationError || timeoutTerminationError;
-        if (record.cancelPromise) {
-            try {
-                await record.cancelPromise;
-            }
-            catch (err) {
-                terminationErr = terminationErr || (err instanceof Error ? err : new Error(String(err)));
-            }
-        }
-        if (timeoutPromise) {
-            await timeoutPromise;
-            terminationErr = terminationErr || timeoutTerminationError;
-        }
-        this.active.delete(options.taskId);
-
-        if (stdoutBuffer.trim()) {
-            handleLine(stdoutBuffer);
-        }
-        await eventQueue;
-
-        if (terminationErr) {
-            return {
-                hadWorkProgress,
-                outcome: {
-                    status: record.cancelled ? 'cancelled' : 'failed',
-                    exitCode: exitResult.code,
-                    codexSessionId,
-                    codexPid,
-                    processExitConfirmed: false,
-                    terminationFailed: true,
-                    usedResume,
-                    error: `终止 Codex 进程树失败，已保留临时工作区：${terminationErr.message}`
-                }
-            };
-        }
-
-        if (record.cancelled) {
-            return {
-                hadWorkProgress,
-                outcome: {
-                    status: 'cancelled',
-                    exitCode: exitResult.code,
-                    codexSessionId,
-                    codexPid,
-                    processExitConfirmed: true,
-                    usedResume
-                }
-            };
-        }
-
-        if (timedOut) {
-            const minutes = Math.max(1, Math.round(timeoutMs / 60000));
-            return {
-                hadWorkProgress,
-                outcome: {
-                    status: 'failed',
-                    exitCode: exitResult.code,
-                    codexSessionId,
-                    codexPid,
-                    processExitConfirmed: true,
-                    usedResume,
-                    error: `Codex 任务执行超时（超过 ${minutes} 分钟）`
-                }
-            };
-        }
-
-        if (exitResult.spawnErr) {
-            const code = (exitResult.spawnErr as NodeJS.ErrnoException).code;
-            return {
-                hadWorkProgress,
-                outcome: {
-                    status: 'failed',
-                    exitCode: null,
-                    codexSessionId,
-                    codexPid,
-                    processExitConfirmed: true,
-                    usedResume,
-                    error: code === 'ENOENT'
-                        ? '未检测到 codex 命令，请先安装 Codex CLI'
-                        : `启动 Codex 失败：${exitResult.spawnErr.message}`
-                }
-            };
-        }
-
-        // 任务成败只看进程退出码与是否出现 turn.failed（item.type=error 警告不构成失败）
-        if (turnFailedMessage || exitResult.code !== 0) {
-            const reason = turnFailedMessage
-                || topLevelErrorMessage
-                || stderrText.trim()
-                || `Codex 执行失败（退出码 ${exitResult.code}）`;
-            return {
-                hadWorkProgress,
-                outcome: {
-                    status: 'failed',
-                    exitCode: exitResult.code,
-                    codexSessionId,
-                    codexPid,
-                    processExitConfirmed: true,
-                    usedResume,
-                    error: reason
-                }
-            };
-        }
-
-        let structured: CodexStructuredResult | undefined;
-        let rawStructured: unknown;
-        let planStructured: TaskPlan | undefined;
+        const model = options.model ?? DEFAULT_CODEX_MODEL;
+        let resuming = false;
         try {
-            const rawOut = (await fs.readFile(options.resultPath, 'utf8')).trim();
-            if (rawOut) {
-                try {
-                    const parsedJson = JSON.parse(rawOut) as unknown;
-                    rawStructured = parsedJson;
-                    if (isTaskPlanShape(parsedJson)) {
-                        planStructured = parsedJson;
-                    }
-                    if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
-                        structured = parsedJson as CodexStructuredResult;
-                    }
-                }
-                catch {
-                    rawStructured = rawOut;
-                    structured = { summary: rawOut };
-                }
+            const effort = options.reasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT;
+            await rpc.request('initialize', {
+                clientInfo: { name: 'branch-lens', title: 'BranchLens', version: '0.1.0' }, capabilities: { experimentalApi: true }
+            });
+            rpc.initialized();
+            const common = { model, sandbox: options.sandbox, approvalPolicy: 'never' };
+            type ThreadResult = { thread: { id: string } };
+            if (resumeId) {
+                rpc.threadId = resumeId;
+                resuming = true;
+                const { thread } = await rpc.request<ThreadResult>('thread/resume', { ...common, threadId: resumeId, cwd: options.worktreePath });
+                rpc.threadId = thread.id;
+                resuming = false;
             }
+            else {
+                const { thread } = await rpc.request<ThreadResult>('thread/start', {
+                    ...common, cwd: repoPath, ephemeral: false, config: { model_reasoning_effort: effort }
+                });
+                rpc.threadId = thread.id;
+                enqueue(() => options.onSessionId?.(thread.id));
+                await rpc.request('thread/name/set', { threadId: thread.id, name: `[枝镜] ${options.title || options.taskId}` });
+            }
+            const sandboxPolicy = options.sandbox === 'read-only'
+                ? { type: 'readOnly', networkAccess: false }
+                : { type: 'workspaceWrite', writableRoots: [options.worktreePath], networkAccess: false };
+            const { turn } = await rpc.request<{ turn: { id: string } }>('turn/start', {
+                threadId: rpc.threadId, cwd: options.worktreePath, model, effort, approvalPolicy: 'never', sandboxPolicy, outputSchema,
+                input: [{ type: 'text', text: options.prompt }, ...options.images.map(path => ({ type: 'localImage', path }))]
+            });
+            rpc.turnId = turn.id;
+            await rpc.waitForCompletion();
         }
-        catch {
+        catch (error) {
+            protocolError ??= error as Error;
         }
+        if (rpc.threadId && repoPath !== options.worktreePath && !active.cancelled && child.stdin.writable) {
+            // turn/start 会将 threads.cwd 记为 worktree，先卸载内存中的线程才能归位到主仓库。
+            try {
+                await rpc.request('thread/unsubscribe', { threadId: rpc.threadId });
+                await rpc.request('thread/resume', {
+                    threadId: rpc.threadId, cwd: repoPath, model, sandbox: 'read-only', approvalPolicy: 'never'
+                });
+            }
+            catch {}
+        }
+        child.stdin.end();
+        scheduleTermination();
+        const exit = await exited;
+        clearTimeout(shutdownTimer);
+        clearTimeout(timer);
+        const terminationError = await termination;
+        active.stop = undefined;
+        rpc.close();
+        await queue;
 
-        return {
-            hadWorkProgress,
-            outcome: {
-                status: 'succeeded',
-                exitCode: 0,
-                codexSessionId,
-                codexPid,
-                processExitConfirmed: true,
-                usedResume,
-                structured,
-                rawStructured,
-                planStructured
-            }
+        const outcome: CodexRunOutcome = {
+            status: 'failed', exitCode: exit.code, codexPid: pid, codexSessionId: rpc.threadId, usedResume: !!resumeId,
+            processExitConfirmed: !terminationError
         };
+        if (terminationError) {
+            outcome.terminationFailed = true;
+            outcome.status = active.cancelled ? 'cancelled' : 'failed';
+            outcome.error = `终止 Codex 进程树失败，已保留临时工作区：${terminationError.message}`;
+        }
+        else if (active.cancelled) outcome.status = 'cancelled';
+        else if (timedOut) outcome.error = `Codex 任务执行超时（超过 ${Math.max(1, Math.round(timeoutMs / 60000))} 分钟）`;
+        else if (exit.spawnError) {
+            outcome.error = (exit.spawnError as NodeJS.ErrnoException).code === 'ENOENT'
+                ? '未检测到 codex 命令，请先安装 Codex CLI'
+                : `启动 Codex 失败：${exit.spawnError.message}`;
+        }
+        else if (protocolError || exit.code !== 0) {
+            outcome.error = `Codex 执行失败：${protocolError?.message ?? `退出码 ${exit.code}`}${stderrText.trim() ? `\n${stderrText.trim()}` : ''}`;
+        }
+        else if (eventError) outcome.error = `保存任务事件失败：${eventError.message}`;
+        else {
+            try {
+                const text = rpc.finalMessage;
+                if (text?.trim()) {
+                    await fs.writeFile(options.resultPath, text, 'utf8');
+                    Object.assign(outcome, parseOutput(text.trim()));
+                }
+                else {
+                    // 追问复用 resultPath，仅有 MCP 完成意图的轮次不能沿用上轮结果。
+                    await fs.rm(options.resultPath, { force: true });
+                }
+                outcome.status = 'succeeded';
+            }
+            catch (error) {
+                outcome.error = `保存 Codex 结果失败：${(error as Error).message}`;
+            }
+        }
+        return { outcome, resumeFailed: resuming && !rpc.hadWorkProgress && !timedOut };
     }
+}
+
+function parseOutput(text: string): Pick<CodexRunOutcome, 'structured' | 'rawStructured' | 'planStructured'> {
+    let rawStructured: unknown;
+    try {
+        rawStructured = JSON.parse(text);
+    }
+    catch {
+        return { rawStructured: text, structured: { summary: text } };
+    }
+    if (!rawStructured || typeof rawStructured !== 'object' || Array.isArray(rawStructured)) return { rawStructured };
+    const obj = rawStructured as CodexStructuredResult;
+    const structured = {
+        ...obj,
+        summary: typeof obj.summary === 'string' ? obj.summary : undefined,
+        notes: typeof obj.notes === 'string' ? obj.notes : null,
+        needsHuman: typeof obj.needsHuman === 'string' ? obj.needsHuman : null
+    };
+    return { rawStructured, structured, planStructured: isTaskPlanShape(obj) ? obj : undefined };
 }

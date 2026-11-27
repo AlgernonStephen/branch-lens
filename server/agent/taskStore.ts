@@ -227,6 +227,12 @@ export class TaskStore {
         }
     }
 
+    async require(hash: string, id: string): Promise<AgentTask> {
+        const task = await this.get(hash, id);
+        if (!task) throw new HttpError(404, `任务「${id}」不存在`);
+        return task;
+    }
+
     async create(task: AgentTask): Promise<AgentTask> {
         const validHash = validateRepoHash(task.repoHash);
         const validId = validateTaskId(task.id);

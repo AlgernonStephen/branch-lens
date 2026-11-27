@@ -9,6 +9,17 @@ export async function git(repo: string, ...args: string[]) {
     return (await exec('git', ['-C', repo, ...args], { maxBuffer: 20 * 1024 * 1024 })).stdout.trimEnd();
 }
 
+export async function localBranchExists(repo: string, ref: string): Promise<boolean> {
+    try {
+        await git(repo, 'show-ref', '--verify', '--quiet', `refs/heads/${ref}`);
+        return true;
+    }
+    catch (error) {
+        if ((error as { code?: number }).code === 1) return false;
+        throw error;
+    }
+}
+
 export const repoHash = (repo: string) => createHash('sha1').update(repo).digest('hex').slice(0, 12);
 export function validRef(ref: string) {
     if (!ref || ref.startsWith('-') || /[\x00-\x20~^:?*\[\\]/.test(ref) || ref.includes('..') || ref.includes('@{'))

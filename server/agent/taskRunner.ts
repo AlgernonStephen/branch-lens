@@ -14,44 +14,31 @@
  */
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import path from 'node:path';
-import { DEFAULT_MAX_FOLLOW_UPS, dataHome, type ConfigStore } from '../store/configStore.js';
+import { DEFAULT_MAX_FOLLOW_UPS, type ConfigStore } from '../store/configStore.js';
 import type { EventBus } from '../events/bus.js';
 import type { InstancePool } from '../runner/pool.js';
 import type { RepoSessionStore } from '../runner/sessionStore.js';
 import { createRepoLock } from '../core/repoLock.js';
 import { probeProcessAlive, type ProcessProbeState } from '../core/processTree.js';
-import { git, inspectRepo, repoHash } from '../git/tree.js';
-import { deleteBranch, parseOptionalBoolean, validateBranchRef, type HygieneTestHooks } from '../git/hygiene.js';
+import { git, localBranchExists, repoHash } from '../git/tree.js';
+import { deleteBranch, validateBranchRef, type HygieneTestHooks } from '../git/hygiene.js';
+import { parseOptionalBoolean } from '../http/body.js';
 import { HttpError } from '../http/errors.js';
 import { CANCELLABLE_TASK_STATUSES, TERMINAL_TASK_STATUSES } from './stateMachine.js';
 import { TaskStore, validateTaskId } from './taskStore.js';
-import { generateContextBundle } from './contextBundle.js';
-import { sanitizePickedElements } from './pickedElement.js';
+import { executeTask, type QueuedTaskEntry } from './executeTask.js';
+import { parsePickedElements } from './pickedElement.js';
 import {
-    TaskWorkspaceError,
     assertTaskBranchPrefix,
     buildTaskBranchName,
-    commitFollowUpWorkspace,
-    commitTaskWorkspace,
-    createTaskWorktree,
     removeTaskWorktree,
     squashAcceptTaskBranch,
-    verifyWorktreeReadOnlyAndDiscard,
     type CreatedTaskWorkspace,
     type SquashAcceptOptions
 } from './taskWorkspace.js';
+import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './verify.js';
+import type { AgentAdapter } from './adapters/codex.js';
 import {
-    verifyTask,
-    type AnnotateForVerifyFn,
-    type DiscoverRoutesForVerifyFn
-} from './verify.js';
-import { getPromptFilePath, loadPromptTemplate, renderTemplate } from './prompts/loader.js';
-import type { AgentAdapter, CodexSandboxMode, CodexStructuredResult } from './adapters/codex.js';
-import { CODEX_MCP_PROMPT_ADDON } from '../mcp/codexArgs.js';
-import { isCurrentProcessRuntimeLive } from '../mcp/runtime.js';
-import {
-    normalizeVerification,
     type AcceptTaskRequest,
     type AcceptTaskResult,
     type AgentEventBrief,
@@ -60,34 +47,11 @@ import {
     type CreateTaskRequest,
     type FollowUpTaskRequest,
     type RejectTaskPlanRequest,
-    type TaskCompletionIntent,
     type TaskKind,
-    type TaskPlan,
-    type TaskStatus,
-    type TaskVerification
+    type TaskStatus
 } from '../types.js';
 
 const VALID_KINDS = new Set<TaskKind>(['visual-fix', 'code-change', 'cleanup', 'review']);
-
-const KIND_ADDONS: Record<TaskKind, string> = {
-    'visual-fix': '',
-    'code-change': '这是一个代码层面的改动任务。先通过搜索（rg）找出所有引用点，包括路由注册、导航菜单、i18n 文案、样式、测试、类型导出，在方案中逐条列出。删除代码时，要确认没有残留的 import 或引用，并保证 typecheck 和构建都能通过。',
-    cleanup: '这是一个清理任务，涉及删除文件。方案阶段必须列出每一个要删除的文件，以及判断它“可以删”的依据（例如没有任何引用）。不确定的文件放进 questions，不要删除。',
-    review: '对比当前目录（{{sourceRef}}）相对 {{baseRef}} 的改动，从视觉一致性、可访问性、响应式、性能这四个角度做审查，结合附图指出具体位置。不修改任何文件。'
-};
-
-type ExecutionStage = 'plan' | 'direct' | 'execute' | 'follow-up';
-
-interface QueuedTaskEntry {
-    stage: ExecutionStage;
-    repoPath: string;
-    repoHash: string;
-    taskId: string;
-    annotationCacheKey?: string;
-    followUpMessage?: string;
-    attachVerification?: boolean;
-    expectedOldBranchSha?: string;
-}
 
 export interface TaskCommitHooks {
     beforeLockCheck?: (taskId: string) => Promise<void>;
@@ -128,117 +92,11 @@ function generateTaskId(): string {
 }
 
 function deriveTitle(req: CreateTaskRequest): string {
-    const explicit = typeof req.title === 'string' ? req.title.trim() : '';
+    const explicit = req.title?.trim();
     if (explicit)
         return explicit.slice(0, 80);
-    const firstLine = req.instruction.trim().split(/\r?\n/)[0] || '视觉修改任务';
+    const firstLine = req.instruction.trim().split(/\r?\n/)[0];
     return firstLine.slice(0, 48);
-}
-
-async function detectTypecheckCommand(repoPath: string): Promise<string> {
-    try {
-        const pkg = JSON.parse(await fs.readFile(path.join(repoPath, 'package.json'), 'utf8')) as {
-            scripts?: Record<string, string>;
-        };
-        if (pkg.scripts?.typecheck)
-            return 'npm run typecheck';
-        if (pkg.scripts?.build)
-            return 'npm run build';
-    }
-    catch {
-    }
-    return 'npm run typecheck';
-}
-
-function formatPlanMarkdown(plan: TaskPlan | undefined, fallbackText?: string): string {
-    if (!plan) {
-        return fallbackText?.trim() || 'Codex 未输出结构化方案正文';
-    }
-    const lines: string[] = [];
-    lines.push(`## 方案概要`);
-    lines.push(plan.summary || '（无概要）');
-    if (plan.steps.length > 0) {
-        lines.push('', '## 修改步骤');
-        plan.steps.forEach((step, idx) => {
-            const regionTag = step.regionId !== null && step.regionId !== undefined ? `[区域 ${step.regionId}] ` : '';
-            lines.push(`${idx + 1}. **${regionTag}${step.action}**：${step.detail}`);
-        });
-    }
-    if (plan.files.length > 0) {
-        lines.push('', '## 计划涉及文件');
-        for (const f of plan.files) {
-            lines.push(`- \`${f.path}\`（${f.change}）`);
-        }
-    }
-    if (plan.risks.length > 0) {
-        lines.push('', '## 潜在风险');
-        for (const r of plan.risks) {
-            lines.push(`- ${r}`);
-        }
-    }
-    if (plan.questions.length > 0) {
-        lines.push('', '## 待确认问题');
-        for (const q of plan.questions) {
-            lines.push(`- ${q}`);
-        }
-    }
-    lines.push('', `> 置信度：${plan.confidence}`);
-    return lines.join('\n');
-}
-
-async function filterExistingPaths(paths: string[] | undefined): Promise<string[]> {
-    if (!paths || paths.length === 0)
-        return [];
-    const out: string[] = [];
-    for (const p of paths) {
-        try {
-            await fs.access(p);
-            out.push(p);
-        }
-        catch {
-        }
-    }
-    return out;
-}
-
-/**
- * 合并 Codex `-o` 结构化结果与运行期 MCP `complete_task` 记录的 `completionIntent`：
- * 两者均存在时以 `-o` 结构化结果为准，`completionIntent` 作为补充字段合入。
- */
-function mergeTaskOutcome(
-    structured?: CodexStructuredResult,
-    intent?: TaskCompletionIntent | null
-): { summary: string | null; notes: string | null; needsHuman: string | null } {
-    const structuredSummary = typeof structured?.summary === 'string' ? structured.summary.trim() : '';
-    const intentSummary = typeof intent?.summary === 'string' ? intent.summary.trim() : '';
-    const summary = structuredSummary || intentSummary || null;
-
-    const structuredNotes = typeof structured?.notes === 'string' ? structured.notes.trim() : '';
-    const noteParts: string[] = [];
-    if (structuredNotes) {
-        noteParts.push(structuredNotes);
-    }
-    if (structuredSummary && intentSummary && intentSummary !== structuredSummary && !structuredSummary.includes(intentSummary)) {
-        noteParts.push(`MCP 完成补充：${intentSummary}`);
-    }
-    const notes = noteParts.length > 0 ? noteParts.join('\n\n') : null;
-
-    const structuredNeedsHuman = typeof structured?.needsHuman === 'string' ? structured.needsHuman.trim() : '';
-    const intentNeedsHuman = typeof intent?.needsHuman === 'string' ? intent.needsHuman.trim() : '';
-    let needsHuman: string | null = null;
-    if (
-        structuredNeedsHuman
-        && intentNeedsHuman
-        && intentNeedsHuman !== structuredNeedsHuman
-        && !structuredNeedsHuman.includes(intentNeedsHuman)
-    ) {
-        needsHuman = `${structuredNeedsHuman}\n（MCP 补充：${intentNeedsHuman}）`;
-    }
-    else {
-        needsHuman = structuredNeedsHuman || intentNeedsHuman || null;
-    }
-
-    return { summary, notes, needsHuman };
 }
 
 export class TaskRunner {
@@ -247,25 +105,8 @@ export class TaskRunner {
     private readonly bus: EventBus;
     private readonly adapter: AgentAdapter;
     private readonly pool?: InstancePool;
-    private readonly sessionStore?: RepoSessionStore;
-    private readonly defaultMaxConcurrent: number;
-    private readonly overrideTimeoutMs?: number;
-    private readonly cancelGraceMs?: number;
-    private readonly onRepoMutated?: () => Promise<void>;
-    private readonly createWorktreeFn: (
-        repo: string,
-        taskId: string,
-        sourceRef: string,
-        copyFiles?: string[]
-    ) => Promise<CreatedTaskWorkspace>;
-    private readonly removeWorktreeFn: (repo: string, worktreePath: string) => Promise<void>;
-    private readonly probeProcessFn: (pid: number | undefined | null) => Promise<ProcessProbeState>;
-    private readonly verifyAnnotateFn?: AnnotateForVerifyFn;
-    private readonly verifyDiscoverRoutesFn?: DiscoverRoutesForVerifyFn;
-    private readonly verifyCheckOtherRoutes?: boolean;
-    private readonly commitHooks?: TaskCommitHooks;
-    private readonly squashAcceptOptions?: SquashAcceptOptions;
-    private readonly hygieneHooks?: HygieneTestHooks;
+    private readonly removeWorktreeFn: NonNullable<TaskRunnerOptions['removeWorktreeFn']>;
+    private readonly probeProcessFn: NonNullable<TaskRunnerOptions['probeProcessFn']>;
     /** 每任务独立 FIFO 互斥锁（key 为 `task:<id>`），始终作为叶子锁不嵌套获取 repoLock */
     private readonly withTaskLock = createRepoLock(key => key);
 
@@ -274,29 +115,16 @@ export class TaskRunner {
     private cancelling = new Set<string>();
     private cleaning = new Set<string>();
     private drainPromise: Promise<void> | null = null;
-    private drainRequested = false;
     private startupRecovery: Promise<number> | null = null;
 
-    constructor(options: TaskRunnerOptions) {
+    constructor(private readonly options: TaskRunnerOptions) {
         this.store = options.store;
         this.taskStore = options.taskStore;
         this.bus = options.bus;
         this.adapter = options.adapter;
         this.pool = options.pool;
-        this.sessionStore = options.sessionStore;
-        this.defaultMaxConcurrent = options.maxConcurrent ?? 2;
-        this.overrideTimeoutMs = options.timeoutMs;
-        this.cancelGraceMs = options.cancelGraceMs;
-        this.onRepoMutated = options.onRepoMutated;
-        this.createWorktreeFn = options.createWorktreeFn ?? createTaskWorktree;
         this.removeWorktreeFn = options.removeWorktreeFn ?? removeTaskWorktree;
-        this.probeProcessFn = options.probeProcessFn ?? (pid => probeProcessAlive(pid));
-        this.verifyAnnotateFn = options.verifyAnnotateFn;
-        this.verifyDiscoverRoutesFn = options.verifyDiscoverRoutesFn;
-        this.verifyCheckOtherRoutes = options.verifyCheckOtherRoutes;
-        this.commitHooks = options.commitHooks;
-        this.squashAcceptOptions = options.squashAcceptOptions;
-        this.hygieneHooks = options.hygieneHooks;
+        this.probeProcessFn = options.probeProcessFn ?? probeProcessAlive;
     }
 
     get activeCount(): number {
@@ -309,7 +137,10 @@ export class TaskRunner {
 
     ensureRecovered(): Promise<number> {
         if (!this.startupRecovery) {
-            this.startupRecovery = this.taskStore.recoverInterrupted().catch(() => 0);
+            this.startupRecovery = this.taskStore.recoverInterrupted().catch(error => {
+                this.startupRecovery = null;
+                throw error;
+            });
         }
         return this.startupRecovery;
     }
@@ -342,9 +173,6 @@ export class TaskRunner {
 
     async createTask(repoPath: string, req: CreateTaskRequest): Promise<AgentTask> {
         await this.ensureRecovered();
-        if (!req || typeof req !== 'object') {
-            throw new HttpError(400, '请求体必须为合法的任务对象');
-        }
         if (!VALID_KINDS.has(req.kind)) {
             throw new HttpError(400, '无效的任务类型（kind）');
         }
@@ -389,26 +217,14 @@ export class TaskRunner {
         const title = deriveTitle(req);
         const plannedBranch = req.kind === 'review' ? '' : buildTaskBranchName(id, title);
         const now = new Date().toISOString();
-        const previewInst = this.pool?.instances.get(sourceRef);
-        const preValidationRoot = previewInst?.status === 'ready' && previewInst.worktreePath
-            ? previewInst.worktreePath
-            : root;
-        const sanitizedPickedElements = req.context?.pickedElements !== undefined
-            ? await sanitizePickedElements(req.context.pickedElements, [preValidationRoot])
-            : undefined;
-
+        const { pickedElements, ...context } = req.context ?? {};
+        const picked = parsePickedElements(pickedElements);
         const nextContext = {
-            ...(req.context || {}),
-            ...(validatedCompareWith ? { compareWith: validatedCompareWith } : {})
+            ...context,
+            ...(validatedCompareWith ? { compareWith: validatedCompareWith } : {}),
+            // draft 尚无任务检出目录，保留元素和路由，源码候选随队列交给实际 worktree 校验。
+            ...(picked.length ? { pickedElements: picked.map(({ source, ...element }) => element) } : {})
         };
-        if (sanitizedPickedElements !== undefined) {
-            if (sanitizedPickedElements.length > 0) {
-                nextContext.pickedElements = sanitizedPickedElements;
-            }
-            else {
-                delete nextContext.pickedElements;
-            }
-        }
 
         const task: AgentTask = {
             id,
@@ -442,6 +258,7 @@ export class TaskRunner {
             repoPath: root,
             repoHash: hash,
             taskId: id,
+            pickedElements: picked,
             annotationCacheKey: req.annotationCacheKey
         });
         void this.drainQueue();
@@ -463,13 +280,9 @@ export class TaskRunner {
         if (req.editedPlan !== undefined && typeof req.editedPlan !== 'string') {
             throw new HttpError(400, 'editedPlan 必须为字符串');
         }
-        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
         const updated = await this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (current.status !== 'awaiting') {
                 throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅 awaiting 状态允许确认执行`);
             }
@@ -492,7 +305,7 @@ export class TaskRunner {
 
         this.queue.push({
             stage: 'execute',
-            repoPath: root,
+            repoPath,
             repoHash: hash,
             taskId: id
         });
@@ -515,13 +328,9 @@ export class TaskRunner {
             throw new HttpError(400, '请提供方案修改反馈（feedback）');
         }
         const feedback = req.feedback.trim();
-        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
         const updated = await this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (current.status !== 'awaiting') {
                 throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅 awaiting 状态允许打回重做方案`);
             }
@@ -540,7 +349,7 @@ export class TaskRunner {
 
         this.queue.push({
             stage: 'plan',
-            repoPath: root,
+            repoPath,
             repoHash: hash,
             taskId: id
         });
@@ -567,60 +376,45 @@ export class TaskRunner {
             ? true
             : parseOptionalBoolean(req.attachVerification, 'attachVerification');
 
-        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
         const agentCfg = await this.store.effectiveAgent();
         const maxFollowUps = agentCfg.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS;
 
-        // 预先在锁外读取并检查准备条件（采纳/拒绝进行中直接拦截 409；锁内会再次原子复核状态机）
-        const preTask = await this.taskStore.get(hash, id);
-        if (!preTask) {
-            throw new HttpError(404, `任务「${id}」不存在`);
-        }
-        if (preTask.status === 'accepting' || preTask.status === 'rejecting') {
-            throw new HttpError(409, `任务「${id}」正在${preTask.status === 'accepting' ? '采纳' : '拒绝'}处理中，无法发起追问`);
-        }
-        if (preTask.status !== 'done' && preTask.status !== 'failed') {
-            throw new HttpError(409, `任务「${id}」当前状态为 ${preTask.status}，仅已完成（done）或失败（failed）任务支持追问`);
-        }
-        if (!preTask.taskBranch || !preTask.taskBranch.startsWith('bl/task-')) {
-            throw new HttpError(409, '该任务未生成可继续修改的任务分支，无法发起追问');
-        }
-        if (!preTask.worktreePath) {
-            throw new HttpError(409, '该任务的临时工作区已清理，无法在原工作区继续追问');
-        }
-        try {
-            await fs.access(preTask.worktreePath);
-        }
-        catch {
-            throw new HttpError(409, '任务临时工作区目录不存在，无法发起追问');
-        }
-        let expectedOldBranchSha = preTask.taskBranchSha || '';
-        if (!expectedOldBranchSha) {
-            try {
-                expectedOldBranchSha = await git(root, 'rev-parse', '--verify', `refs/heads/${preTask.taskBranch}`);
-            }
-            catch {
-                throw new HttpError(409, `任务分支「${preTask.taskBranch}」已不存在，无法发起追问`);
-            }
-        }
-
-        const updated = await this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+        const { updated, expectedOldBranchSha } = await this.withTaskLock(`task:${id}`, async () => {
+            const current = await this.taskStore.require(hash, id);
             if (current.status === 'accepting' || current.status === 'rejecting') {
                 throw new HttpError(409, `任务「${id}」正在${current.status === 'accepting' ? '采纳' : '拒绝'}处理中，无法发起追问`);
             }
             if (current.status !== 'done' && current.status !== 'failed') {
                 throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅已完成（done）或失败（failed）任务支持追问`);
             }
+            if (!current.taskBranch.startsWith('bl/task-')) {
+                throw new HttpError(409, '该任务未生成可继续修改的任务分支，无法发起追问');
+            }
+            if (this.cleaning.has(id)) throw new HttpError(409, '正在清理临时工作区，无法发起追问');
+            if (!current.worktreePath) {
+                throw new HttpError(409, '该任务的临时工作区已清理，无法在原工作区继续追问');
+            }
+            try {
+                await fs.access(current.worktreePath);
+            }
+            catch {
+                throw new HttpError(409, '任务临时工作区目录不存在，无法发起追问');
+            }
+            let expectedOldBranchSha = current.taskBranchSha || '';
+            if (!expectedOldBranchSha) {
+                try {
+                    expectedOldBranchSha = await git(repoPath, 'rev-parse', '--verify', `refs/heads/${current.taskBranch}`);
+                }
+                catch {
+                    throw new HttpError(409, `任务分支「${current.taskBranch}」已不存在，无法发起追问`);
+                }
+            }
             const usedFollowUps = current.followUpCount ?? 0;
             if (usedFollowUps >= maxFollowUps) {
                 throw new HttpError(409, `已达到单任务追问次数上限（${maxFollowUps} 次），请采纳或重新创建任务`);
             }
             this.cancelling.delete(id);
-            return this.updateAndEmitUnlocked(
+            const updated = await this.updateAndEmitUnlocked(
                 hash,
                 id,
                 {
@@ -631,11 +425,12 @@ export class TaskRunner {
                 },
                 `发起第 ${usedFollowUps + 1} 轮追问`
             );
+            return { updated, expectedOldBranchSha };
         });
 
         this.queue.push({
             stage: 'follow-up',
-            repoPath: root,
+            repoPath,
             repoHash: hash,
             taskId: id,
             followUpMessage: message,
@@ -661,14 +456,10 @@ export class TaskRunner {
         if (strategy !== 'squash') {
             throw new HttpError(400, '采纳策略（strategy）目前仅支持 squash');
         }
-        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
         // 1. 在 task:<id> 锁内先持久化迁移 done → accepting，阻断并发追问 / 重复采纳 / 拒绝 / 取消
         const snapshot = await this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (current.status === 'accepting' || current.status === 'rejecting') {
                 throw new HttpError(409, `任务「${id}」正在${current.status === 'accepting' ? '采纳' : '拒绝'}处理中，请稍候`);
             }
@@ -697,12 +488,12 @@ export class TaskRunner {
         let squash: Awaited<ReturnType<typeof squashAcceptTaskBranch>>;
         try {
             squash = await squashAcceptTaskBranch(
-                root,
+                repoPath,
                 id,
                 snapshot.sourceRef,
                 snapshot.taskBranch,
                 commitMessage,
-                this.squashAcceptOptions
+                this.options.squashAcceptOptions
             );
         }
         catch (err) {
@@ -732,7 +523,7 @@ export class TaskRunner {
                 warnings.push(msg);
             }
             else {
-                const cleanup = await this.cleanupTaskWorktree(root, snapshot.worktreePath);
+                const cleanup = await this.cleanupTaskWorktree(repoPath, snapshot.worktreePath);
                 remainingWorktreePath = cleanup.worktreePath;
                 if (cleanup.cleanupError) {
                     cleanupError = cleanup.cleanupError;
@@ -743,37 +534,15 @@ export class TaskRunner {
 
         let deletedBranch: string | undefined;
         try {
-            const pub = await this.store.public();
-            const branchExists = await this.localBranchExists(root, snapshot.taskBranch);
-            if (branchExists) {
-                if (this.pool) {
-                    await deleteBranch(
-                        root,
-                        { ref: snapshot.taskBranch, force: true, deleteRemote: false },
-                        {
-                            pool: this.pool,
-                            baseBranchOverride: pub.repoConfig.baseBranch,
-                            onRepoMutated: this.onRepoMutated,
-                            hooks: this.hygieneHooks
-                        }
-                    );
-                }
-                else {
-                    await git(root, 'branch', '-D', '--', snapshot.taskBranch);
-                    await this.onRepoMutated?.();
-                }
-                deletedBranch = snapshot.taskBranch;
-            }
-            else {
-                await this.onRepoMutated?.();
-            }
+            if (await this.deleteTaskBranch(repoPath, snapshot.taskBranch)) deletedBranch = snapshot.taskBranch;
+            else await this.options.onRepoMutated?.();
         }
         catch (err) {
             const msg = `清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`;
             cleanupError = cleanupError ? `${cleanupError}；${msg}` : msg;
             warnings.push(msg);
             // squash 已实际推进源分支，即使后续删除任务分支失败也要刷新仓库树状态
-            await this.onRepoMutated?.().catch(() => {});
+            await this.options.onRepoMutated?.().catch(() => {});
         }
 
         const acceptedTask = await this.lockedUpdate(
@@ -803,14 +572,10 @@ export class TaskRunner {
     async rejectTask(repoPath: string, hash: string, rawId: string): Promise<AgentTask> {
         await this.ensureRecovered();
         const id = validateTaskId(rawId);
-        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
         // 1. 在 task:<id> 锁内先持久化迁移 done/failed → rejecting，阻断并发追问/采纳/取消
         const { snapshot, previousStatus } = await this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (current.status === 'accepting' || current.status === 'rejecting') {
                 throw new HttpError(409, `任务「${id}」正在${current.status === 'accepting' ? '采纳' : '拒绝'}处理中，请稍候`);
             }
@@ -842,7 +607,7 @@ export class TaskRunner {
         const errors: string[] = [];
 
         if (snapshot.worktreePath) {
-            const cleanup = await this.cleanupTaskWorktree(root, snapshot.worktreePath);
+            const cleanup = await this.cleanupTaskWorktree(repoPath, snapshot.worktreePath);
             remainingWorktreePath = cleanup.worktreePath;
             if (cleanup.cleanupError) {
                 errors.push(cleanup.cleanupError);
@@ -851,31 +616,11 @@ export class TaskRunner {
 
         // 仅在临时工作区清理未报错时才删除任务分支，确保任意失败回退到 done/failed 时绝不丢失任务分支
         if (errors.length === 0 && snapshot.taskBranch) {
-            const branchExists = await this.localBranchExists(root, snapshot.taskBranch);
-            if (branchExists) {
-                try {
-                    const pub = await this.store.public();
-                    if (this.pool) {
-                        await deleteBranch(
-                            root,
-                            { ref: snapshot.taskBranch, force: true, deleteRemote: false },
-                            {
-                                pool: this.pool,
-                                baseBranchOverride: pub.repoConfig.baseBranch,
-                                onRepoMutated: this.onRepoMutated,
-                                hooks: this.hygieneHooks
-                            }
-                        );
-                    }
-                    else {
-                        await git(root, 'branch', '-D', '--', snapshot.taskBranch);
-                        await this.onRepoMutated?.();
-                    }
-                    repoMutated = true;
-                }
-                catch (err) {
-                    errors.push(`清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`);
-                }
+            try {
+                repoMutated = await this.deleteTaskBranch(repoPath, snapshot.taskBranch);
+            }
+            catch (error) {
+                errors.push(`清理任务分支「${snapshot.taskBranch}」失败：${error instanceof Error ? error.message : String(error)}`);
             }
         }
 
@@ -909,19 +654,25 @@ export class TaskRunner {
         );
 
         if (!repoMutated) {
-            await this.onRepoMutated?.().catch(() => {});
+            await this.options.onRepoMutated?.().catch(() => {});
         }
         return rejectedTask;
     }
 
-    private async localBranchExists(root: string, ref: string): Promise<boolean> {
-        try {
-            await git(root, 'show-ref', '--verify', '--quiet', `refs/heads/${ref}`);
-            return true;
+    private async deleteTaskBranch(repoPath: string, ref: string): Promise<boolean> {
+        if (!await localBranchExists(repoPath, ref)) return false;
+        if (this.pool) {
+            const { repoConfig } = await this.store.public();
+            await deleteBranch(repoPath, { ref, force: true, deleteRemote: false }, {
+                pool: this.pool, baseBranchOverride: repoConfig.baseBranch,
+                onRepoMutated: this.options.onRepoMutated, hooks: this.options.hygieneHooks
+            });
         }
-        catch {
-            return false;
+        else {
+            await git(repoPath, 'branch', '-D', '--', ref);
+            await this.options.onRepoMutated?.();
         }
+        return true;
     }
 
     /**
@@ -933,10 +684,7 @@ export class TaskRunner {
         const id = validateTaskId(rawId);
 
         const decision = await this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (current.status === 'committing') {
                 throw new HttpError(409, '任务正在提交结果，无法取消');
             }
@@ -949,65 +697,24 @@ export class TaskRunner {
 
             // 1. 尚在等待队列中（未启动）→ 直接出队并写入 cancelled
             const queueIndex = this.queue.findIndex(item => item.repoHash === hash && item.taskId === id);
-            if (queueIndex !== -1) {
-                const queuedEntry = this.queue.splice(queueIndex, 1)[0];
-                return {
-                    immediate: null as AgentTask | null,
-                    cleanupQueuedWt: current.worktreePath,
-                    cleanupRepoPath: repoPath || queuedEntry.repoPath,
-                    runningPromise: undefined as Promise<void> | undefined,
-                    wasAwaitingOrQueued: true
-                };
+            if (queueIndex !== -1 || current.status === 'awaiting') {
+                const queued = queueIndex !== -1 ? this.queue.splice(queueIndex, 1)[0] : undefined;
+                const repo = repoPath ?? queued?.repoPath;
+                const cleanup = current.worktreePath && repo
+                    ? await this.cleanupTaskWorktree(repo, current.worktreePath)
+                    : { worktreePath: current.worktreePath, cleanupError: null };
+                const task = await this.updateAndEmitUnlocked(hash, id, {
+                    ...cleanup, status: 'cancelled', processExitConfirmed: true, error: '任务已取消'
+                }, '任务已取消');
+                return { queued: true as const, task };
             }
 
-            // 2. 等待用户确认方案（awaiting）→ 无活跃子进程，直接释放工作区并取消
-            if (current.status === 'awaiting' && !this.running.has(id)) {
-                return {
-                    immediate: null as AgentTask | null,
-                    cleanupQueuedWt: current.worktreePath,
-                    cleanupRepoPath: repoPath,
-                    runningPromise: undefined as Promise<void> | undefined,
-                    wasAwaitingOrQueued: true
-                };
-            }
-
-            // 3. 处于运行中/规划中/验收中：在任务锁内登记取消标记，释放锁后终止进程并等待执行协程落盘
             this.cancelling.add(id);
-            this.commitHooks?.onCancelRegistered?.(id);
-            return {
-                immediate: null as AgentTask | null,
-                cleanupQueuedWt: null as string | null,
-                cleanupRepoPath: repoPath,
-                runningPromise: this.running.get(id),
-                wasAwaitingOrQueued: false
-            };
+            this.options.commitHooks?.onCancelRegistered?.(id);
+            return { queued: false as const, running: this.running.get(id) };
         });
 
-        if (decision.immediate) {
-            return decision.immediate;
-        }
-
-        if (decision.wasAwaitingOrQueued) {
-            let wtPath: string | null = decision.cleanupQueuedWt;
-            let cleanupError: string | null = null;
-            if (wtPath && decision.cleanupRepoPath) {
-                const cleanup = await this.cleanupTaskWorktree(decision.cleanupRepoPath, wtPath);
-                wtPath = cleanup.worktreePath;
-                cleanupError = cleanup.cleanupError;
-            }
-            return this.lockedUpdate(
-                hash,
-                id,
-                {
-                    status: 'cancelled',
-                    worktreePath: wtPath,
-                    cleanupError,
-                    processExitConfirmed: true,
-                    error: '任务已取消'
-                },
-                '任务已取消'
-            );
-        }
+        if (decision.queued) return decision.task;
 
         let terminationError: Error | null = null;
         try {
@@ -1017,15 +724,10 @@ export class TaskRunner {
             terminationError = error instanceof Error ? error : new Error(String(error));
         }
 
-        if (decision.runningPromise) {
-            await decision.runningPromise;
-        }
+        await decision.running;
 
         return this.withTaskLock(`task:${id}`, async () => {
-            const latest = await this.taskStore.get(hash, id);
-            if (!latest) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const latest = await this.taskStore.require(hash, id);
             if (terminationError) {
                 const msg = `终止任务进程树失败，已保留临时工作区：${terminationError.message}`;
                 if (latest.processExitConfirmed !== false || !latest.cleanupError) {
@@ -1079,13 +781,9 @@ export class TaskRunner {
     ): Promise<AgentTask> {
         await this.ensureRecovered();
         const id = validateTaskId(rawId);
-        const root = await git(repoPath, 'rev-parse', '--show-toplevel');
 
         const prep = await this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (
                 current.status === 'running'
                 || current.status === 'planning'
@@ -1133,16 +831,14 @@ export class TaskRunner {
             };
         });
 
-        if (prep.doneTask || (!prep.wtPath && !prep.branchToDelete)) {
-            return prep.doneTask!;
-        }
+        if (prep.doneTask) return prep.doneTask;
 
         let remainingWtPath = prep.wtPath;
 
         try {
             // 1. 先清理残留临时 worktree（统一经由 cleanupTaskWorktree，先停止预览再删 worktree）
             if (prep.wtPath) {
-                const cleanup = await this.cleanupTaskWorktree(root, prep.wtPath);
+                const cleanup = await this.cleanupTaskWorktree(repoPath, prep.wtPath);
                 remainingWtPath = cleanup.worktreePath;
                 if (cleanup.cleanupError) {
                     await this.lockedUpdate(hash, id, {
@@ -1156,26 +852,7 @@ export class TaskRunner {
             // 2. 对于 accepted / rejected 任务，再复用 hygiene 清理残留的 bl/task-* 分支（绝不重复合并）
             if (prep.branchToDelete) {
                 try {
-                    const branchExists = await this.localBranchExists(root, prep.branchToDelete);
-                    if (branchExists) {
-                        const pub = await this.store.public();
-                        if (this.pool) {
-                            await deleteBranch(
-                                root,
-                                { ref: prep.branchToDelete, force: true, deleteRemote: false },
-                                {
-                                    pool: this.pool,
-                                    baseBranchOverride: pub.repoConfig.baseBranch,
-                                    onRepoMutated: this.onRepoMutated,
-                                    hooks: this.hygieneHooks
-                                }
-                            );
-                        }
-                        else {
-                            await git(root, 'branch', '-D', '--', prep.branchToDelete);
-                            await this.onRepoMutated?.();
-                        }
-                    }
+                    await this.deleteTaskBranch(repoPath, prep.branchToDelete);
                 }
                 catch (error) {
                     const detail = error instanceof Error ? error.message : String(error);
@@ -1243,16 +920,8 @@ export class TaskRunner {
     ): Promise<{ taskId: string; event: AgentEventBrief }> {
         await this.ensureRecovered();
         const id = validateTaskId(rawId);
-        const cleanText = typeof text === 'string' ? text.trim().slice(0, 500) : '';
-        if (!cleanText) {
-            throw new HttpError(400, '请提供非空的进度文本（text）');
-        }
-
         return this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (current.status !== 'running') {
                 throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅运行中（running）的任务可汇报进度`);
             }
@@ -1260,8 +929,8 @@ export class TaskRunner {
             const event = await this.taskStore.appendEvent(
                 hash,
                 id,
-                JSON.stringify({ type: 'mcp.progress', ts, text: cleanText }),
-                { ts, kind: 'status', text: cleanText }
+                JSON.stringify({ type: 'mcp.progress', ts, text }),
+                { ts, kind: 'status', text }
             );
             this.bus.emit({ type: 'task:log', data: { taskId: id, event } });
             return { taskId: id, event };
@@ -1271,7 +940,7 @@ export class TaskRunner {
     /**
      * MCP `complete_task`：仅允许作用于 `running` 状态任务，只记录“完成意图”（`completionIntent`）
      * 并写入带 seq 的事件日志，绝不立即提交或改动工作区；
-     * 提交、视觉验收与清理统一由执行流程在确认 Codex 进程退出后合并 `-o` 与 `completionIntent` 完成。
+     * 执行流程在确认 Codex 进程退出后合并本轮输出与 `completionIntent`，随后提交、验收并清理。
      */
     async completeMcpTask(
         hash: string,
@@ -1281,19 +950,8 @@ export class TaskRunner {
     ): Promise<AgentTask> {
         await this.ensureRecovered();
         const id = validateTaskId(rawId);
-        const cleanSummary = typeof summary === 'string' ? summary.trim() : '';
-        if (!cleanSummary) {
-            throw new HttpError(400, '请提供中文完成总结（summary）');
-        }
-        const cleanNeedsHuman = typeof needsHuman === 'string' && needsHuman.trim()
-            ? needsHuman.trim()
-            : null;
-
         return this.withTaskLock(`task:${id}`, async () => {
-            const current = await this.taskStore.get(hash, id);
-            if (!current) {
-                throw new HttpError(404, `任务「${id}」不存在`);
-            }
+            const current = await this.taskStore.require(hash, id);
             if (current.status !== 'running') {
                 throw new HttpError(409, `任务「${id}」当前状态为 ${current.status}，仅运行中（running）的任务可标记完成`);
             }
@@ -1304,23 +962,23 @@ export class TaskRunner {
                 JSON.stringify({
                     type: 'mcp.complete_task',
                     ts: reportedAt,
-                    summary: cleanSummary,
-                    needsHuman: cleanNeedsHuman
+                    summary,
+                    needsHuman
                 }),
                 {
                     ts: reportedAt,
                     kind: 'message',
-                    text: cleanNeedsHuman
-                        ? `已通过 MCP 记录完成意图：${cleanSummary}（需人工决定：${cleanNeedsHuman}）`
-                        : `已通过 MCP 记录完成意图：${cleanSummary}`
+                    text: needsHuman
+                        ? `已通过 MCP 记录完成意图：${summary}（需人工决定：${needsHuman}）`
+                        : `已通过 MCP 记录完成意图：${summary}`
                 }
             );
             this.bus.emit({ type: 'task:log', data: { taskId: id, event } });
 
             return this.updateAndEmitUnlocked(hash, id, {
                 completionIntent: {
-                    summary: cleanSummary,
-                    needsHuman: cleanNeedsHuman,
+                    summary,
+                    needsHuman,
                     reportedAt
                 }
             });
@@ -1366,35 +1024,32 @@ export class TaskRunner {
     private async getMaxConcurrent(): Promise<number> {
         try {
             const cfg = await this.store.effectiveAgent();
-            const configured = cfg.maxConcurrentTasks ?? this.defaultMaxConcurrent;
-            return Number.isFinite(configured) && configured >= 1 ? Math.floor(configured) : this.defaultMaxConcurrent;
+            const configured = cfg.maxConcurrentTasks ?? (this.options.maxConcurrent ?? 2);
+            return Number.isFinite(configured) && configured >= 1 ? Math.floor(configured) : (this.options.maxConcurrent ?? 2);
         }
         catch {
-            return Math.max(1, this.defaultMaxConcurrent);
+            return Math.max(1, (this.options.maxConcurrent ?? 2));
         }
     }
 
     private drainQueue(): Promise<void> {
-        if (this.drainPromise) {
-            this.drainRequested = true;
-            return this.drainPromise;
-        }
+        if (this.drainPromise) return this.drainPromise;
+        if (!this.queue.length) return Promise.resolve();
         this.drainPromise = (async () => {
             try {
-                let limit = Math.max(1, this.defaultMaxConcurrent);
-                do {
-                    this.drainRequested = false;
-                    limit = await this.getMaxConcurrent();
-                    while (this.running.size < limit && this.queue.length > 0) {
-                        const next = this.queue.shift()!;
-                        const p = this.executeEntry(next).finally(() => {
-                            this.running.delete(next.taskId);
-                            this.cancelling.delete(next.taskId);
-                            void this.drainQueue();
-                        });
-                        this.running.set(next.taskId, p);
-                    }
-                } while (this.drainRequested && this.queue.length > 0 && this.running.size < limit);
+                const limit = await this.getMaxConcurrent();
+                while (this.running.size < limit && this.queue.length) {
+                    const next = this.queue[0];
+                    if (this.running.has(next.taskId)) break;
+                    this.queue.shift();
+                    const worker = this.executeEntry(next).finally(() => {
+                        this.running.delete(next.taskId);
+                        this.cancelling.delete(next.taskId);
+                        void this.drainQueue();
+                    });
+                    this.running.set(next.taskId, worker);
+                    worker.catch(error => console.error('保存任务执行结果失败：', error));
+                }
             }
             finally {
                 this.drainPromise = null;
@@ -1403,771 +1058,13 @@ export class TaskRunner {
         return this.drainPromise;
     }
 
-    private async runAutoVerification(
-        repoPath: string,
-        hash: string,
-        taskId: string,
-        verifyingTask: AgentTask
-    ): Promise<TaskVerification> {
-        if (!this.pool && !this.verifyAnnotateFn && (verifyingTask.context?.regions?.length ?? 0) > 0) {
-            const reason = '预览实例池未初始化，已跳过自动视觉验收';
-            return {
-                skipped: true,
-                reason,
-                passed: true,
-                hitRegions: [],
-                sideEffects: [],
-                note: reason,
-                verifiedAt: new Date().toISOString()
-            };
-        }
-        try {
-            return await verifyTask(repoPath, verifyingTask, {
-                pool: this.pool!,
-                store: this.store,
-                sessionStore: this.sessionStore,
-                annotateFn: this.verifyAnnotateFn,
-                discoverRoutesFn: this.verifyDiscoverRoutesFn,
-                checkOtherRoutes: this.verifyCheckOtherRoutes,
-                onProgress: (message) => {
-                    void this.taskStore.appendEvent(
-                        hash,
-                        taskId,
-                        JSON.stringify({ type: 'branch_lens.verify', message }),
-                        { ts: new Date().toISOString(), kind: 'status', text: message }
-                    ).then((stored) => {
-                        this.bus.emit({ type: 'task:log', data: { taskId, event: stored } });
-                    }).catch(() => {});
-                }
-            });
-        }
-        catch (err) {
-            const detail = err instanceof Error ? err.message : String(err);
-            const reason = `自动视觉验收执行失败：${detail}`;
-            return {
-                skipped: true,
-                reason,
-                passed: false,
-                hitRegions: [],
-                sideEffects: [],
-                note: reason,
-                verifiedAt: new Date().toISOString()
-            };
-        }
-    }
-
-    private async buildKindAddon(repoPath: string, task: AgentTask, baseBranch: string): Promise<string> {
-        const raw = KIND_ADDONS[task.kind] || '';
-        if (!raw)
-            return '';
-        return renderTemplate(raw, {
-            sourceRef: task.sourceRef,
-            baseRef: baseBranch
+    private executeEntry(entry: QueuedTaskEntry) {
+        const { taskId, repoHash } = entry;
+        return executeTask(entry, this.options, {
+            lock: fn => this.withTaskLock(`task:${taskId}`, fn),
+            update: (patch, message) => this.updateAndEmitUnlocked(repoHash, taskId, patch, message),
+            cleanup: path => this.cleanupTaskWorktree(entry.repoPath, path),
+            isCancelling: () => this.cancelling.has(taskId)
         });
-    }
-
-    private async executeEntry(entry: QueuedTaskEntry): Promise<void> {
-        const { stage, repoPath, repoHash: hash, taskId, annotationCacheKey } = entry;
-        let worktreePath: string | null = null;
-        let currentCodexPid: number | null = null;
-        let processExitConfirmed = true;
-        let untrackedCopiedFiles: string[] = [];
-        // 追问阶段失败时如果原任务分支已存在，切勿删除仍被后续采纳/拒绝使用的 worktree
-        const preserveWorktreeOnFailure = stage === 'follow-up';
-
-        const emitEvent = async (rawLine: string, brief: { ts: string; kind: 'thinking' | 'command' | 'file_change' | 'message' | 'error' | 'status'; text: string }) => {
-            const stored = await this.taskStore.appendEvent(hash, taskId, rawLine, brief);
-            this.bus.emit({
-                type: 'task:log',
-                data: { taskId, event: stored }
-            });
-        };
-
-        try {
-            // 1. 进入活跃状态（在 task:<id> 锁内完成状态迁移检查）
-            const targetActiveStatus: TaskStatus = stage === 'plan' ? 'planning' : 'running';
-            const started = await this.withTaskLock(`task:${taskId}`, async () => {
-                const current = await this.taskStore.get(hash, taskId);
-                if (!current || this.cancelling.has(taskId) || current.status === 'cancelled') {
-                    if (current && current.status !== 'cancelled' && CANCELLABLE_TASK_STATUSES.has(current.status)) {
-                        await this.updateAndEmitUnlocked(hash, taskId, {
-                            status: 'cancelled',
-                            processExitConfirmed: true,
-                            error: '任务已取消'
-                        }, '任务已取消');
-                    }
-                    return null;
-                }
-                if (current.status === targetActiveStatus) {
-                    return this.updateAndEmitUnlocked(hash, taskId, {
-                        error: null,
-                        cleanupError: null,
-                        processExitConfirmed: true,
-                        ...(targetActiveStatus === 'running' ? { completionIntent: null } : {})
-                    });
-                }
-                return this.updateAndEmitUnlocked(
-                    hash,
-                    taskId,
-                    {
-                        status: targetActiveStatus,
-                        error: null,
-                        cleanupError: null,
-                        processExitConfirmed: true,
-                        ...(targetActiveStatus === 'running' ? { completionIntent: null } : {})
-                    },
-                    targetActiveStatus === 'planning' ? '开始生成修改方案' : '开始执行任务'
-                );
-            });
-            if (!started) {
-                return;
-            }
-            let task = started;
-            worktreePath = task.worktreePath;
-            untrackedCopiedFiles = task.untrackedCopiedFiles || [];
-
-            const [pubConfig, agentConfig] = await Promise.all([
-                this.store.public(),
-                this.store.effectiveAgent()
-            ]);
-            const configEnableMcp = agentConfig.enableMcp !== false;
-            let enableMcp = false;
-            if (configEnableMcp) {
-                if (await isCurrentProcessRuntimeLive()) {
-                    enableMcp = true;
-                }
-                else {
-                    await emitEvent(
-                        JSON.stringify({ type: 'branch_lens.mcp_skipped', reason: 'runtime_not_listening' }),
-                        { ts: new Date().toISOString(), kind: 'status', text: 'MCP 未启用：主服务未监听' }
-                    );
-                }
-            }
-            const mcpAddon = enableMcp ? CODEX_MCP_PROMPT_ADDON : '';
-
-            // 2. 确保独立 detached worktree 存在（plan/direct 创建，approve/reject-plan/follow-up 复用）
-            if (!worktreePath) {
-                const workspace = await this.createWorktreeFn(
-                    repoPath,
-                    taskId,
-                    task.sourceRef,
-                    pubConfig.repoConfig.copyFiles
-                );
-                worktreePath = workspace.worktreePath;
-                untrackedCopiedFiles = workspace.untrackedCopiedFiles;
-                task = await this.lockedUpdate(hash, taskId, {
-                    worktreePath,
-                    sourceSha: workspace.sourceSha,
-                    untrackedCopiedFiles
-                });
-            }
-
-            if (this.cancelling.has(taskId)) {
-                const cleanup = preserveWorktreeOnFailure
-                    ? { worktreePath, cleanupError: null }
-                    : await this.cleanupTaskWorktree(repoPath, worktreePath);
-                await this.lockedUpdate(hash, taskId, {
-                    status: 'cancelled',
-                    worktreePath: cleanup.worktreePath,
-                    cleanupError: cleanup.cleanupError,
-                    processExitConfirmed: true,
-                    error: '任务已取消'
-                }, '任务已取消');
-                return;
-            }
-
-            // 3. 确保 context.md 与批注图片就绪（仅写入 <taskDir>，不污染 worktree）
-            const treeInfo = await inspectRepo(repoPath, pubConfig.repoConfig.baseBranch);
-            const typecheckCommand = await detectTypecheckCommand(repoPath);
-            const taskDir = this.taskStore.taskDir(hash, taskId);
-            const contextMdPath = path.join(taskDir, 'context.md');
-            let screenshots = await filterExistingPaths(task.context.screenshots);
-
-            const hasContextFile = await fs.access(contextMdPath).then(() => true).catch(() => false);
-            if (!hasContextFile || stage === 'direct' || (stage === 'plan' && !task.plan)) {
-                const sourceNode = treeInfo.branches.find(b => b.ref === task.sourceRef);
-                const bundle = await generateContextBundle({
-                    task,
-                    taskDir,
-                    repoPath,
-                    sourceShortSha: (task.sourceSha || '').slice(0, 7) || 'HEAD',
-                    framework: treeInfo.framework,
-                    packageManager: treeInfo.packageManager,
-                    devCommand: pubConfig.repoConfig.devCommand || treeInfo.detectedDevCommand,
-                    typecheckCommand,
-                    changedFiles: sourceNode?.changedFiles || [],
-                    annotationCacheKey
-                });
-                screenshots = bundle.screenshots;
-                task = await this.lockedUpdate(hash, taskId, {
-                    context: {
-                        ...task.context,
-                        regions: bundle.regions,
-                        screenshots: bundle.screenshots,
-                        ...(task.context.pickedElements !== undefined
-                            ? { pickedElements: bundle.pickedElements }
-                            : {})
-                    }
-                });
-            }
-
-            const kindAddon = await this.buildKindAddon(repoPath, task, treeInfo.baseBranch);
-            const timeoutMs = this.overrideTimeoutMs
-                ?? ((agentConfig.timeoutMinutes ?? 20) * 60 * 1000);
-
-            // =================================================================
-            // 分支 A：方案阶段（stage === 'plan'，强制 -s read-only + 事后只读断言）
-            // =================================================================
-            if (stage === 'plan') {
-                const planTemplate = await loadPromptTemplate('plan.prompt.md');
-                const planPrompt = renderTemplate(planTemplate, {
-                    contextPath: contextMdPath,
-                    hasImages: screenshots.length > 0,
-                    rejectFeedback: task.planRejectFeedback || '',
-                    kindAddon
-                });
-                const planSchemaPath = await getPromptFilePath('plan.schema.json');
-                const planResultPath = this.taskStore.planFilePath(hash, taskId);
-
-                if (this.cancelling.has(taskId)) {
-                    const cleanup = await this.cleanupTaskWorktree(repoPath, worktreePath);
-                    await this.lockedUpdate(hash, taskId, {
-                        status: 'cancelled',
-                        worktreePath: cleanup.worktreePath,
-                        cleanupError: cleanup.cleanupError,
-                        processExitConfirmed: true,
-                        error: '任务已取消'
-                    }, '任务已取消');
-                    return;
-                }
-
-                const planOutcome = await this.adapter.run({
-                    taskId,
-                    worktreePath,
-                    sandbox: 'read-only',
-                    model: agentConfig.codexModel,
-                    prompt: planPrompt,
-                    images: screenshots,
-                    schemaPath: planSchemaPath,
-                    resultPath: planResultPath,
-                    enableMcp,
-                    timeoutMs,
-                    cancelGraceMs: this.cancelGraceMs,
-                    onPid: async (pid) => {
-                        currentCodexPid = pid;
-                        processExitConfirmed = false;
-                        await this.lockedUpdate(hash, taskId, { codexPid: pid, processExitConfirmed: false });
-                    },
-                    onSessionId: async (sessionId) => {
-                        await this.lockedUpdate(hash, taskId, { codexSessionId: sessionId });
-                    },
-                    onEvent: emitEvent
-                });
-
-                if (planOutcome.codexPid !== undefined)
-                    currentCodexPid = planOutcome.codexPid;
-                processExitConfirmed = planOutcome.processExitConfirmed;
-
-                if (planOutcome.terminationFailed || !planOutcome.processExitConfirmed) {
-                    const msg = planOutcome.error || '终止 Codex 进程树失败，已保留临时工作区';
-                    await this.lockedUpdate(hash, taskId, {
-                        status: 'failed',
-                        worktreePath,
-                        codexPid: currentCodexPid,
-                        processExitConfirmed: false,
-                        codexSessionId: planOutcome.codexSessionId || task.codexSessionId,
-                        error: msg,
-                        cleanupError: msg
-                    });
-                    return;
-                }
-
-                if (planOutcome.status === 'cancelled' || this.cancelling.has(taskId)) {
-                    const cleanup = await this.cleanupTaskWorktree(repoPath, worktreePath);
-                    await this.lockedUpdate(hash, taskId, {
-                        status: 'cancelled',
-                        worktreePath: cleanup.worktreePath,
-                        cleanupError: cleanup.cleanupError,
-                        codexPid: currentCodexPid,
-                        processExitConfirmed: true,
-                        codexSessionId: planOutcome.codexSessionId || task.codexSessionId,
-                        error: '任务已取消'
-                    }, '任务已取消');
-                    return;
-                }
-
-                if (planOutcome.status === 'failed') {
-                    const cleanup = await this.cleanupTaskWorktree(repoPath, worktreePath);
-                    await this.lockedUpdate(hash, taskId, {
-                        status: 'failed',
-                        worktreePath: cleanup.worktreePath,
-                        cleanupError: cleanup.cleanupError,
-                        codexPid: currentCodexPid,
-                        processExitConfirmed: true,
-                        codexSessionId: planOutcome.codexSessionId || task.codexSessionId,
-                        error: planOutcome.error || '方案生成失败'
-                    });
-                    return;
-                }
-
-                // 强制只读约束断言：方案阶段结束后 worktree 必须保持干净，否则丢弃改动并判定失败
-                const roCheck = await verifyWorktreeReadOnlyAndDiscard(worktreePath, untrackedCopiedFiles);
-                if (!roCheck.clean) {
-                    const fileSummary = roCheck.dirtyFiles.slice(0, 8).join('、');
-                    const violationMsg = `方案阶段违反只读约束：Codex 在分析阶段修改了工作区文件（${fileSummary || '存在未提交改动'}），已丢弃全部改动并中止任务，请重新发起。`;
-                    await emitEvent(
-                        JSON.stringify({ type: 'branch_lens.readonly_violation', files: roCheck.dirtyFiles }),
-                        { ts: new Date().toISOString(), kind: 'error', text: violationMsg }
-                    );
-                    const cleanup = await this.cleanupTaskWorktree(repoPath, worktreePath);
-                    await this.lockedUpdate(hash, taskId, {
-                        status: 'failed',
-                        worktreePath: cleanup.worktreePath,
-                        cleanupError: cleanup.cleanupError,
-                        codexPid: currentCodexPid,
-                        processExitConfirmed: true,
-                        codexSessionId: planOutcome.codexSessionId || task.codexSessionId,
-                        error: violationMsg
-                    }, '方案阶段违反只读约束');
-                    return;
-                }
-
-                const planMarkdown = formatPlanMarkdown(
-                    planOutcome.planStructured,
-                    planOutcome.structured?.summary
-                );
-
-                // 在 task:<id> 锁内做最终取消边界检查后再进入 awaiting
-                const finalAwaiting = await this.withTaskLock(`task:${taskId}`, async () => {
-                    const latest = await this.taskStore.get(hash, taskId);
-                    if (this.cancelling.has(taskId) || latest?.status === 'cancelled') {
-                        return null;
-                    }
-                    return this.updateAndEmitUnlocked(
-                        hash,
-                        taskId,
-                        {
-                            status: 'awaiting',
-                            plan: planMarkdown,
-                            planStructured: planOutcome.planStructured,
-                            codexPid: currentCodexPid,
-                            processExitConfirmed: true,
-                            codexSessionId: planOutcome.codexSessionId || task.codexSessionId,
-                            error: null
-                        },
-                        '方案已生成，等待用户确认'
-                    );
-                });
-                if (!finalAwaiting) {
-                    const cleanup = await this.cleanupTaskWorktree(repoPath, worktreePath);
-                    await this.lockedUpdate(hash, taskId, {
-                        status: 'cancelled',
-                        worktreePath: cleanup.worktreePath,
-                        cleanupError: cleanup.cleanupError,
-                        codexPid: currentCodexPid,
-                        processExitConfirmed: true,
-                        error: '任务已取消'
-                    }, '任务已取消');
-                }
-                return;
-            }
-
-            // =================================================================
-            // 分支 B：执行 / 追问阶段（direct | execute | follow-up）
-            // =================================================================
-            let primaryPrompt = '';
-            let fallbackPrompt: string | undefined;
-            let runImages = screenshots;
-            let fallbackImages = screenshots;
-            let resumeSessionId: string | undefined;
-
-            if (stage === 'follow-up') {
-                const verification = normalizeVerification(task.verification);
-                const passedText = verification
-                    ? (verification.skipped
-                        ? `已跳过（${verification.reason || verification.note}）`
-                        : verification.legacy
-                            ? '历史视觉批注记录（旧版格式）'
-                            : verification.passed === true
-                                ? '通过'
-                                : '未通过')
-                    : '尚未验收';
-                const hitRegionsText = verification && verification.hitRegions.length > 0
-                    ? verification.hitRegions.map(r => `区域 ${r}`).join('、')
-                    : '无';
-                const sideEffectsView = (verification?.sideEffects || []).map(r => ({
-                    ...r,
-                    diffRatioPct: (r.diffRatio * 100).toFixed(2)
-                }));
-                const otherRoutes = (verification?.otherRouteEffects || []).map(r => r.route).join('、');
-
-                const followUpTemplate = await loadPromptTemplate('followup.prompt.md');
-                primaryPrompt = renderTemplate(followUpTemplate, {
-                    passedText,
-                    hitRegionsText,
-                    sideEffects: sideEffectsView,
-                    otherRoutes,
-                    userMessage: entry.followUpMessage || '',
-                    typecheckCommand,
-                    mcpAddon
-                });
-
-                // 追问附图：若勾选附带验收截图且缓存存在，依次附带改前、改后、差异热力图
-                const verifyImgs: string[] = [];
-                if (entry.attachVerification && verification?.annotation?.cacheKey) {
-                    const normalizedCache = path.join(dataHome(), 'cache', hash, verification.annotation.cacheKey);
-                    for (const name of ['base.png', 'target.png', 'diff.png']) {
-                        const imgPath = path.join(normalizedCache, name);
-                        try {
-                            await fs.access(imgPath);
-                            verifyImgs.push(imgPath);
-                        }
-                        catch {
-                        }
-                    }
-                }
-                runImages = verifyImgs;
-                fallbackImages = verifyImgs.length > 0 ? verifyImgs : screenshots;
-                resumeSessionId = task.codexSessionId;
-                fallbackPrompt = `请先阅读 ${contextMdPath} 了解原任务上下文（原始要求：${task.instruction}），然后按以下追问反馈继续在当前目录修改：\n\n${primaryPrompt}`;
-            }
-            else {
-                const executeTemplate = await loadPromptTemplate('execute.prompt.md');
-                const approvedPlanText = task.editedPlan || task.plan || task.instruction;
-                fallbackPrompt = renderTemplate(executeTemplate, {
-                    resumed: false,
-                    contextPath: contextMdPath,
-                    hasImages: screenshots.length > 0,
-                    approvedPlan: approvedPlanText,
-                    editedPlan: '',
-                    typecheckCommand,
-                    kindAddon,
-                    mcpAddon
-                });
-
-                if (stage === 'execute' && task.codexSessionId) {
-                    resumeSessionId = task.codexSessionId;
-                    primaryPrompt = renderTemplate(executeTemplate, {
-                        resumed: true,
-                        contextPath: contextMdPath,
-                        hasImages: false,
-                        approvedPlan: '',
-                        editedPlan: task.editedPlan || '',
-                        typecheckCommand,
-                        kindAddon,
-                        mcpAddon
-                    });
-                    // resume 时已在原会话中拥有上下文图片，不再重复传大图；若回退新会话则通过 fallbackImages 传入
-                    runImages = [];
-                    fallbackImages = screenshots;
-                }
-                else {
-                    primaryPrompt = fallbackPrompt;
-                }
-            }
-
-            const sandbox: CodexSandboxMode = task.kind === 'review' ? 'read-only' : 'workspace-write';
-            const schemaPath = await getPromptFilePath('result.schema.json');
-            const resultPath = this.taskStore.resultFilePath(hash, taskId);
-
-            if (this.cancelling.has(taskId)) {
-                const cleanup = preserveWorktreeOnFailure
-                    ? { worktreePath, cleanupError: null }
-                    : await this.cleanupTaskWorktree(repoPath, worktreePath);
-                await this.lockedUpdate(hash, taskId, {
-                    status: 'cancelled',
-                    worktreePath: cleanup.worktreePath,
-                    cleanupError: cleanup.cleanupError,
-                    processExitConfirmed: true,
-                    error: '任务已取消'
-                }, '任务已取消');
-                return;
-            }
-
-            // 4. 运行 Codex（不持有仓库锁）
-            const outcome = await this.adapter.run({
-                taskId,
-                worktreePath,
-                sandbox,
-                model: agentConfig.codexModel,
-                prompt: primaryPrompt,
-                images: runImages,
-                resumeSessionId,
-                fallbackPrompt,
-                fallbackImages,
-                schemaPath,
-                resultPath,
-                enableMcp,
-                timeoutMs,
-                cancelGraceMs: this.cancelGraceMs,
-                onPid: async (pid) => {
-                    currentCodexPid = pid;
-                    processExitConfirmed = false;
-                    await this.lockedUpdate(hash, taskId, { codexPid: pid, processExitConfirmed: false });
-                },
-                onSessionId: async (sessionId) => {
-                    await this.lockedUpdate(hash, taskId, { codexSessionId: sessionId });
-                },
-                onEvent: emitEvent
-            });
-
-            if (outcome.codexPid !== undefined)
-                currentCodexPid = outcome.codexPid;
-            processExitConfirmed = outcome.processExitConfirmed;
-
-            // 原则 B：进程退出未获确认时严禁清理 worktree
-            if (outcome.terminationFailed || !outcome.processExitConfirmed) {
-                const msg = outcome.error || '终止 Codex 进程树失败，已保留临时工作区';
-                await this.lockedUpdate(hash, taskId, {
-                    status: 'failed',
-                    worktreePath,
-                    codexPid: currentCodexPid,
-                    processExitConfirmed: false,
-                    codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                    error: msg,
-                    cleanupError: msg
-                });
-                return;
-            }
-
-            if (outcome.status === 'cancelled' || this.cancelling.has(taskId)) {
-                const cleanup = preserveWorktreeOnFailure
-                    ? { worktreePath, cleanupError: null }
-                    : await this.cleanupTaskWorktree(repoPath, worktreePath);
-                await this.lockedUpdate(hash, taskId, {
-                    status: 'cancelled',
-                    worktreePath: cleanup.worktreePath,
-                    cleanupError: cleanup.cleanupError,
-                    codexPid: currentCodexPid,
-                    processExitConfirmed: true,
-                    codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                    error: '任务已取消'
-                }, '任务已取消');
-                return;
-            }
-
-            if (outcome.status === 'failed') {
-                const cleanup = preserveWorktreeOnFailure
-                    ? { worktreePath, cleanupError: null }
-                    : await this.cleanupTaskWorktree(repoPath, worktreePath);
-                await this.lockedUpdate(hash, taskId, {
-                    status: 'failed',
-                    worktreePath: cleanup.worktreePath,
-                    cleanupError: cleanup.cleanupError,
-                    codexPid: currentCodexPid,
-                    processExitConfirmed: true,
-                    codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                    error: outcome.error || 'Codex 执行失败'
-                });
-                return;
-            }
-
-            // 确认 Codex 进程退出后，读取运行期经由 MCP complete_task 记录的 completionIntent 并与 -o 结构化结果合并
-            const latestAfterExec = await this.taskStore.get(hash, taskId);
-            const merged = mergeTaskOutcome(outcome.structured, latestAfterExec?.completionIntent);
-
-            // 5. review 只读审查任务（修复 BACKLOG B2：清理后在 task:<id> 锁内检查取消，绝不覆盖 cancelled 为 done）
-            if (task.kind === 'review') {
-                const cleanup = await this.cleanupTaskWorktree(repoPath, worktreePath);
-                await this.withTaskLock(`task:${taskId}`, async () => {
-                    const latest = await this.taskStore.get(hash, taskId);
-                    if (this.cancelling.has(taskId) || latest?.status === 'cancelled') {
-                        if (latest && latest.status !== 'cancelled') {
-                            await this.updateAndEmitUnlocked(hash, taskId, {
-                                status: 'cancelled',
-                                worktreePath: cleanup.worktreePath,
-                                cleanupError: cleanup.cleanupError,
-                                codexPid: currentCodexPid,
-                                processExitConfirmed: true,
-                                taskBranch: '',
-                                codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                                error: '任务已取消'
-                            }, '审查任务已取消');
-                        }
-                        return;
-                    }
-                    await this.updateAndEmitUnlocked(hash, taskId, {
-                        status: 'done',
-                        worktreePath: cleanup.worktreePath,
-                        cleanupError: cleanup.cleanupError,
-                        codexPid: currentCodexPid,
-                        processExitConfirmed: true,
-                        taskBranch: '',
-                        codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                        resultSummary: merged.summary || '审查已完成',
-                        notes: merged.notes,
-                        needsHuman: merged.needsHuman
-                    }, '只读审查完成');
-                });
-                return;
-            }
-
-            // 6. 提交阶段（running → committing）：遵循提交取消边界，创建或以 update-ref 乐观锁更新任务分支
-            const commitHooks = {
-                beforeLockCheck: this.commitHooks?.beforeLockCheck
-                    ? () => this.commitHooks!.beforeLockCheck!(taskId)
-                    : undefined,
-                tryBeginCommit: () => this.withTaskLock(`task:${taskId}`, async () => {
-                    const latest = await this.taskStore.get(hash, taskId);
-                    if (this.cancelling.has(taskId) || latest?.status === 'cancelled') {
-                        return false;
-                    }
-                    await this.updateAndEmitUnlocked(hash, taskId, {
-                        status: 'committing',
-                        codexPid: currentCodexPid,
-                        processExitConfirmed: true
-                    }, '正在提交修改到任务分支');
-                    return true;
-                }),
-                duringCommit: this.commitHooks?.duringCommit
-                    ? () => this.commitHooks!.duringCommit!(taskId)
-                    : undefined
-            };
-
-            const commitRes = stage === 'follow-up'
-                ? await commitFollowUpWorkspace(
-                    repoPath,
-                    worktreePath,
-                    task.taskBranch,
-                    entry.expectedOldBranchSha || task.taskBranchSha || '',
-                    task.sourceRef,
-                    entry.followUpMessage || task.title,
-                    untrackedCopiedFiles,
-                    commitHooks
-                )
-                : await commitTaskWorkspace(
-                    repoPath,
-                    worktreePath,
-                    task.taskBranch,
-                    task.title,
-                    untrackedCopiedFiles,
-                    commitHooks
-                );
-
-            if (commitRes.cancelledBeforeCommit) {
-                const cleanup = preserveWorktreeOnFailure
-                    ? { worktreePath, cleanupError: null }
-                    : await this.cleanupTaskWorktree(repoPath, worktreePath);
-                await this.lockedUpdate(hash, taskId, {
-                    status: 'cancelled',
-                    worktreePath: cleanup.worktreePath,
-                    cleanupError: cleanup.cleanupError,
-                    codexPid: currentCodexPid,
-                    processExitConfirmed: true,
-                    ...(stage === 'follow-up' ? {} : { taskBranch: '' }),
-                    codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                    error: '任务已取消'
-                }, '任务已取消');
-                return;
-            }
-
-            if (!commitRes.hasChanges && stage !== 'follow-up') {
-                const cleanup = await this.cleanupTaskWorktree(repoPath, worktreePath);
-                const skipReason = '未产生代码改动，已跳过视觉验收';
-                await this.lockedUpdate(hash, taskId, {
-                    status: 'done',
-                    worktreePath: cleanup.worktreePath,
-                    cleanupError: cleanup.cleanupError,
-                    codexPid: currentCodexPid,
-                    processExitConfirmed: true,
-                    taskBranch: '',
-                    taskBranchSha: null,
-                    changedFiles: [],
-                    codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                    resultSummary: merged.summary
-                        ? `${merged.summary}（未产生代码改动）`
-                        : '未产生代码改动',
-                    verification: {
-                        skipped: true,
-                        reason: skipReason,
-                        passed: true,
-                        hitRegions: [],
-                        sideEffects: [],
-                        note: skipReason,
-                        verifiedAt: new Date().toISOString()
-                    },
-                    notes: merged.notes,
-                    needsHuman: merged.needsHuman
-                }, '未产生代码改动');
-                return;
-            }
-
-            // 7. 自动视觉验收阶段（committing → verifying → done）
-            const verifyingTask = await this.lockedUpdate(hash, taskId, {
-                status: 'verifying',
-                taskBranch: commitRes.taskBranch || task.taskBranch,
-                taskBranchSha: commitRes.commitSha || task.taskBranchSha || null,
-                changedFiles: commitRes.changedFiles,
-                codexPid: currentCodexPid,
-                processExitConfirmed: true,
-                codexSessionId: outcome.codexSessionId || task.codexSessionId,
-                cleanupError: null,
-                resultSummary: merged.summary || `已完成修改并更新任务分支 ${commitRes.taskBranch || task.taskBranch}`,
-                notes: merged.notes,
-                needsHuman: merged.needsHuman
-            }, '开始自动视觉验收');
-
-            const verification = await this.runAutoVerification(repoPath, hash, taskId, verifyingTask);
-
-            await this.withTaskLock(`task:${taskId}`, async () => {
-                const latest = await this.taskStore.get(hash, taskId);
-                if (this.cancelling.has(taskId) || latest?.status === 'cancelled') {
-                    if (latest && latest.status !== 'cancelled') {
-                        await this.updateAndEmitUnlocked(hash, taskId, {
-                            status: 'cancelled',
-                            verification,
-                            error: '任务已取消'
-                        }, '验收阶段任务已取消');
-                    }
-                    return;
-                }
-                await this.updateAndEmitUnlocked(hash, taskId, {
-                    status: 'done',
-                    verification
-                }, verification.skipped ? '已完成（已跳过视觉验收）' : verification.passed ? '视觉验收通过' : '视觉验收发现待改进项');
-            });
-
-            if (this.commitHooks?.beforeRepoMutated) {
-                await this.commitHooks.beforeRepoMutated(taskId);
-            }
-
-            try {
-                await this.onRepoMutated?.();
-            }
-            catch (error) {
-                console.error('任务完成后广播 repo:update 失败：', error);
-            }
-        }
-        catch (error) {
-            if (error instanceof TaskWorkspaceError && error.worktreePath) {
-                await this.lockedUpdate(hash, taskId, {
-                    status: this.cancelling.has(taskId) ? 'cancelled' : 'failed',
-                    worktreePath: error.worktreePath,
-                    cleanupError: error.cleanupError || error.message,
-                    codexPid: currentCodexPid,
-                    processExitConfirmed: true,
-                    error: this.cancelling.has(taskId) ? '任务已取消' : error.message
-                }).catch(() => {});
-                return;
-            }
-
-            const message = error instanceof Error ? error.message : '任务执行发生未知错误';
-            const cleanup = preserveWorktreeOnFailure
-                ? { worktreePath, cleanupError: null }
-                : (worktreePath && processExitConfirmed
-                    ? await this.cleanupTaskWorktree(repoPath, worktreePath)
-                    : {
-                        worktreePath,
-                        cleanupError: worktreePath ? `进程退出状态未确认，已保留临时工作区：${message}` : null
-                    });
-            await this.lockedUpdate(hash, taskId, {
-                status: this.cancelling.has(taskId) ? 'cancelled' : 'failed',
-                worktreePath: cleanup.worktreePath,
-                cleanupError: cleanup.cleanupError,
-                codexPid: currentCodexPid,
-                processExitConfirmed,
-                error: this.cancelling.has(taskId) ? '任务已取消' : message
-            }).catch(() => {});
-        }
     }
 }

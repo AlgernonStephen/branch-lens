@@ -209,6 +209,7 @@ export interface AgentVerifyConfig {
 
 export interface AgentConfig {
   codexModel: string;
+  codexReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   maxConcurrentTasks?: number;
   timeoutMinutes?: number;
   /** 单个任务允许的最大追问轮数（默认 5） */
@@ -342,6 +343,7 @@ export type TaskStatus =
   | 'rejected';
 
 export interface PickedElement {
+  route?: string;
   selector: string;
   domPath: string;
   tag: string;

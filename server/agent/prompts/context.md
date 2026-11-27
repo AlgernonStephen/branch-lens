@@ -26,7 +26,8 @@
 {{#each pickedElements}}
 ### 用户点选的元素 {{@index}}
 - 选择器：`{{selector}}`
-- 元素路径：`{{domPath}}`
+{{#if elementRoute}}- 所在路由：`{{elementRoute}}`
+{{/if}}- 元素路径：`{{domPath}}`
 {{#if text}}- 文本摘要：{{text}}
 {{/if}}- 源码位置：{{#if source}}`{{source.file}}:{{source.line}}{{#if source.column}}:{{source.column}}{{/if}}`{{#if source.component}}（组件 {{source.component}}）{{/if}}{{else}}未定位到，请根据选择器和样式自行查找{{/if}}
 - 关键计算样式：{{stylesInline}}

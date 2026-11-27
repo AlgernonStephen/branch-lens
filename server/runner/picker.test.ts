@@ -13,7 +13,7 @@ import {
     PICKED_ELEMENT_STYLE_WHITELIST,
     PICKED_TEXT_MAX_LENGTH,
     normalizeRelativeSourcePath,
-    sanitizePickedElements
+    parsePickedElements, resolvePickedSources
 } from '../agent/pickedElement.js';
 import { generateContextBundle } from '../agent/contextBundle.js';
 import { branchLensSourcePlugin, transformJsxSource } from '../vite/index.js';
@@ -403,6 +403,7 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
 
         const rawPicked = [
             {
+                route: '/products?tab=new',
                 selector: '#ok-btn',
                 domPath: 'body > button#ok-btn',
                 tag: 'button',
@@ -476,7 +477,7 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
         ];
 
         // 1. 直接按 worktree 单一根净化
-        const sanitized = await sanitizePickedElements(rawPicked, [worktreeDir]);
+        const sanitized = await resolvePickedSources(parsePickedElements(rawPicked), worktreeDir);
         assert.equal(sanitized.length, 8);
         assert.deepEqual(sanitized[0].source, {
             file: 'src/components/Button.tsx',
@@ -484,6 +485,7 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
             column: 4,
             component: 'Button'
         });
+        assert.equal(sanitized[0].route, '/products?tab=new');
         assert.equal(sanitized[0].text.length, 80);
         assert.deepEqual(sanitized[0].styles, { display: 'inline-flex', padding: '8px' });
         for (const idx of [1, 2, 3, 4, 5, 6]) {
@@ -506,7 +508,7 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
             context: {
                 route: '/',
                 viewport: { width: 1280, height: 800 },
-                pickedElements: rawPicked as unknown as PickedElement[]
+                pickedElements: parsePickedElements(rawPicked)
             },
             mode: 'direct',
             agent: 'codex',
@@ -531,6 +533,7 @@ test('后端 source 单一根校验、悬空软链拒绝、/api/repo/sanitize-pi
         });
         const md = await readFile(bundle.contextMdPath, 'utf8');
         assert.match(md, /src\/components\/Button\.tsx:12:4/);
+        assert.deepEqual(md.match(/- 所在路由：.*/g), ['- 所在路由：`/products?tab=new`']);
         assert.match(md, /未定位到，请根据选择器和样式自行查找/);
         assert.doesNotMatch(md, /Trap\.tsx/, 'worktree 中的越界软链绝不能被主仓同名普通文件掩盖放行');
         assert.doesNotMatch(md, /BranchOnlyTrap\.tsx/, 'worktree 中的越界软链绝不能被主仓 ENOENT 掩盖放行');
@@ -668,7 +671,7 @@ test('可选 Vite 插件 branch-lens/vite（TS AST）：覆盖正则/位运算/�
             '        <Fragment>',
             '          <Card extra={<Badge />} footer={flag ? <button{...props}>保存</button> : <em />}>',
             '            <button /* comment */ className="x" />',
-            '            <Select<Array<string>> value={items} />',
+            '            <Select<Array<string> /* > */> value={items} />',
             '            <p>Don\'t divide 1 / 2 <b>now</b></p>',
             '            <h2 data-bl-source="existing:1:1">已有属性不重复</h2>',
             '          </Card>',
@@ -708,7 +711,7 @@ test('可选 Vite 插件 branch-lens/vite（TS AST）：覆盖正则/位运算/�
         assert.match(res.code, /extra=\{<Badge data-bl-source="src\/Demo\.tsx:19:24" \/>\}/);
         assert.match(res.code, /<button data-bl-source="src\/Demo\.tsx:19:50" \{\.\.\.props\}>保存<\/button>/);
         assert.match(res.code, /<button data-bl-source="src\/Demo\.tsx:20:13" \/\* comment \*\/ className="x" \/>/);
-        assert.match(res.code, /<Select<Array<string>> data-bl-source="src\/Demo\.tsx:21:13" value=\{items\} \/>/);
+        assert.match(res.code, /<Select<Array<string> \/\* > \*\/> data-bl-source="src\/Demo\.tsx:21:13" value=\{items\} \/>/);
         assert.match(res.code, /<p data-bl-source="src\/Demo\.tsx:22:13">Don't divide 1 \/ 2 <b data-bl-source="src\/Demo\.tsx:22:35">now<\/b><\/p>/);
         assert.match(res.code, /<h2 data-bl-source="existing:1:1">已有属性不重复<\/h2>/);
         assert.equal((res.code.match(/data-bl-source="existing:1:1"/g) || []).length, 1);

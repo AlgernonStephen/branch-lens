@@ -68,7 +68,8 @@ export async function installDeps(
         if ((await fs.readFile(marker, 'utf8')) === l.hash)
             return;
     }
-    catch {
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     if (!command && process.platform === 'darwin' && (await lock(main)).hash === l.hash) {
         try {
@@ -79,8 +80,7 @@ export async function installDeps(
             return;
         }
         catch (e) {
-            if (signal?.aborted || (e instanceof Error && e.name === 'AbortError'))
-                throw createAbortError();
+            if (signal?.aborted) throw e;
             log('依赖克隆失败，改为安装依赖');
         }
     }
@@ -108,109 +108,32 @@ function run(
     signal?: AbortSignal,
     terminateGraceMs = 3000
 ) {
+    throwIfAborted(signal);
+    const child = spawn(cmd, args, {
+        cwd, shell, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe']
+    });
+    child.stdout.on('data', chunk => log(String(chunk)));
+    child.stderr.on('data', chunk => log(String(chunk)));
+
     return new Promise<void>((resolve, reject) => {
-        if (signal?.aborted) {
-            reject(createAbortError());
-            return;
-        }
-        const p = spawn(cmd, args, {
-            cwd,
-            shell,
-            detached: process.platform !== 'win32',
-            stdio: ['ignore', 'pipe', 'pipe']
-        });
-
-        let aborted = false;
-        let settled = false;
-        let terminationPromise: Promise<void> | null = null;
-        let terminationError: Error | null = null;
-        let closed = false;
-        let exitCode: number | null = null;
-        let spawnErr: Error | null = null;
-
-        const finishWithError = (err: Error) => {
-            if (settled)
-                return;
-            settled = true;
-            signal?.removeEventListener('abort', onAbort);
-            reject(err);
+        let stopping: Promise<void> | undefined;
+        const onAbort = () => {
+            stopping = terminateProcessTree(child.pid, { graceMs: terminateGraceMs });
+            stopping.catch(reject);
         };
-
-        const tryFinish = () => {
-            if (settled)
-                return;
-            if (terminationError) {
-                finishWithError(terminationError);
-                return;
-            }
-            if (!closed && !spawnErr)
-                return;
-            if (terminationPromise) {
-                const wait = terminationPromise;
-                settled = true;
-                wait.then(
-                    () => {
-                        signal?.removeEventListener('abort', onAbort);
-                        reject(createAbortError());
-                    },
-                    (err) => {
-                        signal?.removeEventListener('abort', onAbort);
-                        reject(err instanceof Error ? err : new Error(String(err)));
-                    }
-                );
-                return;
-            }
-            settled = true;
+        signal?.addEventListener('abort', onAbort, { once: true });
+        child.once('error', reject);
+        child.once('close', async code => {
             signal?.removeEventListener('abort', onAbort);
-            if (spawnErr) {
-                reject(aborted ? createAbortError() : spawnErr);
-            }
-            else if (aborted || signal?.aborted) {
-                reject(createAbortError());
-            }
-            else if (exitCode === 0) {
+            try {
+                await stopping;
+                throwIfAborted(signal);
+                if (code !== 0) throw new Error(`依赖安装失败（退出码 ${code}）`);
                 resolve();
             }
-            else {
-                reject(new Error(`依赖安装失败（退出码 ${exitCode}）`));
+            catch (error) {
+                reject(error);
             }
-        };
-
-        const onAbort = () => {
-            if (aborted)
-                return;
-            aborted = true;
-            terminationPromise = terminateProcessTree(p.pid, {
-                graceMs: terminateGraceMs,
-                initialSignal: 'SIGTERM'
-            });
-            terminationPromise.then(
-                () => {
-                    tryFinish();
-                },
-                (err) => {
-                    terminationError = err instanceof Error ? err : new Error(String(err));
-                    finishWithError(terminationError);
-                }
-            );
-            tryFinish();
-        };
-
-        signal?.addEventListener('abort', onAbort, { once: true });
-        if (signal?.aborted) {
-            onAbort();
-        }
-
-        p.stdout.on('data', d => log(String(d)));
-        p.stderr.on('data', d => log(String(d)));
-        p.on('error', (err) => {
-            spawnErr = err;
-            tryFinish();
-        });
-        p.on('close', (code) => {
-            closed = true;
-            exitCode = code;
-            tryFinish();
         });
     });
 }

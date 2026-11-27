@@ -1,3 +1,4 @@
+import { readJsonObjectBody } from '../body.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Hono } from 'hono';
@@ -15,30 +16,6 @@ import type { AnnotationResult, TaskStatus } from '../../types.js';
 
 const VALID_TASK_STATUSES = new Set<string>(Object.keys(TASK_TRANSITIONS));
 
-async function readJsonObjectBody(
-    req: { json: () => Promise<unknown>; text?: () => Promise<string> },
-    allowEmpty = false
-): Promise<Record<string, unknown>> {
-    let parsed: unknown;
-    try {
-        if (allowEmpty && typeof req.text === 'function') {
-            const raw = (await req.text()).trim();
-            if (!raw)
-                return {};
-            parsed = JSON.parse(raw);
-        }
-        else {
-            parsed = await req.json();
-        }
-    }
-    catch {
-        throw new HttpError(400, '请求体必须为合法的 JSON 对象');
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new HttpError(400, '请求体必须为 JSON 对象');
-    }
-    return parsed as Record<string, unknown>;
-}
 
 function validateRoutePath(raw: unknown, fallback: string): string {
     if (raw === undefined || raw === null || raw === '') {
@@ -154,8 +131,7 @@ async function collectTaskImages(
 export function register(app: Hono, ctx: AppContext): void {
     // /api/mcp/* 统一安全屏障：禁止任何带 Origin 头的浏览器跨域访问，并用常量时间比较校验 x-branch-lens-token
     app.use('/api/mcp/*', async (c, next) => {
-        const origin = c.req.header('origin');
-        if (origin !== undefined && origin.trim() !== '') {
+        if (c.req.raw.headers.has('origin')) {
             return c.json({ error: '禁止浏览器来源（Origin）访问 MCP 接口' }, 403);
         }
         const token = c.req.header('x-branch-lens-token');
@@ -334,7 +310,8 @@ export function register(app: Hono, ctx: AppContext): void {
         const id = validateTaskId(c.req.param('id'));
         const body = await readJsonObjectBody(c.req);
         const { hash } = await activeRepoInfo();
-        const result = await ctx.taskRunner.reportMcpProgress(hash, id, String(body.text ?? ''));
+        if (typeof body.text !== 'string' || !body.text.trim()) throw new HttpError(400, '请提供非空的进度文本（text）');
+        const result = await ctx.taskRunner.reportMcpProgress(hash, id, body.text.trim().slice(0, 500));
         return c.json({ ok: true, ...result });
     });
 
@@ -342,15 +319,9 @@ export function register(app: Hono, ctx: AppContext): void {
         const id = validateTaskId(c.req.param('id'));
         const body = await readJsonObjectBody(c.req);
         const { hash } = await activeRepoInfo();
-        const needsHuman = body.needsHuman === undefined || body.needsHuman === null
-            ? null
-            : String(body.needsHuman);
-        const task = await ctx.taskRunner.completeMcpTask(
-            hash,
-            id,
-            String(body.summary ?? ''),
-            needsHuman
-        );
+        if (typeof body.summary !== 'string' || !body.summary.trim()) throw new HttpError(400, '请提供中文完成总结（summary）');
+        if (body.needsHuman != null && typeof body.needsHuman !== 'string') throw new HttpError(400, 'needsHuman 必须为字符串');
+        const task = await ctx.taskRunner.completeMcpTask(hash, id, body.summary.trim(), body.needsHuman?.trim() || null);
         return c.json({ ok: true, task });
     });
 }

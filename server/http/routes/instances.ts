@@ -2,19 +2,25 @@ import type { Hono } from 'hono';
 import type { AppContext } from '../../context.js';
 import { cleanRepoWorktreesUnlocked } from '../../git/worktree.js';
 import { withRepoLock } from '../../core/repoLock.js';
+import { parseOptionalBoolean, readJsonObjectBody } from '../body.js';
+import { HttpError } from '../errors.js';
 
 export function register(app: Hono, ctx: AppContext): void {
     app.get('/api/instances', c => c.json(Object.fromEntries(ctx.pool.instances)));
     app.post('/api/instances/start', async (c) => {
-        const body = await c.req.json();
-        if (typeof body.ref !== 'string')
-            throw new Error('请输入分支');
-        return c.json(await ctx.pool.start(await ctx.repo(), body.ref, { ...body, config: (await ctx.store.public()).repoConfig }));
+        const { ref, sha, label, waitReady } = await readJsonObjectBody(c.req);
+        if (typeof ref !== 'string' || !ref.trim()) throw new HttpError(400, '请输入分支');
+        if (sha !== undefined && typeof sha !== 'string') throw new HttpError(400, '提交标识必须为字符串');
+        if (label !== undefined && typeof label !== 'string') throw new HttpError(400, '预览名称必须为字符串');
+        return c.json(await ctx.pool.start(await ctx.repo(), ref, {
+            sha, label, waitReady: parseOptionalBoolean(waitReady, 'waitReady'), config: (await ctx.store.public()).repoConfig
+        }));
     });
     app.post('/api/instances/stop', async (c) => {
-        const b = await c.req.json();
-        const refs = b.all ? [...ctx.pool.instances.keys()] : b.ref ? [b.ref] : [];
-        await Promise.all(refs.map((r: string) => ctx.pool.stop(r)));
+        const { ref, all } = await readJsonObjectBody(c.req);
+        if (ref !== undefined && typeof ref !== 'string') throw new HttpError(400, '分支必须为字符串');
+        const refs = parseOptionalBoolean(all, 'all') ? [...ctx.pool.instances.keys()] : ref ? [ref] : [];
+        await Promise.all(refs.map(r => ctx.pool.stop(r)));
         return c.json({ stopped: refs });
     });
     app.post('/api/worktrees/clean', async (c) => {

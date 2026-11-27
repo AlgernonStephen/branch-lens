@@ -4,7 +4,7 @@ import { PNG } from 'pngjs';
 import { dataHome } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
 import { loadPromptTemplate, renderTemplate } from './prompts/loader.js';
-import { sanitizePickedElements } from './pickedElement.js';
+import { resolvePickedSources } from './pickedElement.js';
 import type {
     AgentTask,
     AnnotatedRegion,
@@ -23,6 +23,7 @@ export interface ContextBundleInput {
     devCommand: string;
     typecheckCommand: string;
     changedFiles: ChangedFileStat[];
+    pickedElements?: PickedElement[];
     annotationCacheKey?: string;
 }
 
@@ -84,10 +85,11 @@ function cropRegionPng(srcPng: PNG, region: AnnotatedRegion): Buffer | null {
     return PNG.sync.write(dst);
 }
 
-function formatPickedElements(items: PickedElement[] | undefined) {
-    return (items || []).map(item => ({
+function formatPickedElements(items: PickedElement[]) {
+    return items.map(item => ({
         ...item,
-        stylesInline: Object.entries(item.styles || {})
+        elementRoute: item.route,
+        stylesInline: Object.entries(item.styles)
             .map(([k, v]) => `${k}: ${v}`)
             .join('; ') || '无'
     }));
@@ -106,7 +108,7 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
     const { task, taskDir } = input;
     await fs.mkdir(taskDir, { recursive: true });
 
-    let regions: AnnotatedRegion[] = Array.isArray(task.context.regions) ? [...task.context.regions] : [];
+    let regions: AnnotatedRegion[] = task.context.regions ?? [];
     const screenshots: string[] = [];
     const outOfBoundsIds = new Set<number>();
     let route = task.context.route || '/';
@@ -135,7 +137,7 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
             viewport = annotation.viewport;
         }
         if (regions.length === 0 && Array.isArray(annotation.regions)) {
-            regions = [...annotation.regions];
+            regions = annotation.regions;
         }
 
         // 从批注缓存复制 annotatedImageUrl 对应的文件（校验文件名防路径穿越）
@@ -173,15 +175,9 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
             .join('\n')
         : '（当前分支相对主干暂无文件差异）';
 
-    // 严格按单一根校验：若任务工作树已存在，仅以 task.worktreePath 校验，严禁回退主仓库覆盖 worktree 的拒绝
-    const validationRoot = typeof task.worktreePath === 'string' && task.worktreePath.trim()
-        ? task.worktreePath.trim()
-        : (typeof input.repoPath === 'string' && input.repoPath.trim() ? input.repoPath.trim() : '');
-    const sanitizedPickedElements = await sanitizePickedElements(
-        task.context.pickedElements,
-        validationRoot ? [validationRoot] : []
+    const pickedElements = await resolvePickedSources(
+        input.pickedElements ?? task.context.pickedElements ?? [], task.worktreePath ?? input.repoPath
     );
-
     const template = await loadPromptTemplate('context.md');
     const rendered = renderTemplate(template, {
         taskId: task.id,
@@ -197,7 +193,7 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
         viewportHeight: viewport.height,
         hasImages: screenshots.length > 0,
         regions: formatRegions(regions, outOfBoundsIds),
-        pickedElements: formatPickedElements(sanitizedPickedElements),
+        pickedElements: formatPickedElements(pickedElements),
         compareWith: task.context.compareWith || '',
         changedFilesList,
         typecheckCommand: input.typecheckCommand
@@ -211,7 +207,7 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
         contextMdPath,
         screenshots,
         regions,
-        pickedElements: sanitizedPickedElements,
+        pickedElements,
         outOfBoundsRegionIds: [...outOfBoundsIds]
     };
 }
