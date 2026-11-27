@@ -165,6 +165,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     useUiStore.getState().setGlobalError(null);
     storeBridge.resetSnapshotState?.();
     storeBridge.resetAnalysisState?.();
+    storeBridge.resetChronicleState?.();
     storeBridge.resetTaskState?.();
     const tree = await api.selectRepo(repoPath);
     set({
@@ -235,6 +236,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const updated = await api.updateConfig(payload);
     set({ config: updated });
     storeBridge.syncMockAuthEnabled?.(!!updated.repoConfig?.auth?.mockAuthEnabled);
+    storeBridge.markChronicleStale?.();
     void storeBridge.refreshAgentStatus?.();
     if (hasRepo) await get().loadRepoTree();
   },

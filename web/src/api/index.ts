@@ -1,6 +1,7 @@
 import { analysisApi } from './analysis';
 import { annotateApi } from './annotate';
 import { branchesApi } from './branches';
+import { chronicleApi } from './chronicle';
 import { configApi } from './config';
 import { instancesApi } from './instances';
 import { repoApi } from './repo';
@@ -13,6 +14,7 @@ export {
   analysisApi,
   annotateApi,
   branchesApi,
+  chronicleApi,
   configApi,
   instancesApi,
   repoApi,
@@ -23,6 +25,7 @@ export {
 export const api = {
   ...configApi,
   ...repoApi,
+  ...chronicleApi,
   ...instancesApi,
   ...annotateApi,
   ...snapshotsApi,

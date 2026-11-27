@@ -3,12 +3,20 @@ import { api, subscribeEvents } from '../api';
 import {
   useAnalysisStore,
   useAnnotationStore,
+  useChronicleStore,
   useCompareStore,
   useRepoStore,
   useSnapshotStore,
   useTaskStore,
+  useUiStore,
 } from '../stores';
-import type { AgentTask, BranchNode, PreviewInstance, RepoTreeResponse } from '../types';
+import type {
+  AgentTask,
+  BranchNode,
+  PreviewInstance,
+  ProjectChronicle,
+  RepoTreeResponse,
+} from '../types';
 
 let capturedCleanup: (() => void) | void;
 
@@ -144,6 +152,8 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       hasSavedSession: false,
       sessionSyncVersion: 0,
     });
+    useUiStore.setState({ mode: 'tree' });
+    useChronicleStore.getState().resetChronicle();
     useTaskStore.getState().resetTaskState();
   });
 
@@ -247,6 +257,48 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       expect(getTreeSpy).toHaveBeenCalledWith(false);
     });
     expect(useRepoStore.getState().repo?.branches[0].subject).toBe('reloaded-via-api');
+
+    // chronicle:update 在非 chronicle 模式下仅标记 staleVersion 递增，不立即发起拉取
+    const fakeChronicle: ProjectChronicle = {
+      repoPath: '/tmp/demo',
+      repoName: 'demo',
+      baseBranch: 'main',
+      fingerprint: 'fp-sse',
+      generatedAt: '2026-11-28T01:10:00Z',
+      cached: false,
+      sourceMode: 'agent-first',
+      primaryOrigin: 'agent-chronicle',
+      aiPowered: false,
+      overview: 'SSE 刷新后的开发历程',
+      stats: {
+        totalPhases: 1,
+        totalNodes: 1,
+        mergedCount: 0,
+        activeCount: 0,
+        agentNativeCount: 1,
+        branchLensTaskCount: 0,
+        aiOrStaticCount: 0,
+      },
+      phases: [],
+      nodes: [],
+      edges: [],
+      fullMarkdown: '# demo',
+    };
+    const getChronicleSpy = vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(fakeChronicle);
+
+    useUiStore.setState({ mode: 'tree' });
+    es.emitNamed('chronicle:update', { repoHash: 'abc123', updatedAt: '2026-11-28T01:10:00Z' });
+    expect(useChronicleStore.getState().staleVersion).toBe(1);
+    expect(getChronicleSpy).not.toHaveBeenCalled();
+
+    // 处于 chronicle 模式时收到 chronicle:update 立即刷新最新历程并清零 staleVersion
+    useUiStore.setState({ mode: 'chronicle' });
+    es.emitNamed('chronicle:update', { repoHash: 'abc123', updatedAt: '2026-11-28T01:11:00Z' });
+    await vi.waitFor(() => {
+      expect(getChronicleSpy).toHaveBeenCalledWith(false);
+    });
+    expect(useChronicleStore.getState().chronicle?.overview).toBe('SSE 刷新后的开发历程');
+    expect(useChronicleStore.getState().staleVersion).toBe(0);
   });
 
   it('onerror 后立即关闭当前连接并在 2500ms 后重连，新连接继续正常分发事件', () => {

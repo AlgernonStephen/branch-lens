@@ -2,6 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../api';
 import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import { LiveDiffPanel } from '../compare/LiveDiffPanel';
 import { TopBar } from './TopBar';
@@ -92,8 +93,10 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     globalThis.ResizeObserver = originalResizeObserver;
   });
 
-  it('TopBar 在 tree / compare / annotate 三种模式下均不再渲染同步路由输入框与平铺风格按钮', async () => {
-    for (const mode of ['tree', 'compare', 'annotate'] as const) {
+  it('TopBar 在 tree / compare / annotate / chronicle 四种模式下均不再渲染同步路由输入框与平铺风格按钮，且切至开发历程不启动预览实例', async () => {
+    const startInstanceSpy = vi.spyOn(api, 'startInstance').mockResolvedValue({} as never);
+
+    for (const mode of ['tree', 'compare', 'annotate', 'chronicle'] as const) {
       await act(async () => {
         useUiStore.setState({ mode });
         root.render(<TopBar />);
@@ -102,6 +105,24 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       expect(container.textContent).not.toContain('切换图纸风');
       expect(container.textContent).not.toContain('切换液态玻璃');
     }
+
+    await act(async () => {
+      useUiStore.setState({ mode: 'tree' });
+      useCompareStore.setState({ compareBaseRef: 'main', compareTargetRef: 'feat/demo' });
+      root.render(<TopBar />);
+    });
+
+    const chronicleTab = Array.from(container.querySelectorAll('[role="tab"]')).find((btn) =>
+      btn.textContent?.includes('开发历程'),
+    ) as HTMLButtonElement;
+    expect(chronicleTab).toBeDefined();
+
+    await act(async () => {
+      chronicleTab.click();
+    });
+
+    expect(useUiStore.getState().mode).toBe('chronicle');
+    expect(startInstanceSpy).not.toHaveBeenCalled();
   });
 
   it('CodexStatusPill 默认保持紧凑，点击展开详情显示版本/模型/推理强度并支持跳转 Agent 设置及 Escape 关闭', async () => {

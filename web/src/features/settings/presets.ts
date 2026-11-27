@@ -131,4 +131,14 @@ headline: 一句话大白话结论
 ## 注意事项
 - ...
 \`\`\`
+
+---
+
+## 项目级开发历程上报（可选 · 驱动「开发历程」图谱）
+
+当外部开发 Agent 完成了多阶段迭代并希望直接沉淀软件整体演进脉络时，可通过以下任一通道上报（BranchLens 将优先采用）：
+
+- **MCP 工具（第 9 工具）**：调用 \`submit_project_chronicle\`，传入 \`agentName\`、\`overview\`、\`phases\`、\`entries\` 或整篇 \`markdown\`；
+- **CLI 命令**：\`branch-lens chronicle submit --file <路径> --agent "<Agent名称>"\` 或管道 \`cat chronicle.md | branch-lens chronicle submit --stdin --format md\`；
+- **仓内自动发现**：在仓库根目录维护 \`.branch-lens/chronicle.md\` 或 \`.branch-lens/chronicle.json\`（只读识别，不修改工作区）。
 `;

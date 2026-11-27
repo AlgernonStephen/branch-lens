@@ -261,6 +261,10 @@ export const useCompareStore = create<CompareState>((set, get) => ({
   },
 
   changeMode: (next) => {
+    if (next === 'chronicle') {
+      useUiStore.getState().setMode('chronicle');
+      return;
+    }
     if (next === 'compare') {
       const { compareBaseRef, compareTargetRef } = get();
       if (compareBaseRef && compareTargetRef) {

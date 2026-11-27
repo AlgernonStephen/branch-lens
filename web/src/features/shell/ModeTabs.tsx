@@ -21,6 +21,7 @@ export const ModeTabs: React.FC<ModeTabsProps> = ({
     tree: null,
     compare: null,
     annotate: null,
+    chronicle: null,
   });
   const [glider, setGlider] = useState<{ left: number; width: number; ready: boolean }>({
     left: 4,
@@ -119,6 +120,18 @@ export const ModeTabs: React.FC<ModeTabsProps> = ({
             {visualStyle === 'sheet' ? String(annotationCount).padStart(2, '0') : annotationCount}
           </span>
         )}
+      </button>
+      <button
+        ref={(el) => {
+          tabRefs.current.chronicle = el;
+        }}
+        type="button"
+        role="tab"
+        aria-selected={mode === 'chronicle'}
+        onClick={() => onModeChange('chronicle')}
+        className="sheet-tab"
+      >
+        <span>开发历程</span>
       </button>
     </nav>
   );

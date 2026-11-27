@@ -6,6 +6,9 @@ import { CompareStage } from '../features/compare/CompareStage';
 const LazyAiAnnotator = React.lazy(() =>
   import('../features/annotate/AiAnnotator').then((m) => ({ default: m.AiAnnotator })),
 );
+const LazyChronicleStage = React.lazy(() =>
+  import('../features/chronicle/ChronicleStage').then((m) => ({ default: m.ChronicleStage })),
+);
 import {
   useAnalysisStore,
   useAnnotationStore,
@@ -484,6 +487,26 @@ export const AiAnnotatorContainer: React.FC = () => {
         onOpenPrDraft={openPrDraft}
         onOpenBackendDiff={openBackendDiff}
       />
+    </Suspense>
+  );
+};
+
+export const ChronicleStageContainer: React.FC = () => {
+  const repo = useRepoStore((s) => s.repo);
+  if (!repo) return null;
+
+  return (
+    <Suspense
+      fallback={
+        <div className="flex-1 flex flex-col items-center justify-center gap-3">
+          <div className="bl-spinner" />
+          <span className="text-xs" style={{ color: 'var(--muted)' }}>
+            正在加载开发历程图谱…
+          </span>
+        </div>
+      }
+    >
+      <LazyChronicleStage />
     </Suspense>
   );
 };

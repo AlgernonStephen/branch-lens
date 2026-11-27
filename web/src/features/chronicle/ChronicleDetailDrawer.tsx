@@ -1,0 +1,317 @@
+import React, { useState } from 'react';
+import { useCompareStore, useTaskStore, useUiStore } from '../../stores';
+import type { ChronicleNode, ChroniclePhase } from '../../types';
+import { SafeMarkdown } from '../tasks/SafeMarkdown';
+import {
+  IMPACT_META,
+  ORIGIN_META,
+  STATUS_META,
+  formatChronicleDate,
+  formatOriginBadgeText,
+} from './chronicleMeta';
+
+interface ChronicleDetailDrawerProps {
+  node: ChronicleNode;
+  phase?: ChroniclePhase;
+  onClose: () => void;
+}
+
+export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
+  node,
+  phase,
+  onClose,
+}) => {
+  const [markdownExpanded, setMarkdownExpanded] = useState(true);
+  const [showAllFiles, setShowAllFiles] = useState(false);
+
+  const originMeta = ORIGIN_META[node.origin.kind];
+  const statusMeta = STATUS_META[node.status];
+  const impactMeta = IMPACT_META[node.impactCategory];
+
+  const changedFiles = node.evidence.changedFiles ?? [];
+  const visibleFiles = showAllFiles ? changedFiles : changedFiles.slice(0, 10);
+  const commitPairs = node.evidence.commitShas.map((sha, idx) => ({
+    sha,
+    message: node.evidence.commitMessages?.[idx] || '',
+  }));
+
+  const jumpToCompare = (displayMode: 'plain' | 'code') => {
+    const pair = node.evidence.comparePair;
+    if (!pair) return;
+    const compare = useCompareStore.getState();
+    compare.setCompareBaseRef(pair.baseRef);
+    compare.setCompareTargetRef(pair.targetRef);
+    if (node.evidence.route) {
+      compare.setRoute(node.evidence.route);
+    }
+    compare.openBackendDiff(displayMode);
+    void compare.resolveTargetsForPair(pair.baseRef, pair.targetRef, !node.evidence.route);
+  };
+
+  const jumpToTask = () => {
+    const taskId = node.evidence.taskId;
+    if (!taskId) return;
+    void useTaskStore.getState().selectTask(taskId);
+    useUiStore.getState().setTaskPanelOpen(true);
+  };
+
+  return (
+    <aside
+      className="bl-ch-drawer"
+      data-testid="chronicle-detail-drawer"
+      aria-label="节点溯源详情"
+    >
+      {/* 头部 */}
+      <div className="bl-ch-drawer-head">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+            <span className="bl-ch-badge" data-tone={originMeta.tone}>
+              {formatOriginBadgeText(node.origin)}
+            </span>
+            {node.origin.stale && (
+              <span className="bl-ch-badge" data-tone="stale" data-stale-badge="true">
+                旧提交
+              </span>
+            )}
+            <span className="bl-ch-status" data-tone={statusMeta.tone}>
+              {statusMeta.label}
+            </span>
+            <span className="bl-ch-impact" data-impact={impactMeta.tone}>
+              {impactMeta.label}
+            </span>
+          </div>
+          <h2 className="text-[15px] font-semibold leading-snug break-words">{node.title}</h2>
+          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] mono" style={{ color: 'var(--faint)' }}>
+            {phase && <span>阶段 {phase.order} · {phase.title}</span>}
+            {node.origin.sourceChannel && <span>渠道：{node.origin.sourceChannel}</span>}
+            <span>{formatChronicleDate(node.timestamp)}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="关闭溯源详情"
+          className="bl-pill-action bl-icon-pill flex items-center justify-center shrink-0 text-[15px]"
+        >
+          ×
+        </button>
+      </div>
+
+      {/* 滚动正文 */}
+      <div className="bl-ch-drawer-body">
+        {/* ① 需求由来 */}
+        <section className="bl-ch-drawer-section">
+          <div className="caps mb-1.5">01 · 需求由来</div>
+          <div className="bl-ch-callout text-[12.5px] leading-relaxed">
+            {node.requirementOrigin}
+          </div>
+        </section>
+
+        {/* ② 改善内容与原 Agent 文档 */}
+        <section className="bl-ch-drawer-section">
+          <div className="caps mb-1.5">02 · 改善内容与说明</div>
+          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--ink)' }}>
+            {node.summary}
+          </p>
+
+          {node.improvements.length > 0 && (
+            <ul className="bl-ch-tl-bullets mt-2.5">
+              {node.improvements.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+          )}
+
+          {node.evidence.reportMarkdown && (
+            <div className="bl-ch-doc-box mt-3">
+              <div className="flex items-center justify-between gap-2 pb-2 mb-2" style={{ borderBottom: '1px solid var(--hair)' }}>
+                <span className="text-[11.5px] font-semibold">
+                  原开发 Agent 详尽文档
+                  {node.evidence.reportSource ? `（${node.evidence.reportSource}）` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMarkdownExpanded((v) => !v)}
+                  className="text-[11px] sheet-link"
+                >
+                  {markdownExpanded ? '收起' : '展开'}
+                </button>
+              </div>
+              {markdownExpanded && (
+                <div data-testid="chronicle-report-markdown">
+                  <SafeMarkdown content={node.evidence.reportMarkdown} />
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* ③ 精确 Git 溯源坐标 */}
+        <section className="bl-ch-drawer-section">
+          <div className="caps mb-1.5">03 · 精确 Git 溯源坐标</div>
+          {node.sha ? (
+            <div className="bl-ch-coord-card">
+              <div className="bl-ch-coord-row">
+                <span className="bl-ch-coord-label">分叉基线</span>
+                <span className="mono text-[11.5px] break-all">
+                  {node.parentRef} · <code>{node.mergeBaseSha.slice(0, 7) || '—'}</code>
+                </span>
+              </div>
+              <div className="bl-ch-coord-row">
+                <span className="bl-ch-coord-label">当前目标</span>
+                <span className="mono text-[11.5px] break-all">
+                  {node.ref} · <code>{node.shortSha || node.sha.slice(0, 7)}</code>
+                </span>
+              </div>
+              {node.mergedIntoRef && (
+                <div className="bl-ch-coord-row">
+                  <span className="bl-ch-coord-label">合入去向</span>
+                  <span className="mono text-[11.5px]">{node.mergedIntoRef}</span>
+                </div>
+              )}
+              {node.evidence.route && (
+                <div className="bl-ch-coord-row">
+                  <span className="bl-ch-coord-label">关联页面</span>
+                  <span className="mono text-[11.5px]">{node.evidence.route}</span>
+                </div>
+              )}
+              <div className="bl-ch-coord-row">
+                <span className="bl-ch-coord-label">改动规模</span>
+                <span className="mono text-[11.5px]">
+                  {node.evidence.changedFilesCount} 个文件
+                  {commitPairs.length > 0 ? ` · ${commitPairs.length} 次提交` : ''}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="bl-ch-coord-card text-[12px]" style={{ color: 'var(--muted)' }}>
+              <div className="font-medium" style={{ color: 'var(--ink)' }}>
+                历史分支与提交已不可用
+              </div>
+              <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
+                原分支：{node.ref} · 基准：{node.parentRef}
+              </div>
+            </div>
+          )}
+
+          {commitPairs.length > 0 && (
+            <div className="mt-2.5">
+              <div className="text-[11px] font-medium mb-1" style={{ color: 'var(--muted)' }}>
+                提交记录（{commitPairs.length}）
+              </div>
+              <ul className="bl-ch-commit-list">
+                {commitPairs.slice(0, 8).map((c) => (
+                  <li key={c.sha} className="bl-ch-commit-item">
+                    <code className="mono shrink-0">{c.sha.slice(0, 7)}</code>
+                    <span className="truncate" title={c.message || c.sha}>
+                      {c.message || '（无提交说明）'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {changedFiles.length > 0 && (
+            <div className="mt-2.5">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                  变动文件清单（{changedFiles.length}）
+                </span>
+                {changedFiles.length > 10 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllFiles((v) => !v)}
+                    className="text-[11px] sheet-link"
+                  >
+                    {showAllFiles ? '收起' : `展开全部 ${changedFiles.length} 个`}
+                  </button>
+                )}
+              </div>
+              <ul className="bl-ch-file-list mono">
+                {visibleFiles.map((file) => (
+                  <li key={file} className="truncate" title={file}>
+                    {file}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+
+        {/* ④ 视觉缩略图 */}
+        {node.evidence.previewThumbnails && node.evidence.previewThumbnails.length > 0 && (
+          <section className="bl-ch-drawer-section">
+            <div className="caps mb-1.5">04 · 视觉验收与页面快照</div>
+            <div className="grid grid-cols-2 gap-2">
+              {node.evidence.previewThumbnails.slice(0, 4).map((url, idx) => (
+                <a
+                  key={url}
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="bl-ch-thumb-link"
+                >
+                  <img
+                    src={url}
+                    alt={`${node.title} 快照 ${idx + 1}`}
+                    loading="lazy"
+                    className="w-full h-24 object-cover"
+                  />
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
+
+      {/* 固定底栏：一键直达原始证据 */}
+      {(node.evidence.comparePair || node.evidence.taskId) && (
+        <div className="bl-ch-drawer-foot">
+          {node.evidence.comparePair && (
+            <>
+              <button
+                type="button"
+                data-testid="chronicle-goto-plain-diff"
+                onClick={() => jumpToCompare('plain')}
+                className="sheet-btn sheet-btn-primary w-full justify-center text-[12.5px]"
+              >
+                查看此次对比（AI 通俗总结）
+              </button>
+              <div className={node.evidence.taskId ? 'grid grid-cols-2 gap-2' : 'flex'}>
+                <button
+                  type="button"
+                  data-testid="chronicle-goto-code-diff"
+                  onClick={() => jumpToCompare('code')}
+                  className="sheet-btn w-full justify-center text-[12.5px]"
+                >
+                  查看代码差异
+                </button>
+                {node.evidence.taskId && (
+                  <button
+                    type="button"
+                    data-testid="chronicle-goto-task"
+                    onClick={jumpToTask}
+                    className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
+                  >
+                    查看关联任务
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          {!node.evidence.comparePair && node.evidence.taskId && (
+            <button
+              type="button"
+              data-testid="chronicle-goto-task"
+              onClick={jumpToTask}
+              className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
+            >
+              查看关联任务{node.evidence.taskStatus ? `（${node.evidence.taskStatus}）` : ''}
+            </button>
+          )}
+        </div>
+      )}
+    </aside>
+  );
+};

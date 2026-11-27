@@ -14,6 +14,7 @@ import { useBootstrap } from './useBootstrap';
 import {
   AiAnnotatorContainer,
   BranchTreeContainer,
+  ChronicleStageContainer,
   CompareStageContainer,
   EmptyRepoView,
 } from './WorkspaceViews';
@@ -90,6 +91,7 @@ export default function App() {
           {mode === 'tree' && <BranchTreeContainer />}
           {mode === 'compare' && <CompareStageContainer />}
           {mode === 'annotate' && <AiAnnotatorContainer />}
+          {mode === 'chronicle' && <ChronicleStageContainer />}
           <LogDrawer />
         </div>
       )}

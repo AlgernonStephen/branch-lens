@@ -3,10 +3,12 @@ import { subscribeEvents } from '../api';
 import {
   useAnalysisStore,
   useAnnotationStore,
+  useChronicleStore,
   useCompareStore,
   useRepoStore,
   useSnapshotStore,
   useTaskStore,
+  useUiStore,
 } from '../stores';
 import type {
   AgentEventBrief,
@@ -57,6 +59,12 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
       useRepoStore.getState().applyRepoTreeSnapshot(nextTree);
     } else {
       void useRepoStore.getState().loadRepoTree();
+    }
+  } else if (ev.type === 'chronicle:update') {
+    if (useUiStore.getState().mode === 'chronicle') {
+      void useChronicleStore.getState().loadChronicle(false);
+    } else {
+      useChronicleStore.getState().markStale();
     }
   } else if (ev.type === 'session:update' && ev.data && typeof ev.data === 'object') {
     const { hasSession } = ev.data as { hasSession?: boolean };
