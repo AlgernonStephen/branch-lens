@@ -8,6 +8,7 @@ import type {
     AcceptTaskRequest,
     AgentStatusResponse,
     ApproveTaskPlanRequest,
+    CreateRaceRequest,
     CreateTaskRequest,
     FollowUpTaskRequest,
     RejectTaskPlanRequest
@@ -29,7 +30,8 @@ export function register(app: Hono, ctx: AppContext): void {
             codex: {
                 installed: detected.installed,
                 ...(detected.version ? { version: detected.version } : {}),
-                model: agentCfg.codexModel
+                model: agentCfg.codexModel,
+                reasoningEffort: agentCfg.codexReasoningEffort
             }
         };
         return c.json(body);
@@ -46,6 +48,12 @@ export function register(app: Hono, ctx: AppContext): void {
         const { root } = await activeRepoInfo();
         const task = await ctx.taskRunner.createTask(root, body as unknown as CreateTaskRequest);
         return c.json(task, 201);
+    });
+
+    app.post('/api/tasks/race', async (c) => {
+        const body = await readJsonObjectBody(c.req);
+        const { root } = await activeRepoInfo();
+        return c.json(await ctx.taskRunner.createRace(root, body as unknown as CreateRaceRequest), 201);
     });
 
     app.get('/api/tasks/:id', async (c) => {
@@ -85,7 +93,8 @@ export function register(app: Hono, ctx: AppContext): void {
         const body = await readJsonObjectBody(c.req, true);
         const { root, hash } = await activeRepoInfo();
         const reqBody: AcceptTaskRequest = {
-            strategy: (body.strategy === undefined ? 'squash' : body.strategy) as AcceptTaskRequest['strategy']
+            strategy: (body.strategy === undefined ? 'squash' : body.strategy) as AcceptTaskRequest['strategy'],
+            rejectOtherAttempts: body.rejectOtherAttempts as AcceptTaskRequest['rejectOtherAttempts']
         };
         return c.json(await ctx.taskRunner.acceptTask(root, hash, id, reqBody));
     });

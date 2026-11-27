@@ -224,9 +224,11 @@ export interface AgentVerifyConfig {
   sideEffectRatio?: number;
 }
 
+export type CodexReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface AgentConfig {
   codexModel: string;
-  codexReasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  codexReasoningEffort?: CodexReasoningEffort;
   maxConcurrentTasks?: number;
   timeoutMinutes?: number;
   /** 单个任务允许的最大追问轮数（默认 5） */
@@ -558,6 +560,13 @@ export interface TaskCompletionIntent {
 export interface AgentTask {
   id: string;
   repoHash: string;
+  raceId?: string;
+  /** 候选在同组赛马中的序号，从 0 到 raceTotal - 1 */
+  raceIndex?: number;
+  raceTotal?: number;
+  raceLabel?: string;
+  modelOverride?: string;
+  reasoningEffortOverride?: CodexReasoningEffort;
   kind: TaskKind;
   title: string;
   instruction: string;
@@ -618,6 +627,7 @@ export interface FollowUpTaskRequest {
 
 export interface AcceptTaskRequest {
   strategy: 'squash';
+  rejectOtherAttempts?: boolean;
 }
 
 export interface AcceptTaskResult {
@@ -625,6 +635,8 @@ export interface AcceptTaskResult {
   sourceRef: string;
   commitSha: string;
   deletedBranch?: string;
+  /** 本次采纳后成功拒绝或取消的同组候选任务 ID */
+  rejectedSiblingIds?: string[];
   warnings?: string[];
 }
 
@@ -644,6 +656,25 @@ export interface CreateTaskRequest {
   mode?: 'plan-first' | 'direct';
   context?: Partial<TaskContext>;
   annotationCacheKey?: string;
+  model?: string;
+  reasoningEffort?: CodexReasoningEffort;
+}
+
+export interface RaceAttemptInput {
+  label?: string;
+  model?: string;
+  reasoningEffort?: CodexReasoningEffort;
+  instructionSuffix?: string;
+}
+
+export interface CreateRaceRequest extends Omit<CreateTaskRequest, 'model' | 'reasoningEffort'> {
+  attempts?: RaceAttemptInput[];
+  count?: number;
+}
+
+export interface CreateRaceResponse {
+  raceId: string;
+  tasks: AgentTask[];
 }
 
 export interface AgentStatusResponse {
@@ -651,5 +682,6 @@ export interface AgentStatusResponse {
     installed: boolean;
     version?: string;
     model: string;
+    reasoningEffort?: CodexReasoningEffort;
   };
 }

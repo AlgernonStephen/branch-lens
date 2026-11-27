@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import type { AgentConfig, AiConfigInput, AppConfigResponse, RecentRepoItem, RepoAuthConfig, RepoOverrideConfig } from '../types.js';
+import type { AgentConfig, AiConfigInput, AppConfigResponse, CodexReasoningEffort, RecentRepoItem, RepoAuthConfig, RepoOverrideConfig } from '../types.js';
 import { findChrome } from '../ai/capture.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
@@ -37,7 +37,7 @@ const defaults = (): Config => ({
         }
     }
 });
-function validateModelName(model: unknown): string {
+export function validateCodexModelName(model: unknown): string {
     if (typeof model !== 'string')
         throw new Error('Codex 模型名称必须为字符串');
     const trimmed = model.trim();
@@ -45,7 +45,7 @@ function validateModelName(model: unknown): string {
         throw new Error('Codex 模型名称格式无效');
     return trimmed;
 }
-function reasoningEffort(value: unknown): NonNullable<AgentConfig['codexReasoningEffort']> {
+export function validateCodexReasoningEffort(value: unknown): CodexReasoningEffort {
     switch (value) {
         case 'low': case 'medium': case 'high': case 'xhigh': case 'max': return value;
         default: throw new Error('Codex 推理强度仅支持 low、medium、high、xhigh 或 max');
@@ -124,8 +124,8 @@ export class ConfigStore {
                 ...parsed,
                 ai: { ...base.ai, ...(parsed.ai || {}) },
                 agent: {
-                    codexModel: validateModelName(agent?.codexModel || DEFAULT_CODEX_MODEL),
-                    codexReasoningEffort: reasoningEffort(agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT),
+                    codexModel: validateCodexModelName(agent?.codexModel || DEFAULT_CODEX_MODEL),
+                    codexReasoningEffort: validateCodexReasoningEffort(agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT),
                     maxConcurrentTasks: agent?.maxConcurrentTasks,
                     timeoutMinutes: agent?.timeoutMinutes,
                     maxFollowUps: agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
@@ -180,10 +180,10 @@ export class ConfigStore {
         if (input.agent) {
             const nextAgent: AgentConfig = { ...c.agent };
             if (input.agent.codexModel !== undefined) {
-                nextAgent.codexModel = validateModelName(input.agent.codexModel);
+                nextAgent.codexModel = validateCodexModelName(input.agent.codexModel);
             }
             if (input.agent.codexReasoningEffort !== undefined) {
-                nextAgent.codexReasoningEffort = reasoningEffort(input.agent.codexReasoningEffort);
+                nextAgent.codexReasoningEffort = validateCodexReasoningEffort(input.agent.codexReasoningEffort);
             }
             if (input.agent.maxConcurrentTasks !== undefined) {
                 const n = Number(input.agent.maxConcurrentTasks);

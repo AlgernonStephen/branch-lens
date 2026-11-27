@@ -14,7 +14,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { DEFAULT_MAX_FOLLOW_UPS, type ConfigStore } from '../store/configStore.js';
+import { DEFAULT_MAX_FOLLOW_UPS, validateCodexModelName, validateCodexReasoningEffort, type ConfigStore } from '../store/configStore.js';
 import type { EventBus } from '../events/bus.js';
 import type { InstancePool } from '../runner/pool.js';
 import type { RepoSessionStore } from '../runner/sessionStore.js';
@@ -44,6 +44,8 @@ import {
     type AgentEventBrief,
     type AgentTask,
     type ApproveTaskPlanRequest,
+    type CreateRaceRequest,
+    type CreateRaceResponse,
     type CreateTaskRequest,
     type FollowUpTaskRequest,
     type RejectTaskPlanRequest,
@@ -52,6 +54,8 @@ import {
 } from '../types.js';
 
 const VALID_KINDS = new Set<TaskKind>(['visual-fix', 'code-change', 'cleanup', 'review']);
+type TaskDraft = Omit<AgentTask, 'id' | 'taskBranch'>;
+type DraftQueueEntry = Omit<QueuedTaskEntry, 'taskId'>;
 
 export interface TaskCommitHooks {
     beforeLockCheck?: (taskId: string) => Promise<void>;
@@ -97,6 +101,48 @@ function deriveTitle(req: CreateTaskRequest): string {
         return explicit.slice(0, 80);
     const firstLine = req.instruction.trim().split(/\r?\n/)[0];
     return firstLine.slice(0, 48);
+}
+
+function validateTaskOverrides({ model, reasoningEffort }: Pick<CreateTaskRequest, 'model' | 'reasoningEffort'>) {
+    try {
+        return {
+            ...(model !== undefined && { modelOverride: validateCodexModelName(model) }),
+            ...(reasoningEffort !== undefined && { reasoningEffortOverride: validateCodexReasoningEffort(reasoningEffort) })
+        };
+    }
+    catch (err) {
+        throw new HttpError(400, (err as Error).message);
+    }
+}
+
+function parseRaceAttempts({ attempts, count }: CreateRaceRequest) {
+    if (attempts !== undefined && !Array.isArray(attempts)) {
+        throw new HttpError(400, '赛马候选（attempts）必须为数组');
+    }
+    const total = attempts?.length ?? count;
+    if (typeof total !== 'number' || !Number.isInteger(total) || total < 2 || total > 4) {
+        throw new HttpError(400, '赛马候选数量必须在 2 到 4 之间');
+    }
+    if (count !== undefined && count !== total) {
+        throw new HttpError(400, '赛马数量（count）必须与候选数组长度一致');
+    }
+    return Array.from({ length: total }, (_, index) => {
+        const attempt = attempts === undefined ? {} : attempts[index];
+        if (!attempt || typeof attempt !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(attempt))) {
+            throw new HttpError(400, `第 ${index + 1} 个赛马候选必须为普通对象`);
+        }
+        if (attempt.label !== undefined && typeof attempt.label !== 'string') {
+            throw new HttpError(400, '候选名称（label）必须为字符串');
+        }
+        const label = attempt.label?.trim() || `方案 ${'ABCD'[index]}`;
+        if (label.length > 24) {
+            throw new HttpError(400, '候选名称（label）最多为 24 个字符');
+        }
+        if (attempt.instructionSuffix !== undefined && typeof attempt.instructionSuffix !== 'string') {
+            throw new HttpError(400, '候选方向要求（instructionSuffix）必须为字符串');
+        }
+        return { label, instructionSuffix: attempt.instructionSuffix?.trim(), ...validateTaskOverrides(attempt) };
+    });
 }
 
 export class TaskRunner {
@@ -173,6 +219,35 @@ export class TaskRunner {
 
     async createTask(repoPath: string, req: CreateTaskRequest): Promise<AgentTask> {
         await this.ensureRecovered();
+        const overrides = validateTaskOverrides(req);
+        const { draft, entry } = await this.prepareTask(repoPath, req);
+        const [task] = await this.enqueueDrafts([{ ...draft, ...overrides }], entry);
+        return task;
+    }
+
+    async createRace(repoPath: string, req: CreateRaceRequest): Promise<CreateRaceResponse> {
+        await this.ensureRecovered();
+        if (req.kind === 'review') {
+            throw new HttpError(400, '只读审查任务不支持多方案赛马');
+        }
+        const attempts = parseRaceAttempts(req);
+        const { draft, entry } = await this.prepareTask(repoPath, req);
+        const raceId = generateTaskId();
+        const drafts = attempts.map(({ label, instructionSuffix, ...overrides }, raceIndex) => {
+            const titleSuffix = ` · ${label}`;
+            return {
+                ...draft, ...overrides,
+                title: draft.title.slice(0, 80 - titleSuffix.length).trimEnd() + titleSuffix,
+                instruction: instructionSuffix
+                    ? `${draft.instruction}\n\n【${label} 方向要求】\n${instructionSuffix}`
+                    : draft.instruction,
+                raceId, raceIndex, raceTotal: attempts.length, raceLabel: label
+            };
+        });
+        return { raceId, tasks: await this.enqueueDrafts(drafts, entry) };
+    }
+
+    private async prepareTask(repoPath: string, req: CreateTaskRequest) {
         if (!VALID_KINDS.has(req.kind)) {
             throw new HttpError(400, '无效的任务类型（kind）');
         }
@@ -213,9 +288,6 @@ export class TaskRunner {
         }
 
         const hash = repoHash(root);
-        const id = generateTaskId();
-        const title = deriveTitle(req);
-        const plannedBranch = req.kind === 'review' ? '' : buildTaskBranchName(id, title);
         const now = new Date().toISOString();
         const { pickedElements, ...context } = req.context ?? {};
         const picked = parsePickedElements(pickedElements);
@@ -226,14 +298,12 @@ export class TaskRunner {
             ...(picked.length ? { pickedElements: picked.map(({ source, ...element }) => element) } : {})
         };
 
-        const task: AgentTask = {
-            id,
+        const draft: TaskDraft = {
             repoHash: hash,
             kind: req.kind,
-            title,
+            title: deriveTitle(req),
             instruction: req.instruction.trim(),
             sourceRef,
-            taskBranch: plannedBranch,
             taskBranchSha: null,
             worktreePath: null,
             context: nextContext,
@@ -247,23 +317,38 @@ export class TaskRunner {
             updatedAt: now
         };
 
-        const saved = await this.withTaskLock(`task:${id}`, async () => {
-            const created = await this.taskStore.create(task);
-            this.bus.emit({ type: 'task:update', data: created });
-            return created;
-        });
-
-        this.queue.push({
+        const entry: DraftQueueEntry = {
             stage: effectiveMode === 'plan-first' ? 'plan' : 'direct',
             repoPath: root,
             repoHash: hash,
-            taskId: id,
             pickedElements: picked,
             annotationCacheKey: req.annotationCacheKey
-        });
-        void this.drainQueue();
+        };
+        return { draft, entry };
+    }
 
-        return saved;
+    private async saveDraft(draft: TaskDraft): Promise<AgentTask> {
+        for (;;) {
+            const id = generateTaskId();
+            const saved = await this.withTaskLock(`task:${id}`, async () => {
+                if (await this.taskStore.get(draft.repoHash, id)) return null;
+                const taskBranch = draft.kind === 'review' ? '' : buildTaskBranchName(id, draft.title);
+                const created = await this.taskStore.create({ ...draft, id, taskBranch });
+                this.bus.emit({ type: 'task:update', data: created });
+                return created;
+            });
+            if (saved) return saved;
+        }
+    }
+
+    private async enqueueDrafts(drafts: TaskDraft[], entry: DraftQueueEntry): Promise<AgentTask[]> {
+        const tasks: AgentTask[] = [];
+        for (const draft of drafts) {
+            tasks.push(await this.saveDraft(draft));
+        }
+        this.queue.push(...tasks.map(task => ({ ...entry, taskId: task.id })));
+        void this.drainQueue();
+        return tasks;
     }
 
     /**
@@ -456,6 +541,7 @@ export class TaskRunner {
         if (strategy !== 'squash') {
             throw new HttpError(400, '采纳策略（strategy）目前仅支持 squash');
         }
+        const rejectOtherAttempts = parseOptionalBoolean(req?.rejectOtherAttempts, 'rejectOtherAttempts');
 
         // 1. 在 task:<id> 锁内先持久化迁移 done → accepting，阻断并发追问 / 重复采纳 / 拒绝 / 取消
         const snapshot = await this.withTaskLock(`task:${id}`, async () => {
@@ -557,13 +643,51 @@ export class TaskRunner {
             `已 squash 采纳至 ${squash.sourceRef}（${squash.newSourceSha.slice(0, 7)}）`
         );
 
+        // 优胜任务已持久化并释放任务锁，再逐个处理同组候选。
+        const rejectedSiblingIds = rejectOtherAttempts && acceptedTask.raceId
+            ? await this.rejectRaceSiblings(repoPath, acceptedTask, warnings)
+            : [];
         return {
             task: acceptedTask,
             sourceRef: squash.sourceRef,
             commitSha: squash.newSourceSha,
             ...(deletedBranch ? { deletedBranch } : {}),
+            ...(rejectedSiblingIds.length ? { rejectedSiblingIds } : {}),
             ...(warnings.length > 0 ? { warnings } : {})
         };
+    }
+
+    private async rejectRaceSiblings(repoPath: string, winner: AgentTask, warnings: string[]): Promise<string[]> {
+        const hash = winner.repoHash;
+        const allTasks = await this.taskStore.list(hash).catch(error => {
+            warnings.push(`无法读取赛马候选列表，自动清理未完成：${error instanceof Error ? error.message : String(error)}`);
+            return [];
+        });
+        const ids: string[] = [];
+        for (const sibling of allTasks) {
+            if (sibling.raceId !== winner.raceId || sibling.id === winner.id) continue;
+            const name = `候选任务「${sibling.id}」`;
+            try {
+                if (sibling.status === 'done' || sibling.status === 'failed') {
+                    await this.rejectTask(repoPath, hash, sibling.id);
+                    ids.push(sibling.id);
+                }
+                else if (CANCELLABLE_TASK_STATUSES.has(sibling.status)) {
+                    const task = await this.cancelTask(hash, sibling.id, repoPath);
+                    if (task.status === 'cancelled') ids.push(sibling.id);
+                    if (task.cleanupError || task.status !== 'cancelled') {
+                        warnings.push(`${name}自动清理未完成：${task.cleanupError || task.error || task.status}`);
+                    }
+                }
+                else if (sibling.status === 'committing') {
+                    warnings.push(`${name}正在提交结果，无法自动取消`);
+                }
+            }
+            catch (err) {
+                warnings.push(`自动清理${name}失败：${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
+        return ids;
     }
 
     /**
@@ -700,13 +824,16 @@ export class TaskRunner {
             if (queueIndex !== -1 || current.status === 'awaiting') {
                 const queued = queueIndex !== -1 ? this.queue.splice(queueIndex, 1)[0] : undefined;
                 const repo = repoPath ?? queued?.repoPath;
-                const cleanup = current.worktreePath && repo
-                    ? await this.cleanupTaskWorktree(repo, current.worktreePath)
-                    : { worktreePath: current.worktreePath, cleanupError: null };
+                const cleanupError = current.worktreePath && current.processExitConfirmed === false
+                    ? '任务进程退出状态尚未确认，已保留临时工作区'
+                    : null;
                 const task = await this.updateAndEmitUnlocked(hash, id, {
-                    ...cleanup, status: 'cancelled', processExitConfirmed: true, error: '任务已取消'
+                    status: 'cancelled', processExitConfirmed: current.processExitConfirmed ?? true, cleanupError, error: '任务已取消'
                 }, '任务已取消');
-                return { queued: true as const, task };
+                const cleanup = current.worktreePath && repo && !cleanupError && !this.cleaning.has(id)
+                    ? { repo, worktreePath: current.worktreePath } : undefined;
+                if (cleanup) this.cleaning.add(id);
+                return { queued: true as const, task, cleanup };
             }
 
             this.cancelling.add(id);
@@ -714,7 +841,16 @@ export class TaskRunner {
             return { queued: false as const, running: this.running.get(id) };
         });
 
-        if (decision.queued) return decision.task;
+        if (decision.queued) {
+            if (!decision.cleanup) return decision.task;
+            try {
+                const cleanup = await this.cleanupTaskWorktree(decision.cleanup.repo, decision.cleanup.worktreePath);
+                return await this.lockedUpdate(hash, id, cleanup);
+            }
+            finally {
+                this.cleaning.delete(id);
+            }
+        }
 
         let terminationError: Error | null = null;
         try {

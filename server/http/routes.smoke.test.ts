@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import type { BusEvent } from '../events/bus.js';
-import type { CompareTargetsResponse, DiffExplanationResult } from '../types.js';
+import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/health' },
@@ -38,6 +38,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/agent/status' },
     { method: 'GET', path: '/api/tasks' },
     { method: 'POST', path: '/api/tasks' },
+    { method: 'POST', path: '/api/tasks/race' },
     { method: 'GET', path: '/api/tasks/:id' },
     { method: 'POST', path: '/api/tasks/:id/approve' },
     { method: 'POST', path: '/api/tasks/:id/reject-plan' },
@@ -97,7 +98,18 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
 
         runGit('checkout', 'main');
 
-        const { app, bus } = createApp({ serverPort: 4950 });
+        const { app, bus, taskRunner } = createApp({
+            serverPort: 4950,
+            codexAdapter: {
+                id: 'codex',
+                detect: async () => ({ installed: true }),
+                run: async ({ taskId, worktreePath }) => {
+                    await writeFile(path.join(worktreePath, 'proposal.txt'), taskId);
+                    return { status: 'succeeded', exitCode: 0, processExitConfirmed: true };
+                },
+                cancel: async () => false
+            }
+        });
         const events: BusEvent[] = [];
         const unsubscribe = bus.subscribe(event => events.push(event));
 
@@ -165,6 +177,7 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
                 headers: { 'content-type': 'application/json' },
                 body: JSON.stringify({
                     ai: { provider: 'none', autoAnalyzeNewBranches: false },
+                    agent: { codexReasoningEffort: 'xhigh' },
                     repoConfig: { defaultRoute: '/', routeParams: { id: 'smoke' }, auth: { mockAuthEnabled: true } }
                 })
             });
@@ -366,8 +379,37 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             const firstChunk = await reader.read();
             assert.equal(firstChunk.done, false);
             await reader.cancel();
+
+            const agentStatus = await app.request('/api/agent/status');
+            assert.equal(agentStatus.status, 200);
+            assert.equal((await agentStatus.json() as AgentStatusResponse).codex.reasoningEffort, 'xhigh');
+
+            const raceBody = { kind: 'code-change', sourceRef: 'feature/hero', instruction: '调整首页', count: 2 };
+            const post = (url: string, body: unknown) => app.request(url, { method: 'POST', body: JSON.stringify(body) });
+            const badRace = await post('/api/tasks/race', { ...raceBody, count: 1 });
+            assert.equal(badRace.status, 400);
+            assert.match((await badRace.json() as { error: string }).error, /赛马候选数量/);
+
+            const race = await post('/api/tasks/race', raceBody);
+            assert.equal(race.status, 201);
+            const { raceId, tasks } = await race.json() as CreateRaceResponse;
+            assert.match(raceId, /^[a-f0-9]{8}$/);
+            assert.deepEqual(tasks.map(task => [task.raceId, task.raceIndex, task.raceLabel]), [
+                [raceId, 0, '方案 A'], [raceId, 1, '方案 B']
+            ]);
+            const acceptUrl = `/api/tasks/${tasks[0].id}/accept`;
+            const badAccept = await post(acceptUrl, { rejectOtherAttempts: 'false' });
+            assert.equal(badAccept.status, 400);
+            assert.match((await badAccept.json() as { error: string }).error, /rejectOtherAttempts.*布尔/);
+            await taskRunner.waitForIdle();
+            const accepted = await post(acceptUrl, { rejectOtherAttempts: true });
+            assert.equal(accepted.status, 200);
+            const result = await accepted.json() as AcceptTaskResult;
+            assert.equal(result.task.status, 'accepted');
+            assert.deepEqual(result.rejectedSiblingIds, [tasks[1].id]);
         }
         finally {
+            await taskRunner.waitForIdle();
             unsubscribe();
         }
         assert.equal(bus.subscriberCount, 0);

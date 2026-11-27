@@ -271,8 +271,8 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         const outcome = await options.adapter.run({
             ...prompt, taskId, repoPath, title: task.title, worktreePath, enableMcp, schemaPath,
             sandbox: planning || task.kind === 'review' ? 'read-only' : 'workspace-write',
-            model: agentConfig.codexModel,
-            reasoningEffort: agentConfig.codexReasoningEffort,
+            model: task.modelOverride || agentConfig.codexModel,
+            reasoningEffort: task.reasoningEffortOverride || agentConfig.codexReasoningEffort,
             resultPath: planning ? taskStore.planFilePath(hash, taskId) : taskStore.resultFilePath(hash, taskId),
             timeoutMs: options.timeoutMs ?? (agentConfig.timeoutMinutes ?? 20) * 60_000,
             cancelGraceMs: options.cancelGraceMs,
