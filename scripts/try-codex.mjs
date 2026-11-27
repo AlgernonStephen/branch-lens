@@ -67,25 +67,39 @@ async function main() {
         runGit('branch', sourceRef, 'main');
     }
 
-    // 真实监听随机空闲端口并写入 runtime.json，使 Codex 的 BranchLens MCP 工具可端到端联通主服务
-    const port = await pickFreePort();
+    // 真实监听随机空闲端口并写入 runtime.json，使 Codex 的 BranchLens MCP 工具可端到端联通主服务（遇到 EADDRINUSE 最多重试 5 次）
     const mcpToken = generateMcpToken();
-    const { app, store, bus, pool, taskRunner } = createApp({
-        serverPort: port,
-        devMode: true,
-        mcpToken
-    });
+    let port = 0;
+    let server = null;
+    let appCtx = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+        port = await pickFreePort();
+        appCtx = createApp({
+            serverPort: port,
+            devMode: true,
+            mcpToken
+        });
+        try {
+            server = await new Promise((resolve, reject) => {
+                const srv = serve({
+                    fetch: appCtx.app.fetch,
+                    hostname: '127.0.0.1',
+                    port
+                }, () => resolve(srv));
+                srv.once('error', reject);
+            });
+            break;
+        }
+        catch (err) {
+            if (err && err.code === 'EADDRINUSE' && attempt < 4) {
+                continue;
+            }
+            throw err;
+        }
+    }
+    const { store, bus, pool, taskRunner } = appCtx;
     await store.select(repoDir);
     await store.update({ agent: { codexModel: model } });
-
-    const server = await new Promise((resolve, reject) => {
-        const srv = serve({
-            fetch: app.fetch,
-            hostname: '127.0.0.1',
-            port
-        }, () => resolve(srv));
-        srv.once('error', reject);
-    });
 
     await writeRuntimeInfo({
         port,

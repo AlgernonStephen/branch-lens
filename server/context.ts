@@ -86,6 +86,8 @@ export interface AppContextOptions {
     mcpCapturePageFn?: typeof capturePage;
     /** 测试注入钩子：覆盖 InstancePool 进程树终止实现（如注入预览进程终止失败或调整宽限期） */
     poolTerminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>;
+    /** 测试注入钩子：覆盖 InstancePool 端口分配器（如模拟 EADDRINUSE 竞争后自动重试） */
+    poolAllocatePortFn?: (reserved: Set<number>) => Promise<number>;
 }
 
 export interface AppContext {
@@ -125,7 +127,12 @@ export function createAppContext(options: AppContextOptions): AppContext {
     });
     const store = new ConfigStore();
     const sessionStore = new RepoSessionStore();
-    const pool = new InstancePool(sessionStore, allowedParentOrigins, options.poolTerminateOptions);
+    const pool = new InstancePool(
+        sessionStore,
+        allowedParentOrigins,
+        options.poolTerminateOptions,
+        options.poolAllocatePortFn
+    );
     const bus = createEventBus();
     const taskStore = new TaskStore();
     const codexAdapter = options.codexAdapter ?? new CodexAdapter();

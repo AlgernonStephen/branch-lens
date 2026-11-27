@@ -372,11 +372,19 @@ export function buildBridgeScript(allowedParentOrigins: readonly string[]): stri
     return BRIDGE_SCRIPT_TEMPLATE.replace('__BL_PARENT_ORIGINS__', JSON.stringify(safeOrigins));
 }
 
+export interface CreateProxyOptions {
+    /** 遇到 EADDRINUSE 时最多重试次数（默认 5） */
+    maxRetries?: number;
+    /** 重试时重新分配端口的函数（默认回退为 0 由内核分配空闲端口） */
+    allocatePort?: () => Promise<number> | number;
+}
+
 export async function createProxy(
     upstreamPort: number,
     port = 0,
     sessionCtx?: { repoHash: string; sessionStore: RepoSessionStore },
-    allowedParentOrigins: readonly string[] = []
+    allowedParentOrigins: readonly string[] = [],
+    options: CreateProxyOptions = {}
 ) {
     const bridgeScript = buildBridgeScript(allowedParentOrigins);
     const sockets = new Set<Socket>();
@@ -483,10 +491,33 @@ export async function createProxy(
         upstream.on('error', () => socket.destroy());
         socket.on('error', () => upstream.destroy());
     });
-    await new Promise<void>((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => resolve());
-    });
+    const maxAttempts = Math.max(1, options.maxRetries ?? 5);
+    let attemptPort = port;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+            await new Promise<void>((resolve, reject) => {
+                const onError = (err: Error) => {
+                    server.off('listening', onListening);
+                    reject(err);
+                };
+                const onListening = () => {
+                    server.off('error', onError);
+                    resolve();
+                };
+                server.once('error', onError);
+                server.once('listening', onListening);
+                server.listen(attemptPort, '127.0.0.1');
+            });
+            break;
+        }
+        catch (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (code !== 'EADDRINUSE' || attempt + 1 >= maxAttempts) {
+                throw err;
+            }
+            attemptPort = options.allocatePort ? await options.allocatePort() : 0;
+        }
+    }
     return {
         port: (server.address() as net.AddressInfo).port,
         close: async () => {

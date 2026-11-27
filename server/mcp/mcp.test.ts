@@ -11,7 +11,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
-import { InstancePool, validateTaskWorktreeDirectory } from '../runner/pool.js';
+import { InstancePool, findFreePort, validateTaskWorktreeDirectory } from '../runner/pool.js';
+import { createProxy } from '../runner/proxy.js';
+import { CodexAdapter } from '../agent/adapters/codex.js';
 import { createTaskWorktree, removeTaskWorktree } from '../agent/taskWorkspace.js';
 import type { TaskRunner } from '../agent/taskRunner.js';
 import type { AgentTask, AnnotationResult } from '../types.js';
@@ -179,6 +181,10 @@ const server = http.createServer((req, res) => {
   const txt = readFileSync(new URL('./src/App.tsx', import.meta.url), 'utf8');
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', connection: 'close' });
   res.end('<html><body>' + txt + '</body></html>');
+});
+server.on('error', (err) => {
+  console.error(err.code || err.message);
+  process.exit(1);
 });
 server.listen(port, '127.0.0.1');
 process.on('SIGTERM', () => {
@@ -1035,6 +1041,43 @@ test('CodexAdapter 自动注入 MCP（含 runtime.json 监听门禁、7 工具�
             );
             assert.ok(!call.prompt.includes(CODEX_MCP_PROMPT_ADDON), `${label} 时提示词不应包含 MCP 自查说明`);
         }
+        // 也验证 CodexAdapter 自身不重复判定 runtime.json：即使存在有效 runtime.json，只要上层门禁传入 enableMcp=false 或省略，argv 绝不含 mcp_servers
+        await writeRuntimeInfo({
+            port: 4950,
+            pid: process.pid,
+            token,
+            startedAt: new Date().toISOString()
+        });
+        const directAdapterLog = path.join(fx.root, 'direct-adapter.jsonl');
+        process.env.FAKE_CODEX_LOG_FILE = directAdapterLog;
+        delete process.env.FAKE_CODEX_SCRIPT_FILE;
+        const adapter = new CodexAdapter('codex');
+        const wtCheck = await createTaskWorktree(fx.repoDir, 'gate01', 'main');
+        try {
+            const schemaPath = path.resolve(process.cwd(), 'server/agent/prompts/result.schema.json');
+            const resultPath = path.join(fx.root, 'gate-res.json');
+            const outFalse = await adapter.run({
+                taskId: 'gate01',
+                worktreePath: wtCheck.worktreePath,
+                sandbox: 'read-only',
+                model: 'gpt-6.1-terra',
+                prompt: '纯检查提示词',
+                images: [],
+                schemaPath,
+                resultPath,
+                enableMcp: false
+            });
+            assert.equal(outFalse.status, 'succeeded');
+            const directCall = JSON.parse((await readFile(directAdapterLog, 'utf8')).trim()) as {
+                configOverrides: string[];
+                prompt: string;
+            };
+            assert.equal(directCall.configOverrides.filter(c => c.startsWith('mcp_servers.')).length, 0);
+            assert.ok(!directCall.prompt.includes(CODEX_MCP_PROMPT_ADDON));
+        }
+        finally {
+            await removeTaskWorktree(fx.repoDir, wtCheck.worktreePath).catch(() => {});
+        }
     }
     finally {
         await fx.cleanup();
@@ -1527,6 +1570,103 @@ process.exit(0);
             else
                 process.env[k] = v;
         }
+        await fx.cleanup();
+    }
+});
+
+test('端口分配 EADDRINUSE 竞争防护：proxy 与预览实例在目标端口被先占时自动换用空闲端口重试（最多 5 次）', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupMcpFixture();
+    // 预先占住一个端口模拟跨进程竞态
+    const blocker = net.createServer();
+    await new Promise<void>((resolve, reject) => {
+        blocker.once('error', reject);
+        blocker.listen(0, '127.0.0.1', () => resolve());
+    });
+    const busyPort = (blocker.address() as net.AddressInfo).port;
+    let proxy: Awaited<ReturnType<typeof createProxy>> | null = null;
+    try {
+        // 1. createProxy 传入已被占用的 busyPort → 自动重试换用其他空闲端口成功监听
+        proxy = await createProxy(busyPort, busyPort, undefined, [], { maxRetries: 5 });
+        assert.notEqual(proxy.port, busyPort, 'createProxy 遇到 EADDRINUSE 时必须自动换用其他空闲端口');
+        assert.ok(proxy.port > 0);
+        await proxy.close();
+        proxy = null;
+
+        // 2. InstancePool 端口分配器首次返回已被 blocker 占住的端口 → 自动探测到冲突并换用其他端口启动就绪
+        let allocCalls = 0;
+        const { store, pool, taskRunner } = createApp({
+            serverPort: 4950,
+            poolAllocatePortFn: async (reserved) => {
+                allocCalls++;
+                if (allocCalls === 1) {
+                    return busyPort;
+                }
+                return findFreePort(reserved);
+            }
+        });
+        activePools.add(pool);
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+
+        const wt1 = await createTaskWorktree(fx.repoDir, 'port01', 'main');
+        const inst1 = await pool.startFromDirectory(wt1.worktreePath, '端口竞态测试 1', {
+            repo: fx.repoDir,
+            waitReady: true,
+            config: { devCommand: 'node preview-server.mjs' }
+        });
+        assert.equal(inst1.status, 'ready', inst1.error || undefined);
+        assert.ok(allocCalls >= 2, '遇到端口占用时应至少重试分配一次');
+        assert.notEqual(inst1.upstreamPort, busyPort, '预览实例必须避开被占端口并换用空闲端口');
+        const resp1 = await fetch(inst1.previewUrl!, { headers: { connection: 'close' } });
+        assert.equal(resp1.status, 200);
+        await pool.stopByWorktreePath(wt1.worktreePath);
+        await removeTaskWorktree(fx.repoDir, wt1.worktreePath);
+
+        // 3. TOCTOU 场景：探测通过后子进程实际 listen 时报告 EADDRINUSE → 自动换用新端口重试直至就绪
+        const flakyFlag = path.join(fx.root, 'flaky-once.flag');
+        const flakyServer = path.join(fx.repoDir, 'flaky-preview.mjs');
+        await writeFile(
+            flakyServer,
+            `import http from 'node:http';
+import { existsSync, writeFileSync } from 'node:fs';
+const flag = ${JSON.stringify(flakyFlag)};
+const port = Number(process.env.PORT);
+if (!existsSync(flag)) {
+  writeFileSync(flag, String(port));
+  console.error('Error: listen EADDRINUSE: address already in use 127.0.0.1:' + port);
+  process.exit(1);
+}
+const server = http.createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', connection: 'close' });
+  res.end('<html><body>recovered on ' + port + '</body></html>');
+});
+server.listen(port, '127.0.0.1');
+process.on('SIGTERM', () => {
+  if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+  server.close(() => process.exit(0));
+});
+`
+        );
+        gitSync(fx.repoDir, ['add', 'flaky-preview.mjs']);
+        gitSync(fx.repoDir, ['commit', '-m', 'add flaky EADDRINUSE preview']);
+
+        const wt2 = await createTaskWorktree(fx.repoDir, 'port02', 'main');
+        const inst2 = await pool.startFromDirectory(wt2.worktreePath, 'TOCTOU EADDRINUSE 重试', {
+            repo: fx.repoDir,
+            waitReady: true,
+            config: { devCommand: 'node flaky-preview.mjs' }
+        });
+        assert.equal(inst2.status, 'ready', inst2.error || undefined);
+        const failedFirstPort = Number((await readFile(flakyFlag, 'utf8')).trim());
+        assert.notEqual(inst2.upstreamPort, failedFirstPort, '子进程报告 EADDRINUSE 后应换用新端口启动');
+        const body2 = await (await fetch(inst2.previewUrl!, { headers: { connection: 'close' } })).text();
+        assert.match(body2, new RegExp(`recovered on ${inst2.upstreamPort}`));
+        await pool.stopByWorktreePath(wt2.worktreePath);
+        await removeTaskWorktree(fx.repoDir, wt2.worktreePath);
+    }
+    finally {
+        if (proxy) await proxy.close().catch(() => {});
+        await new Promise<void>(r => blocker.close(() => r()));
         await fx.cleanup();
     }
 });
