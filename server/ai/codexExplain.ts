@@ -62,3 +62,7 @@ export function analyzeBranchDiffWithCodex(
     return analyzeBranchDiff({ provider: 'codex-agent' }, { ...input, baseScreenshot: null, targetScreenshot: null },
         readOnlyRequest(repo, input.branchLabel, schema, options));
 }
+
+export function synthesizeProjectChronicleWithCodex(repo: string, prompt: string, schema: z.ZodObject, options: CodexExplainOptions) {
+    return readOnlyRequest(repo, '项目开发历程', schema, options)({ provider: 'codex-agent' }, prompt);
+}

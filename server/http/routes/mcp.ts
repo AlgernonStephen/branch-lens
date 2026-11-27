@@ -14,6 +14,7 @@ import { dataHome } from '../../store/configStore.js';
 import { HttpError } from '../errors.js';
 import type { AnnotationResult, TaskStatus } from '../../types.js';
 import { getStoredBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
+import { getStoredAgentChronicle, invalidateChronicleCache, saveAgentChronicle } from '../../store/chronicleStore.js';
 
 const VALID_TASK_STATUSES = new Set<string>(Object.keys(TASK_TRANSITIONS));
 
@@ -205,6 +206,22 @@ export function register(app: Hono, ctx: AppContext): void {
         const report = await saveBranchReport(root, { ...body, source: 'mcp' });
         await ctx.publishReportUpdate(root, report.ref);
         return c.json({ ok: true, report }, 201);
+    });
+
+    app.post('/api/mcp/chronicle', async c => {
+        const body = await readJsonObjectBody(c.req);
+        const { root, hash } = await activeRepoInfo();
+        if (body.storedChronicleId !== undefined) {
+            if (body.repoHash !== hash) throw new HttpError(409, '活动仓库与历程仓库不同');
+            const chronicle = await getStoredAgentChronicle(root);
+            if (!chronicle || chronicle.id !== body.storedChronicleId) throw new HttpError(409, '本地历程版本已变化');
+            await invalidateChronicleCache(root);
+            await ctx.publishChronicleUpdate(root);
+            return c.json({ ok: true, chronicle });
+        }
+        const chronicle = await saveAgentChronicle(root, { ...body, source: 'mcp' });
+        await ctx.publishChronicleUpdate(root);
+        return c.json({ ok: true, chronicle }, 201);
     });
 
     app.get('/api/mcp/tasks', async (c) => {

@@ -402,6 +402,137 @@ export interface BranchChangeReport {
   currentHeadSha?: string;
 }
 
+export type ChronicleOriginKind = 'agent-chronicle' | 'agent-report' | 'branch-lens-task' | 'ai-synthesis' | 'git-static';
+export type ChronicleNodeStatus = 'merged' | 'active' | 'trunk' | 'working' | 'accepted' | 'archived';
+export type ChronicleImpactCategory = 'frontend' | 'backend' | 'fullstack' | 'config' | 'docs' | 'unknown';
+
+export interface ChronicleNodeOrigin {
+  kind: ChronicleOriginKind;
+  label: string;
+  agentName?: string;
+  sourceChannel?: string;
+  stale?: boolean;
+}
+
+export interface ChronicleEvidence {
+  taskId?: string;
+  taskStatus?: string;
+  reportId?: string;
+  reportSource?: string;
+  reportMarkdown?: string;
+  commitShas: string[];
+  commitMessages?: string[];
+  changedFilesCount: number;
+  changedFiles?: string[];
+  previewThumbnails?: string[];
+  comparePair?: { baseRef: string; targetRef: string };
+  route?: string;
+}
+
+export interface ChronicleNode {
+  id: string;
+  phaseId: string;
+  ref: string;
+  title: string;
+  sha: string;
+  shortSha: string;
+  parentRef: string;
+  mergeBaseSha: string;
+  mergedIntoRef?: string;
+  status: ChronicleNodeStatus;
+  timestamp: string;
+  requirementOrigin: string;
+  summary: string;
+  improvements: string[];
+  impactCategory: ChronicleImpactCategory;
+  origin: ChronicleNodeOrigin;
+  evidence: ChronicleEvidence;
+}
+
+export interface ChroniclePhase {
+  id: string;
+  order: number;
+  title: string;
+  goal: string;
+  summary: string;
+  startAt?: string;
+  endAt?: string;
+  nodeIds: string[];
+}
+
+export interface ChronicleEdge {
+  id: string;
+  fromId: string;
+  toId: string;
+  kind: 'trunk' | 'fork' | 'merge';
+  label?: string;
+}
+
+export interface AgentChroniclePhaseInput {
+  id?: string;
+  title: string;
+  goal?: string;
+  summary?: string;
+  order?: number;
+}
+
+export interface AgentChronicleEntryInput {
+  ref?: string;
+  title?: string;
+  phaseTitle?: string;
+  phaseId?: string;
+  requirementOrigin?: string;
+  summary?: string;
+  improvements?: string[];
+  sha?: string;
+  commitShas?: string[];
+}
+
+export interface AgentChronicleInput {
+  agentName?: string;
+  overview?: string;
+  phases?: AgentChroniclePhaseInput[];
+  entries?: AgentChronicleEntryInput[];
+  markdown?: string;
+}
+
+export interface StoredAgentChronicle extends AgentChronicleInput {
+  id: string;
+  repoHash: string;
+  headSha: string;
+  createdAt: string;
+  updatedAt?: string;
+  source: 'mcp' | 'cli' | 'http' | 'repo-file';
+}
+
+export interface ProjectChronicle {
+  repoPath: string;
+  repoName: string;
+  baseBranch: string;
+  fingerprint: string;
+  generatedAt: string;
+  cached: boolean;
+  sourceMode: ExplainSourceMode;
+  primaryOrigin: ChronicleOriginKind;
+  aiPowered: boolean;
+  aiProvider?: string;
+  aiFallbackReason?: string;
+  overview: string;
+  stats: {
+    totalPhases: number;
+    totalNodes: number;
+    mergedCount: number;
+    activeCount: number;
+    agentNativeCount: number;
+    branchLensTaskCount: number;
+    aiOrStaticCount: number;
+  };
+  phases: ChroniclePhase[];
+  nodes: ChronicleNode[];
+  edges: ChronicleEdge[];
+  fullMarkdown: string;
+}
+
 export interface DiffExplanationResult extends ExplanationSource {
   cacheKey: string;
   cached: boolean;
@@ -524,6 +655,7 @@ export interface SseEventPayload {
     | 'snapshot:update'
     | 'analysis:update'
     | 'repo:update'
+    | 'chronicle:update'
     | 'session:update'
     | 'task:update'
     | 'task:log';

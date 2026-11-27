@@ -209,13 +209,14 @@ export async function inspectRepo(
     taskBranchMap?: ReadonlyMap<string, TaskBranchLink>
 ): Promise<RepoTreeResponse> {
     const root = await git(repoPath, 'rev-parse', '--show-toplevel');
-    const raw = await git(root, 'for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(subject)%00%(authorname)%00%(committerdate:iso-strict)', 'refs/heads');
+    const raw = await git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(subject)%00%(authorname)%00%(committerdate:iso-strict)', 'refs/heads');
     const records = raw.split('\n').filter(Boolean).map(l => l.split('\0'));
     if (!records.length)
         throw new Error('仓库没有本地分支或提交');
     const current = await git(root, 'branch', '--show-current');
     const base = overrideBaseBranch || ['main', 'master', current, records[0][0]].find(x => records.some(r => r[0] === x))!;
-    if (!records.some(r => r[0] === base))
+    const baseSha = records.find(r => r[0] === base)?.[1];
+    if (!baseSha)
         throw new Error('基础分支不存在');
     let pkg: any = {};
     try {
@@ -242,12 +243,16 @@ export async function inspectRepo(
         const [mb, counts] = isBaseRef
             ? [sha, '0\t0']
             : await Promise.all([
-                git(root, 'merge-base', base, ref),
-                git(root, 'rev-list', '--left-right', '--count', `${base}...${ref}`)
+                git(root, 'merge-base', baseSha, sha).catch(error => {
+                    if (error.code === 1) return '';
+                    throw error;
+                }),
+                git(root, 'rev-list', '--left-right', '--count', `${baseSha}...${sha}`)
             ]);
         const [behind, ahead] = counts.split(/\s+/).map(Number);
         // 仅在相对主干存在增量提交时用 `--name-only` 快速统计改动文件（不解析文件正文）
-        const changed = !isBaseRef && ahead > 0 ? await fastChangedFiles(root, `${base}...${ref}`) : [];
+        const changed = isBaseRef || ahead === 0 ? [] : mb ? await fastChangedFiles(root, `${mb}..${sha}`) :
+            (await git(root, 'ls-tree', '-r', '--name-only', '-z', sha)).split('\0').filter(Boolean).map(file => fileStat(file, 'A'));
         const meta = cacheMetaLookup?.(ref, sha) as {
             thumbnailUrl?: string;
         } | undefined;
@@ -264,8 +269,8 @@ export async function inspectRepo(
             isCurrent: ref === current,
             isBase: isBaseRef,
             parentBranch: isBaseRef ? null : base,
-            mergeBaseSha: mb,
-            mergeBaseShortSha: mb.slice(0, 7),
+            mergeBaseSha: mb || null,
+            mergeBaseShortSha: mb ? mb.slice(0, 7) : null,
             ahead,
             behind,
             aheadOfParent: ahead,
@@ -280,7 +285,7 @@ export async function inspectRepo(
     const baseNode = nodes.find(x => x.isBase)!;
     const nodeByRef = new Map(nodes.map(x => [x.ref, x]));
     await mapLimit(nodes.filter(n => !n.isBase), 6, async (n) => {
-        const mergedRaw = await git(root, 'for-each-ref', `--merged=${n.sha}`, '--format=%(refname:short)', 'refs/heads');
+        const mergedRaw = await git(root, 'for-each-ref', `--merged=${n.sha}`, '--format=%(refname:lstrip=2)', 'refs/heads');
         const candidates = mergedRaw
             .split('\n')
             .filter(Boolean)
@@ -354,7 +359,7 @@ export async function inspectRepo(
         }
     }
     const head = nodes.find(n => n.ref === current) || nodes[0];
-    const trunkLogs = await git(root, 'log', '--first-parent', '-120', '--format=%H%x00%h%x00%s%x00%an%x00%aI', base);
+    const trunkLogs = await git(root, 'log', '--first-parent', '-120', '--format=%H%x00%h%x00%s%x00%an%x00%aI', baseSha);
     const trunkCommits: CommitBrief[] = trunkLogs.split('\n').filter(Boolean).map(l => {
         const [sha, shortSha, subject, author, date] = l.split('\0');
         return {

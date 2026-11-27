@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import type { AiConfigInput, BranchChangeReport, ChangedFileStat, DiffExplanationResult, DiffFileExplanation, DiffPlainHighlight, DiffPlainSummary, FileCategory } from '../types.js';
+import type { AiConfigInput, BranchChangeReport, ChangedFileStat, DiffExplanationResult, DiffFileExplanation, DiffPlainHighlight, DiffPlainSummary, ExplainSourceMode, FileCategory } from '../types.js';
 import { dataHome, writePrivateJson, type ConfigStore } from '../store/configStore.js';
 import { classifyFile, isVisualFrontendFile } from '../git/fileClassifier.js';
 import { getBranchDiff, getFilePatch, mapLimit, repoHash, resolveRefToSha } from '../git/tree.js';
@@ -24,15 +24,26 @@ const cachedResult = diffNarrativeSchema.extend({
     files: z.array(diffFileTextSchema.extend({ category: z.enum(['frontend', 'backend', 'config', 'test', 'other']) }))
 });
 
-async function readCached(file: string, key: string, baseSha: string, targetSha: string) {
+async function readCached(file: string) {
     try {
-        const result = cachedResult.safeParse(JSON.parse(await readFile(file, 'utf8')));
-        if (result.success && result.data.cacheKey === key && result.data.baseSha === baseSha && result.data.targetSha === targetSha) {
-            return result.data;
-        }
+        return cachedResult.safeParse(JSON.parse(await readFile(file, 'utf8'))).data;
     } catch (error) {
         if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+}
+
+export async function loadCachedDiffExplanations(hash: string, mode: ExplainSourceMode, targetShas: ReadonlySet<string>) {
+    const dir = path.join(dataHome(), 'diff-explain', hash);
+    const files = await readdir(dir).catch(error => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    });
+    const entries = await mapLimit(files.filter(file => /^[0-9a-f]{16}\.json$/.test(file)), 6, async file => {
+        const result = await readCached(path.join(dir, file));
+        if (result && result.cacheKey + '.json' === file && result.explainSourceMode === mode && targetShas.has(result.targetSha)) return result;
+    });
+    return entries.filter(entry => entry !== undefined).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt) || a.cacheKey.localeCompare(b.cacheKey));
 }
 
 const categories: Record<FileCategory, { label: string; impact: string; review: string }> = {
@@ -349,8 +360,10 @@ export async function explainBranchDiff(repo: string, baseRef: string, targetRef
     ])).digest('hex').slice(0, 16);
     const cacheFile = path.join(dataHome(), 'diff-explain', hash, `${cacheKey}.json`);
     if (!forceRefresh) {
-        const cached = await readCached(cacheFile, cacheKey, baseSha, targetSha);
-        if (cached) return { ...cached, baseRef, targetRef, cached: true };
+        const cached = await readCached(cacheFile);
+        if (cached?.cacheKey === cacheKey && cached.baseSha === baseSha && cached.targetSha === targetSha) {
+            return { ...cached, baseRef, targetRef, cached: true };
+        }
     }
 
     // 分支名可以在请求期间移动。读取已解析的提交，并确认工作区证据属于同一快照。

@@ -8,6 +8,7 @@ import { closeBrowser } from './ai/capture.js';
 import { resolveDevMode } from './runner/proxy.js';
 import { generateMcpToken, removeRuntimeInfo, writeRuntimeInfo } from './mcp/runtime.js';
 import { runReportSubmitCli } from './cli/reportCommand.js';
+import { chronicleUsage, runChronicleSubmitCli } from './cli/chronicleCommand.js';
 import { startMcpStdioServer } from './mcp/stdio.js';
 
 const args = process.argv.slice(2);
@@ -19,6 +20,18 @@ if (args[0] === 'report' && args[1] === 'submit') {
         console.error('提交分支说明失败：' + (error instanceof Error ? error.message : String(error)));
         process.exitCode = 1;
     }
+}
+else if (args[0] === 'chronicle' && args[1] === 'submit') {
+    try {
+        await runChronicleSubmitCli(args.slice(2));
+    } catch (error) {
+        console.error('提交项目历程失败：' + (error instanceof Error ? error.message : String(error)));
+        process.exitCode = 1;
+    }
+}
+else if (args[0] === '--help' || args[0] === '-h') {
+    console.log('用法：branch-lens [仓库路径] [--port <端口>] [--no-open]\n' +
+        '用法：branch-lens report submit --help\n' + chronicleUsage + '\n用法：branch-lens mcp');
 }
 else if (args[0] === 'mcp') {
     await startMcpStdioServer();

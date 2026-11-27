@@ -6,8 +6,8 @@ import { resolveDevMode } from '../runner/proxy.js';
 import { dataHome } from '../store/configStore.js';
 
 /**
- * BranchLens 自身提供的 8 个 MCP 工具白名单：
- * 仅对这 8 个工具逐个设置 `approval_mode="approve"`，绝不放宽全局 `approval_policy` 或其他 MCP Server。
+ * BranchLens 自身提供的 9 个 MCP 工具白名单：
+ * 仅对这 9 个工具逐个设置 `approval_mode="approve"`，绝不放宽全局 `approval_policy` 或其他 MCP Server。
  */
 export const BRANCH_LENS_MCP_TOOL_NAMES = [
     'list_tasks',
@@ -17,7 +17,8 @@ export const BRANCH_LENS_MCP_TOOL_NAMES = [
     'compare_visual',
     'report_progress',
     'complete_task',
-    'submit_branch_report'
+    'submit_branch_report',
+    'submit_project_chronicle'
 ] as const;
 
 export const CODEX_MCP_PROMPT_ADDON = '你可以使用 branch-lens 提供的 capture_preview / compare_visual 工具自查视觉效果，完成后调用 complete_task。';
@@ -110,7 +111,7 @@ export interface BuildCodexMcpConfigArgsOptions {
 /**
  * 构造传递给 `codex app-server` 的 `-c` 参数列表：
  * - 注入 `mcp_servers.branch-lens.{command,args,env}`；
- * - 严格按工具逐个放行 BranchLens 自身的 8 个工具（`approval_mode="approve"`）；
+ * - 严格按工具逐个放行 BranchLens 自身的 9 个工具（`approval_mode="approve"`）；
  * - 绝不修改全局 `approval_policy`、绝不使用 `default_tools_approval_mode`、绝不传 `--dangerously-*`。
  */
 export function buildCodexMcpConfigArgs(options: BuildCodexMcpConfigArgsOptions = {}): string[] {

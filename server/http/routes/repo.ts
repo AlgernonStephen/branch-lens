@@ -4,10 +4,12 @@ import type { AppContext } from '../../context.js';
 import { getBranchDiff, repoHash, git } from '../../git/tree.js';
 import { discoverCompareTargets } from '../../git/routeFinder.js';
 import { explainBranchDiff } from '../../ai/diffExplain.js';
+import { buildProjectChronicle } from '../../ai/projectChronicle.js';
 import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
 import { parseOptionalBoolean, readJsonObjectBody } from '../body.js';
 import { HttpError } from '../errors.js';
 import { deleteBranchReport, listResolvedBranchReports, resolveBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
+import { deleteStoredAgentChronicle, saveAgentChronicle } from '../../store/chronicleStore.js';
 
 export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/repo/select', async (c) => {
@@ -24,6 +26,23 @@ export function register(app: Hono, ctx: AppContext): void {
         return c.json(full);
     });
     app.get('/api/repo/tree', async (c) => c.json(await ctx.tree(true, c.req.query('refresh') === '1')));
+    app.get('/api/repo/chronicle', async c => {
+        const root = await ctx.repo();
+        return c.json(await buildProjectChronicle(root, ctx.store, ctx.taskStore, c.req.query('refresh') === '1'));
+    });
+    app.post('/api/repo/chronicle', async c => {
+        const root = await ctx.repo();
+        const body = await readJsonObjectBody(c.req);
+        const chronicle = await saveAgentChronicle(root, { ...body, source: 'http' });
+        await ctx.publishChronicleUpdate(root);
+        return c.json({ ok: true, chronicle }, 201);
+    });
+    app.delete('/api/repo/chronicle', async c => {
+        const root = await ctx.repo();
+        const deleted = await deleteStoredAgentChronicle(root);
+        await ctx.publishChronicleUpdate(root);
+        return c.json({ ok: true, deleted });
+    });
     app.get('/api/repo/branch-reports', async c => {
         const root = await ctx.repo(), ref = c.req.query('ref');
         if (ref !== undefined) return c.json(await resolveBranchReport(root, ref));

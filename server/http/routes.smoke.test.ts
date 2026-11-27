@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
-import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, RepoTreeResponse } from '../types.js';
+import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, ProjectChronicle, RepoTreeResponse, StoredAgentChronicle } from '../types.js';
 import type { BusEvent } from '../events/bus.js';
 import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult } from '../types.js';
 
@@ -18,6 +18,9 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/events' },
     { method: 'POST', path: '/api/repo/select' },
     { method: 'GET', path: '/api/repo/tree' },
+    { method: 'GET', path: '/api/repo/chronicle' },
+    { method: 'POST', path: '/api/repo/chronicle' },
+    { method: 'DELETE', path: '/api/repo/chronicle' },
     { method: 'GET', path: '/api/repo/branch-reports' },
     { method: 'POST', path: '/api/repo/branch-reports' },
     { method: 'DELETE', path: '/api/repo/branch-reports' },
@@ -60,6 +63,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/assets/:kind/:hash/:folder/:filename' },
     { method: 'ALL', path: '/api/mcp/*' },
     { method: 'POST', path: '/api/mcp/branch-reports' },
+    { method: 'POST', path: '/api/mcp/chronicle' },
     { method: 'GET', path: '/api/mcp/tasks' },
     { method: 'GET', path: '/api/mcp/tasks/:id' },
     { method: 'GET', path: '/api/mcp/annotations/:cacheKey' },
@@ -77,6 +81,40 @@ test('路由表包含自动登录接口，兜底路由 /* 排在最后', () => {
     assert.deepEqual(actual[actual.length - 1], { method: 'GET', path: '/*' });
 });
 
+test('项目历程 HTTP 支持提交、缓存刷新、删除及事件广播', async t => {
+    const f = await reportFixture(t);
+    const { app, store, bus, taskRunner } = createApp({ serverPort: 4950 });
+    await taskRunner.ensureRecovered();
+    await store.select(f.repo);
+    await store.update({ ai: { provider: 'none' } });
+    const events: BusEvent[] = [];
+    t.after(bus.subscribe(event => events.push(event)));
+    const route = '/api/repo/chronicle';
+    const get = async (refresh = false) => {
+        const response = await app.request(route + (refresh ? '?refresh=1' : ''));
+        assert.equal(response.status, 200);
+        return response.json() as Promise<ProjectChronicle>;
+    };
+    const post = (payload: string) => app.request(route, { method: 'POST', body: payload });
+    assert.equal((await post('[]')).status, 400);
+    assert.equal((await post('{}')).status, 400);
+    const before = await get();
+    assert.equal(before.primaryOrigin, 'git-static');
+    const inserted = await post(JSON.stringify({ overview: '通过 HTTP 上报', entries: [{ sha: f.base, summary: '首版交付' }] }));
+    assert.equal(inserted.status, 201);
+    const { chronicle } = await inserted.json() as { chronicle: StoredAgentChronicle };
+    assert.deepEqual([chronicle.source, chronicle.headSha], ['http', f.base]);
+    const after = await get();
+    assert.deepEqual([after.cached, after.primaryOrigin, after.overview], [false, 'agent-chronicle', '通过 HTTP 上报']);
+    assert.notEqual(after.fingerprint, before.fingerprint);
+    assert.equal((await get()).cached, true);
+    assert.equal((await get(true)).cached, false);
+    const removed = await app.request(route, { method: 'DELETE' });
+    assert.deepEqual(await removed.json(), { ok: true, deleted: true });
+    assert.equal((await get()).primaryOrigin, 'git-static');
+    assert.deepEqual(events.map(e => e.type), ['chronicle:update', 'chronicle:update']);
+    assert.ok(events.every(e => (e.data as { repoHash: string }).repoHash === chronicle.repoHash));
+});
 
 test('分支说明 HTTP 增删查、配置迁移、树节点鲜度和本机 Codex 连通检查', async t => {
     const f = await reportFixture(t);

@@ -1,0 +1,224 @@
+import { classifyFile } from './fileClassifier.js';
+import { GitRefNotFoundError, git, mapLimit, resolveRefToSha } from './tree.js';
+import type { AgentTask, ChronicleEdge, ChronicleImpactCategory, ChronicleNode, RepoTreeResponse } from '../types.js';
+
+const milestoneLimit = 120;
+const phaseId = 'git-history';
+const idForTrunk = (sha: string) => 'trunk:' + sha;
+
+function impact(files: string[]): ChronicleImpactCategory {
+    const categories = new Set(files.map(file => /(?:^|\/)docs\/|\.(?:md|mdx|rst|adoc|txt)$/i.test(file) ? 'docs' : classifyFile(file)));
+    if (categories.has('frontend')) return categories.has('backend') ? 'fullstack' : 'frontend';
+    if (categories.has('backend')) return 'backend';
+    if (categories.has('config')) return 'config';
+    return categories.has('docs') ? 'docs' : 'unknown';
+}
+
+interface Commit {
+    sha: string;
+    parents: string[];
+    subject: string;
+    date: string;
+}
+
+async function commits(repo: string, ...args: string[]): Promise<Commit[]> {
+    const raw = await git(repo, 'log', `-${milestoneLimit}`, '--format=%H%x00%P%x00%s%x00%cI', ...args);
+    return raw.split('\n').filter(Boolean).map(line => {
+        const [sha, parents, subject, date] = line.split('\0');
+        return { sha, parents: parents.split(' ').filter(Boolean), subject, date };
+    });
+}
+
+async function changedPaths(repo: string, sha: string, base?: string) {
+    const common = ['--name-only', '-z', '--no-renames'];
+    const raw = base
+        ? await git(repo, 'diff', ...common, base, sha, '--')
+        : await git(repo, 'diff-tree', '--root', '-r', '--no-commit-id', ...common, sha, '--');
+    return raw.split('\0').filter(Boolean);
+}
+
+async function contains(repo: string, ancestor: string, tip: string) {
+    if (ancestor === tip) return true;
+    return git(repo, 'merge-base', '--is-ancestor', ancestor, tip).then(() => true, error => {
+        if (error.code === 1) return false;
+        throw error;
+    });
+}
+
+function resolveCommit(repo: string, ref: string) {
+    return resolveRefToSha(repo, ref).catch(error => {
+        if (error instanceof GitRefNotFoundError) return undefined;
+        throw error;
+    });
+}
+
+function acceptedCommit(repo: string, task: AgentTask | undefined) {
+    if (task?.status !== 'accepted') return undefined;
+    const acceptance = [...task.timeline ?? []].reverse().find(event => event.status === 'accepted')?.message;
+    const sha = /^已 squash 采纳至 .+（([0-9a-f]{7,64})）$/.exec(acceptance ?? '')?.[1];
+    return sha ? resolveCommit(repo, sha) : undefined;
+}
+
+function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'parentRef' | 'status' | 'mergedIntoRef'>,
+    head: Commit, base: string, files: string[], history: Commit[], comparePair?: ChronicleNode['evidence']['comparePair']): ChronicleNode {
+    const working = identity.status === 'working';
+    const shortSha = head.sha.replace(/^working-/, '').slice(0, 7);
+    return {
+        ...identity, phaseId, sha: head.sha, shortSha, timestamp: head.date, mergeBaseSha: base,
+        requirementOrigin: '原始需求尚未记录',
+        summary: head.subject || `涉及 ${files.length} 个改动文件`,
+        improvements: history.filter(commit => commit.subject).slice(0, 5).map(commit => commit.subject),
+        impactCategory: impact(files), origin: { kind: 'git-static', label: 'Git 记录' },
+        evidence: {
+            commitShas: history.map(commit => commit.sha), commitMessages: history.map(commit => commit.subject),
+            changedFilesCount: files.length, changedFiles: files,
+            comparePair: comparePair ?? (base && base !== head.sha ? { baseRef: base, targetRef: working ? '__working__' : head.sha } : undefined)
+        }
+    };
+}
+
+export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTask[], headSha: string, workingSha: string,
+    tags: string, now: string) {
+    const { repoPath: repo, baseBranch } = tree;
+    const trunkSha = tree.branches.find(branch => branch.isBase)!.sha;
+    const trunk = (await commits(repo, '--first-parent', trunkSha)).reverse();
+    const trunkBySha = new Map(trunk.map(commit => [commit.sha, commit]));
+    const tagsBySha = new Map<string, string[]>();
+    for (const row of tags.split('\n').filter(Boolean)) {
+        const [name, objectSha, peeledSha] = row.split('\0');
+        const sha = peeledSha || objectSha;
+        tagsBySha.set(sha, [...tagsBySha.get(sha) ?? [], name]);
+    }
+    const trunkNodes = await mapLimit(trunk, 6, async commit => {
+        const parent = commit.parents[0];
+        const tagNames = tagsBySha.get(commit.sha);
+        const title = tagNames?.length ? `${commit.subject || baseBranch}（${tagNames.join('、')}）` : commit.subject || baseBranch;
+        return nodeFromGit({
+            id: idForTrunk(commit.sha), ref: baseBranch, title, parentRef: baseBranch, status: 'trunk'
+        }, commit, parent ?? commit.sha, await changedPaths(repo, commit.sha, parent), [commit]);
+    });
+    const local = tree.branches.filter(branch => !branch.isBase && !branch.isWorkingTree);
+    const taskByBranch = new Map([...tasks].reverse().map(task => [task.taskBranch, task]));
+    const branchByRef = new Map(local.map(branch => [branch.ref, branch]));
+
+    // 在一级父链上二分定位第一次包含该分支的真实提交。
+    async function integration(tip: string, history: Commit[]) {
+        let low = 0, high = history.length - 1;
+        while (low < high) {
+            const mid = Math.floor((low + high) / 2);
+            if (await contains(repo, tip, history[mid].sha)) high = mid;
+            else low = mid + 1;
+        }
+        const commit = history[low];
+        if (low > 0 || !commit.parents[0] || !await contains(repo, tip, commit.parents[0])) return commit;
+        // 合入点早于展示窗口。
+    }
+
+    const otherHistories = new Map<string, Promise<Commit[]>>();
+    async function localMerge(tip: string) {
+        const containing = await git(repo, 'for-each-ref', `--contains=${tip}`, '--format=%(refname:lstrip=2)%00%(objectname)', 'refs/heads');
+        const merges = [];
+        for (const row of containing.split('\n')) {
+            const [ref, sha] = row.split('\0');
+            const branch = branchByRef.get(ref);
+            if (!branch || branch.sha !== sha || sha === tip) continue;
+            const history = otherHistories.get(branch.sha) ?? commits(repo, '--first-parent', branch.sha).then(list => list.reverse());
+            otherHistories.set(branch.sha, history);
+            const commit = await integration(tip, await history);
+            // 任务或功能分支也可能是该分支的线性祖先。只有明确的合并提交能确定去向。
+            if (commit && commit.sha !== tip && commit.parents.length > 1) merges.push({ ref, commit });
+        }
+        return merges.sort((a, b) => Date.parse(a.commit.date) - Date.parse(b.commit.date) || a.ref.localeCompare(b.ref))[0];
+    }
+
+    const branches = await mapLimit(local, 6, async branch => {
+        const task = taskByBranch.get(branch.ref);
+        const onTrunk = branch.ahead === 0;
+        const nestedMerge = !onTrunk ? await localMerge(branch.sha) : undefined;
+        const merge = onTrunk ? trunkBySha.get(branch.sha) ?? await integration(branch.sha, trunk) : nestedMerge?.commit;
+        const acceptedSha = await acceptedCommit(repo, task);
+        const mergedIntoRef = onTrunk ? baseBranch : nestedMerge?.ref ?? (task?.status === 'accepted' ? task.sourceRef : undefined);
+        const parentRef = task?.sourceRef ?? (onTrunk ? baseBranch : nestedMerge?.ref ?? branch.parentBranch ?? baseBranch);
+        // 已合并时，现时 merge-base 经常是分支自身。应回溯到合入前的主干。
+        let fork = branch.mergeBaseSha ?? '';
+        if (merge?.parents[0]) fork = await git(repo, 'merge-base', merge.parents[0], branch.sha);
+        const taskSource = task?.sourceSha ? await resolveCommit(repo, task.sourceSha) : undefined;
+        if (taskSource && await contains(repo, taskSource, branch.sha)) fork = taskSource;
+        const [files, history] = await Promise.all([
+            fork ? changedPaths(repo, branch.sha, fork) : branch.changedFiles.map(file => file.path),
+            commits(repo, fork ? `${fork}..${branch.sha}` : branch.sha)
+        ]);
+        const node = nodeFromGit({
+            id: 'branch:' + branch.ref, ref: branch.ref, title: task?.title || branch.ref, parentRef,
+            status: task?.status === 'accepted' ? 'accepted' : mergedIntoRef ? 'merged' : 'active',
+            mergedIntoRef
+        }, { sha: branch.sha, subject: branch.subject, date: branch.date, parents: [] }, fork || branch.sha, files, history,
+        fork && fork !== branch.sha ? { baseRef: fork, targetRef: branch.ref } : undefined);
+        return { node, fork: fork !== branch.sha ? fork : undefined, mergeSha: merge?.sha ?? acceptedSha, task };
+    });
+
+    const existingTaskIds = new Set(branches.map(branch => branch.task?.id));
+    const historicalTasks = await mapLimit(tasks.filter(task => !existingTaskIds.has(task.id)), 6, async task => {
+        const sourceTip = task.sourceRef === baseBranch ? trunkSha : branchByRef.get(task.sourceRef)?.sha;
+        const [source, delivery, acceptedSha] = await Promise.all([
+            task.sourceSha ? resolveCommit(repo, task.sourceSha) : sourceTip,
+            task.taskBranchSha ? resolveCommit(repo, task.taskBranchSha) : undefined,
+            acceptedCommit(repo, task)
+        ]);
+        const sha = delivery ?? acceptedSha ?? source ?? '';
+        const base = source && await contains(repo, source, sha) ? source : sha;
+        const hasDelivery = !!(delivery || acceptedSha);
+        const [files, history] = hasDelivery
+            ? await Promise.all([changedPaths(repo, sha, base), commits(repo, `${base}..${sha}`)])
+            : [task.changedFiles?.map(file => file.path) ?? [], []];
+        const status = task.status === 'accepted' ? 'accepted' :
+            !sha || ['rejected', 'cancelled', 'failed', 'interrupted'].includes(task.status) ? 'archived' : 'active';
+        const node = nodeFromGit({
+            id: 'task:' + task.id, ref: task.taskBranch, title: task.title, parentRef: task.sourceRef, status,
+            ...(status === 'accepted' ? { mergedIntoRef: task.sourceRef } : {})
+        }, { sha, subject: task.title, date: task.updatedAt, parents: [] }, base, files, history);
+        return { node, fork: source, mergeSha: acceptedSha, task };
+    });
+    const graphBranches = [...branches, ...historicalTasks];
+
+    const working = tree.branches.find(branch => branch.isWorkingTree)!;
+    if (working.dirtyFilesCount) {
+        const parentRef = tree.currentBranch || 'HEAD';
+        graphBranches.push({ node: nodeFromGit({
+            id: 'working', ref: '__working__', title: '当前工作区', parentRef, status: 'working'
+        }, { sha: workingSha, subject: '当前工作区存在未提交的改动', date: now, parents: [] }, headSha,
+        working.changedFiles.map(file => file.path), []), fork: headSha, mergeSha: undefined, task: undefined });
+    }
+
+    const edges: ChronicleEdge[] = [];
+    function link(kind: ChronicleEdge['kind'], from: string, to: string) {
+        edges.push({ id: `${kind}:${from}->${to}`, fromId: from, toId: to, kind });
+    }
+    trunkNodes.slice(1).forEach((node, i) => link('trunk', trunkNodes[i].id, node.id));
+    const byRef = new Map(branches.map(branch => [branch.node.ref, branch.node]));
+    const anchors = new Map<string, Promise<ChronicleNode>>();
+    async function anchor(sha: string, ref: string) {
+        if (trunkBySha.has(sha)) return idForTrunk(sha);
+        const branch = byRef.get(ref);
+        if (branch?.sha === sha) return branch.id;
+        const id = 'commit:' + sha;
+        if (!anchors.has(id)) {
+            anchors.set(id, (async () => {
+                const [commit] = await commits(repo, '-1', sha);
+                return nodeFromGit({
+                    id, ref, title: commit.subject || `提交 ${sha.slice(0, 7)}`, parentRef: ref, status: 'archived'
+                }, commit, commit.parents[0] ?? sha, await changedPaths(repo, sha, commit.parents[0]), [commit]);
+            })());
+        }
+        await anchors.get(id);
+        return id;
+    }
+    const taskByNode = new Map<string, AgentTask>();
+    for (const { node, fork, mergeSha, task } of graphBranches) {
+        if (fork) link('fork', await anchor(fork, node.parentRef), node.id);
+        if (mergeSha && node.mergedIntoRef) link('merge', node.id, await anchor(mergeSha, node.mergedIntoRef));
+        if (task) taskByNode.set(node.id, task);
+    }
+    const nodes = [...trunkNodes, ...await Promise.all(anchors.values()), ...graphBranches.map(branch => branch.node)];
+    return { nodes, edges, taskByNode };
+}

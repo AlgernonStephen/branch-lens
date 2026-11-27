@@ -66,7 +66,7 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
     };
 }
 
-async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000): Promise<unknown> {
+export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000): Promise<unknown> {
     if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
     if (!ai.apiKey || ai.provider === 'none')
         throw new Error('未配置 AI 密钥');

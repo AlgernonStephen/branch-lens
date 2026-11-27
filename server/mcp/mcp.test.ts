@@ -18,7 +18,7 @@ import { CodexAdapter } from '../agent/adapters/codex.js';
 import { createTaskWorktree, removeTaskWorktree } from '../agent/taskWorkspace.js';
 import type { TaskRunner } from '../agent/taskRunner.js';
 import type { BusEvent } from '../events/bus.js';
-import type { AgentTask, AnnotationResult, BranchAnalysis, BranchChangeReport, RepoTreeResponse } from '../types.js';
+import type { AgentTask, AnnotationResult, BranchAnalysis, BranchChangeReport, RepoTreeResponse, StoredAgentChronicle } from '../types.js';
 import {
     BRANCH_LENS_MCP_TOOL_NAMES,
     CODEX_MCP_PROMPT_ADDON,
@@ -35,6 +35,7 @@ import {
     writeRuntimeInfo
 } from './runtime.js';
 import { MCP_TOOL_DESCRIPTIONS, createBranchLensMcpServer } from './server.js';
+import { getStoredAgentChronicle } from '../store/chronicleStore.js';
 
 const TEST_TIMEOUT_MS = 30000;
 const FAKE_CODEX_SCRIPT = path.resolve(process.cwd(), 'test/fixtures/fake-codex.mjs');
@@ -229,6 +230,61 @@ process.on('SIGTERM', () => {
 }
 
 
+test('MCP submit_project_chronicle 校验正文、令牌与仓库，转发确认与已落盘通知', async t => {
+    const fx = await setupMcpFixture();
+    t.after(fx.cleanup);
+    const port = 4950;
+    const { app, store, bus, mcpToken, taskRunner } = createApp({ serverPort: port });
+    await taskRunner.ensureRecovered();
+    await store.select(fx.repoDir);
+    const route = '/api/mcp/chronicle';
+    const events: BusEvent[] = [];
+    t.after(bus.subscribe(event => events.push(event)));
+    const headers = { 'x-branch-lens-token': mcpToken };
+    const post = (payload: unknown, requestHeaders: Record<string, string> = headers) =>
+        app.request(route, { method: 'POST', headers: requestHeaders, body: JSON.stringify(payload) });
+    assert.equal((await post({ overview: '会被拦截' }, {})).status, 401);
+    assert.equal((await post({ overview: '会被拦截' }, { ...headers, origin: 'http://localhost' })).status, 403);
+    assert.equal((await post({ markdown: ' ' })).status, 400);
+
+    const requests: string[] = [];
+    const { client, close } = await connectInMemoryMcp({
+        fetchFn: (url, init) => {
+            requests.push(new URL(url).pathname);
+            return Promise.resolve(app.request(url, init));
+        },
+        getRuntime: async () => ({ port, token: mcpToken, pid: process.pid, startedAt: '测试' })
+    });
+    t.after(close);
+    const name = 'submit_project_chronicle';
+    const empty = await client.callTool({ name, arguments: {} });
+    assert.equal(empty.isError, true);
+    assert.match((empty.content as { text: string }[])[0].text, /请提供非空的历程/);
+    assert.equal((await client.callTool({ name, arguments: { phases: [{}] } })).isError, true);
+    assert.deepEqual(requests, []);
+
+    const result = await client.callTool({ name, arguments: {
+        agentName: '交付助手', markdown: '## 概述\n完成首版。\n\n## 交付阶段\n- main：更新入口'
+    } });
+    assert.ok(!result.isError);
+    assert.deepEqual(requests, [route]);
+    const confirmation = JSON.parse((result.content as { text: string }[])[0].text);
+    const stored = await getStoredAgentChronicle(fx.repoDir);
+    assert.deepEqual(confirmation, {
+        id: stored?.id, headSha: gitSync(fx.repoDir, ['rev-parse', 'HEAD']), phasesCount: 1, entriesCount: 1, source: 'mcp'
+    });
+    assert.ok(stored);
+    assert.equal((await post({ repoHash: '另一个仓库', storedChronicleId: stored.id })).status, 409);
+    assert.equal((await post({ repoHash: stored.repoHash, storedChronicleId: '旧版本' })).status, 409);
+    const notified = await post({ repoHash: stored.repoHash, storedChronicleId: stored.id });
+    assert.equal(notified.status, 200);
+    const body = await notified.json() as { chronicle: StoredAgentChronicle };
+    assert.equal(body.chronicle.id, stored.id);
+    assert.deepEqual(events.map(event => event.type), ['chronicle:update', 'chronicle:update']);
+    assert.equal((events[0].data as { repoHash: string }).repoHash, stored.repoHash);
+    assert.equal(gitSync(fx.repoDir, ['status', '--porcelain']), '');
+});
+
 test('MCP submit_branch_report 经内存传输校验令牌和 Origin，持久化并广播解读和分支树', async t => {
     const fx = await setupMcpFixture();
     t.after(fx.cleanup);
@@ -421,7 +477,8 @@ test('MCP InMemoryTransport 集成：工具列表与 B7 文案、get_task 返回
                 'get_task',
                 'list_tasks',
                 'report_progress',
-                'submit_branch_report'
+                'submit_branch_report',
+                'submit_project_chronicle'
             ]);
             // 验证工具描述严格对齐 B7 文案
             for (const tool of listed.tools) {
@@ -784,7 +841,7 @@ test('pool.startFromDirectory 路径穿越防护（含软链接逃逸）与 MCP 
     }
 });
 
-test('CodexAdapter 自动注入 MCP（含 runtime.json 监听门禁、8 工具逐项放行、TOML 转义往返、prompt 提示语与 enableMcp=false）', { timeout: TEST_TIMEOUT_MS }, async () => {
+test('CodexAdapter 自动注入 MCP（含 runtime.json 监听门禁、9 工具逐项放行、TOML 转义往返、prompt 提示语与 enableMcp=false）', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupMcpFixture({ withFakeCodex: true });
     try {
         // 1. 单元测试 resolveMcpSpawnEntry：覆盖开发模式（tsx）与生产模式（dist/cli.js）
@@ -1026,7 +1083,7 @@ test('CodexAdapter 自动注入 MCP（含 runtime.json 监听门禁、8 工具�
         const calls = traffic.filter(m => m.method === 'turn/start');
         assert.equal(calls.length, 6);
         const expectedTools = [...BRANCH_LENS_MCP_TOOL_NAMES].sort();
-        assert.equal(expectedTools.length, 8);
+        assert.equal(expectedTools.length, 9);
         for (const call of calls.slice(0, 3)) {
             const overrides = call.argv.filter((_, i) => call.argv[i - 1] === '-c');
             assert.deepEqual(call.argv, ['app-server', ...overrides.flatMap(kv => ['-c', kv]), '--stdio']);
@@ -1044,12 +1101,12 @@ test('CodexAdapter 自动注入 MCP（含 runtime.json 监听门禁、8 工具�
                 `缺少 BRANCH_LENS_HOME 环境变量注入：${JSON.stringify(overrides)}`
             );
 
-            // 严格断言只放行 BranchLens 自身的 8 个工具，绝不修改 approval_policy / default_tools_approval_mode / dangerously
+            // 严格断言只放行 BranchLens 自身的 9 个工具，绝不修改 approval_policy / default_tools_approval_mode / dangerously
             const approvedTools = overrides
                 .map(c => c.match(/^mcp_servers\.branch-lens\.tools\.([^.]+)\.approval_mode="approve"$/)?.[1])
                 .filter((x): x is string => Boolean(x))
                 .sort();
-            assert.deepEqual(approvedTools, expectedTools, '必须且只能逐个放行 BranchLens 自身的 8 个 MCP 工具');
+            assert.deepEqual(approvedTools, expectedTools, '必须且只能逐个放行 BranchLens 自身的 9 个 MCP 工具');
             assert.ok(!call.argv.some(a => /approval_policy|default_tools_approval_mode|--dangerously/i.test(a)));
         }
         assert.ok(calls[1].params.input[0].text.includes(CODEX_MCP_PROMPT_ADDON), 'execute 提示词在 enableMcp=true 时应包含 MCP 自查说明');

@@ -110,6 +110,7 @@ export interface AppContext {
     ) => Promise<BranchAnalysis[]>;
     invalidateRepoCache: (repoPath?: string) => void;
     publishReportUpdate: (repoPath: string, ref?: string) => Promise<void>;
+    publishChronicleUpdate: (repoPath: string) => Promise<void>;
     getRepoGeneration: () => number;
     bumpRepoGeneration: () => number;
     setCachedBranchThumbnail: (repoPath: string, ref: string, thumbnailUrl: string) => void;
@@ -407,6 +408,9 @@ export function createAppContext(options: AppContextOptions): AppContext {
         tree,
         runAnalysisBatch,
         invalidateRepoCache,
+        publishChronicleUpdate: async root => {
+            emit('chronicle:update', { repoHash: repoHash(root), updatedAt: new Date().toISOString() });
+        },
         publishReportUpdate: async (root, ref) => {
             invalidateRepoCache(root);
             const version = treeGeneration, gen = repoGeneration;
