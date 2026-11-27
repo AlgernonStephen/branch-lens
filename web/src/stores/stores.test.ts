@@ -509,6 +509,11 @@ describe('R2 domain stores & SSE dispatch', () => {
     expect(useCompareStore.getState().changeSummary?.mode).toBe('code');
     expect(startSpy).not.toHaveBeenCalled();
 
+    // 1b. 切入响应式矩阵（matrix）同样不盲目自启预览实例
+    useCompareStore.getState().setCompareSurface('matrix');
+    expect(useCompareStore.getState().compareSurface).toBe('matrix');
+    expect(startSpy).not.toHaveBeenCalled();
+
     // 2. 用户手动切回「界面对比」：按需拉起左右两个预览实例
     useCompareStore.getState().setCompareSurface('visual');
     await vi.waitFor(() => {

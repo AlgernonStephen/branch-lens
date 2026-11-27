@@ -7,7 +7,7 @@ export {
 } from './shared';
 export { STYLE_STORAGE_KEY, THEME_STORAGE_KEY, useUiStore, type ToastItem } from './uiStore';
 export { useRepoStore } from './repoStore';
-export { useCompareStore } from './compareStore';
+export { useCompareStore, type CompareSurface } from './compareStore';
 export { useAnnotationStore } from './annotationStore';
 export { useSnapshotStore } from './snapshotStore';
 export { useAnalysisStore } from './analysisStore';

@@ -430,3 +430,55 @@
 [data-style="glass"] .bl-explain-card[data-active="true"] {
   border-color: var(--accent);
 }
+
+/* ==========================================================================
+   M4-2：响应式矩阵对比舞台（glass / sheet 双风格）
+   ========================================================================== */
+.bl-matrix-table-wrap {
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-matrix-table-wrap {
+  border-radius: 16px;
+  border-color: var(--glass-border);
+  background: var(--glass-bg);
+}
+
+.bl-matrix-th {
+  background: var(--surface);
+  border-bottom: 1px solid var(--hair-strong);
+  border-right: 1px solid var(--hair);
+}
+
+.bl-matrix-th:last-child {
+  border-right: 0;
+}
+
+.bl-matrix-rowhead {
+  background: var(--surface);
+  border-bottom: 1px solid var(--hair);
+  border-right: 1px solid var(--hair-strong);
+}
+
+.bl-matrix-td {
+  border-bottom: 1px solid var(--hair);
+  border-right: 1px solid var(--hair);
+}
+
+.bl-matrix-td:last-child {
+  border-right: 0;
+}
+
+.bl-matrix-cell-card {
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  border-radius: 8px;
+}
+
+[data-style="glass"] .bl-matrix-cell-card {
+  border-radius: 12px;
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+}

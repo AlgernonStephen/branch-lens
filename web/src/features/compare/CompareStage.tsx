@@ -1,14 +1,26 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRepoStore, useTaskStore, useUiStore, type ViewportPreset } from '../../stores';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  VIEWPORT_PRESETS,
+  useRepoStore,
+  useTaskStore,
+  useUiStore,
+  type CompareSurface,
+  type ViewportPreset,
+} from '../../stores';
 import type {
   BranchNode,
   CompareTarget,
   CompareTargetsResponse,
   DiscoveredPageRoute,
   PreviewInstance,
+  ResponsiveViewportSpec,
 } from '../../types';
 import { CodeDiffStage } from './CodeDiffStage';
 import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
+
+const LazyResponsiveMatrixStage = React.lazy(() =>
+  import('./ResponsiveMatrixStage').then((m) => ({ default: m.ResponsiveMatrixStage })),
+);
 import { LiveDiffPanel } from './LiveDiffPanel';
 import { PickedElementsTray } from './PickedElementsTray';
 import { ViewportRuler } from './ViewportRuler';
@@ -30,9 +42,9 @@ interface CompareStageProps {
   instances: Record<string, PreviewInstance>;
   baseRef: string | null;
   targetRef: string | null;
-  compareSurface?: 'visual' | 'code';
+  compareSurface?: CompareSurface;
   changeSummary?: CompareTargetsResponse['changeSummary'] | null;
-  onCompareSurfaceChange?: (surface: 'visual' | 'code') => void;
+  onCompareSurfaceChange?: (surface: CompareSurface) => void;
   route: string;
   onRouteChange: (route: string) => void;
   compareTargets: CompareTarget[];
@@ -309,8 +321,21 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     hiddenSlots,
   });
 
+  const handleJumpToViewport = useCallback(
+    (nextRoute: string, spec: ResponsiveViewportSpec) => {
+      onRouteChange(nextRoute);
+      const matched =
+        VIEWPORT_PRESETS.find((p) => p.id === spec.id) ||
+        VIEWPORT_PRESETS.find((p) => p.width === spec.width && p.height === spec.height) ||
+        VIEWPORT_PRESETS[0];
+      onViewportChange(matched);
+      onCompareSurfaceChange?.('visual');
+    },
+    [onRouteChange, onViewportChange, onCompareSurfaceChange],
+  );
+
   useEffect(() => {
-    if (compareSurface === 'code') return;
+    if (compareSurface !== 'visual') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !e.repeat) {
         const tag = (e.target as HTMLElement | null)?.tagName;
@@ -382,6 +407,25 @@ export const CompareStage: React.FC<CompareStageProps> = ({
           targetLabel={targetLabel}
           changeSummary={changeSummary}
         />
+      ) : compareSurface === 'matrix' ? (
+        <Suspense
+          fallback={
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+              <div className="bl-spinner" />
+              <span>正在加载响应式矩阵…</span>
+            </div>
+          }
+        >
+          <LazyResponsiveMatrixStage
+            branches={branches}
+            baseRef={baseRef}
+            targetRef={targetRef}
+            route={route}
+            compareTargets={compareTargets}
+            allRoutes={allRoutes}
+            onJumpToViewport={handleJumpToViewport}
+          />
+        </Suspense>
       ) : (
         <>
           <LiveDiffPanel

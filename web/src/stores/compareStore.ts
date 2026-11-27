@@ -17,7 +17,7 @@ import {
 import { useRepoStore } from './repoStore';
 import { useUiStore } from './uiStore';
 
-export type CompareSurface = 'visual' | 'code';
+export type CompareSurface = 'visual' | 'code' | 'matrix';
 
 export interface CompareState {
   compareBaseRef: string | null;
@@ -148,7 +148,7 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     const target = get().compareTargetRef;
     const surface = get().compareSurface;
     set({ compareBaseRef: ref });
-    if (surface === 'code') {
+    if (surface !== 'visual') {
       if (target) {
         await get().resolveTargetsForPair(ref, target, true);
       }
@@ -164,7 +164,7 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     const base = get().compareBaseRef;
     const surface = get().compareSurface;
     set({ compareTargetRef: ref });
-    if (surface === 'code') {
+    if (surface !== 'visual') {
       if (base) {
         await get().resolveTargetsForPair(base, ref, true);
       }

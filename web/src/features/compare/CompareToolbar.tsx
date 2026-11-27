@@ -1,5 +1,6 @@
 import React from 'react';
-import { Code2, Crosshair, LayoutPanelLeft } from 'lucide-react';
+import { Code2, Crosshair, LayoutGrid, LayoutPanelLeft } from 'lucide-react';
+import type { CompareSurface } from '../../stores';
 import type { BranchNode, CompareTargetsResponse } from '../../types';
 
 export type CompareViewMode = 'split' | 'slider' | 'blend' | 'onion' | 'single';
@@ -8,9 +9,9 @@ interface CompareToolbarProps {
   branches: BranchNode[];
   baseRef: string | null;
   targetRef: string | null;
-  compareSurface?: 'visual' | 'code';
+  compareSurface?: CompareSurface;
   changeSummary?: CompareTargetsResponse['changeSummary'] | null;
-  onCompareSurfaceChange?: (surface: 'visual' | 'code') => void;
+  onCompareSurfaceChange?: (surface: CompareSurface) => void;
   viewMode: CompareViewMode;
   opacity: number;
   holdingOriginal: boolean;
@@ -61,7 +62,9 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   onGoAnnotate,
   onBackToTree,
 }) => {
+  const isVisualSurface = compareSurface === 'visual';
   const isCodeSurface = compareSurface === 'code';
+  const isMatrixSurface = compareSurface === 'matrix';
   const backendFiles = changeSummary?.backendFiles ?? 0;
 
   return (
@@ -129,7 +132,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
         </select>
       </div>
 
-      {/* 主舞台切换 Tab：界面对比 vs 代码对比 + AI 讲解 */}
+      {/* 主舞台切换 Tab：界面对比 vs 代码对比 + AI 讲解 vs 响应式矩阵 */}
       {onCompareSurfaceChange && (
         <div
           role="tablist"
@@ -139,8 +142,8 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
           <button
             type="button"
             role="tab"
-            aria-selected={!isCodeSurface}
-            data-active={!isCodeSurface ? 'true' : undefined}
+            aria-selected={isVisualSurface}
+            data-active={isVisualSurface ? 'true' : undefined}
             onClick={() => onCompareSurfaceChange('visual')}
             className="bl-surface-tab"
           >
@@ -162,11 +165,22 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
                 : '代码对比 + AI 讲解'}
             </span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isMatrixSurface}
+            data-active={isMatrixSurface ? 'true' : undefined}
+            onClick={() => onCompareSurfaceChange('matrix')}
+            className="bl-surface-tab"
+          >
+            <LayoutGrid size={13} />
+            <span>响应式矩阵</span>
+          </button>
         </div>
       )}
 
       {/* 视觉对比模式切换与操作（仅界面对比舞台展示） */}
-      {!isCodeSurface && (
+      {isVisualSurface && (
         <>
           <div className="flex items-center gap-4">
             {VIEW_MODE_ITEMS.map((item) => (

@@ -1,4 +1,8 @@
-import type { AnnotationResult } from '../types';
+import type {
+  AnnotationResult,
+  ResponsiveMatrixRequest,
+  ResponsiveMatrixResult,
+} from '../types';
 import { request } from './client';
 
 export const annotateApi = {
@@ -11,6 +15,12 @@ export const annotateApi = {
     forceRefresh?: boolean;
   }) =>
     request<AnnotationResult>('/api/annotate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  runResponsiveMatrix: (payload: ResponsiveMatrixRequest) =>
+    request<ResponsiveMatrixResult>('/api/annotate/matrix', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
