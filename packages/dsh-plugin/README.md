@@ -1,21 +1,26 @@
-# BranchLens for DeepSeek Harness
+# 枝镜 · BranchLens for DeepSeek Harness
 
-在 DeepSeek Harness（DSH）里打开全窗口枝镜工作台，使用分支对比、视觉预览和开发历程，并从对话生成本机面板链接。
+> 不用切出 DeepSeek Harness，在顶栏一键展开全窗口枝镜工作台——边和 AI 对话，边看分支树、实时对比页面、回溯整个项目的开发历程。
 
-枝镜还提供 `npx branch-lens` 浏览器工作台和 [Electron 桌面客户端](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/desktop#readme)。完整功能见 [BranchLens 仓库](https://github.com/Darlinginthe02/branch-lens)。
+枝镜同时也提供浏览器 CLI（`npx branch-lens`）与 [Electron 桌面客户端](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/desktop#readme)，三端共享同一个本机单实例服务和数据目录。完整介绍见 [BranchLens 主仓库](https://github.com/Darlinginthe02/branch-lens)。
+
+---
 
 ## 安装
 
-使用 Node.js 20 或更高版本。以下命令将 npm 插件安装到已有的 DSH Web 配置档 `web`。使用自定义配置档时替换该名称，使用默认配置档时省略 `--profile web`。
+需要 **Node.js 20+**。以 DSH 的 `web`（或 `desktop`）配置档为例：
 
 ```sh
 dsh plugin --profile web add branch-lens-dsh
 dsh --profile web
 ```
 
-### 从源码安装
+使用默认配置档时省略 `--profile web` 即可。
 
-在 BranchLens 仓库根目录运行以下命令。
+<details>
+<summary><b>从源码本地安装或临时挂载补丁（点此展开）</b></summary>
+
+在 BranchLens 仓库根目录运行：
 
 ```sh
 npm ci
@@ -25,23 +30,50 @@ dsh plugin --profile web add ./packages/dsh-plugin
 dsh --profile web
 ```
 
-也可以在 DSH 已能解析 `branch-lens-dsh`、且配置档尚未应用该 Bundle 时，用启动参数临时应用同一份补丁。补丁启用 `ui-sidebar-browser` 并挂载主机插件。
+也可以在启动时临时应用 Bundle 补丁（启用 `ui-sidebar-browser` 并挂载主机插件）：
 
 ```sh
 dsh web --patch ./packages/dsh-plugin/cordis.patch.yml
 ```
 
-## 全窗口工作台
+</details>
 
-启用插件并打开 DSH 后，窗口顶部会出现「对话 | 枝镜」。点击「枝镜」打开工作台，点击「对话」返回会话。切回枝镜时会保留原页面和画布位置，也可按 `Alt+Shift+B` 切换。
+---
 
-拖动「⋮⋮」可移动入口并记住位置，双击复位，聚焦后可用方向键微调。枝镜可与 `dsh-synapse` 同时安装，入口自动避让，从枝镜切换到会话地图或切回时只显示当前选中的工作台。打开枝镜时，以及工作台展开后切换会话或工作区时，枝镜会尝试同步到 DSH 当前目录。当前目录不是 Git 仓库时保留枝镜已打开的仓库。
+## 顶栏入口与双样式切换
 
-开发历程支持在画布上按分支、按对话需求或按完整提交浏览。配置 AI 后，各视图在后台补充通俗中文标题与摘要，详情抽屉保留原始记录，打开时画布会自动避让。按 `/` 搜索定位节点，点击 `?` 查看快捷键。
+装完重开 DeepSeek Harness，不需要敲任何命令，窗口顶部就会出现枝镜切换入口（随时可按 `Alt+Shift+B` 展开或收回；切回聊天再回来时，原页面和画布缩放位置都会完整保留）。
 
-## 配置
+- **两套入口外观随你挑**（**右键点击入口**，或在枝镜「设置 → 本机环境」里点选秒切，刷新后持久记住）：
+  - **极简单键（默认）**：聊天态显示一枚清爽的 `打开枝镜 ⌥⇧B`，展开工作台后平滑翻转为 `← 返回对话`。宽度更省，与 `dsh-synapse` 并排时不再重复出现两个黑色「对话」按钮；
+  - **内凹白键（含分支角标）**：柔和浅灰凹槽配抬升白色键帽，直接在顶栏实时显示当前仓库的活跃分支数。
+- **自由拖拽 & 双插件丝滑共存**：按住入口即可拖动摆放（超过 3px 判拖拽不误触点击），双击自动复位，聚焦后支持方向键微调。与 `dsh-synapse` 同时安装时自动避让、三方直切（`对话 ↔ 会话地图 ↔ 枝镜`）严格互斥，绝不双层滞留或双高亮。
+- **自动跟着当前工作区切仓库**：打开枝镜或切换 DSH 会话/工作区时，自动同步到当前 Git 仓库；如果当前目录不是 Git 仓库，则稳妥保留枝镜上一次打开的仓库。
 
-在 DSH 的配置补丁中通过 `id: branch-lens-dsh` 设置 `config`。例如，将 `defaultRepo` 指向当前项目。
+进入「开发历程」后，支持在 60fps 画布上自由切换**按分支 / 按对话需求 / 完整提交**三种视图，配好 AI 后后台自动生成通俗中文标题和摘要，点开详情抽屉时画布自动左移避让，按 `/` 可快速搜索定位节点，点 `?` 随时查看快捷键。
+
+---
+
+## 对话快捷命令与 Agent 工具
+
+聊天框里可以直接呼出 4 个斜杠命令：
+
+| 命令 | 用来干嘛 |
+| --- | --- |
+| `/bl-open` | 打开枝镜分支树 |
+| `/bl-compare` | 打开当前分支的实时视觉对比 |
+| `/bl-diff` | 打开后端代码差异 + AI 通俗讲解 |
+| `/bl-chronicle` | 打开项目开发历程 |
+
+命令都支持附加 `base..target`、`/路由` 或两者组合（例如 `/bl-diff main..feature/orders /orders`）。省略分支时，默认拿主干做基准，目标优先选有未提交改动的工作区，其次选当前检出的非主干分支。
+
+此外，DSH 里的 Agent 还可以直接调用 `branch_lens_panel` 工具（`action: open | compare | backend_diff | chronicle`），以及通过 `mcpManager` 自动注册的 **9 个 BranchLens MCP 工具**：`list_tasks`、`get_task`、`get_annotation`、`capture_preview`、`compare_visual`、`report_progress`、`complete_task`、`submit_branch_report`、`submit_project_chronicle`。
+
+---
+
+## 可选配置
+
+在 DSH 配置补丁里通过 `id: branch-lens-dsh` 自定义参数（不配也能直接开箱用）：
 
 ```yaml
 - id: branch-lens-dsh
@@ -53,62 +85,28 @@ dsh web --patch ./packages/dsh-plugin/cordis.patch.yml
       - dsh.example.local:8443
 ```
 
-| 配置项 | 默认值 | 用途 |
+| 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `port` | `4950` | 新实例的起始端口。占用时顺延。 |
-| `dataHome` | `BRANCH_LENS_HOME` 或 `~/.branch-lens` | 服务探活、数据写入与 MCP stdio 使用的同一个目录。配置中的路径可填写绝对路径。 |
-| `autoStart` | `true` | 缺少服务时启动独立守护进程。关闭后只连接已有实例。 |
-| `defaultRepo` | 未设置 | 冷启动和面板导航使用的默认 Git 仓库。可由面板工具的 `repo` 覆盖。 |
-| `panelCompact` | `true` | 链接携带 `host=harness-panel`。关闭后携带 `host=browser`。 |
-| `dshUiOrigin` | `http://127.0.0.1:3080` | 本机 DSH 界面来源。默认另外允许 `http://localhost:3080`。 |
-| `extraOrigins` | `[]` | 附加本机嵌入来源，每项填一个 `http://127.0.0.1:<端口>` 或 `http://localhost:<端口>`。 |
-| `trustedHosts` | `[]` | 反向代理使用的额外 Host 白名单。带端口的条目只匹配完整 Host，不带端口的条目只匹配无端口或显式 80、443 的请求。 |
-| `mcpToolLoading` | `eager` | 启动时提供 MCP 工具。可设 `on-demand`，由 DSH 在需要时加载。 |
+| `port` | `4950` | 首次拉起服务的起始端口，被占用时自动顺延 |
+| `dataHome` | `BRANCH_LENS_HOME` 或 `~/.branch-lens` | 服务探活、配置与 MCP stdio 共享的数据目录 |
+| `autoStart` | `true` | 未检测到服务时自动拉起独立守护进程；关闭后仅连接已有实例 |
+| `defaultRepo` | 未设置 | 冷启动默认打开的 Git 仓库路径 |
+| `panelCompact` | `true` | 侧栏链接默认携带 `host=harness-panel` 紧凑模式 |
+| `dshUiOrigin` | `http://127.0.0.1:3080` | 本机 DSH 界面来源（默认同时放行 `http://localhost:3080`） |
+| `extraOrigins` | `[]` | 额外放行的本机嵌入来源（仅限 `127.0.0.1` / `localhost`） |
+| `trustedHosts` | `[]` | 反向代理场景的额外 Host 白名单 |
+| `mcpToolLoading` | `eager` | MCP 工具加载时机，可设为 `on-demand` 按需加载 |
 
-## 对话快捷命令
+---
 
-| 命令 | 用途 |
-| --- | --- |
-| `/bl-open` | 打开枝镜分支树。 |
-| `/bl-compare` | 打开当前分支的视觉对比。 |
-| `/bl-diff` | 打开后端差异的易读视图。 |
-| `/bl-chronicle` | 打开项目开发历程。 |
+## 进程隔离与本机安全
 
-命令接受 `base..target`、`/路由` 或 `base..target /路由`。例如 `/bl-diff main..feature/orders /orders`。省略分支时，使用仓库的主干作为基础分支。目标优先使用有未提交改动的工作区，其次使用当前检出的非主干分支。命令返回可点击链接，也可以将链接粘贴到 DSH 的侧栏浏览器。
+- **单实例复用、卸载不误杀**：DSH、浏览器版和 CLI 共享同一 `BRANCH_LENS_HOME` 时自动复用健康的枝镜服务；插件卸载只撤回 DSH 侧注册，不影响正在跑的任务和预览。
+- **严格本机回环 + 同源代理**：主服务只监听 `127.0.0.1`；全窗口工作台走 DSH 同源代理 `/branch-lens/?host=harness-page`（实时转发资源、API 和 SSE，`frame-ancestors 'self'`），代理层拦截路径穿越与未鉴权 MCP 路径。
 
-Agent 可调用 `branch_lens_panel`。传入 `action: open | compare | backend_diff | chronicle`，以及可选的 `base`、`target`、`route`、`repo`。工具返回 `url` 和可展示的链接文本。指定不同仓库时会切换共享实例的活动仓库。
-
-DSH 自动加载客户端入口。有 `sidebarRight` 服务时，入口仍提供 `branchLensPanel.open(url)`，可把工具返回的 URL 直接打开为侧栏浏览器标签。
-
-## MCP 工具
-
-插件通过 DSH 的 `mcpManager` 注册 `branch-lens mcp`。以下为 BranchLens MCP 原始工具名，DSH 可按服务器命名空间展示。
-
-| 工具 | 用途 |
-| --- | --- |
-| `list_tasks` | 列出任务，可按状态筛选。 |
-| `get_task` | 查看任务详情及关联内容。 |
-| `get_annotation` | 读取视觉批注。 |
-| `capture_preview` | 截取分支预览。 |
-| `compare_visual` | 比较两个分支的视觉变化。 |
-| `report_progress` | 报告任务进度。 |
-| `complete_task` | 提交任务完成状态。 |
-| `submit_branch_report` | 提交分支变更说明。 |
-| `submit_project_chronicle` | 提交项目开发历程。 |
-
-## 进程与嵌入安全
-
-DSH、浏览器版与 CLI 使用同一 `BRANCH_LENS_HOME` 时复用健康的枝镜实例。首次由 DSH 启动时，枝镜以独立守护进程运行。插件卸载只撤回 DSH 的注册，已启动的枝镜、任务与预览可以继续运行。
-
-枝镜仅监听 `127.0.0.1`。全窗口工作台使用 DSH 同源地址 `/branch-lens/?host=harness-page`。代理实时转发资源、API 和 SSE，并将 HTML 的嵌入策略设为 `frame-ancestors 'self'`。复用已启动的枝镜实例时，同源工作台也使用这条代理路径。冷启动时，插件会将已绑定的合法本机 DSH HTTP 来源加入枝镜预览的嵌入来源。
-
-同源代理拦截 MCP 路径与路径穿越。MCP stdio 使用数据目录中的令牌连接枝镜的鉴权端点。
-
-## 验证
+## 本地验证
 
 ```sh
 npm --workspace branch-lens-dsh run typecheck
 npm --workspace branch-lens-dsh test
 ```
-
-测试会构建主包与插件，使用临时 Git 仓库、独立数据目录和可用的本机端口。
