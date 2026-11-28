@@ -1,130 +1,123 @@
-import { serve } from '@hono/node-server';
-import { spawn } from 'node:child_process';
-import net from 'node:net';
-import path from 'node:path';
-import { createApp } from './app.js';
-import { inspectRepo } from './git/tree.js';
-import { closeBrowser } from './ai/capture.js';
-import { resolveDevMode } from './runner/proxy.js';
-import { generateMcpToken, removeRuntimeInfo, writeRuntimeInfo } from './mcp/runtime.js';
+import { CodexAdapter } from './agent/adapters/codex.js';
 import { runReportSubmitCli } from './cli/reportCommand.js';
 import { chronicleUsage, runChronicleSubmitCli } from './cli/chronicleCommand.js';
+import { buildDoctorReport } from './core/doctor.js';
+import { connectOrStart, type StartOptions } from './launcher.js';
 import { startMcpStdioServer } from './mcp/stdio.js';
+import { ConfigStore } from './store/configStore.js';
+import { BRANCH_LENS_HOSTS, type BranchLensHost } from './types.js';
+import { APP_VERSION } from './version.js';
 
-const args = process.argv.slice(2);
+const help = `BranchLens（枝镜） ${APP_VERSION}
 
-if (args[0] === 'report' && args[1] === 'submit') {
-    try {
-        await runReportSubmitCli(args.slice(2));
-    } catch (error) {
-        console.error('提交分支说明失败：' + (error instanceof Error ? error.message : String(error)));
-        process.exitCode = 1;
-    }
+用法：branch-lens [仓库路径] [--port <端口>] [--no-open] [--host <宿主>]
+  仓库路径     默认尝试使用当前 Git 仓库。
+  --port      默认 4950。启动新服务时，若端口被占用则顺延。
+  --no-open   只启动或连接服务，手动打开访问地址。
+  --host      browser（默认）、desktop 或 harness-panel。
+  -v, --version   显示版本号。
+  -h, --help      显示帮助。
+
+子命令
+  doctor                检查 Node.js、Git、包管理器、Chrome、Codex、AI 与仓库。
+  mcp                   通过标准输入输出启动 MCP 服务。
+  report submit --help  查看分支说明提交用法。
+  ${chronicleUsage}`;
+
+function usageError(message: string): never {
+    throw new Error(`${message} 请运行 branch-lens --help 查看用法。`);
 }
-else if (args[0] === 'chronicle' && args[1] === 'submit') {
-    try {
-        await runChronicleSubmitCli(args.slice(2));
-    } catch (error) {
-        console.error('提交项目历程失败：' + (error instanceof Error ? error.message : String(error)));
-        process.exitCode = 1;
-    }
-}
-else if (args[0] === '--help' || args[0] === '-h') {
-    console.log('用法：branch-lens [仓库路径] [--port <端口>] [--no-open]\n' +
-        '用法：branch-lens report submit --help\n' + chronicleUsage + '\n用法：branch-lens mcp');
-}
-else if (args[0] === 'mcp') {
-    await startMcpStdioServer();
-}
-else {
-    let port = 4950, open = true, repo: string | undefined;
+
+function parseStartOptions(args: string[]): StartOptions {
+    const options: StartOptions = { open: true };
     for (let i = 0; i < args.length; i++) {
-        if (args[i] === '--port')
-            port = Number(args[++i]);
-        else if (args[i] === '--no-open')
-            open = false;
-        else if (!args[i].startsWith('-'))
-            repo = args[i];
-        else
-            throw new Error(`未知参数：${args[i]}`);
+        const arg = args[i];
+        if (arg === '--no-open') options.open = false;
+        else if (arg === '--port') {
+            const port = Number(args[++i]);
+            if (!Number.isInteger(port) || port < 1 || port > 65535) usageError('--port 需要 1 至 65535 之间的整数。');
+            options.port = port;
+        }
+        else if (arg === '--host') {
+            const host = args[++i] as BranchLensHost;
+            if (!BRANCH_LENS_HOSTS.includes(host)) usageError('--host 仅支持 browser、desktop 或 harness-panel。');
+            options.host = host;
+        }
+        else if (arg.startsWith('-')) usageError(`未知参数 ${arg}。`);
+        else {
+            if (options.repo !== undefined) usageError('请只指定一个仓库路径。');
+            options.repo = arg;
+        }
     }
-    if (!Number.isInteger(port) || port < 1 || port > 65535)
-        throw new Error('端口无效');
-    while (port <= 65535) {
-        const free = await new Promise<boolean>(r => {
-            const s = net.createServer();
-            s.once('error', () => r(false));
-            s.listen(port, '127.0.0.1', () => s.close(() => r(true)));
+    return options;
+}
+
+async function main(args: string[]) {
+    if (args[0] === '--version' || args[0] === '-v') {
+        console.log(APP_VERSION);
+    }
+    else if (args[0] === '--help' || args[0] === '-h') {
+        console.log(help);
+    }
+    else if (args[0] === 'doctor') {
+        if (args.length > 1) usageError(`未知参数 ${args[1]}。`);
+        const report = await buildDoctorReport({
+            cwd: process.cwd(),
+            store: new ConfigStore(),
+            codexAdapter: new CodexAdapter()
         });
-        if (free)
-            break;
-        port++;
+        console.log(`枝镜环境自检 ${report.version}`);
+        const labels = { node: 'Node.js', git: 'Git', packageManager: '包管理器', chrome: 'Chrome', codex: 'Codex', ai: 'AI', repo: 'Git 仓库' };
+        const statuses = { ok: '正常', warn: '提示', missing: '缺失' };
+        for (const { id, status, detail, fixCommand, docsUrl } of report.checks) {
+            console.log(`[${statuses[status]}] ${labels[id]} · ${detail}`);
+            if (fixCommand) console.log(`  修复命令 ${fixCommand}`);
+            if (docsUrl) console.log(`  参考文档 ${docsUrl}`);
+        }
+        if (report.checks.some(check => check.status === 'missing')) process.exitCode = 1;
     }
-    if (port > 65535)
-        throw new Error('没有可用端口');
-
-    const devMode = resolveDevMode(import.meta.url, process.env);
-    const mcpToken = generateMcpToken();
-    const { app, store, pool, taskRunner } = createApp({ serverPort: port, devMode, mcpToken });
-    await taskRunner.ensureRecovered();
-
-    try {
-        const t = await inspectRepo(path.resolve(repo || process.cwd()));
-        await store.select(t.repoPath);
+    else if (args[0] === 'report' && args[1] === 'submit') {
+        await runReportSubmitCli(args.slice(2));
     }
-    catch (e) {
-        if (repo)
-            console.error(`无法选择仓库：${e instanceof Error ? e.message : String(e)}`);
+    else if (args[0] === 'chronicle' && args[1] === 'submit') {
+        await runChronicleSubmitCli(args.slice(2));
     }
-
-    const server = serve({
-        fetch: app.fetch,
-        hostname: '127.0.0.1',
-        port
-    }, () => {
-        void writeRuntimeInfo({
-            port,
-            pid: process.pid,
-            token: mcpToken,
-            startedAt: new Date().toISOString()
-        }).then(() => {
-            const url = `http://127.0.0.1:${port}`;
-            console.log(`枝镜已启动，访问地址：${url}`);
-            if (open && process.platform === 'darwin')
-                spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
-        }).catch((err) => {
-            console.error('写入 runtime.json 失败：', err);
-        });
-    });
-
-    let shuttingDown = false;
-    async function shutdown(signal: NodeJS.Signals) {
-        if (shuttingDown)
+    else if (args[0] === 'mcp') {
+        if (args.length > 1) usageError(`未知参数 ${args[1]}。`);
+        await startMcpStdioServer();
+    }
+    else {
+        const result = await connectOrStart(parseStartOptions(args));
+        if (result.reused) {
+            console.log(`已连接到运行中的枝镜（PID ${result.health.pid}），访问地址：${result.url}`);
             return;
-        shuttingDown = true;
-        server.close();
-        if ('closeAllConnections' in server)
-            server.closeAllConnections();
-        try {
-            await Promise.all([
-                pool.stopAll(),
-                taskRunner.cancelAll(),
-                closeBrowser(),
-                removeRuntimeInfo(process.pid)
-            ]);
         }
-        catch (error) {
-            console.error('关闭服务失败：', error);
-            process.exitCode = 1;
+        console.log(`枝镜已启动，访问地址：${result.url}`);
+        let shuttingDown = false;
+        async function shutdown(signal: NodeJS.Signals) {
+            if (shuttingDown) return;
+            shuttingDown = true;
+            try {
+                await result.stop?.();
+                process.exitCode = signal === 'SIGINT' ? 130 : 143;
+            }
+            catch (error) {
+                console.error(`关闭枝镜失败：${(error as Error).message}`);
+                process.exitCode = 1;
+            }
         }
-        if (!process.exitCode)
-            process.exitCode = signal === 'SIGINT' ? 130 : 143;
+        process.on('SIGINT', () => void shutdown('SIGINT'));
+        process.on('SIGTERM', () => void shutdown('SIGTERM'));
     }
+}
 
-    process.on('SIGINT', () => {
-        void shutdown('SIGINT');
-    });
-    process.on('SIGTERM', () => {
-        void shutdown('SIGTERM');
-    });
+try {
+    await main(process.argv.slice(2));
+}
+catch (error) {
+    const command = process.argv[2];
+    const label = command === 'report' ? '提交分支说明失败' : command === 'chronicle' ? '提交项目历程失败'
+        : command === 'doctor' ? '环境自检失败' : command === 'mcp' ? '启动 MCP 服务失败' : '启动枝镜失败';
+    console.error(`${label}：${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
 }

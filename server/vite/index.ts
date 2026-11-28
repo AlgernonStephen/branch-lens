@@ -1,5 +1,6 @@
 import path from 'node:path';
-import ts from 'typescript';
+import type ts from 'typescript';
+import { requireTypeScript } from '../core/optionalTs.js';
 
 export interface BranchLensVitePluginOptions {
     /** 自定义仓库根目录，默认使用 Vite 的 `config.root` */
@@ -38,11 +39,22 @@ export function transformJsxSource(
     attribute = DEFAULT_ATTR,
     isTsx = true
 ): { code: string; injectedCount: number } | null {
+    return transform(code, relFilePath, attribute, isTsx);
+}
+
+function transform(
+    code: string,
+    relFilePath: string,
+    attribute: string,
+    isTsx: boolean,
+    root?: string
+): { code: string; injectedCount: number } | null {
     const cleanRel = relFilePath.replace(/\\/g, '/').replace(/^\.\//, '');
     if (!cleanRel || cleanRel.startsWith('/') || cleanRel.startsWith('..')) {
         return null;
     }
 
+    const ts = requireTypeScript('branch-lens/vite', root);
     const scriptKind = isTsx ? ts.ScriptKind.TSX : ts.ScriptKind.JSX;
     const sf = ts.createSourceFile(cleanRel, code, ts.ScriptTarget.Latest, true, scriptKind);
     const insertions: Array<{ offset: number; text: string }> = [];
@@ -133,7 +145,7 @@ export function branchLensSourcePlugin(options: BranchLensVitePluginOptions = {}
             }
 
             const relPosix = rel.split(path.sep).join('/');
-            const transformed = transformJsxSource(code, relPosix, attribute, cleanId.endsWith('.tsx'));
+            const transformed = transform(code, relPosix, attribute, cleanId.endsWith('.tsx'), resolvedRoot);
             if (!transformed) {
                 return null;
             }

@@ -1,13 +1,45 @@
 {
   "name": "branch-lens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "BranchLens（枝镜）— 面向 Vite 前端开发的全中文多分支可视化对比与 AI 视觉批注工作台",
   "type": "module",
   "license": "MIT",
+  "author": "BranchLens Contributors",
+  "keywords": [
+    "git",
+    "branch",
+    "visual-diff",
+    "vite",
+    "mcp",
+    "codex",
+    "ai",
+    "review"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/branch-lens/branch-lens.git"
+  },
+  "homepage": "https://github.com/branch-lens/branch-lens#readme",
+  "main": "./dist/launcher.js",
+  "types": "./dist/launcher.d.ts",
   "bin": {
     "branch-lens": "./dist/cli.js"
   },
+  "files": [
+    "dist/**",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "exports": {
+    ".": {
+      "types": "./dist/launcher.d.ts",
+      "import": "./dist/launcher.js"
+    },
+    "./launcher": {
+      "types": "./dist/launcher.d.ts",
+      "import": "./dist/launcher.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js"
@@ -24,7 +56,9 @@
     "build": "npm run build:web && npm run build:server && chmod +x dist/cli.js",
     "test": "node --import tsx --test --test-timeout=120000 'server/**/*.test.ts'",
     "test:web": "vitest run --root web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke:pack": "node scripts/pack-smoke.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build && npm run smoke:pack"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",
@@ -33,9 +67,15 @@
     "pixelmatch": "^6.0.0",
     "playwright-core": "^1.52.0",
     "pngjs": "^7.0.0",
-    "typescript": "^5.8.3",
-    "zod": "^4.6.7",
-    "zustand": "^5.1.0"
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.4",
@@ -53,7 +93,9 @@
     "tailwindcss": "^4.1.4",
     "tsup": "^8.4.0",
     "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
     "vite": "^6.3.2",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "zustand": "^5.1.0"
   }
 }

@@ -7,7 +7,7 @@ import { resolveBranchReport } from '../store/branchReportStore.js';
 import { agentOnlyReason, reportBranchAnalysis } from './reportAnalysis.js';
 import { analyzeBranchDiffWithCodex, codexExplainOptions, LOCAL_CODEX_NAME } from './codexExplain.js';
 import { aiModelName, analyzeBranchDiff } from './providers.js';
-import type { BranchAnalysis, BranchNode, ChangedFileStat } from '../types.js';
+import type { BranchAnalysis, BranchNode, ChangedFileStat, ExplainSourceMode } from '../types.js';
 
 async function readThumbnail(hash: string, ref: string, sha: string): Promise<Buffer | null> {
     const folder = snapshotFolder(ref, sha);
@@ -66,7 +66,12 @@ export function localNodeAnalysis(branch: BranchNode, sha: string): BranchAnalys
     };
 }
 
-export async function branchAnalysisSettings(store: ConfigStore) {
+export async function branchAnalysisSettings(store: ConfigStore): Promise<{
+    ai: Awaited<ReturnType<ConfigStore['effectiveAi']>>;
+    sourceMode: ExplainSourceMode;
+    codex: Awaited<ReturnType<typeof codexExplainOptions>> | undefined;
+    profile: string;
+}> {
     const ai = await store.effectiveAi();
     const sourceMode = ai.explainSourceMode ?? 'agent-first';
     const codex = ai.provider === 'codex-agent' && sourceMode !== 'agent-only' ? await codexExplainOptions(ai, store) : undefined;

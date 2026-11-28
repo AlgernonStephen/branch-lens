@@ -18,7 +18,7 @@ import type { HygieneTestHooks } from './git/hygiene.js';
 import { generateMcpToken } from './mcp/runtime.js';
 import type { TerminateProcessTreeOptions } from './core/processTree.js';
 import type { capturePage } from './ai/capture.js';
-import type { BranchAnalysis, RepoTreeResponse } from './types.js';
+import type { BranchAnalysis, BranchLensHost, RepoTreeResponse } from './types.js';
 
 export { snapshotFolder };
 
@@ -62,8 +62,11 @@ async function latestSummaries(hash: string): Promise<Map<string, string>> {
 export interface AppContextOptions {
     serverPort: number;
     devMode?: boolean;
-    extraOrigins?: string;
+    extraOrigins?: string | string[];
     webRootDir?: string;
+    host?: BranchLensHost;
+    startedAt?: string;
+    cwd?: string;
     codexAdapter?: AgentAdapter;
     taskMaxConcurrent?: number;
     taskTimeoutMs?: number;
@@ -88,6 +91,10 @@ export interface AppContextOptions {
 }
 
 export interface AppContext {
+    serverPort: number;
+    host: BranchLensHost;
+    startedAt: string;
+    cwd: string;
     store: ConfigStore;
     sessionStore: RepoSessionStore;
     pool: InstancePool;
@@ -121,9 +128,12 @@ export function createAppContext(options: AppContextOptions): AppContext {
     if (typeof serverPort !== 'number' || !Number.isInteger(serverPort) || serverPort < 1 || serverPort > 65535) {
         throw new Error('必须提供实际监听端口');
     }
+    const extraOrigins = Array.isArray(options.extraOrigins)
+        ? [process.env.BRANCH_LENS_EXTRA_ORIGINS, ...options.extraOrigins].filter(origin => origin !== undefined && origin !== '').join(',')
+        : options.extraOrigins;
     const allowedParentOrigins = buildAllowedParentOrigins(serverPort, {
         devMode: options.devMode,
-        extraOrigins: options.extraOrigins
+        extraOrigins
     });
     const store = new ConfigStore();
     const sessionStore = new RepoSessionStore();
@@ -393,6 +403,10 @@ export function createAppContext(options: AppContextOptions): AppContext {
     void taskRunner.ensureRecovered();
 
     return {
+        serverPort,
+        host: options.host ?? 'browser',
+        startedAt: options.startedAt ?? new Date().toISOString(),
+        cwd: options.cwd ?? process.cwd(),
         store,
         sessionStore,
         pool,

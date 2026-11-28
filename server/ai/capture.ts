@@ -1,19 +1,78 @@
+import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import { chromium, type Browser } from 'playwright-core';
 import type { RepoSessionData } from '../types.js';
 let browser: Promise<Browser> | undefined;
-export async function findChrome() {
-    for (const p of [process.env.BRANCH_LENS_CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser', '/Applications/Chromium.app/Contents/MacOS/Chromium']) {
-        if (!p)
-            continue;
+const exec = promisify(execFile);
+const macBrowsers = [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium'
+];
+const windowsBrowsers = [
+    ['Google', 'Chrome', 'Application', 'chrome.exe'],
+    ['Microsoft', 'Edge', 'Application', 'msedge.exe'],
+    ['BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe']
+];
+const pathBrowsers = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser'];
+const posixBrowsers = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge', '/snap/bin/chromium'];
+
+interface ChromeOptions {
+    platform?: NodeJS.Platform;
+    env?: NodeJS.ProcessEnv;
+    accessFn?: (file: string) => Promise<void>;
+    whichFn?: (command: string) => Promise<string | null>;
+}
+
+export async function findChrome({
+    platform = process.platform,
+    env = process.env,
+    accessFn = fs.access,
+    whichFn = async command => {
         try {
-            await fs.access(p);
-            return p;
+            return (await exec('which', [command], { env, timeout: 1500 })).stdout.trim().split(/\r?\n/, 1)[0] || null;
         }
-        catch {
+        catch (error) {
+            const { code } = error as { code?: number | string };
+            if (code === 1 || code === 'ENOENT') return null;
+            throw error;
         }
     }
-    return null;
+}: ChromeOptions = {}): Promise<string | null> {
+    async function firstAccessible(files: string[]) {
+        for (const file of files) {
+            try {
+                await accessFn(file);
+                return file;
+            }
+            catch (error) {
+                if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+            }
+        }
+        return null;
+    }
+
+    if (env.BRANCH_LENS_CHROME_PATH) {
+        const override = await firstAccessible([env.BRANCH_LENS_CHROME_PATH]);
+        if (override) return override;
+    }
+    if (platform === 'darwin') return firstAccessible(macBrowsers);
+    if (platform === 'win32') {
+        // Windows 环境变量大小写不敏感，显式传入的普通对象也遵循该规则。
+        const entries = Object.fromEntries(Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]));
+        return firstAccessible(['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].flatMap(name => {
+            const root = entries[name];
+            return root ? windowsBrowsers.map(parts => path.win32.join(root, ...parts)) : [];
+        }));
+    }
+    for (const command of pathBrowsers) {
+        const found = await whichFn(command);
+        if (found) return found;
+    }
+    return firstAccessible(posixBrowsers);
 }
 
 export type DomElement = {

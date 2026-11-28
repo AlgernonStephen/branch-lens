@@ -8,36 +8,6 @@ import { buildImportGraph, traceAffectedEntries } from './importGraph.js';
 import { promises as fs } from 'node:fs';
 import { discoverCompareTargets } from './routeFinder.js';
 
-test('从设计师需求真实仓库中自动识别房间改动的免登录直达路由', async () => {
-    const repo = '/Users/stephen/Documents/New project 2';
-    try {
-        await fs.access(path.join(repo, '.git'));
-    }
-    catch {
-        return; // skip if repo not present on another machine
-    }
-    const res = await discoverCompareTargets(repo, 'aa287468eae1b032d383b022e873041cc0718dfa', 'codex/room-design-asset-delete-ui');
-    assert.equal(res.recommendedRoute, '/design-review/room-workspace');
-    assert.ok(res.targets.some(t => t.route === '/design-review/room-workspace' && t.noLogin));
-});
-
-test('从外贸站静态多页仓库中自动识别扣件子目录改动路由', async () => {
-    const repo = '/Users/stephen/Documents/ChatGPT/外贸独立站/pinzhu-showrooms-collab';
-    try {
-        await fs.access(path.join(repo, '.git'));
-    }
-    catch {
-        return;
-    }
-    const res = await discoverCompareTargets(
-        repo,
-        'main',
-        'codex/buckle-catalog-filters',
-        'python3 -m http.server {port} --bind 127.0.0.1 --directory pinzhu-dual-showroom/dist'
-    );
-    assert.ok(res.recommendedRoute.includes('buckle'), `expected buckle route, got ${res.recommendedRoute}`);
-});
-
 async function fixture(t: TestContext, files: Record<string, string>) {
     const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'branch-lens-pages-'));
     t.after(() => fs.rm(repo, { recursive: true, force: true }));
@@ -52,8 +22,45 @@ async function fixture(t: TestContext, files: Record<string, string>) {
     git('add', '.');
     // 以临时索引的树对象作为基线，无需提交。
     const base = git('write-tree');
-    return { repo, base, write, discover: () => discoverCompareTargets(repo, base, '__working__') };
+    function revisionPair() {
+        const commit = (...args: string[]) => git('-c', 'user.name=路由测试', '-c', 'user.email=routes@example.invalid',
+            'commit-tree', ...args, '-m', '页面路由测试');
+        const previous = commit(base);
+        git('add', '.');
+        return [previous, commit(git('write-tree'), '-p', previous)] as const;
+    }
+    return { repo, base, write, revisionPair, discover: () => discoverCompareTargets(repo, base, '__working__') };
 }
+
+test('房间组件变更时推荐免登录设计审查页', async t => {
+    const f = await fixture(t, {
+        'src/App.tsx': `import RoomWorkspace from './RoomWorkspace';
+          export default <Routes>
+            <Route path="/room/:roomId" element={<RequireAuth><RoomWorkspace /></RequireAuth>} />
+            <Route path="/design-review/room-workspace" Component={RoomWorkspace} />
+          </Routes>;`,
+        'src/RoomWorkspace.tsx': 'export default function RoomWorkspace() { return <div>效果图</div>; }'
+    });
+    await f.write('src/RoomWorkspace.tsx', 'export default function RoomWorkspace() { return <div>效果图与素材</div>; }');
+    const res = await discoverCompareTargets(f.repo, ...f.revisionPair());
+    assert.equal(res.recommendedRoute, '/design-review/room-workspace');
+    assert.ok(res.targets.some(target => target.route === res.recommendedRoute && target.noLogin));
+    assert.ok(res.allRoutes.some(page => page.route === '/room/:roomId' && page.affected && !page.noLogin));
+});
+
+test('静态多页预览使用指定服务目录，推荐与变更相邻的扣件子页', async t => {
+    const f = await fixture(t, {
+        'site/dist/index.html': '<p>展厅入口</p>',
+        'site/dist/buckles/index.html': '<p>扣件目录</p>',
+        'site/dist/buckles/filters.js': 'const filters = [];',
+        'site/dist/zippers/index.html': '<p>拉链目录</p>'
+    });
+    await f.write('site/dist/buckles/filters.js', 'const filters = ["颜色"];');
+    const res = await discoverCompareTargets(f.repo, ...f.revisionPair(),
+        'python3 -m http.server {port} --bind 127.0.0.1 --directory site/dist');
+    assert.equal(res.recommendedRoute, '/buckles/');
+    assert.deepEqual(res.allRoutes.find(page => page.route === '/buckles/')?.changedFiles, ['site/dist/buckles/filters.js']);
+});
 
 test('JSX 嵌套、index、守卫、对象 children/lazy 和 pathname 组成全仓目录，深层样式可独立推荐页面', async t => {
     const f = await fixture(t, {

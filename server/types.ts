@@ -330,6 +330,40 @@ export interface AgentConfig {
   verify?: AgentVerifyConfig;
 }
 
+export const BRANCH_LENS_HOSTS = ['browser', 'desktop', 'harness-panel'] as const;
+export type BranchLensHost = typeof BRANCH_LENS_HOSTS[number];
+
+export interface HealthResponse {
+  ok: true;
+  name: 'branch-lens';
+  version: string;
+  pid: number;
+  port: number;
+  startedAt: string;
+  dataHome: string;
+  activeRepoPath: string | null;
+  apiLevel: number;
+  host?: BranchLensHost;
+}
+
+export interface DoctorCheck {
+  id: 'node' | 'git' | 'chrome' | 'codex' | 'ai' | 'repo' | 'packageManager';
+  status: 'ok' | 'warn' | 'missing';
+  detail: string;
+  fixCommand?: string;
+  docsUrl?: string;
+}
+
+export interface DoctorResponse {
+  checks: DoctorCheck[];
+  platform: NodeJS.Platform;
+  version?: string;
+  cwd?: string;
+  cwdIsGitRepo?: boolean;
+  cwdRepoPath?: string | null;
+  activeRepoPath?: string | null;
+}
+
 export interface AppConfigResponse {
   activeRepoPath: string | null;
   recentRepos: RecentRepoItem[];
@@ -337,6 +371,10 @@ export interface AppConfigResponse {
   ai: AiConfigPublic;
   chromePath: string | null;
   agent?: AgentConfig;
+  host?: BranchLensHost;
+  version?: string;
+  dataHome?: string;
+  port?: number;
 }
 
 export interface BranchDiffResponse {

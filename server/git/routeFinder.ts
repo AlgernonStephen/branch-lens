@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import ts from 'typescript';
+import type ts from 'typescript';
+import { loadOptionalTypeScript } from '../core/optionalTs.js';
 import { getBranchDiff, git } from './tree.js';
 import { summarizeFileChanges } from './fileClassifier.js';
 import { buildImportGraph, inferSampleParams, isImportSource, readRepoSources, traceAffectedEntries, vueBlocks, type RepoSources } from './importGraph.js';
@@ -58,41 +59,41 @@ function tokenize(str: string): string[] {
 const guard = /^(ProtectedRoute|AdminProtected|RequireAuth|PrivateRoute|AuthGuard)$/;
 const routerCall = /^(createBrowserRouter|createHashRouter|createMemoryRouter|useRoutes|createRouter)$/;
 const sourceRoot = /^(?:src\/|(?:web|client|frontend)\/src\/|(?:apps|packages)\/[^/]+\/src\/|(?:app|pages|routers?)\/|(?:App\.|routes?\b|router))/i;
-const convention = /^(?:(web|client|frontend|(?:apps|packages)\/[^/]+)\/)?(?:src\/)?(app|pages)\/(.+)\.(tsx?|jsx?|mjs|vue)$/;
+const convention = /^(?:(web|client|frontend|(?:apps|packages)\/[^/]+)\/)?(?:src\/)?(app|pages|routes)\/(.+)\.(tsx?|jsx?|mjs|vue)$/;
 const appRoot = (file: string) => /^(web|client|frontend|(?:apps|packages)\/[^/]+)\//.exec(file)?.[1] ?? '';
-
-function unwrap(node: ts.Expression): ts.Expression {
-    while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node)) {
-        node = node.expression;
-    }
-    return node;
-}
-
-function findNode<T extends ts.Node>(node: ts.Node, predicate: (n: ts.Node) => n is T): T | undefined {
-    return predicate(node) ? node : ts.forEachChild(node, child => findNode(child, predicate));
-}
-
-const isTag = (node: ts.Node) => ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node);
-const tagName = (tag: ts.JsxOpeningLikeElement) => tag.tagName.getText().split('.').pop()!;
-
-function attribute(tag: ts.JsxOpeningLikeElement, name: string) {
-    const attr = tag.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name) as ts.JsxAttribute | undefined;
-    const init = attr?.initializer;
-    return init && ts.isJsxExpression(init) ? init.expression : init ?? attr;
-}
-
-function property(object: ts.ObjectLiteralExpression, key: string) {
-    const prop = object.properties.find(p => p.name && (ts.isStringLiteral(p.name) ? p.name.text : p.name.getText()) === key);
-    if (prop && ts.isPropertyAssignment(prop)) return prop.initializer;
-    if (prop && ts.isShorthandPropertyAssignment(prop)) return prop.name;
-}
 
 function joinRoute(base: string, child: string) {
     return (child.startsWith('/') ? child : path.posix.join(base, child)) || '/';
 }
 
-function parseRoutes(file: string, source: string, resolve: ResolveImport): Page[] {
+function parseRoutes(ts: typeof import('typescript'), file: string, source: string, resolve: ResolveImport): Page[] {
     if (!/\b(?:pathname|path|Route|useRoutes)\b/.test(source)) return [];
+    function unwrap(node: ts.Expression): ts.Expression {
+        while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node)) {
+            node = node.expression;
+        }
+        return node;
+    }
+
+    function findNode<T extends ts.Node>(node: ts.Node, predicate: (n: ts.Node) => n is T): T | undefined {
+        return predicate(node) ? node : ts.forEachChild(node, child => findNode(child, predicate));
+    }
+
+    const isTag = (node: ts.Node) => ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node);
+    const tagName = (tag: ts.JsxOpeningLikeElement) => tag.tagName.getText().split('.').pop()!;
+
+    function attribute(tag: ts.JsxOpeningLikeElement, name: string) {
+        const attr = tag.attributes.properties.find(p => ts.isJsxAttribute(p) && p.name.getText() === name) as ts.JsxAttribute | undefined;
+        const init = attr?.initializer;
+        return init && ts.isJsxExpression(init) ? init.expression : init ?? attr;
+    }
+
+    function property(object: ts.ObjectLiteralExpression, key: string) {
+        const prop = object.properties.find(p => p.name && (ts.isStringLiteral(p.name) ? p.name.text : p.name.getText()) === key);
+        if (prop && ts.isPropertyAssignment(prop)) return prop.initializer;
+        if (prop && ts.isShorthandPropertyAssignment(prop)) return prop.name;
+    }
+
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.TSX);
     const modules = new Map<string, string>();
     const bindings = new Map<string, ts.Expression>();
@@ -222,7 +223,7 @@ function parseRoutes(file: string, source: string, resolve: ResolveImport): Page
     return [...pages.values()];
 }
 
-function discoverFilePages(sources: RepoSources, explicit: Page[], reverse: Map<string, Set<string>>): Page[] {
+function discoverFilePages(sources: RepoSources, explicit: Page[], reverse: Map<string, Set<string>>, compiler: typeof ts | null): Page[] {
     const routes: Page[] = [];
     const explicitRoots = new Set(explicit.map(page => appRoot(page.declarationFile ?? page.sourceFile)));
     const explicitFiles = new Set(explicit.map(page => page.sourceFile));
@@ -231,8 +232,8 @@ function discoverFilePages(sources: RepoSources, explicit: Page[], reverse: Map<
     for (const [file, text] of sources.text) {
         if (/(?:^|\/)next\.config\.|(?:^|\/)app\/(?:.*\/)?page\.[jt]sx?$/.test(file)) nextRoots.add(appRoot(file));
         if (/(?:^|\/)nuxt\.config\./.test(file)) nuxtRoots.add(appRoot(file));
-        if (path.posix.basename(file) === 'package.json') {
-            const pkg = ts.parseConfigFileTextToJson(file, text).config;
+        if (compiler && path.posix.basename(file) === 'package.json') {
+            const pkg = compiler.parseConfigFileTextToJson(file, text).config;
             const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
             if (deps.next) nextRoots.add(appRoot(file));
             if (deps.nuxt || deps['vite-plugin-pages'] || deps['unplugin-vue-router']) nuxtRoots.add(appRoot(file));
@@ -242,6 +243,7 @@ function discoverFilePages(sources: RepoSources, explicit: Page[], reverse: Map<
         const match = convention.exec(file);
         if (!match || !isImportSource(file)) continue;
         const [, root = '', kind, name, ext] = match;
+        if (compiler && kind === 'routes') continue;
         const parts = name.split('/');
         const leaf = parts.pop()!;
         if (kind === 'app') {
@@ -265,7 +267,7 @@ function discoverFilePages(sources: RepoSources, explicit: Page[], reverse: Map<
         }
         const segments = parts.filter(p => !/^\(.*\)$/.test(p)).map(p => ext === 'vue' ? p.replace(/^_(\w+)$/, ':$1') : p);
         routes.push({ route: '/' + segments.join('/'), componentName: segments.at(-1) || '首页', sourceFile: file,
-            noLogin: true, framework: ext === 'vue' ? 'nuxt' : 'nextjs' });
+            noLogin: true, framework: kind === 'routes' ? 'custom' : ext === 'vue' ? 'nuxt' : 'nextjs' });
     }
     return routes;
 }
@@ -331,21 +333,23 @@ function expandRoute(route: string, configured: Record<string, string>, inferred
     return { resolvedRoute, isParameterized: true, paramNames, sampleParams: values };
 }
 
-export async function discoverCompareTargets(repo: string, baseRef: string, targetRef: string, devCommandOrConfig?: string | RepoOverrideConfig) {
+export async function discoverCompareTargets(repo: string, baseRef: string, targetRef: string, devCommandOrConfig?: string | RepoOverrideConfig, compiler = loadOptionalTypeScript(repo)) {
     const config = typeof devCommandOrConfig === 'string' ? { devCommand: devCommandOrConfig } : devCommandOrConfig ?? {};
     const [sources, files] = await Promise.all([readRepoSources(repo, targetRef), compareFiles(repo, baseRef, targetRef)]);
     const changeSummary = summarizeFileChanges(files);
     // 静态多页站的独立 JS 与数据文件也可用于推荐页面。
     const changes = files.filter(f => f.category !== 'test' && f.category !== 'backend'
         && (isImportSource(f.path) || /\.(json|html|css|m?js|svg)$/i.test(f.path))).map(f => f.path);
-    const graph = await buildImportGraph(repo, sources);
+    const graph = await buildImportGraph(repo, sources, compiler);
     const explicit: Page[] = [];
-    for (const [file, text] of sources.text) {
-        if (!sourceRoot.test(file) || !isImportSource(file) || /\.(css|scss|less)$/.test(file)) continue;
-        const code = file.endsWith('.vue') ? vueBlocks(text).filter(m => m[1] === 'script').map(m => m[3]).join('\n') : text;
-        explicit.push(...parseRoutes(file, code, graph.resolveImport));
+    if (compiler) {
+        for (const [file, text] of sources.text) {
+            if (!sourceRoot.test(file) || !isImportSource(file) || /\.(css|scss|less)$/.test(file)) continue;
+            const code = file.endsWith('.vue') ? vueBlocks(text).filter(m => m[1] === 'script').map(m => m[3]).join('\n') : text;
+            explicit.push(...parseRoutes(compiler, file, code, graph.resolveImport));
+        }
     }
-    const filePages = discoverFilePages(sources, explicit, graph.reverse);
+    const filePages = discoverFilePages(sources, explicit, graph.reverse, compiler);
     const staticPages = await discoverStaticHtmlRoutes(repo, config.devCommand, sources.files);
     const pages = new Map<string, Page>();
     for (const page of [...explicit, ...filePages, ...staticPages]) {

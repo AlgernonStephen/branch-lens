@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { createAppContext, type AppContextOptions } from './context.js';
 import { HttpError } from './http/errors.js';
 import { register as registerConfig } from './http/routes/config.js';
+import { register as registerDoctor } from './http/routes/doctor.js';
+import { register as registerHealth } from './http/routes/health.js';
 import { register as registerEvents } from './http/routes/events.js';
 import { register as registerRepo } from './http/routes/repo.js';
 import { register as registerSession } from './http/routes/session.js';
@@ -26,6 +28,8 @@ export function createApp(options: AppContextOptions) {
         return c.json({ error: e.message || '服务器发生错误' }, 400);
     });
 
+    registerHealth(app, ctx);
+    registerDoctor(app, ctx);
     registerConfig(app, ctx);
     registerEvents(app, ctx);
     registerRepo(app, ctx);

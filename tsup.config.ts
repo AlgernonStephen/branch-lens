@@ -11,6 +11,7 @@ export default defineConfig([
     outDir: 'dist',
     splitting: false,
     clean: false,
+    external: ['typescript'],
     banner: {
       js: '#!/usr/bin/env node',
     },
@@ -22,6 +23,17 @@ export default defineConfig([
         filter: (src) => !src.endsWith('.ts'),
       });
     },
+  },
+  {
+    entry: { launcher: 'server/launcher.ts' },
+    format: ['esm'],
+    platform: 'node',
+    target: 'node20',
+    outDir: 'dist',
+    splitting: false,
+    clean: false,
+    external: ['typescript'],
+    dts: true,
   },
   {
     entry: { vite: 'server/vite/index.ts' },

@@ -2,12 +2,16 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
+import type { BranchLensHost } from '../types.js';
 
 export interface RuntimeInfo {
     port: number;
     pid: number;
     token: string;
     startedAt: string;
+    version?: string;
+    host?: BranchLensHost;
+    apiLevel?: number;
 }
 
 export const MCP_SERVER_NOT_RUNNING_ERROR = '请先启动 BranchLens';
@@ -71,8 +75,8 @@ export async function removeRuntimeInfo(expectedPid?: number): Promise<void> {
     const file = runtimeFilePath();
     if (expectedPid !== undefined) {
         try {
-            const raw = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<RuntimeInfo>;
-            if (raw.pid !== expectedPid) {
+            const raw = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<RuntimeInfo> | null;
+            if (raw?.pid !== expectedPid) {
                 return;
             }
         }
@@ -80,29 +84,31 @@ export async function removeRuntimeInfo(expectedPid?: number): Promise<void> {
             if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
                 return;
             }
-            // JSON 损坏时仍允许清理
+            if (!(err instanceof SyntaxError)) throw err;
         }
     }
-    await fs.rm(file, { force: true }).catch(() => {});
+    await fs.rm(file, { force: true });
 }
 
 export async function readLiveRuntimeInfo(opts: {
     checkPid?: (pid: number) => boolean;
+    cleanupStale?: boolean;
 } = {}): Promise<RuntimeInfo | null> {
     const file = runtimeFilePath();
     let parsed: unknown;
     try {
         parsed = JSON.parse(await fs.readFile(file, 'utf8'));
     }
-    catch {
+    catch (error) {
+        if (opts.cleanupStale && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            if (!(error instanceof SyntaxError)) throw error;
+            await removeRuntimeInfo();
+        }
         return null;
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return null;
-    }
-    const obj = parsed as Partial<RuntimeInfo>;
+    const obj = parsed as Partial<RuntimeInfo> | null;
     if (
-        typeof obj.port !== 'number'
+        typeof obj?.port !== 'number'
         || !Number.isInteger(obj.port)
         || obj.port < 1
         || obj.port > 65535
@@ -111,18 +117,24 @@ export async function readLiveRuntimeInfo(opts: {
         || obj.pid <= 0
         || typeof obj.token !== 'string'
         || !obj.token
+        || (opts.cleanupStale && (typeof obj.startedAt !== 'string' || !obj.startedAt))
     ) {
+        if (opts.cleanupStale) await removeRuntimeInfo();
         return null;
     }
     const checkPid = opts.checkPid ?? isProcessAlive;
     if (!checkPid(obj.pid)) {
+        if (opts.cleanupStale) await removeRuntimeInfo(obj.pid);
         return null;
     }
     return {
         port: obj.port,
         pid: obj.pid,
         token: obj.token,
-        startedAt: typeof obj.startedAt === 'string' ? obj.startedAt : ''
+        startedAt: typeof obj.startedAt === 'string' ? obj.startedAt : '',
+        ...(obj.version !== undefined && { version: obj.version }),
+        ...(obj.host !== undefined && { host: obj.host }),
+        ...(obj.apiLevel !== undefined && { apiLevel: obj.apiLevel })
     };
 }
 

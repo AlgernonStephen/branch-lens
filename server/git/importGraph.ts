@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import ts from 'typescript';
+import type ts from 'typescript';
+import { loadOptionalTypeScript } from '../core/optionalTs.js';
 import { git, validRef } from './tree.js';
 
 const extensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.vue', '.css', '.scss', '.less'];
@@ -79,9 +80,9 @@ export async function readRepoSources(repo: string, ref = '__working__'): Promis
     return { files, text };
 }
 
-function importResolver(repo: string, sources: RepoSources) {
+function importResolver(repo: string, sources: RepoSources, compiler: typeof ts | null) {
     const config = ['tsconfig.json', 'jsconfig.json'].find(file => sources.text.has(file));
-    const parsed = config && ts.parseConfigFileTextToJson(config, sources.text.get(config)!);
+    const parsed = config && compiler?.parseConfigFileTextToJson(config, sources.text.get(config)!);
     if (parsed && parsed.error) throw new Error(`无法解析 ${config} 中的编译器配置`);
     const options = (parsed && parsed.config?.compilerOptions || {}) as Pick<ts.CompilerOptions, 'baseUrl' | 'paths'>;
     const base = path.relative(repo, path.resolve(repo, options.baseUrl ?? '.')).split(path.sep).join('/');
@@ -126,30 +127,37 @@ function styleImports(source: string) {
     return refs;
 }
 
-function moduleImports(source: string) {
-    return ts.preProcessFile(source, true, true).importedFiles.map(file => ({ name: file.fileName, style: false }));
+function moduleImports(source: string, compiler: typeof ts | null) {
+    if (compiler) return compiler.preProcessFile(source, true, true).importedFiles.map(file => ({ name: file.fileName, style: false }));
+    // 先识别模块声明，再跳过注释和字符串，避免把其中的字面内容当作依赖。
+    const refs = [];
+    const declarations = /(?<![\w$.])(?:import\s*(?:\(\s*|(?=["']))|(?:import|export)\b\s*(?:type\s+)?(?:(?:[\w$]+\s*,\s*)?(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?)\s*|[\w$]+\s+)from\s*)(["'])([^"'\r\n]+)\1|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|(["'\x60])(?:\\[\s\S]|(?!\3)[^\\])*\3/g;
+    for (const [, , name] of source.matchAll(declarations)) {
+        if (name) refs.push({ name, style: false });
+    }
+    return refs;
 }
 
 export function vueBlocks(source: string) {
     return [...source.matchAll(/<(script|style)\b([^>]*?)(?:\/\s*>|>([\s\S]*?)<\/\1\s*>)/gi)];
 }
 
-function imports(file: string, source: string) {
+function imports(file: string, source: string, compiler: typeof ts | null) {
     if (styleFile.test(file)) return styleImports(source);
-    if (!file.endsWith('.vue')) return moduleImports(source);
+    if (!file.endsWith('.vue')) return moduleImports(source, compiler);
     return vueBlocks(source).flatMap(([, tag, attrs, body = '']) => {
         const src = /\bsrc\s*=\s*["']([^"']+)["']/.exec(attrs)?.[1];
-        return src ? [{ name: src, style: tag === 'style' }] : tag === 'script' ? moduleImports(body) : styleImports(body);
+        return src ? [{ name: src, style: tag === 'style' }] : tag === 'script' ? moduleImports(body, compiler) : styleImports(body);
     });
 }
 
-export async function buildImportGraph(repo: string, sources?: RepoSources) {
+export async function buildImportGraph(repo: string, sources?: RepoSources, compiler = loadOptionalTypeScript(repo)) {
     const tree = sources ?? await readRepoSources(repo);
-    const resolveImport = importResolver(repo, tree);
+    const resolveImport = importResolver(repo, tree, compiler);
     const reverse = new Map<string, Set<string>>();
     for (const [file, source] of tree.text) {
         if (!isImportSource(file)) continue;
-        for (const { name, style } of imports(file, source)) {
+        for (const { name, style } of imports(file, source, compiler)) {
             const dep = resolveImport(file, name, style);
             if (!dep) continue;
             if (!reverse.has(dep)) reverse.set(dep, new Set());

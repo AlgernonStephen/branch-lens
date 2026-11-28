@@ -18,7 +18,7 @@ function throwIfAborted(signal?: AbortSignal): void {
     }
 }
 
-async function lock(dir: string) {
+export async function readPackageManagerLock(dir: string) {
     for (const [file, manager] of locks) {
         try {
             return { manager, hash: createHash('sha256').update(await fs.readFile(path.join(dir, file))).digest('hex') };
@@ -60,7 +60,7 @@ export async function installDeps(
             throw e;
         }
     }
-    const l = await lock(worktree);
+    const l = await readPackageManagerLock(worktree);
     throwIfAborted(signal);
     const marker = path.join(worktree, '.branch-lens-lockhash');
     try {
@@ -71,7 +71,7 @@ export async function installDeps(
     catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    if (!command && process.platform === 'darwin' && (await lock(main)).hash === l.hash) {
+    if (!command && process.platform === 'darwin' && (await readPackageManagerLock(main)).hash === l.hash) {
         try {
             await fs.rm(path.join(worktree, 'node_modules'), { recursive: true, force: true });
             await run('cp', ['-c', '-R', path.join(main, 'node_modules'), path.join(worktree, 'node_modules')], worktree, log, false, signal, terminateGraceMs);

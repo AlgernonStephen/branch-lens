@@ -7,12 +7,14 @@ import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
-import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, ProjectChronicle, RepoTreeResponse, StoredAgentChronicle } from '../types.js';
+import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, DoctorResponse, ProjectChronicle, RepoTreeResponse, StoredAgentChronicle } from '../types.js';
+import { API_LEVEL, APP_VERSION } from '../version.js';
 import type { BusEvent } from '../events/bus.js';
 import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/health' },
+    { method: 'GET', path: '/api/doctor' },
     { method: 'GET', path: '/api/config' },
     { method: 'PUT', path: '/api/config' },
     { method: 'GET', path: '/api/events' },
@@ -288,6 +290,9 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
 
         const { app, bus, taskRunner } = createApp({
             serverPort: 4950,
+            host: 'harness-panel',
+            startedAt: '2026-11-28T00:00:00.000Z',
+            cwd: repoDir,
             codexAdapter: {
                 id: 'codex',
                 detect: async () => ({ installed: true }),
@@ -307,19 +312,37 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal(health0.status, 200);
             assert.deepEqual(await health0.json(), {
                 ok: true,
-                version: '0.1.0',
-                activeRepoPath: null
+                name: 'branch-lens',
+                version: APP_VERSION,
+                pid: process.pid,
+                port: 4950,
+                startedAt: '2026-11-28T00:00:00.000Z',
+                dataHome: process.env.BRANCH_LENS_HOME,
+                activeRepoPath: null,
+                apiLevel: API_LEVEL,
+                host: 'harness-panel'
             });
+
+            const doctor = await app.request('/api/doctor');
+            assert.equal(doctor.status, 200);
+            const report = await doctor.json() as DoctorResponse;
+            assert.equal(report.platform, process.platform);
+            assert.equal(report.version, APP_VERSION);
+            assert.equal(report.cwd, repoDir);
+            assert.equal(report.cwdIsGitRepo, true);
+            assert.equal(report.cwdRepoPath, await realpath(repoDir));
+            assert.equal(report.activeRepoPath, null);
+            assert.deepEqual(report.checks.map(check => check.id), ['node', 'git', 'packageManager', 'chrome', 'codex', 'ai', 'repo']);
+            assert.ok(report.checks.every(check => ['ok', 'warn', 'missing'].includes(check.status) && check.detail));
 
             const config0 = await app.request('/api/config');
             assert.equal(config0.status, 200);
-            const config0Data = await config0.json() as {
-                activeRepoPath: string | null;
-                recentRepos: unknown[];
-                repoConfig: Record<string, unknown>;
-                ai: { provider: string };
-            };
+            const config0Data = await config0.json() as AppConfigResponse;
             assert.equal(config0Data.activeRepoPath, null);
+            assert.equal(config0Data.host, 'harness-panel');
+            assert.equal(config0Data.version, APP_VERSION);
+            assert.equal(config0Data.dataHome, process.env.BRANCH_LENS_HOME);
+            assert.equal(config0Data.port, 4950);
             assert.ok(Array.isArray(config0Data.recentRepos));
             assert.equal(typeof config0Data.ai.provider, 'string');
 
