@@ -1,0 +1,611 @@
+/* ==========================================================================
+   顶栏与苹果滑动胶囊导航（Sliding Liquid Pill）
+   ========================================================================== */
+.bl-topbar {
+  height: 52px;
+  border-bottom: 2px solid var(--rule);
+  background: var(--bg);
+  position: relative;
+}
+
+[data-style="glass"] .bl-topbar {
+  height: 64px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.48) 100%);
+  backdrop-filter: blur(34px) saturate(210%);
+  -webkit-backdrop-filter: blur(34px) saturate(210%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 1px 0 rgba(15, 23, 42, 0.06),
+    0 10px 30px -12px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-topbar {
+  background: linear-gradient(180deg, rgba(32, 36, 46, 0.72) 0%, rgba(18, 20, 28, 0.56) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 10px 32px -10px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.bl-brand-title {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+[data-style="glass"] .bl-brand-title {
+  font-size: 19.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.bl-nav-tabs {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+[data-style="glass"] .bl-nav-tabs {
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    inset 0 1.5px 3px rgba(15, 23, 42, 0.07),
+    0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-nav-tabs {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.5);
+}
+
+/* 苹果滑动液态玻璃指示块 */
+.bl-nav-glider {
+  display: none;
+}
+
+[data-style="glass"] .bl-nav-glider {
+  display: block;
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 255, 0.84) 100%);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.10),
+    0 6px 16px -4px rgba(0, 113, 227, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  transition:
+    left 0.4s var(--spring),
+    width 0.4s var(--spring),
+    opacity 0.18s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+[data-style="glass"] .bl-nav-glider[data-animate="false"] {
+  transition: none;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-nav-glider {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.11) 100%);
+  box-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.sheet-tab {
+  position: relative;
+  z-index: 1;
+  padding: 6px 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 0.2s ease, transform 0.14s ease;
+}
+
+.sheet-tab:hover {
+  color: var(--ink);
+}
+
+.sheet-tab:active {
+  transform: scale(0.96);
+}
+
+.sheet-tab[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+[data-style="sheet"] .sheet-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ink);
+}
+
+[data-style="glass"] .bl-nav-tabs .sheet-tab {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 520;
+}
+
+/* 计数角标：图纸风保留建筑上标；液态玻璃风采用 Apple 原生水平居中微磨砂胶囊 */
+.bl-count-badge {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  vertical-align: super;
+  margin-left: 3px;
+  color: var(--faint);
+}
+
+.sheet-tab[aria-selected="true"] .bl-count-badge,
+.bl-count-badge-accent {
+  color: var(--accent);
+}
+
+[data-style="glass"] .bl-count-badge {
+  vertical-align: baseline;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 19px;
+  min-width: 19px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 999px;
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  background: rgba(15, 23, 42, 0.065);
+  color: var(--muted);
+  transition: background-color 0.24s var(--spring), color 0.24s ease, transform 0.24s var(--spring);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-count-badge {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--muted);
+}
+
+[data-style="glass"] .sheet-tab[aria-selected="true"] .bl-count-badge,
+[data-style="glass"] .bl-count-badge-accent {
+  background: rgba(0, 113, 227, 0.12);
+  color: var(--accent);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.75);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-tab[aria-selected="true"] .bl-count-badge,
+[data-style="glass"][data-theme="dark"] .bl-count-badge-accent {
+  background: rgba(41, 151, 255, 0.22);
+  color: #66b6ff;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.18);
+}
+
+[data-style="glass"] .bl-subtab {
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 8px 0;
+}
+
+[data-style="glass"] .bl-subtab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* ==========================================================================
+   按钮、微胶囊、链接、输入框（带苹果按压弹性）
+   ========================================================================== */
+.sheet-link {
+  font-weight: 500;
+  color: var(--ink);
+  border-bottom: 1px solid var(--ink);
+  padding-bottom: 1px;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+
+.sheet-link:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+[data-style="glass"] .sheet-link {
+  font-weight: 550;
+  border-bottom: 0;
+  color: var(--accent);
+}
+
+[data-style="glass"] .sheet-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.sheet-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition:
+    transform 0.24s var(--spring),
+    background-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.24s var(--spring),
+    border-color 0.2s ease;
+}
+
+.sheet-btn:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.sheet-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.sheet-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.sheet-btn-primary {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+.sheet-btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.sheet-btn-accent {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.sheet-btn-accent:hover:not(:disabled) {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+[data-style="glass"] .sheet-btn {
+  height: 38px;
+  padding: 0 20px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 550;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(22px) saturate(190%);
+  -webkit-backdrop-filter: blur(22px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  color: var(--ink);
+  box-shadow:
+    0 2px 5px rgba(15, 23, 42, 0.06),
+    0 8px 20px -6px rgba(15, 23, 42, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+[data-style="glass"] .sheet-btn:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+  box-shadow:
+    0 6px 16px rgba(15, 23, 42, 0.10),
+    0 14px 28px -8px rgba(15, 23, 42, 0.12),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-btn:hover:not(:disabled) {
+  background: rgba(68, 75, 92, 0.85);
+  color: var(--ink);
+}
+
+[data-style="glass"] .sheet-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+[data-style="glass"] .sheet-btn-primary {
+  background: linear-gradient(180deg, #2997ff 0%, #0071e3 54%, #0062c4 100%);
+  border: 1px solid rgba(0, 85, 178, 0.45);
+  color: #ffffff;
+  box-shadow:
+    0 2px 6px rgba(0, 113, 227, 0.28),
+    0 12px 28px -6px rgba(0, 113, 227, 0.42),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.48),
+    inset 0 -1px 1px rgba(0, 45, 102, 0.35);
+}
+
+[data-style="glass"] .sheet-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1.5px) scale(1.01);
+  background: linear-gradient(180deg, #3ba1ff 0%, #0077ed 54%, #0068d1 100%);
+  color: #ffffff;
+  box-shadow:
+    0 6px 14px rgba(0, 113, 227, 0.36),
+    0 18px 36px -6px rgba(0, 113, 227, 0.50),
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.58);
+}
+
+[data-style="glass"] .sheet-btn-accent {
+  background: linear-gradient(155deg, rgba(0, 113, 227, 0.14) 0%, rgba(255, 255, 255, 0.68) 100%);
+  border: 1px solid rgba(0, 113, 227, 0.32);
+  color: var(--accent);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-btn-accent {
+  background: linear-gradient(155deg, rgba(41, 151, 255, 0.24) 0%, rgba(36, 40, 52, 0.68) 100%);
+  border: 1px solid rgba(41, 151, 255, 0.44);
+}
+
+[data-style="glass"] .sheet-btn-accent:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  background: linear-gradient(180deg, #2997ff 0%, #0071e3 100%);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+/* 顶部工具区轻玻璃微按钮 */
+.bl-pill-action {
+  color: var(--muted);
+  transition: all 0.2s var(--spring);
+}
+
+.bl-pill-action:hover {
+  color: var(--ink);
+}
+
+[data-style="sheet"] .bl-pill-action,
+[data-style="sheet"] .bl-style-pill {
+  padding: 4px 10px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 0;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--ink);
+  background: transparent;
+}
+
+[data-style="sheet"] .bl-pill-action:hover:not(:disabled),
+[data-style="sheet"] .bl-style-pill:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--bg);
+  border-color: var(--ink);
+}
+
+[data-style="glass"] .bl-pill-action {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-pill-action {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+[data-style="glass"] .bl-pill-action:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-pill-action:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+[data-style="glass"] .bl-pill-action:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.sheet-input {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair-strong);
+  color: var(--ink);
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.sheet-input:focus {
+  border-bottom-color: var(--ink);
+}
+
+[data-style="glass"] .sheet-input {
+  background: rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 999px;
+  padding: 0 14px;
+  font-size: 13px;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    inset 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-input {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+[data-style="glass"] .sheet-input:focus {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3.5px var(--accent-soft);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-input:focus {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.sheet-select {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair-strong);
+  color: var(--ink);
+  outline: none;
+  cursor: pointer;
+}
+
+[data-style="glass"] .sheet-select {
+  background: rgba(255, 255, 255, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.84);
+  border-radius: 999px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 520;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+[data-style="glass"][data-theme="dark"] .sheet-select {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+}
+
+/* 顶栏紧凑图标按钮（如外观与主题菜单） */
+.bl-icon-pill {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+[data-style="sheet"] .bl-icon-pill {
+  padding: 0;
+}
+
+[data-style="glass"] .bl-icon-pill {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+/* 外观菜单双分段开关（液态玻璃 / 图纸纸墨 & 浅色 / 深色） */
+.bl-appearance-segment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bl-appearance-option {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--hair-strong);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  transition: all 0.18s var(--spring);
+}
+
+.bl-appearance-option:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+.bl-appearance-option[data-active="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+[data-style="glass"] .bl-appearance-option {
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-appearance-option {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
+[data-style="glass"] .bl-appearance-option[data-active="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ==========================================================================
+   宿主自适应：harness-panel 紧凑顶栏（保障 ModeTabs 清晰不折行挤压）
+   ========================================================================== */
+.bl-topbar[data-host="harness-panel"],
+[data-host="harness-panel"] .bl-topbar {
+  height: 46px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"],
+[data-style="glass"][data-host="harness-panel"] .bl-topbar {
+  height: 52px;
+}
+
+.bl-topbar[data-host="harness-panel"] .bl-nav-tabs,
+[data-host="harness-panel"] .bl-nav-tabs {
+  gap: 16px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-nav-tabs,
+[data-style="glass"][data-host="harness-panel"] .bl-nav-tabs {
+  gap: 1px;
+  padding: 3px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-nav-tabs .sheet-tab,
+[data-style="glass"][data-host="harness-panel"] .bl-nav-tabs .sheet-tab {
+  padding: 5px 11px;
+  font-size: 13px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-pill-action,
+[data-style="glass"][data-host="harness-panel"] .bl-pill-action {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-icon-pill,
+[data-style="glass"][data-host="harness-panel"] .bl-icon-pill {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}

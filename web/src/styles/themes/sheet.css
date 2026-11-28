@@ -1,0 +1,16 @@
+[data-style="sheet"][data-theme="dark"] {
+  --bg: #121211;
+  --surface: #1a1917;
+  --ink: #ecebe6;
+  --muted: #a29d94;
+  --faint: #757068;
+  --rule: #ecebe6;
+  --hair: rgba(236, 235, 230, 0.14);
+  --hair-strong: rgba(236, 235, 230, 0.28);
+  --accent: #f0694f;
+  --accent-soft: rgba(240, 105, 79, 0.12);
+  --diff-add-bg: rgba(74, 222, 128, 0.1);
+  --diff-add-ink: #86efac;
+  --diff-del-bg: rgba(240, 105, 79, 0.14);
+  --diff-del-ink: #fca5a5;
+}

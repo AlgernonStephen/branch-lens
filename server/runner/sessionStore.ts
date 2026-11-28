@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { dataHome } from '../store/configStore.js';
+import { createRepoLock } from '../core/repoLock.js';
+import { dataHome, writePrivateJson } from '../store/configStore.js';
 import type { RepoSessionData } from '../types.js';
 
 const emptySession = (): RepoSessionData => ({
@@ -10,141 +11,119 @@ const emptySession = (): RepoSessionData => ({
     updatedAt: new Date(0).toISOString()
 });
 
+type StorageInput = Partial<Pick<RepoSessionData, 'cookies' | 'localStorage' | 'sessionStorage'>>;
+
+function mergeEntries(previous: Record<string, string>, input?: Record<string, string>) {
+    const changes = Object.entries(input ?? {}).filter(([key, value]) => typeof value === 'string' && previous[key] !== value);
+    return changes.length ? { ...previous, ...Object.fromEntries(changes) } : previous;
+}
+
+function parseSetCookies(headers: string | string[]) {
+    const updates = new Map<string, string | null>();
+    for (const header of Array.isArray(headers) ? headers : [headers]) {
+        const pair = header.split(';', 1)[0];
+        const eq = pair.indexOf('=');
+        if (eq <= 0) continue;
+        const name = pair.slice(0, eq).trim();
+        const value = pair.slice(eq + 1).trim();
+        const age = /;\s*max-age\s*=\s*(-?\d+)/i.exec(header);
+        const expires = /;\s*expires\s*=\s*([^;]+)/i.exec(header);
+        const expired = age ? Number(age[1]) <= 0 : expires && Date.parse(expires[1]) <= Date.now();
+        updates.set(name, expired || !value ? null : value);
+    }
+    return updates;
+}
+
 export class RepoSessionStore {
     private cache = new Map<string, RepoSessionData>();
+    private locked = createRepoLock(hash => hash);
 
     private filePath(hash: string) {
         return path.join(dataHome(), 'sessions', `${hash}.json`);
     }
 
-    async get(hash: string): Promise<RepoSessionData> {
+    private async read(hash: string): Promise<RepoSessionData> {
         const hit = this.cache.get(hash);
         if (hit) return hit;
+        let data = emptySession();
         try {
             const parsed = JSON.parse(await fs.readFile(this.filePath(hash), 'utf8')) as Partial<RepoSessionData>;
-            const data: RepoSessionData = {
+            data = {
                 cookies: parsed.cookies && typeof parsed.cookies === 'object' ? parsed.cookies : {},
                 localStorage: parsed.localStorage && typeof parsed.localStorage === 'object' ? parsed.localStorage : {},
                 sessionStorage: parsed.sessionStorage && typeof parsed.sessionStorage === 'object' ? parsed.sessionStorage : {},
-                updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString()
+                updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : data.updatedAt
             };
-            this.cache.set(hash, data);
-            return data;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取仓库会话');
         }
-        catch {
-            const fresh = emptySession();
-            this.cache.set(hash, fresh);
-            return fresh;
-        }
+        this.cache.set(hash, data);
+        return data;
+    }
+
+    get(hash: string) {
+        return this.locked(hash, () => this.read(hash));
     }
 
     private async persist(hash: string, data: RepoSessionData) {
         data.updatedAt = new Date().toISOString();
+        await writePrivateJson(this.filePath(hash), data);
         this.cache.set(hash, data);
-        const file = this.filePath(hash);
-        await fs.mkdir(path.dirname(file), { recursive: true });
-        await fs.writeFile(file, JSON.stringify(data, null, 2), { mode: 0o600 });
-    }
-
-    async captureSetCookies(hash: string, setCookieHeaders: string | string[] | undefined) {
-        if (!setCookieHeaders) return;
-        const list = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
-        const data = await this.get(hash);
-        let changed = false;
-        for (const raw of list) {
-            const pair = raw.split(';')[0]?.trim();
-            if (!pair) continue;
-            const eq = pair.indexOf('=');
-            if (eq <= 0) continue;
-            const name = pair.slice(0, eq).trim();
-            const val = pair.slice(eq + 1).trim();
-            const isExpired = /max-age\s*=\s*0\b/i.test(raw) || /expires=.*1970/i.test(raw);
-            if (isExpired || val === '') {
-                if (name in data.cookies) {
-                    delete data.cookies[name];
-                    changed = true;
-                }
-            }
-            else if (data.cookies[name] !== val) {
-                data.cookies[name] = val;
-                changed = true;
-            }
-        }
-        if (changed) {
-            await this.persist(hash, data);
-        }
-    }
-
-    async mergeStorage(hash: string, input: {
-        localStorage?: Record<string, string>;
-        sessionStorage?: Record<string, string>;
-        cookies?: Record<string, string>;
-    }): Promise<RepoSessionData> {
-        const data = await this.get(hash);
-        let changed = false;
-        if (input.localStorage) {
-            for (const [k, v] of Object.entries(input.localStorage)) {
-                if (typeof v === 'string' && data.localStorage[k] !== v) {
-                    data.localStorage[k] = v;
-                    changed = true;
-                }
-            }
-        }
-        if (input.sessionStorage) {
-            for (const [k, v] of Object.entries(input.sessionStorage)) {
-                if (typeof v === 'string' && data.sessionStorage[k] !== v) {
-                    data.sessionStorage[k] = v;
-                    changed = true;
-                }
-            }
-        }
-        if (input.cookies) {
-            for (const [k, v] of Object.entries(input.cookies)) {
-                if (typeof v === 'string' && data.cookies[k] !== v) {
-                    data.cookies[k] = v;
-                    changed = true;
-                }
-            }
-        }
-        if (changed) {
-            await this.persist(hash, data);
-        }
         return data;
     }
 
-    async clear(hash: string): Promise<void> {
-        this.cache.set(hash, emptySession());
-        try {
-            await fs.unlink(this.filePath(hash));
-        }
-        catch {
-        }
+    // 自动登录可在同一次落盘中写入响应 Cookie 和 Token，两个预览实例共享同一仓库锁。
+    async captureSetCookies(hash: string, headers: string | string[] | undefined, storage?: Record<string, string>): Promise<{ changed: boolean; cookieNames: string[] }> {
+        if (!headers && !storage) return { changed: false, cookieNames: [] };
+        return this.locked(hash, async () => {
+            const data = await this.read(hash);
+            const cookies = new Map(Object.entries(data.cookies));
+            const cookieNames: string[] = [];
+            for (const [name, value] of parseSetCookies(headers ?? [])) {
+                if ((cookies.get(name) ?? null) === value) continue;
+                if (value === null) cookies.delete(name);
+                else cookies.set(name, value);
+                cookieNames.push(name);
+            }
+            const localStorage = mergeEntries(data.localStorage, storage);
+            const changed = cookieNames.length > 0 || localStorage !== data.localStorage;
+            if (changed) await this.persist(hash, { ...data, cookies: Object.fromEntries(cookies), localStorage });
+            return { changed, cookieNames };
+        });
+    }
+
+    mergeStorage(hash: string, input: StorageInput): Promise<RepoSessionData> {
+        return this.locked(hash, async () => {
+            const data = await this.read(hash);
+            const next = { ...data };
+            let changed = false;
+            for (const field of ['localStorage', 'sessionStorage', 'cookies'] as const) {
+                next[field] = mergeEntries(data[field], input[field]);
+                if (next[field] !== data[field]) changed = true;
+            }
+            return changed ? this.persist(hash, next) : data;
+        });
+    }
+
+    clear(hash: string): Promise<void> {
+        return this.locked(hash, async () => {
+            await fs.rm(this.filePath(hash), { force: true });
+            this.cache.set(hash, emptySession());
+        });
     }
 
     async hasSession(hash: string): Promise<boolean> {
         const data = await this.get(hash);
-        return (
-            Object.keys(data.cookies).length > 0 ||
-            Object.keys(data.localStorage).length > 0 ||
-            Object.keys(data.sessionStorage).length > 0
-        );
+        return [data.cookies, data.localStorage, data.sessionStorage].some(entries => Object.keys(entries).length > 0);
     }
 
-    buildCookieHeader(data: RepoSessionData, existingCookieHeader?: string): string | undefined {
+    buildCookieHeader(data: RepoSessionData, existingCookieHeader = '', presetCookies?: Record<string, string>): string | undefined {
         const merged = new Map<string, string>();
-        for (const [k, v] of Object.entries(data.cookies)) {
-            merged.set(k, v);
+        for (const part of existingCookieHeader.split(';')) {
+            const eq = part.indexOf('=');
+            if (eq > 0) merged.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
         }
-        if (existingCookieHeader) {
-            for (const part of existingCookieHeader.split(';')) {
-                const trimmed = part.trim();
-                const eq = trimmed.indexOf('=');
-                if (eq > 0) {
-                    merged.set(trimmed.slice(0, eq).trim(), trimmed.slice(eq + 1).trim());
-                }
-            }
-        }
-        if (merged.size === 0) return undefined;
-        return [...merged.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+        for (const [key, value] of Object.entries({ ...presetCookies, ...data.cookies })) merged.set(key, value);
+        return [...merged].map(([key, value]) => `${key}=${value}`).join('; ') || undefined;
     }
 }

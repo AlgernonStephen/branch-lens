@@ -1,16 +1,13 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { ConfigStore, dataHome } from '../store/configStore.js';
-import { getBranchDiff, git, repoHash, resolveRefToSha } from '../git/tree.js';
-import { analyzeBranchDiff } from './providers.js';
-import type { BranchAnalysis, BranchNode, ChangedFileStat } from '../types.js';
-
-function snapshotFolder(ref: string, sha: string): string {
-    const safeRef = ref.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
-    const refHash = createHash('sha256').update(ref).digest('hex').slice(0, 8);
-    return `${safeRef}_${refHash}_${sha.startsWith('working-') ? sha : sha.slice(0, 7)}`;
-}
+import { ConfigStore, dataHome, writePrivateJson } from '../store/configStore.js';
+import { getBranchDiff, git, repoHash, resolveRefToSha, snapshotFolder } from '../git/tree.js';
+import { resolveBranchReport } from '../store/branchReportStore.js';
+import { agentOnlyReason, reportBranchAnalysis } from './reportAnalysis.js';
+import { analyzeBranchDiffWithCodex, codexExplainOptions, LOCAL_CODEX_NAME } from './codexExplain.js';
+import { aiModelName, analyzeBranchDiff } from './providers.js';
+import type { BranchAnalysis, BranchNode, ChangedFileStat, ExplainSourceMode } from '../types.js';
 
 async function readThumbnail(hash: string, ref: string, sha: string): Promise<Buffer | null> {
     const folder = snapshotFolder(ref, sha);
@@ -60,7 +57,41 @@ function buildLocalBranchFallback(branch: BranchNode, comparedToLabel: string, c
     return { summary, highlights, tags: tags.slice(0, 2) };
 }
 
-export async function loadCachedBranchAnalyses(hash: string): Promise<Map<string, BranchAnalysis>> {
+export function localNodeAnalysis(branch: BranchNode, sha: string): BranchAnalysis {
+    const parent = branch.parentBranch || branch.ref;
+    return {
+        ref: branch.ref, sha, comparedToRef: parent, comparedToSha: branch.mergeBaseSha || branch.sha, comparedToLabel: parent,
+        summary: branch.subject, highlights: branch.changedFilesCount ? [`涉及 ${branch.changedFilesCount} 个改动文件`] : [], tags: [],
+        sourceKind: 'static', aiPowered: false, usedScreenshots: false, createdAt: new Date().toISOString()
+    };
+}
+
+export async function branchAnalysisSettings(store: ConfigStore): Promise<{
+    ai: Awaited<ReturnType<ConfigStore['effectiveAi']>>;
+    sourceMode: ExplainSourceMode;
+    codex: Awaited<ReturnType<typeof codexExplainOptions>> | undefined;
+    profile: string;
+}> {
+    const ai = await store.effectiveAi();
+    const sourceMode = ai.explainSourceMode ?? 'agent-first';
+    const codex = ai.provider === 'codex-agent' && sourceMode !== 'agent-only' ? await codexExplainOptions(ai, store) : undefined;
+    const profile = JSON.stringify([sourceMode, ai.provider, codex?.model ?? ai.model, codex?.effort, !!ai.apiKey]);
+    return { ai, sourceMode, codex, profile };
+}
+
+async function readCachedAnalysis(file: string) {
+    try {
+        const entry = JSON.parse(await fs.readFile(file, 'utf8')) as BranchAnalysis & { profile?: string; reportId?: string };
+        if (!entry?.summary || !entry.profile || typeof entry.ref !== 'string' || typeof entry.sha !== 'string') return null;
+        const { profile, reportId, ...analysis } = entry;
+        return { profile, reportId, analysis };
+    } catch (error) {
+        if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+    }
+}
+
+export async function loadCachedBranchAnalyses(hash: string, profile: string): Promise<Map<string, BranchAnalysis>> {
     const dir = path.join(dataHome(), 'branch-analysis', hash);
     let files: string[];
     try {
@@ -74,16 +105,13 @@ export async function loadCachedBranchAnalyses(hash: string): Promise<Map<string
     const latest = new Map<string, BranchAnalysis>();
     for (const f of files) {
         if (!f.endsWith('.json')) continue;
-        try {
-            const parsed = JSON.parse(await fs.readFile(path.join(dir, f), 'utf8')) as BranchAnalysis;
-            if (!parsed || typeof parsed.ref !== 'string' || typeof parsed.sha !== 'string') continue;
-            const key = JSON.stringify([parsed.ref, parsed.sha]);
-            const prev = latest.get(key);
-            if (!prev || Date.parse(parsed.createdAt) > Date.parse(prev.createdAt) || (parsed.aiPowered && !prev.aiPowered)) {
-                latest.set(key, parsed);
-            }
-        }
-        catch {
+        const entry = await readCachedAnalysis(path.join(dir, f));
+        if (entry?.profile !== profile) continue;
+        const { analysis, reportId } = entry;
+        const key = JSON.stringify([analysis.ref, analysis.sha, reportId]);
+        const prev = latest.get(key);
+        if (!prev || Date.parse(analysis.createdAt) > Date.parse(prev.createdAt) || (analysis.aiPowered && !prev.aiPowered)) {
+            latest.set(key, analysis);
         }
     }
     return latest;
@@ -97,9 +125,12 @@ export async function analyzeBranchEvolution(
     store: ConfigStore,
     forceRefresh = false
 ): Promise<BranchAnalysis> {
-    const ai = await store.effectiveAi();
+    const { ai, sourceMode, codex, profile } = await branchAnalysisSettings(store);
     const hash = repoHash(repo);
     const sha = branch.isWorkingTree ? await resolveRefToSha(repo, branch.ref) : branch.sha;
+
+    const report = sourceMode === 'builtin' ? null : await resolveBranchReport(repo, branch.ref, sha);
+    if (report && !report.stale) return reportBranchAnalysis(report, branch);
 
     // 确定前置对比版本：优先父分支（或分叉点提交）；主干自身则对比其前一个主干提交
     let comparedToRef = branch.parentBranch || baseBranch;
@@ -143,26 +174,22 @@ export async function analyzeBranchEvolution(
         }
     }
 
-    const [baseThumb, targetThumb] = await Promise.all([
+    const [baseThumb, targetThumb] = codex || sourceMode === 'agent-only' ? [null, null] : await Promise.all([
         readThumbnail(hash, comparedToRef, comparedToSha),
         readThumbnail(hash, branch.ref, sha)
     ]);
     const hasBothThumbs = !!(baseThumb && targetThumb);
 
     const cacheKey = createHash('sha256')
-        .update(JSON.stringify(['v1', branch.ref, sha, comparedToSha, ai.provider, ai.model || '', !!ai.apiKey, hasBothThumbs]))
+        .update(JSON.stringify(['v2', branch.ref, sha, comparedToSha, profile, report?.id, hasBothThumbs]))
         .digest('hex')
         .slice(0, 16);
     const dir = path.join(dataHome(), 'branch-analysis', hash);
     const cacheFile = path.join(dir, `${cacheKey}.json`);
 
     if (!forceRefresh) {
-        try {
-            const cached = JSON.parse(await fs.readFile(cacheFile, 'utf8')) as BranchAnalysis;
-            if (cached && cached.summary) return cached;
-        }
-        catch {
-        }
+        const cached = await readCachedAnalysis(cacheFile);
+        if (cached) return cached.analysis;
     }
 
     let commits: string[] = [];
@@ -176,43 +203,28 @@ export async function analyzeBranchEvolution(
     }
 
     const diffBase = comparedToSha || comparedToRef;
-    const gitDiff = await getBranchDiff(repo, diffBase, branch.ref);
+    const gitDiff = await getBranchDiff(repo, diffBase, branch.isWorkingTree ? branch.ref : sha);
 
-    let summary = '';
-    let highlights: string[] = [];
-    let tags: string[] = [];
-    let aiPowered = false;
-    let fallbackReason: string | undefined;
-
-    if (ai.provider !== 'none' && ai.apiKey) {
+    let content = buildLocalBranchFallback(branch, comparedToLabel, commits, gitDiff.files);
+    let engine: Pick<BranchAnalysis, 'aiPowered' | 'sourceKind' | 'agentName' | 'aiProvider' | 'aiModel' | 'usedScreenshots' | 'fallbackReason'> = {
+        aiPowered: false, sourceKind: 'static', usedScreenshots: false
+    };
+    if (sourceMode === 'agent-only') {
+        engine.fallbackReason = agentOnlyReason(report);
+    } else if (codex || (ai.provider !== 'none' && ai.apiKey)) {
         try {
-            const aiOut = await analyzeBranchDiff(ai, {
-                branchLabel: branch.label,
-                comparedToLabel,
-                commits,
-                files: gitDiff.files,
-                patch: gitDiff.patch,
-                baseScreenshot: baseThumb,
-                targetScreenshot: targetThumb
-            });
-            summary = aiOut.summary;
-            highlights = aiOut.highlights;
-            tags = aiOut.tags;
-            aiPowered = true;
+            const input = {
+                branchLabel: branch.label, comparedToLabel, commits, files: gitDiff.files, patch: gitDiff.patch,
+                baseScreenshot: baseThumb, targetScreenshot: targetThumb
+            };
+            content = codex ? await analyzeBranchDiffWithCodex(repo, input, codex) : await analyzeBranchDiff(ai, input);
+            engine = {
+                aiPowered: true, aiProvider: ai.provider, aiModel: codex?.model ?? aiModelName(ai), usedScreenshots: hasBothThumbs,
+                ...(codex ? { sourceKind: 'builtin-agent', agentName: LOCAL_CODEX_NAME } : { sourceKind: 'builtin-api' })
+            };
+        } catch {
+            engine.fallbackReason = codex ? '本地 Codex 解读失败，已使用本地分支摘要。' : 'AI 分析失败，已使用本地分支摘要。';
         }
-        catch (e) {
-            fallbackReason = e instanceof Error ? e.message : 'AI 分析请求失败';
-            const local = buildLocalBranchFallback(branch, comparedToLabel, commits, gitDiff.files);
-            summary = local.summary;
-            highlights = local.highlights;
-            tags = local.tags;
-        }
-    }
-    else {
-        const local = buildLocalBranchFallback(branch, comparedToLabel, commits, gitDiff.files);
-        summary = local.summary;
-        highlights = local.highlights;
-        tags = local.tags;
     }
 
     const result: BranchAnalysis = {
@@ -221,18 +233,11 @@ export async function analyzeBranchEvolution(
         comparedToRef,
         comparedToSha,
         comparedToLabel,
-        summary,
-        highlights,
-        tags,
-        aiPowered,
-        aiProvider: aiPowered ? ai.provider : undefined,
-        aiModel: aiPowered ? (ai.model || (ai.provider === 'gemini' ? 'gemini-2.5-flash' : undefined)) : undefined,
-        usedScreenshots: aiPowered && hasBothThumbs,
-        fallbackReason,
+        ...content, ...engine,
+        ...(report?.stale ? { reportStale: true, reportSha: report.headSha } : {}),
         createdAt: new Date().toISOString()
     };
 
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(cacheFile, JSON.stringify(result, null, 2));
+    await writePrivateJson(cacheFile, { ...result, profile, reportId: report?.id });
     return result;
 }

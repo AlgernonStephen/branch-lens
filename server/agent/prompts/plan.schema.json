@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "steps", "files", "risks", "questions", "confidence"],
+  "properties": {
+    "summary": { "type": "string", "description": "一句话概述方案（中文）" },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["regionId", "action", "detail"],
+        "properties": {
+          "regionId": { "type": ["integer", "null"] },
+          "action": { "type": "string" },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "change"],
+        "properties": {
+          "path": { "type": "string" },
+          "change": { "type": "string", "enum": ["modify", "create", "delete"] }
+        }
+      }
+    },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "questions": { "type": "array", "items": { "type": "string" } },
+    "confidence": { "type": "string", "enum": ["high", "medium", "low"] }
+  }
+}

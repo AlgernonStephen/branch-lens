@@ -1,0 +1,66 @@
+/* 弹窗与抽屉带苹果弹簧浮现 */
+.bl-modal {
+  background: var(--bg);
+  border: 1.5px solid var(--rule);
+}
+
+[data-style="glass"] .bl-modal {
+  border-radius: 26px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(40px) saturate(210%);
+  -webkit-backdrop-filter: blur(40px) saturate(210%);
+  box-shadow:
+    0 16px 40px rgba(15, 23, 42, 0.16),
+    0 40px 88px -16px rgba(15, 23, 42, 0.24),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96);
+  animation: bl-modal-in 0.34s var(--spring) both;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-modal {
+  box-shadow:
+    0 20px 56px rgba(0, 0, 0, 0.68),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.24);
+}
+
+.bl-popover {
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
+
+[data-style="glass"] .bl-popover {
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(42px) saturate(180%);
+  -webkit-backdrop-filter: blur(42px) saturate(180%);
+  box-shadow:
+    0 0 0 0.5px rgba(15, 23, 42, 0.08),
+    0 12px 32px -4px rgba(15, 23, 42, 0.16),
+    0 28px 64px -12px rgba(20, 42, 86, 0.20),
+    inset 0 1.5px 1px rgba(255, 255, 255, 1);
+  animation: bl-modal-in 0.28s var(--spring) both;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-popover {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(24, 27, 36, 0.98);
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.65),
+    0 18px 48px rgba(0, 0, 0, 0.72),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.18);
+}
+
+.bl-drawer {
+  border-top: 2px solid var(--rule);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-drawer {
+  border-top: 1px solid var(--glass-border);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(32px) saturate(200%);
+  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  box-shadow: 0 -12px 36px -12px rgba(15, 23, 42, 0.14);
+  animation: bl-stage-in 0.32s var(--spring) both;
+}

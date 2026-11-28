@@ -1,11 +1,14 @@
 // BranchLens（枝镜）前后端共享类型契约（Single Source of Truth）
 
+export type FileCategory = 'frontend' | 'backend' | 'config' | 'test' | 'other';
+
 export interface ChangedFileStat {
   path: string;
   status: string; // 'A' | 'M' | 'D' | 'R' | ...
   additions: number;
   deletions: number;
   isFrontend: boolean;
+  category?: FileCategory;
 }
 
 export interface CommitBrief {
@@ -17,7 +20,20 @@ export interface CommitBrief {
   relativeDate: string;
 }
 
-export interface BranchAnalysis {
+export type ExplainSourceMode = 'agent-first' | 'agent-only' | 'builtin';
+export type ExplainOrigin = 'external-agent' | 'builtin-agent' | 'builtin-api' | 'static';
+export type BranchReportSource = 'mcp' | 'cli' | 'repo-file' | 'task';
+
+interface ExplanationSource {
+  sourceKind?: ExplainOrigin;
+  agentName?: string;
+  reportSource?: BranchReportSource;
+  reportMarkdown?: string;
+  reportStale?: boolean;
+  reportSha?: string;
+}
+
+export interface BranchAnalysis extends ExplanationSource {
   ref: string;
   sha: string;
   comparedToRef: string;
@@ -61,12 +77,24 @@ export interface BranchNode {
   colorIndex: number;
   changedFilesCount: number;
   changedFrontendFilesCount: number;
+  changedBackendFilesCount?: number;
+  changeKind?: 'frontend' | 'backend' | 'mixed' | 'other' | 'none';
   changedFiles: ChangedFileStat[];
   recentCommits: CommitBrief[];
   dirtyFilesCount?: number;
   thumbnailUrl?: string | null;
   aiSummary?: string | null;
   aiAnalysis?: BranchAnalysis | null;
+  agentReport?: {
+    agentName: string;
+    source: BranchReportSource;
+    headSha: string;
+    stale: boolean;
+    headline: string;
+    createdAt: string;
+  } | null;
+  /** 若该分支为 BranchLens Agent 任务分支（bl/task-*），关联对应的任务 ID */
+  taskId?: string;
 }
 
 export type InstanceStatus =
@@ -166,7 +194,39 @@ export interface AnnotationResult {
   createdAt: string;
 }
 
-export type AiProviderType = 'openai' | 'gemini' | 'anthropic' | 'none';
+export interface ResponsiveViewportSpec {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+}
+
+export interface ResponsiveMatrixRequest {
+  baseRef: string;
+  targetRef: string;
+  routes?: string[];
+  viewports?: ResponsiveViewportSpec[];
+  forceRefresh?: boolean;
+}
+
+export interface ResponsiveMatrixCell {
+  route: string;
+  viewport: ResponsiveViewportSpec;
+  status: 'ok' | 'error';
+  error?: string;
+  annotation?: AnnotationResult;
+}
+
+export interface ResponsiveMatrixResult {
+  baseRef: string;
+  targetRef: string;
+  routes: string[];
+  viewports: ResponsiveViewportSpec[];
+  cells: ResponsiveMatrixCell[];
+  createdAt: string;
+}
+
+export type AiProviderType = 'openai' | 'gemini' | 'anthropic' | 'codex-agent' | 'none';
 
 export interface AiConfigInput {
   provider: AiProviderType;
@@ -174,6 +234,7 @@ export interface AiConfigInput {
   baseUrl?: string;
   model?: string;
   autoAnalyzeNewBranches?: boolean;
+  explainSourceMode?: ExplainSourceMode;
 }
 
 export interface AiConfigPublic {
@@ -183,15 +244,65 @@ export interface AiConfigPublic {
   hasApiKey: boolean;
   apiKeyMasked: string;
   autoAnalyzeNewBranches: boolean;
+  explainSourceMode?: ExplainSourceMode;
+}
+
+export interface RepoAuthConfig {
+  mockAuthEnabled?: boolean;
+  mockAuthPaths?: string[];
+  mockUserJson?: string;
+  presetLocalStorage?: Record<string, string>;
+  presetSessionStorage?: Record<string, string>;
+  presetCookies?: Record<string, string>;
+  autoLogin?: { url: string; bodyJson: string; tokenPath?: string; storageKey?: string };
+}
+
+export type CodexSessionMode = 'new' | 'fork' | 'resume';
+
+export interface CodexProjectInfo {
+  id: string;
+  name: string;
+  roots: string[];
+  matchedCurrentRepo: boolean;
+}
+
+export interface CodexSessionInfo {
+  id: string;
+  title: string;
+  preview?: string;
+  cwd: string;
+  projectId?: string | null;
+  projectName?: string | null;
+  gitBranch?: string | null;
+  model?: string | null;
+  source?: string;
+  updatedAt: string;
+  matchedCurrentRepo: boolean;
+}
+
+export interface CodexSessionsResponse {
+  available: boolean;
+  codexHome: string;
+  repoPath: string;
+  matchedProjects: CodexProjectInfo[];
+  allProjects: CodexProjectInfo[];
+  sessions: CodexSessionInfo[];
+  warning?: string;
 }
 
 export interface RepoOverrideConfig {
+  codexProjectId?: string;
+  codexSessionMode?: CodexSessionMode;
+  codexSessionId?: string;
+  codexSessionTitle?: string;
   devCommand?: string;
   installCommand?: string;
   copyFiles?: string[];
   baseBranch?: string;
   defaultRoute?: string;
   maxConcurrentInstances?: number;
+  routeParams?: Record<string, string>;
+  auth?: RepoAuthConfig;
 }
 
 export interface RecentRepoItem {
@@ -200,12 +311,70 @@ export interface RecentRepoItem {
   lastOpenedAt: string;
 }
 
+export interface AgentVerifyConfig {
+  /** 目标区域外差异像素占比超过此阈值即视为副作用（默认 0.005，即 0.5%） */
+  sideEffectRatio?: number;
+}
+
+export type CodexReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export interface AgentConfig {
+  codexModel: string;
+  codexReasoningEffort?: CodexReasoningEffort;
+  maxConcurrentTasks?: number;
+  timeoutMinutes?: number;
+  /** 单个任务允许的最大追问轮数（默认 5） */
+  maxFollowUps?: number;
+  /** 启动 Codex 时是否自动注入 BranchLens MCP 配置（默认 true） */
+  enableMcp?: boolean;
+  verify?: AgentVerifyConfig;
+}
+
+export const BRANCH_LENS_HOSTS = ['browser', 'desktop', 'harness-panel'] as const;
+export type BranchLensHost = typeof BRANCH_LENS_HOSTS[number];
+
+export interface HealthResponse {
+  ok: true;
+  name: 'branch-lens';
+  version: string;
+  pid: number;
+  port: number;
+  startedAt: string;
+  dataHome: string;
+  activeRepoPath: string | null;
+  apiLevel: number;
+  host?: BranchLensHost;
+}
+
+export interface DoctorCheck {
+  id: 'node' | 'git' | 'chrome' | 'codex' | 'ai' | 'repo' | 'packageManager';
+  status: 'ok' | 'warn' | 'missing';
+  detail: string;
+  fixCommand?: string;
+  docsUrl?: string;
+}
+
+export interface DoctorResponse {
+  checks: DoctorCheck[];
+  platform: NodeJS.Platform;
+  version?: string;
+  cwd?: string;
+  cwdIsGitRepo?: boolean;
+  cwdRepoPath?: string | null;
+  activeRepoPath?: string | null;
+}
+
 export interface AppConfigResponse {
   activeRepoPath: string | null;
   recentRepos: RecentRepoItem[];
   repoConfig: RepoOverrideConfig;
   ai: AiConfigPublic;
   chromePath: string | null;
+  agent?: AgentConfig;
+  host?: BranchLensHost;
+  version?: string;
+  dataHome?: string;
+  port?: number;
 }
 
 export interface BranchDiffResponse {
@@ -214,6 +383,260 @@ export interface BranchDiffResponse {
   files: ChangedFileStat[];
   selectedFile?: string;
   patch: string;
+  truncated?: boolean;
+}
+
+export interface DiffFileExplanation {
+  path: string;
+  category: FileCategory;
+  summary: string;
+  beforeLogic: string;
+  afterLogic: string;
+  impact: string;
+  reviewPoints: string[];
+}
+
+export type DiffPlainHighlightCategory =
+  | '功能新增'
+  | '体验与逻辑优化'
+  | '问题修复'
+  | '权限与安全'
+  | '性能与稳定性';
+
+export interface DiffPlainHighlight {
+  title: string;
+  whatChanged: string;
+  userImpact: string;
+  category: DiffPlainHighlightCategory;
+  relatedFiles?: string[];
+}
+
+export interface DiffPlainSummary {
+  headline: string;
+  highlights: DiffPlainHighlight[];
+  attentionPoints: string[];
+}
+
+export interface BranchChangeReport {
+  id: string;
+  repoHash: string;
+  ref: string;
+  headSha: string;
+  baseRef?: string;
+  baseSha?: string;
+  agentName: string;
+  source: BranchReportSource;
+  headline: string;
+  overview: string;
+  plainChanges: DiffPlainHighlight[];
+  contractChanges: string[];
+  risks: string[];
+  attentionPoints: string[];
+  affectedRoutes?: string[];
+  tags?: string[];
+  markdown: string;
+  createdAt: string;
+  stale?: boolean;
+  currentHeadSha?: string;
+}
+
+export type ChronicleOriginKind = 'agent-chronicle' | 'agent-report' | 'branch-lens-task' | 'ai-synthesis' | 'git-static';
+export type ChronicleNodeStatus = 'merged' | 'active' | 'trunk' | 'working' | 'accepted' | 'archived';
+export type ChronicleImpactCategory = 'frontend' | 'backend' | 'fullstack' | 'config' | 'docs' | 'unknown';
+
+export interface ChronicleNodeOrigin {
+  kind: ChronicleOriginKind;
+  label: string;
+  agentName?: string;
+  sourceChannel?: string;
+  stale?: boolean;
+}
+
+export interface ChronicleEvidence {
+  taskId?: string;
+  taskStatus?: string;
+  reportId?: string;
+  reportSource?: string;
+  reportMarkdown?: string;
+  commitShas: string[];
+  commitMessages?: string[];
+  changedFilesCount: number;
+  changedFiles?: string[];
+  previewThumbnails?: string[];
+  comparePair?: { baseRef: string; targetRef: string };
+  route?: string;
+}
+
+export interface ChronicleNode {
+  id: string;
+  phaseId: string;
+  ref: string;
+  title: string;
+  sha: string;
+  shortSha: string;
+  parentRef: string;
+  mergeBaseSha: string;
+  mergedIntoRef?: string;
+  status: ChronicleNodeStatus;
+  timestamp: string;
+  requirementOrigin: string;
+  summary: string;
+  improvements: string[];
+  impactCategory: ChronicleImpactCategory;
+  origin: ChronicleNodeOrigin;
+  evidence: ChronicleEvidence;
+}
+
+export interface ChroniclePhase {
+  id: string;
+  order: number;
+  title: string;
+  goal: string;
+  summary: string;
+  startAt?: string;
+  endAt?: string;
+  nodeIds: string[];
+}
+
+export interface ChronicleEdge {
+  id: string;
+  fromId: string;
+  toId: string;
+  kind: 'trunk' | 'fork' | 'merge';
+  label?: string;
+}
+
+export interface AgentChroniclePhaseInput {
+  id?: string;
+  title: string;
+  goal?: string;
+  summary?: string;
+  order?: number;
+}
+
+export interface AgentChronicleEntryInput {
+  ref?: string;
+  title?: string;
+  phaseTitle?: string;
+  phaseId?: string;
+  requirementOrigin?: string;
+  summary?: string;
+  improvements?: string[];
+  sha?: string;
+  commitShas?: string[];
+}
+
+export interface AgentChronicleInput {
+  agentName?: string;
+  overview?: string;
+  phases?: AgentChroniclePhaseInput[];
+  entries?: AgentChronicleEntryInput[];
+  markdown?: string;
+}
+
+export interface StoredAgentChronicle extends AgentChronicleInput {
+  id: string;
+  repoHash: string;
+  headSha: string;
+  createdAt: string;
+  updatedAt?: string;
+  source: 'mcp' | 'cli' | 'http' | 'repo-file';
+}
+
+export interface ProjectChronicle {
+  repoPath: string;
+  repoName: string;
+  baseBranch: string;
+  fingerprint: string;
+  generatedAt: string;
+  cached: boolean;
+  sourceMode: ExplainSourceMode;
+  primaryOrigin: ChronicleOriginKind;
+  aiPowered: boolean;
+  aiProvider?: string;
+  aiFallbackReason?: string;
+  overview: string;
+  stats: {
+    totalPhases: number;
+    totalNodes: number;
+    mergedCount: number;
+    activeCount: number;
+    agentNativeCount: number;
+    branchLensTaskCount: number;
+    aiOrStaticCount: number;
+  };
+  phases: ChroniclePhase[];
+  nodes: ChronicleNode[];
+  edges: ChronicleEdge[];
+  fullMarkdown: string;
+}
+
+export interface DiffExplanationResult extends ExplanationSource {
+  cacheKey: string;
+  cached: boolean;
+  aiPowered: boolean;
+  aiProvider?: string;
+  aiModel?: string;
+  fallbackReason?: string;
+  baseRef: string;
+  baseSha: string;
+  targetRef: string;
+  targetSha: string;
+  overview: string;
+  contractChanges: string[];
+  risks: string[];
+  files: DiffFileExplanation[];
+  plainSummary?: DiffPlainSummary;
+  staleReport?: BranchChangeReport;
+  explainSourceMode?: ExplainSourceMode;
+  createdAt: string;
+}
+
+export interface PrDraftAsset {
+  label: string;
+  kind: 'base' | 'target' | 'diff' | 'annotated';
+  url: string;
+  filePath?: string;
+}
+
+export interface PrDraftRequest {
+  taskId?: string;
+  baseRef?: string;
+  targetRef?: string;
+  annotationCacheKey?: string;
+  includeDiffExplain?: boolean;
+  saveArtifact?: boolean;
+}
+
+export interface PrDraftResult {
+  title: string;
+  markdown: string;
+  baseRef: string;
+  targetRef: string;
+  taskId?: string;
+  changedFiles: ChangedFileStat[];
+  assets: PrDraftAsset[];
+  verificationSummary?: string;
+  savedPath?: string;
+  createdAt: string;
+}
+
+export interface DiscoveredPageRoute {
+  route: string;
+  resolvedRoute: string;
+  label: string;
+  componentName?: string;
+  sourceFile: string;
+  framework: 'react-router' | 'nextjs' | 'nuxt' | 'vue-router' | 'static-html' | 'custom';
+  noLogin: boolean;
+  isParameterized: boolean;
+  paramNames?: string[];
+  sampleParams?: Record<string, string>;
+  affected: boolean;
+  changedFiles: string[];
+  dependencyDepth?: number;
+  score: number;
+  reason?: string;
 }
 
 export interface CompareTarget {
@@ -223,6 +646,9 @@ export interface CompareTarget {
   noLogin: boolean;
   changedFiles: string[];
   score: number;
+  routeTemplate?: string;
+  dependencyDepth?: number;
+  isParameterized?: boolean;
 }
 
 export interface CompareTargetsResponse {
@@ -230,7 +656,18 @@ export interface CompareTargetsResponse {
   targetRef: string;
   recommendedRoute: string;
   targets: CompareTarget[];
+  /** 新版接口始终返回全量页面。旧版响应可能缺少此字段。 */
+  allRoutes?: DiscoveredPageRoute[];
+  mockAuthEnabled?: boolean;
   hasSavedSession: boolean;
+  changeSummary?: {
+    totalFiles: number;
+    frontendFiles: number;
+    visualFrontendFiles?: number;
+    backendFiles: number;
+    configOrTestFiles: number;
+    mode: 'visual' | 'code' | 'mixed';
+  };
 }
 
 export interface RepoSessionData {
@@ -249,6 +686,348 @@ export interface BatchSnapshotItem {
 }
 
 export interface SseEventPayload {
-  type: 'instance:update' | 'instance:log' | 'ai:progress' | 'snapshot:update' | 'analysis:update' | 'repo:update';
+  type:
+    | 'instance:update'
+    | 'instance:log'
+    | 'ai:progress'
+    | 'snapshot:update'
+    | 'analysis:update'
+    | 'repo:update'
+    | 'chronicle:update'
+    | 'session:update'
+    | 'task:update'
+    | 'task:log';
   data: unknown;
+}
+
+export interface BranchDeletePlan {
+  ref: string;
+  sha: string;
+  isMerged: boolean;
+  hasRemote: boolean;
+  remoteRef?: string;
+  worktrees: string[];
+  cacheDirs: string[];
+  runningInstance: boolean;
+  warnings: string[];
+}
+
+export interface BranchDeleteRequest {
+  ref: string;
+  deleteRemote?: boolean;
+  force?: boolean;
+}
+
+export interface BranchDeleteResult {
+  ref: string;
+  sha: string;
+  deleted: string[];
+  undoToken: string;
+  warnings?: string[];
+}
+
+export interface BranchUndoDeleteResult {
+  ref: string;
+  sha: string;
+  restored: true;
+  remoteRef?: string;
+  remoteSha?: string;
+  suggestedPushCommand?: string;
+  note?: string;
+}
+
+export interface StaleBranchItem {
+  ref: string;
+  reason: '已合并' | '长期未更新' | '严重落后主干';
+  detail: string;
+  lastCommitDate: string;
+}
+
+export type TaskKind = 'visual-fix' | 'code-change' | 'cleanup' | 'review';
+
+export type TaskStatus =
+  | 'draft'
+  | 'planning'
+  | 'awaiting'
+  | 'running'
+  | 'committing'
+  | 'verifying'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'accepting'
+  | 'accepted'
+  | 'rejecting'
+  | 'rejected';
+
+export interface PickedElement {
+  route?: string;
+  selector: string;
+  domPath: string;
+  tag: string;
+  text: string;
+  rect: BoundingBox;
+  styles: Record<string, string>;
+  source?: {
+    file: string;
+    line: number;
+    column?: number;
+    component?: string;
+  };
+}
+
+export interface TaskContext {
+  route?: string;
+  viewport?: { width: number; height: number };
+  regions?: AnnotatedRegion[];
+  screenshots?: string[];
+  pickedElements?: PickedElement[];
+  relatedFiles?: string[];
+  compareWith?: string;
+}
+
+export interface TaskPlanStep {
+  regionId: number | null;
+  action: string;
+  detail: string;
+}
+
+export interface TaskPlanFile {
+  path: string;
+  change: 'modify' | 'create' | 'delete';
+}
+
+export interface TaskPlan {
+  summary: string;
+  steps: TaskPlanStep[];
+  files: TaskPlanFile[];
+  risks: string[];
+  questions: string[];
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export interface RouteSideEffect {
+  route: string;
+  label?: string;
+  totalDiffRatio: number;
+  regionsCount: number;
+  annotationCacheKey?: string;
+}
+
+export interface TaskVerification {
+  /** 无批注区域（纯代码任务）等情况下跳过视觉验收 */
+  skipped?: boolean;
+  /** 跳过验收时的中文说明 */
+  reason?: string;
+  /** 旧格式 AnnotationResult 归一化后标记为 true */
+  legacy?: boolean;
+  /** 是否通过视觉验收；旧格式历史数据无法回溯判定时为 null */
+  passed: boolean | null;
+  /** mask 内有差异的像素数 / mask 总像素面积（0~1） */
+  hitRate?: number;
+  /** 落在批注区域并集 mask 内的真实变化像素数 */
+  insideChanged?: number;
+  /** 落在批注区域并集 mask 外的真实变化像素数 */
+  outsideChanged?: number;
+  /** mask 外真实变化像素占整图总像素比例（outsideChanged / 整图面积） */
+  outsideRatio?: number;
+  hitRegions: number[];
+  sideEffects: AnnotatedRegion[];
+  otherRouteEffects?: RouteSideEffect[];
+  annotation?: AnnotationResult;
+  note: string;
+  verifiedAt?: string;
+}
+
+export function isLegacyAnnotationResult(
+  value: TaskVerification | AnnotationResult | null | undefined
+): value is AnnotationResult {
+  if (!value || typeof value !== 'object')
+    return false;
+  return (
+    typeof (value as AnnotationResult).cacheKey === 'string' &&
+    Array.isArray((value as AnnotationResult).regions) &&
+    !('passed' in value) &&
+    !('skipped' in value) &&
+    !('hitRegions' in value)
+  );
+}
+
+/**
+ * 统一将 AgentTask.verification（新格式 TaskVerification 或旧格式 AnnotationResult）归一化为 TaskVerification。
+ * 前后端一律通过此函数读取验收信息，确保历史任务数据 100% 向后兼容。
+ */
+export function normalizeVerification(
+  value: TaskVerification | AnnotationResult | null | undefined
+): TaskVerification | undefined {
+  if (!value || typeof value !== 'object')
+    return undefined;
+  if (isLegacyAnnotationResult(value)) {
+    return {
+      passed: null,
+      legacy: true,
+      hitRegions: [],
+      sideEffects: [],
+      annotation: value,
+      note: value.summary || '历史视觉批注记录（旧版格式）',
+      verifiedAt: value.createdAt
+    };
+  }
+  const tv = value as TaskVerification;
+  return {
+    ...tv,
+    passed: tv.passed === undefined ? null : tv.passed,
+    hitRegions: Array.isArray(tv.hitRegions) ? tv.hitRegions : [],
+    sideEffects: Array.isArray(tv.sideEffects) ? tv.sideEffects : [],
+    note: typeof tv.note === 'string' ? tv.note : (tv.reason || '')
+  };
+}
+
+export interface TaskTimelineEntry {
+  ts: string;
+  status: TaskStatus;
+  message?: string;
+}
+
+export interface TaskCompletionIntent {
+  summary: string;
+  needsHuman?: string | null;
+  reportedAt: string;
+}
+
+export interface AgentTask {
+  id: string;
+  repoHash: string;
+  raceId?: string;
+  /** 候选在同组赛马中的序号，从 0 到 raceTotal - 1 */
+  raceIndex?: number;
+  raceTotal?: number;
+  raceLabel?: string;
+  modelOverride?: string;
+  reasoningEffortOverride?: CodexReasoningEffort;
+  kind: TaskKind;
+  title: string;
+  instruction: string;
+  sourceRef: string;
+  sourceSha?: string;
+  taskBranch: string;
+  /** 任务分支最新提交 SHA，用于追问时通过 update-ref 乐观锁安全推进 */
+  taskBranchSha?: string | null;
+  worktreePath: string | null;
+  /** 创建任务工作区时由 BranchLens 复制的未跟踪文件（如 .env.local），提交与只读校验时始终排除 */
+  untrackedCopiedFiles?: string[];
+  context: TaskContext;
+  mode: 'plan-first' | 'direct';
+  agent: 'codex';
+  status: TaskStatus;
+  codexSessionId?: string;
+  codexPid?: number | null;
+  sessionMode?: CodexSessionMode;
+  baseSessionId?: string;
+  baseSessionTitle?: string;
+  usedSessionMode?: CodexSessionMode;
+  processExitConfirmed?: boolean;
+  /** Markdown 格式方案文本（由 planStructured 渲染或模型原文） */
+  plan?: string;
+  /** 结构化方案（plan.schema.json） */
+  planStructured?: TaskPlan;
+  /** 用户确认方案时手动修改后的方案文本 */
+  editedPlan?: string | null;
+  /** 上一次方案被打回重写时的用户反馈 */
+  planRejectFeedback?: string | null;
+  /** 已完成的追问轮数 */
+  followUpCount?: number;
+  resultSummary?: string;
+  changedFiles?: ChangedFileStat[];
+  /** 向后兼容：新任务写入 TaskVerification，旧磁盘数据可能保留为 AnnotationResult，读写均经由 normalizeVerification */
+  verification?: TaskVerification | AnnotationResult;
+  error?: string | null;
+  cleanupError?: string | null;
+  notes?: string | null;
+  needsHuman?: string | null;
+  /** 运行中由 MCP complete_task 记录的完成意图，待 Codex 进程退出后由执行链路合并进最终结果 */
+  completionIntent?: TaskCompletionIntent | null;
+  timeline?: TaskTimelineEntry[];
+  /** 单调递增持久化版本号，每次落盘 +1（向后兼容旧数据） */
+  version?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ApproveTaskPlanRequest {
+  editedPlan?: string;
+}
+
+export interface RejectTaskPlanRequest {
+  feedback: string;
+}
+
+export interface FollowUpTaskRequest {
+  message: string;
+  attachVerification?: boolean;
+}
+
+export interface AcceptTaskRequest {
+  strategy: 'squash';
+  rejectOtherAttempts?: boolean;
+}
+
+export interface AcceptTaskResult {
+  task: AgentTask;
+  sourceRef: string;
+  commitSha: string;
+  deletedBranch?: string;
+  /** 本次采纳后成功拒绝或取消的同组候选任务 ID */
+  rejectedSiblingIds?: string[];
+  warnings?: string[];
+}
+
+export interface AgentEventBrief {
+  /** 单任务内单调递增事件序号，写入 events.jsonl 时分配（向后兼容旧数据） */
+  seq?: number;
+  ts: string;
+  kind: 'thinking' | 'command' | 'file_change' | 'message' | 'error' | 'status';
+  text: string;
+}
+
+export interface CreateTaskRequest {
+  sessionMode?: CodexSessionMode;
+  baseSessionId?: string;
+  baseSessionTitle?: string;
+  kind: TaskKind;
+  title?: string;
+  instruction: string;
+  sourceRef: string;
+  mode?: 'plan-first' | 'direct';
+  context?: Partial<TaskContext>;
+  annotationCacheKey?: string;
+  model?: string;
+  reasoningEffort?: CodexReasoningEffort;
+}
+
+export interface RaceAttemptInput {
+  label?: string;
+  model?: string;
+  reasoningEffort?: CodexReasoningEffort;
+  instructionSuffix?: string;
+}
+
+export interface CreateRaceRequest extends Omit<CreateTaskRequest, 'model' | 'reasoningEffort'> {
+  attempts?: RaceAttemptInput[];
+  count?: number;
+}
+
+export interface CreateRaceResponse {
+  raceId: string;
+  tasks: AgentTask[];
+}
+
+export interface AgentStatusResponse {
+  codex: {
+    installed: boolean;
+    version?: string;
+    model: string;
+    reasoningEffort?: CodexReasoningEffort;
+  };
 }

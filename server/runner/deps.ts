@@ -2,8 +2,23 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { terminateProcessTree } from '../core/processTree.js';
+
 const locks = [['pnpm-lock.yaml', 'pnpm'], ['package-lock.json', 'npm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']] as const;
-async function lock(dir: string) {
+
+function createAbortError(): Error {
+    const err = new Error('依赖安装已取消');
+    err.name = 'AbortError';
+    return err;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+    if (signal?.aborted) {
+        throw createAbortError();
+    }
+}
+
+export async function readPackageManagerLock(dir: string) {
     for (const [file, manager] of locks) {
         try {
             return { manager, hash: createHash('sha256').update(await fs.readFile(path.join(dir, file))).digest('hex') };
@@ -16,7 +31,25 @@ async function lock(dir: string) {
     return { manager: 'npm' as const, hash: 'no-lockfile' };
 }
 
-export async function installDeps(main: string, worktree: string, log: (s: string) => void, command?: string) {
+export interface InstallDepsOptions {
+    signal?: AbortSignal;
+    terminateGraceMs?: number;
+}
+
+export async function installDeps(
+    main: string,
+    worktree: string,
+    log: (s: string) => void,
+    command?: string,
+    signalOrOpts?: AbortSignal | InstallDepsOptions
+) {
+    const opts: InstallDepsOptions = signalOrOpts instanceof AbortSignal
+        ? { signal: signalOrOpts }
+        : (signalOrOpts || {});
+    const signal = opts.signal;
+    const terminateGraceMs = opts.terminateGraceMs ?? 3000;
+
+    throwIfAborted(signal);
     if (!command) {
         try {
             await fs.access(path.join(worktree, 'package.json'));
@@ -27,44 +60,80 @@ export async function installDeps(main: string, worktree: string, log: (s: strin
             throw e;
         }
     }
-    const l = await lock(worktree);
+    const l = await readPackageManagerLock(worktree);
+    throwIfAborted(signal);
     const marker = path.join(worktree, '.branch-lens-lockhash');
     try {
         await fs.access(path.join(worktree, 'node_modules'));
         if ((await fs.readFile(marker, 'utf8')) === l.hash)
             return;
     }
-    catch {
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    if (process.platform === 'darwin' && (await lock(main)).hash === l.hash) {
+    if (!command && process.platform === 'darwin' && (await readPackageManagerLock(main)).hash === l.hash) {
         try {
             await fs.rm(path.join(worktree, 'node_modules'), { recursive: true, force: true });
-            await run('cp', ['-c', '-R', path.join(main, 'node_modules'), path.join(worktree, 'node_modules')], worktree, log);
+            await run('cp', ['-c', '-R', path.join(main, 'node_modules'), path.join(worktree, 'node_modules')], worktree, log, false, signal, terminateGraceMs);
+            throwIfAborted(signal);
             await fs.writeFile(marker, l.hash);
             return;
         }
-        catch {
+        catch (e) {
+            if (signal?.aborted) throw e;
             log('依赖克隆失败，改为安装依赖');
         }
     }
     const args = l.manager === 'pnpm' ? ['install', '--prefer-offline'] : l.manager === 'npm' ? ['install', '--no-audit', '--no-fund'] : l.manager === 'yarn' ? ['install', '--prefer-offline'] : ['install'];
     if (command)
-        await run(command, [], worktree, log, true);
+        await run(command, [], worktree, log, true, signal, terminateGraceMs);
     else
-        await run(l.manager, args, worktree, log);
+        await run(l.manager, args, worktree, log, false, signal, terminateGraceMs);
+    throwIfAborted(signal);
     await fs.writeFile(marker, l.hash);
 }
 
-function run(cmd: string, args: string[], cwd: string, log: (s: string) => void, shell = false) {
+/**
+ * 启动依赖安装子进程并可靠终止整个进程树：
+ * - Unix 下以 `detached: true` 启动新进程组；
+ * - abort 时调用公共 `terminateProcessTree`，绝不因直接子进程先触发 close 而跳过整组宽限期/SIGKILL；
+ * - 只有当直接子进程关闭且整个进程组终止（ESRCH 或 SIGKILL/taskkill 完成）后，Promise 才 settle。
+ */
+function run(
+    cmd: string,
+    args: string[],
+    cwd: string,
+    log: (s: string) => void,
+    shell = false,
+    signal?: AbortSignal,
+    terminateGraceMs = 3000
+) {
+    throwIfAborted(signal);
+    const child = spawn(cmd, args, {
+        cwd, shell, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe']
+    });
+    child.stdout.on('data', chunk => log(String(chunk)));
+    child.stderr.on('data', chunk => log(String(chunk)));
+
     return new Promise<void>((resolve, reject) => {
-        const p = spawn(cmd, args, {
-            cwd,
-            shell,
-            stdio: ['ignore', 'pipe', 'pipe']
+        let stopping: Promise<void> | undefined;
+        const onAbort = () => {
+            stopping = terminateProcessTree(child.pid, { graceMs: terminateGraceMs });
+            stopping.catch(reject);
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        child.once('error', reject);
+        child.once('close', async code => {
+            signal?.removeEventListener('abort', onAbort);
+            try {
+                await stopping;
+                throwIfAborted(signal);
+                if (code !== 0) throw new Error(`依赖安装失败（退出码 ${code}）`);
+                resolve();
+            }
+            catch (error) {
+                reject(error);
+            }
         });
-        p.stdout.on('data', d => log(String(d)));
-        p.stderr.on('data', d => log(String(d)));
-        p.on('error', reject);
-        p.on('close', code => code === 0 ? resolve() : reject(new Error(`依赖安装失败（退出码 ${code}）`)));
     });
 }

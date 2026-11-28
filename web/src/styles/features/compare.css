@@ -1,0 +1,509 @@
+/* ==========================================================================
+   次级工具栏、预览窗口、批注面板、弹窗、抽屉
+   ========================================================================== */
+.bl-subbar {
+  border-bottom: 1px solid var(--hair);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-subbar {
+  background: rgba(255, 255, 255, 0.54);
+  backdrop-filter: blur(28px) saturate(200%);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.68);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-subbar {
+  background: rgba(26, 29, 38, 0.56);
+  border-bottom-color: rgba(255, 255, 255, 0.10);
+}
+
+.bl-frame {
+  border: 1px solid var(--hair-strong);
+  background: #ffffff;
+  overflow: hidden;
+  transition: box-shadow 0.32s var(--spring), transform 0.32s var(--spring);
+}
+
+.bl-frame-primary {
+  border: 1px solid var(--rule);
+}
+
+[data-style="glass"] .bl-frame {
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.bl-frame-head {
+  height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--surface);
+  font-size: 11.5px;
+}
+
+[data-style="glass"] .bl-frame-head {
+  height: 42px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 520;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(24px);
+}
+
+/* ==========================================================================
+   元素点选定位源码（M3-BF）
+   ========================================================================== */
+.bl-picker-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  font-weight: 520;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--hair-strong);
+  border-radius: 6px;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.bl-picker-toggle:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.bl-picker-toggle[data-active="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+[data-style="glass"] .bl-picker-toggle {
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: var(--glass-bg);
+  border-color: var(--glass-border);
+}
+
+[data-style="glass"] .bl-picker-toggle[data-active="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.bl-picker-shell {
+  border-bottom: 1px solid var(--hair);
+  background: var(--surface);
+}
+
+[data-style="glass"] .bl-picker-shell {
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-bottom-color: var(--glass-border);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-picker-shell {
+  background: rgba(22, 25, 34, 0.72);
+  border-bottom-color: rgba(255, 255, 255, 0.10);
+}
+
+.bl-picker-banner {
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--hair);
+}
+
+@keyframes bl-picker-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
+.bl-picker-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: bl-picker-pulse 1.4s ease-in-out infinite;
+}
+
+.bl-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 10px;
+  max-height: 216px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.bl-picker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+[data-style="glass"] .bl-picker-card {
+  border-radius: 14px;
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-picker-card {
+  background: rgba(30, 34, 46, 0.74);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.30);
+}
+
+.bl-picker-source-btn {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 1px 6px;
+  max-width: 100%;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.bl-picker-source-btn:hover {
+  border-color: var(--accent);
+}
+
+.bl-picker-style-chip {
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--hair);
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-picker-style-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
+/* ==========================================================================
+   全仓页面目录选择器 & Mock 免登开关（REQ-001）
+   ========================================================================== */
+.bl-route-catalog {
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+
+[data-style="glass"] .bl-route-catalog {
+  border-radius: 16px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-route-catalog {
+  background: rgba(22, 26, 36, 0.92);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.48);
+}
+
+.bl-route-catalog-item {
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.bl-route-catalog-item:hover {
+  background: var(--surface);
+  border-color: var(--hair);
+}
+
+.bl-route-catalog-item[data-active="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.bl-mock-auth-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--hair-strong);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.bl-mock-auth-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+
+.bl-mock-auth-btn[data-active="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   舞台模式 Tab 与「代码对比 + AI 对应讲解」三栏工作台（REQ-002）
+   ========================================================================== */
+.bl-surface-tabs {
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hair-strong);
+}
+
+[data-style="glass"] .bl-surface-tabs {
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border-color: var(--glass-border);
+}
+
+.bl-surface-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+[data-style="glass"] .bl-surface-tab {
+  border-radius: 999px;
+}
+
+.bl-surface-tab:hover {
+  color: var(--ink);
+}
+
+.bl-surface-tab[data-active="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.bl-codediff-grid {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr) 360px;
+  background: var(--bg);
+}
+
+.bl-codediff-pane {
+  background: var(--bg);
+}
+
+.bl-codediff-nav {
+  border-right: 1px solid var(--hair);
+}
+
+.bl-codediff-explain {
+  border-left: 1px solid var(--hair);
+}
+
+[data-style="glass"] .bl-codediff-nav,
+[data-style="glass"] .bl-codediff-explain {
+  background: var(--glass-bg);
+}
+
+@media (max-width: 1120px) {
+  .bl-codediff-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(180px, 28vh) minmax(260px, 1fr) minmax(220px, 34vh);
+  }
+  .bl-codediff-nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--hair);
+  }
+  .bl-codediff-explain {
+    border-left: 0;
+    border-top: 1px solid var(--hair);
+  }
+}
+
+.bl-codediff-file {
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.bl-codediff-file:hover {
+  background: var(--surface);
+  border-color: var(--hair);
+}
+
+.bl-codediff-file[data-active="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.bl-diff-split-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid color-mix(in srgb, var(--hair) 45%, transparent);
+}
+
+.bl-diff-cell {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  padding-right: 10px;
+}
+
+.bl-diff-cell-right {
+  border-left: 1px solid var(--hair);
+}
+
+.bl-diff-unified-row {
+  display: flex;
+  align-items: stretch;
+  padding-right: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--hair) 40%, transparent);
+}
+
+.bl-diff-lineno {
+  display: inline-block;
+  width: 42px;
+  padding: 0 8px 0 4px;
+  text-align: right;
+  color: var(--faint);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.bl-diff-sign {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.bl-explain-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hair);
+}
+
+.bl-explain-card[data-active="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg));
+}
+
+[data-style="glass"] .bl-explain-card {
+  border-radius: 12px;
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+}
+
+[data-style="glass"] .bl-explain-card[data-active="true"] {
+  border-color: var(--accent);
+}
+
+/* ==========================================================================
+   M4-2：响应式矩阵对比舞台（glass / sheet 双风格）
+   ========================================================================== */
+.bl-matrix-table-wrap {
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-matrix-table-wrap {
+  border-radius: 16px;
+  border-color: var(--glass-border);
+  background: var(--glass-bg);
+}
+
+.bl-matrix-th {
+  background: var(--surface);
+  border-bottom: 1px solid var(--hair-strong);
+  border-right: 1px solid var(--hair);
+}
+
+.bl-matrix-th:last-child {
+  border-right: 0;
+}
+
+.bl-matrix-rowhead {
+  background: var(--surface);
+  border-bottom: 1px solid var(--hair);
+  border-right: 1px solid var(--hair-strong);
+}
+
+.bl-matrix-td {
+  border-bottom: 1px solid var(--hair);
+  border-right: 1px solid var(--hair);
+}
+
+.bl-matrix-td:last-child {
+  border-right: 0;
+}
+
+.bl-matrix-cell-card {
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  border-radius: 8px;
+}
+
+[data-style="glass"] .bl-matrix-cell-card {
+  border-radius: 12px;
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+}
+
+/* ==========================================================================
+   REQ-004：AI 通俗总结卡片与无明显视觉差异引导横幅（glass / sheet 双风格）
+   ========================================================================== */
+.bl-plain-card {
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  border-radius: 10px;
+}
+
+[data-style="glass"] .bl-plain-card {
+  border-radius: 14px;
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+}
+
+.bl-handoff-banner {
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, var(--hair));
+}
+
+[data-style="glass"] .bl-handoff-banner {
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--glass-bg-strong));
+  border-bottom-color: color-mix(in srgb, var(--accent) 28%, var(--glass-border));
+}

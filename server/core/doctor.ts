@@ -1,0 +1,97 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { findChrome } from '../ai/capture.js';
+import type { AppContext } from '../context.js';
+import { git } from '../git/tree.js';
+import { readPackageManagerLock } from '../runner/deps.js';
+import type { DoctorCheck, DoctorResponse } from '../types.js';
+import { APP_VERSION } from '../version.js';
+
+const exec = promisify(execFile);
+type PackageManager = Awaited<ReturnType<typeof readPackageManagerLock>>['manager'];
+
+export interface DoctorProbes {
+    platform?: NodeJS.Platform;
+    nodeVersion?: string;
+    commandVersion?: (command: 'git' | PackageManager) => Promise<string | null>;
+    gitRoot?: (cwd: string) => Promise<string | null>;
+    chrome?: () => Promise<string | null>;
+}
+
+export async function buildDoctorReport(
+    ctx: Pick<AppContext, 'cwd' | 'store' | 'codexAdapter'>,
+    probes: DoctorProbes = {}
+): Promise<DoctorResponse> {
+    const platform = probes.platform ?? process.platform;
+    const nodeVersion = probes.nodeVersion ?? process.versions.node;
+    const commandVersion = probes.commandVersion ?? (async command => {
+        // Windows 的包管理器常通过 .cmd 启动，命令名来自固定白名单。
+        const windowsWrapper = platform === 'win32' && command !== 'git' && command !== 'bun';
+        try {
+            const { stdout } = await exec(windowsWrapper ? 'cmd.exe' : command,
+                windowsWrapper ? ['/d', '/c', command, '--version'] : ['--version'], { timeout: 3000 });
+            return stdout.trim();
+        }
+        catch {
+            return null; // 命令不存在、无法执行或超时均表示环境检查未通过。
+        }
+    });
+    const gitRoot = probes.gitRoot ?? (async cwd => {
+        try {
+            return await git(cwd, 'rev-parse', '--show-toplevel');
+        }
+        catch (error) {
+            const { code } = error as { code?: number | string };
+            if (code === 128 || code === 'ENOENT' || code === 'ENOTDIR') return null;
+            throw error;
+        }
+    });
+    const { cwd, store } = ctx;
+    const { activeRepoPath } = await store.read();
+    const [gitVersion, chrome, codex, ai] = await Promise.all([
+        commandVersion('git'),
+        (probes.chrome ?? findChrome)(),
+        ctx.codexAdapter.detect(),
+        store.effectiveAi()
+    ]);
+    const [cwdRepoPath, activeGitRoot] = gitVersion
+        ? await Promise.all([gitRoot(cwd), activeRepoPath === cwd || !activeRepoPath ? null : gitRoot(activeRepoPath)])
+        : [null, null];
+    const activeRepoValid = !!(activeRepoPath === cwd ? cwdRepoPath : activeGitRoot);
+    const { manager } = await readPackageManagerLock((activeRepoValid && activeRepoPath) || cwdRepoPath || cwd);
+    const managerVersion = await commandVersion(manager);
+    const nodeSupported = Number(nodeVersion.split('.')[0]) >= 20;
+    const aiReady = !!ai.apiKey || (ai.provider === 'codex-agent' && codex.installed);
+    const checks: DoctorCheck[] = [
+        { id: 'node', status: nodeSupported ? 'ok' : 'missing',
+            detail: nodeSupported ? `Node.js ${nodeVersion}` : `当前 Node.js 为 ${nodeVersion}，请升级到 Node.js 20 或更新版本。`,
+            ...(!nodeSupported && { docsUrl: 'https://nodejs.org/download' }) },
+        { id: 'git', status: gitVersion ? 'ok' : 'missing',
+            detail: gitVersion || '无法运行 Git，请安装 Git 并确认它已加入 PATH。',
+            ...(!gitVersion && { docsUrl: 'https://git-scm.com/downloads' }) },
+        { id: 'packageManager', status: managerVersion ? 'ok' : 'missing',
+            detail: managerVersion ? `${manager} ${managerVersion}` : `无法运行 ${manager}，请安装后重试分支预览。`,
+            ...(!managerVersion && {
+                fixCommand: manager === 'pnpm' ? 'npm i -g pnpm' : manager === 'yarn' ? 'npm i -g yarn' : undefined,
+                docsUrl: { npm: 'https://nodejs.org/download', pnpm: 'https://pnpm.io/installation',
+                    yarn: 'https://yarnpkg.com/getting-started/install', bun: 'https://bun.sh/docs/installation' }[manager]
+            }) },
+        { id: 'chrome', status: chrome ? 'ok' : 'warn',
+            detail: chrome ? `已找到浏览器，路径为 ${chrome}`
+                : '未找到 Chrome 或 Chromium。代码差异、AI 总结、开发历程和双预览仍可使用。截图与视觉批注需要安装 Chrome 或 Chromium，也可设置 BRANCH_LENS_CHROME_PATH。',
+            ...(!chrome && { ...(platform === 'darwin' && { fixCommand: 'brew install --cask google-chrome' }),
+                docsUrl: 'https://www.google.com/chrome/' }) },
+        { id: 'codex', status: codex.installed ? 'ok' : 'warn',
+            detail: codex.installed ? `Codex CLI ${codex.version || '已安装'}` : '未找到 Codex CLI。安装后可使用 Codex 任务及 Codex 分析。',
+            ...(!codex.installed && { fixCommand: 'npm i -g @openai/codex' }) },
+        { id: 'ai', status: aiReady ? 'ok' : 'warn',
+            detail: aiReady ? `AI 已配置，当前服务为 ${ai.provider}。`
+                : '未配置可用的 AI。可使用静态图谱，或在设置中配置 API Key 或可用的 Codex。' },
+        { id: 'repo', status: activeRepoValid || (!activeRepoPath && cwdRepoPath) ? 'ok' : 'warn',
+            detail: activeRepoValid ? `当前仓库为 ${activeRepoPath}` : activeRepoPath
+                ? `当前选中的路径不是可用的 Git 仓库，请重新选择。${cwdRepoPath ? '可选用 ' + cwdRepoPath : ''}`
+                : cwdRepoPath ? `启动目录位于 Git 仓库 ${cwdRepoPath}`
+                    : '当前未选择 Git 仓库。请在界面中选择仓库，或进入 Git 仓库后运行 branch-lens。' }
+    ];
+    return { checks, platform, version: APP_VERSION, cwd, cwdIsGitRepo: !!cwdRepoPath, cwdRepoPath, activeRepoPath };
+}

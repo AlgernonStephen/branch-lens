@@ -1,0 +1,308 @@
+import { create } from 'zustand';
+import { api } from '../api';
+import type {
+  BranchNode,
+  CompareTarget,
+  CompareTargetsResponse,
+  DiscoveredPageRoute,
+  RepoTreeResponse,
+} from '../types';
+import {
+  VIEWPORT_PRESETS,
+  registerStoreBridge,
+  storeBridge,
+  type ViewportPreset,
+  type WorkspaceMode,
+} from './shared';
+import { useRepoStore } from './repoStore';
+import { useUiStore } from './uiStore';
+
+export type CompareSurface = 'visual' | 'code' | 'matrix';
+export type CodeDiffDisplayMode = 'plain' | 'code';
+export const CODE_DIFF_MODE_STORAGE_KEY = 'branch-lens:code-diff-mode';
+
+export function readStoredCodeDiffMode(): CodeDiffDisplayMode {
+  try {
+    const raw = globalThis.window?.localStorage?.getItem(CODE_DIFF_MODE_STORAGE_KEY);
+    return raw === 'code' || raw === 'plain' ? raw : 'plain';
+  } catch {
+    return 'plain';
+  }
+}
+
+export function writeStoredCodeDiffMode(mode: CodeDiffDisplayMode): void {
+  try {
+    globalThis.window?.localStorage?.setItem(CODE_DIFF_MODE_STORAGE_KEY, mode);
+  } catch {
+    // 忽略无痕模式或受限环境的 storage 异常
+  }
+}
+
+export interface CompareState {
+  compareBaseRef: string | null;
+  compareTargetRef: string | null;
+  route: string;
+  viewport: ViewportPreset;
+  compareTargets: CompareTarget[];
+  allRoutes: DiscoveredPageRoute[];
+  changeSummary: CompareTargetsResponse['changeSummary'] | null;
+  compareSurface: CompareSurface;
+  codeDiffMode: CodeDiffDisplayMode;
+  hasSavedSession: boolean;
+  mockAuthEnabled: boolean;
+  sessionSyncVersion: number;
+
+  setCompareBaseRef: (ref: string | null) => void;
+  setCompareTargetRef: (ref: string | null) => void;
+  setRoute: (route: string) => void;
+  setViewport: (viewport: ViewportPreset) => void;
+  setCompareSurface: (surface: CompareSurface) => void;
+  setCodeDiffMode: (mode: CodeDiffDisplayMode) => void;
+  openBackendDiff: (displayMode?: CodeDiffDisplayMode) => void;
+  startPreviewPair: () => Promise<void>;
+  setHasSavedSession: (hasSavedSession: boolean) => void;
+  setMockAuthEnabled: (mockAuthEnabled: boolean) => void;
+  bumpSessionSyncVersion: () => void;
+  clearSelection: () => void;
+  swapSelection: () => void;
+  syncSelectionWithTree: (tree: RepoTreeResponse) => void;
+
+  resolveTargetsForPair: (base: string, target: string, autoJump?: boolean) => Promise<string>;
+  selectBase: (ref: string) => Promise<void>;
+  selectTarget: (ref: string) => Promise<void>;
+  togglePick: (ref: string) => void;
+  enterCompare: (baseOverride?: string, targetOverride?: string) => Promise<void>;
+  quickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => Promise<void>;
+  changeMode: (next: WorkspaceMode) => void;
+  applyRoute: (nextRoute: string) => void;
+}
+
+export const useCompareStore = create<CompareState>((set, get) => ({
+  compareBaseRef: null,
+  compareTargetRef: null,
+  route: '/',
+  viewport: VIEWPORT_PRESETS[0],
+  compareTargets: [],
+  allRoutes: [],
+  changeSummary: null,
+  compareSurface: 'visual',
+  codeDiffMode: readStoredCodeDiffMode(),
+  hasSavedSession: false,
+  mockAuthEnabled: false,
+  sessionSyncVersion: 0,
+
+  setCompareBaseRef: (compareBaseRef) => set({ compareBaseRef }),
+  setCompareTargetRef: (compareTargetRef) => set({ compareTargetRef }),
+  setRoute: (route) => set({ route }),
+  setViewport: (viewport) => set({ viewport }),
+  setCompareSurface: (compareSurface) => {
+    set({ compareSurface });
+    if (compareSurface === 'visual') {
+      void get().startPreviewPair();
+    }
+  },
+  setCodeDiffMode: (codeDiffMode) => {
+    set({ codeDiffMode });
+    writeStoredCodeDiffMode(codeDiffMode);
+  },
+  openBackendDiff: (displayMode) => {
+    if (displayMode) {
+      get().setCodeDiffMode(displayMode);
+    }
+    set({ compareSurface: 'code' });
+    useUiStore.getState().setMode('compare');
+  },
+  startPreviewPair: async () => {
+    const { compareBaseRef, compareTargetRef } = get();
+    const { ensureStart, instances } = useRepoStore.getState();
+    const isActive = (ref: string) => {
+      const s = instances[ref]?.status;
+      return s === 'ready' || s === 'starting' || s === 'preparing' || s === 'installing';
+    };
+    const jobs: Promise<void>[] = [];
+    if (compareBaseRef && !isActive(compareBaseRef)) {
+      jobs.push(ensureStart(compareBaseRef));
+    }
+    if (compareTargetRef && !isActive(compareTargetRef)) {
+      jobs.push(ensureStart(compareTargetRef));
+    }
+    await Promise.all(jobs);
+  },
+  setHasSavedSession: (hasSavedSession) => set({ hasSavedSession }),
+  setMockAuthEnabled: (mockAuthEnabled) => set({ mockAuthEnabled }),
+  bumpSessionSyncVersion: () =>
+    set((state) => ({ sessionSyncVersion: state.sessionSyncVersion + 1 })),
+
+  clearSelection: () => set({ compareBaseRef: null, compareTargetRef: null }),
+
+  swapSelection: () =>
+    set((state) => ({
+      compareBaseRef: state.compareTargetRef,
+      compareTargetRef: state.compareBaseRef,
+    })),
+
+  syncSelectionWithTree: (tree) =>
+    set((state) => ({
+      compareBaseRef:
+        state.compareBaseRef &&
+        (tree.branches.some((b) => b.ref === state.compareBaseRef) ||
+          tree.trunkCommits?.some((c) => c.sha === state.compareBaseRef))
+          ? state.compareBaseRef
+          : tree.baseBranch,
+      compareTargetRef:
+        state.compareTargetRef &&
+        (tree.branches.some((b) => b.ref === state.compareTargetRef) ||
+          tree.trunkCommits?.some((c) => c.sha === state.compareTargetRef))
+          ? state.compareTargetRef
+          : null,
+    })),
+
+  resolveTargetsForPair: async (base, target, autoJump = true) => {
+    const capturedRoute = get().route;
+    try {
+      const res = await api.getCompareTargets(base, target);
+      set({
+        compareTargets: res.targets || [],
+        allRoutes: res.allRoutes || [],
+        changeSummary: res.changeSummary ?? null,
+        mockAuthEnabled: !!res.mockAuthEnabled,
+        hasSavedSession: !!res.hasSavedSession,
+      });
+      if (autoJump && res.recommendedRoute) {
+        set({ route: res.recommendedRoute });
+        return res.recommendedRoute;
+      }
+      return capturedRoute;
+    } catch {
+      return capturedRoute;
+    }
+  },
+
+  selectBase: async (ref) => {
+    const target = get().compareTargetRef;
+    const surface = get().compareSurface;
+    set({ compareBaseRef: ref });
+    if (surface !== 'visual') {
+      if (target) {
+        await get().resolveTargetsForPair(ref, target, true);
+      }
+      return;
+    }
+    await useRepoStore.getState().ensureStart(ref);
+    if (target) {
+      void get().resolveTargetsForPair(ref, target, true);
+    }
+  },
+
+  selectTarget: async (ref) => {
+    const base = get().compareBaseRef;
+    const surface = get().compareSurface;
+    set({ compareTargetRef: ref });
+    if (surface !== 'visual') {
+      if (base) {
+        await get().resolveTargetsForPair(base, ref, true);
+      }
+      return;
+    }
+    await useRepoStore.getState().ensureStart(ref);
+    if (base) {
+      void get().resolveTargetsForPair(base, ref, true);
+    }
+  },
+
+  // 在全屏分支树上点选两个节点（A & B）
+  togglePick: (ref) =>
+    set((state) => {
+      if (state.compareBaseRef === ref) {
+        return { compareBaseRef: null };
+      }
+      if (state.compareTargetRef === ref) {
+        return { compareTargetRef: null };
+      }
+      if (!state.compareBaseRef) {
+        return { compareBaseRef: ref };
+      }
+      if (!state.compareTargetRef) {
+        return { compareTargetRef: ref };
+      }
+      // A 与 B 都已选时，点第三个节点直接替换 B
+      return { compareTargetRef: ref };
+    }),
+
+  enterCompare: async (baseOverride, targetOverride) => {
+    const base = baseOverride ?? get().compareBaseRef;
+    const target = targetOverride ?? get().compareTargetRef;
+    if (!base || !target) return;
+    set({ compareBaseRef: base, compareTargetRef: target, changeSummary: null });
+    useUiStore.getState().setMode('compare');
+    await get().resolveTargetsForPair(base, target, true);
+    if (get().changeSummary?.mode === 'code') {
+      set({ compareSurface: 'code' });
+      return;
+    }
+    set({ compareSurface: 'visual' });
+    const { ensureStart } = useRepoStore.getState();
+    await Promise.all([ensureStart(base), ensureStart(target)]);
+  },
+
+  quickCompareWithBase: async (branch, openAnnotate = false) => {
+    const repo = useRepoStore.getState().repo;
+    if (!repo) return;
+    // 若分支已并入主干或有明确前置对比版本，优先对比其前置版本以直接呈现改动差异
+    const base =
+      branch.aiAnalysis?.comparedToRef && branch.aiAnalysis.comparedToRef !== branch.ref
+        ? branch.aiAnalysis.comparedToRef
+        : repo.baseBranch;
+    if (openAnnotate) {
+      await storeBridge.enterAnnotate?.(base, branch.ref);
+    } else {
+      await get().enterCompare(base, branch.ref);
+    }
+  },
+
+  changeMode: (next) => {
+    if (next === 'chronicle') {
+      useUiStore.getState().setMode('chronicle');
+      return;
+    }
+    if (next === 'compare') {
+      const { compareBaseRef, compareTargetRef } = get();
+      if (compareBaseRef && compareTargetRef) {
+        void get().enterCompare(compareBaseRef, compareTargetRef);
+        return;
+      }
+      if (compareBaseRef) {
+        void useRepoStore.getState().ensureStart(compareBaseRef);
+      }
+    }
+    useUiStore.getState().setMode(next);
+  },
+
+  applyRoute: (nextRoute) => {
+    set({ route: nextRoute });
+    const mode = useUiStore.getState().mode;
+    const { compareBaseRef, compareTargetRef } = get();
+    if (mode === 'annotate' && compareBaseRef && compareTargetRef) {
+      void storeBridge.runAnnotationPair?.(compareBaseRef, compareTargetRef, false, nextRoute);
+    }
+  },
+}));
+
+registerStoreBridge({
+  syncCompareWithTree: (tree) => useCompareStore.getState().syncSelectionWithTree(tree),
+  setDefaultRoute: (route) => useCompareStore.getState().setRoute(route),
+  resetCompareSelection: (baseBranch) =>
+    useCompareStore.setState({
+      compareBaseRef: baseBranch,
+      compareTargetRef: null,
+      route: '/',
+      compareTargets: [],
+      allRoutes: [],
+      changeSummary: null,
+      compareSurface: 'visual',
+      hasSavedSession: false,
+      mockAuthEnabled: false,
+    }),
+  clearSavedSessionFlag: () => useCompareStore.getState().setHasSavedSession(false),
+  syncMockAuthEnabled: (enabled) => useCompareStore.getState().setMockAuthEnabled(enabled),
+});

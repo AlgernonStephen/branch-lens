@@ -1,0 +1,56 @@
+.bl-side-panel {
+  border-left: 1px solid var(--hair);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-side-panel {
+  background: var(--glass-bg);
+  backdrop-filter: blur(32px) saturate(200%);
+  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  border-left: 1px solid rgba(255, 255, 255, 0.68);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-side-panel {
+  border-left-color: rgba(255, 255, 255, 0.12);
+}
+
+.title-block {
+  border: 1px solid var(--rule);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.title-block > div {
+  padding: 8px 10px;
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+
+.title-block > div:nth-child(2n) {
+  border-right: 0;
+}
+
+.title-block > div:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+[data-style="glass"] .title-block {
+  border: 0;
+  gap: 8px;
+}
+
+[data-style="glass"] .title-block > div {
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  padding: 11px 13px;
+  background: var(--glass-bg-strong);
+  box-shadow:
+    0 3px 10px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+[data-style="glass"][data-theme="dark"] .title-block > div {
+  box-shadow:
+    0 3px 12px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}

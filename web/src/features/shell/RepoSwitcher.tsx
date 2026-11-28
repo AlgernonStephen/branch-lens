@@ -1,0 +1,160 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { AppConfigResponse, RepoTreeResponse } from '../../types';
+
+interface RepoSwitcherProps {
+  repo: RepoTreeResponse | null;
+  config: AppConfigResponse | null;
+  onSelectRepo: (repoPath: string) => Promise<void>;
+}
+
+export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSelectRepo }) => {
+  const [repoMenuOpen, setRepoMenuOpen] = useState(false);
+  const [customRepoPath, setCustomRepoPath] = useState('');
+  const [switchingRepo, setSwitchingRepo] = useState(false);
+  const [switchingPath, setSwitchingPath] = useState<string | null>(null);
+  const [repoSwitchError, setRepoSwitchError] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setRepoMenuOpen(false);
+      }
+    };
+    const keyHandler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRepoMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    window.addEventListener('keydown', keyHandler);
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      window.removeEventListener('keydown', keyHandler);
+    };
+  }, []);
+
+  const handleSwitchRepo = async (targetPath: string) => {
+    const trimmed = targetPath.trim();
+    if (!trimmed || switchingRepo) return;
+    setSwitchingRepo(true);
+    setSwitchingPath(trimmed);
+    setRepoSwitchError(null);
+    try {
+      await onSelectRepo(trimmed);
+      setCustomRepoPath('');
+      setRepoMenuOpen(false);
+    } catch (err) {
+      setRepoSwitchError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSwitchingRepo(false);
+      setSwitchingPath(null);
+    }
+  };
+
+  return (
+    <div className="relative min-w-0" ref={menuRef}>
+      <button
+        type="button"
+        onClick={() => setRepoMenuOpen((v) => !v)}
+        className="bl-pill-action text-[13.5px] font-medium flex items-center gap-1.5 max-w-[150px] xl:max-w-[185px]"
+        title={repo?.repoPath || '切换项目'}
+      >
+        <span className="truncate">{repo ? repo.repoName : '选择仓库'}</span>
+        <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+          ▾
+        </span>
+      </button>
+
+      {repoMenuOpen && (
+        <div className="bl-popover absolute left-0 top-10 w-[420px] max-w-[calc(100vw-32px)] p-4 z-50">
+          <div className="flex items-baseline justify-between mb-3">
+            <span className="caps">切换本地仓库</span>
+            {repo && (
+              <span className="mono text-xs" style={{ color: 'var(--muted)' }}>
+                {repo.framework} · {repo.packageManager}
+              </span>
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSwitchRepo(customRepoPath);
+            }}
+            className="flex items-center gap-2 mb-4"
+          >
+            <input
+              type="text"
+              value={customRepoPath}
+              onChange={(e) => setCustomRepoPath(e.target.value)}
+              placeholder="/Users/.../my-vite-app"
+              className="sheet-input flex-1 h-9 text-xs mono"
+            />
+            <button
+              type="submit"
+              disabled={switchingRepo || !customRepoPath.trim()}
+              className="sheet-btn sheet-btn-primary shrink-0"
+            >
+              打开 →
+            </button>
+          </form>
+
+          {repoSwitchError && (
+            <div
+              className="mb-3 px-3 py-2 text-xs rounded-lg"
+              style={{
+                color: 'var(--redline, var(--accent))',
+                background: 'var(--redline-soft, var(--accent-soft))',
+              }}
+            >
+              切换失败：{repoSwitchError}
+            </div>
+          )}
+
+          {config && config.recentRepos.length > 0 && (
+            <div>
+              <div className="caps mb-2">最近打开</div>
+              <div style={{ borderTop: '1px solid var(--hair)' }}>
+                {config.recentRepos.map((item) => {
+                  const active = repo?.repoPath === item.path;
+                  const isSwitchingThis = switchingPath === item.path;
+                  return (
+                    <button
+                      key={item.path}
+                      type="button"
+                      disabled={switchingRepo}
+                      onClick={() => void handleSwitchRepo(item.path)}
+                      className="w-full text-left py-2.5 flex items-baseline justify-between gap-3 hover:underline underline-offset-4 disabled:opacity-60"
+                      style={{ borderBottom: '1px solid var(--hair)' }}
+                      title={item.path}
+                    >
+                      <div className="min-w-0">
+                        <div
+                          className="text-[13.5px] truncate"
+                          style={{ fontWeight: active || isSwitchingThis ? 600 : 450 }}
+                        >
+                          {item.name}
+                        </div>
+                        <div className="mono text-[11px] truncate" style={{ color: 'var(--faint)' }}>
+                          {item.path}
+                        </div>
+                      </div>
+                      {isSwitchingThis ? (
+                        <span className="mono text-[11px] shrink-0" style={{ color: 'var(--accent)' }}>
+                          切换中…
+                        </span>
+                      ) : active ? (
+                        <span className="mono text-[11px] shrink-0" style={{ color: 'var(--accent)' }}>
+                          当前
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

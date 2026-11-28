@@ -1,0 +1,808 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../../api';
+import { useRepoStore, useUiStore } from '../../stores';
+import type { AppConfigResponse } from '../../types';
+import { SettingsModal } from './SettingsModal';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!;
+  setter.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
+  return {
+    activeRepoPath: '/tmp/demo',
+    recentRepos: [],
+    repoConfig: {
+      devCommand: 'npm run dev -- --port {port}',
+      baseBranch: 'main',
+      maxConcurrentInstances: 4,
+    },
+    ai: {
+      provider: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      model: 'gemini-2.5-flash',
+      hasApiKey: true,
+      apiKeyMasked: 'AIza****7890',
+      autoAnalyzeNewBranches: true,
+    },
+    chromePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    ...overrides,
+  };
+}
+
+describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(api, 'getDoctor').mockResolvedValue({
+      platform: 'darwin',
+      version: '0.2.0',
+      cwd: '/tmp/demo',
+      cwdIsGitRepo: true,
+      cwdRepoPath: '/tmp/demo',
+      activeRepoPath: '/tmp/demo',
+      checks: [
+        { id: 'node', status: 'ok', detail: 'Node.js 22.14.0' },
+        { id: 'git', status: 'ok', detail: 'git version 2.47.0' },
+        { id: 'packageManager', status: 'ok', detail: 'npm 10.9.0' },
+        { id: 'chrome', status: 'ok', detail: '已找到浏览器' },
+        { id: 'codex', status: 'warn', detail: '未找到 Codex CLI', fixCommand: 'npm i -g @openai/codex' },
+        { id: 'ai', status: 'ok', detail: 'AI 已配置，当前服务为 gemini。' },
+        { id: 'repo', status: 'ok', detail: '当前仓库为 /tmp/demo' },
+      ],
+    });
+    vi.spyOn(api, 'getHealth').mockResolvedValue({
+      ok: true,
+      name: 'branch-lens',
+      version: '0.2.0',
+      pid: 24680,
+      port: 4950,
+      startedAt: '2026-11-28T00:00:00.000Z',
+      dataHome: '/Users/dev/.branch-lens',
+      activeRepoPath: '/tmp/demo',
+      apiLevel: 1,
+      host: 'browser',
+    });
+    vi.spyOn(api, 'getCodexSessions').mockResolvedValue({
+      available: true,
+      codexHome: '/tmp/.codex',
+      repoPath: '/tmp/demo',
+      matchedProjects: [{ id: 'proj-1', name: 'branch-lens', roots: ['/tmp/demo'], matchedCurrentRepo: true }],
+      allProjects: [{ id: 'proj-1', name: 'branch-lens', roots: ['/tmp/demo'], matchedCurrentRepo: true }],
+      sessions: [
+        {
+          id: 'sess-history-1',
+          title: '修好顶栏布局与分支树性能',
+          cwd: '/tmp/demo',
+          projectId: 'proj-1',
+          projectName: 'branch-lens',
+          gitBranch: 'dev/agent-integration',
+          updatedAt: '2026-11-27T06:00:00.000Z',
+          matchedCurrentRepo: true,
+        },
+      ],
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    useRepoStore.setState({
+      config: makeConfig(),
+      repo: null,
+      booting: false,
+      instances: {},
+      refreshing: false,
+      cleaning: false,
+    });
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'ai' });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('切换 Tab 不会丢失其他 Tab 中未保存的输入，保存时统一收集 AI 与 Repo 全部字段', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockImplementation(async (body) => ({
+      ...makeConfig(),
+      ai: {
+        ...makeConfig().ai,
+        model: body.ai?.model || 'gemini-2.5-flash',
+      },
+      repoConfig: body.repoConfig || {},
+    }));
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    // 1. 在 AI Tab 修改模型名，不填新 apiKey（保持 undefined）
+    const modelInput = container.querySelector('input[placeholder="gemini-2.5-flash"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(modelInput, 'gemini-2.5-pro');
+    });
+
+    // 2. 切到 Repo Tab 修改启动命令和最大实例数
+    const repoTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '项目启动参数',
+    )!;
+    await act(async () => {
+      repoTabBtn.click();
+    });
+
+    const devCmdInput = container.querySelector(
+      'input[placeholder="npx vite --port {port} --host 127.0.0.1 --strictPort"]',
+    ) as HTMLInputElement;
+    const maxInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(devCmdInput, 'pnpm dev --port {port}');
+      setInputValue(maxInput, '6');
+    });
+
+    // 3. 切到本机环境 Tab，再切回 AI Tab，确认之前在 AI Tab 和 Repo Tab 的输入都未丢失
+    const envTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '本机环境',
+    )!;
+    const aiTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'AI 批注模型',
+    )!;
+    await act(async () => {
+      envTabBtn.click();
+    });
+    await act(async () => {
+      aiTabBtn.click();
+    });
+    expect(modelInput.value).toBe('gemini-2.5-pro');
+
+    // 4. 提交保存，断言同时携带 AI 与 Repo 修改，且未改 Key 时不包含 apiKey 字段
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    const payload = updateSpy.mock.calls[0][0];
+    expect(payload.ai?.model).toBe('gemini-2.5-pro');
+    expect('apiKey' in (payload.ai ?? {})).toBe(false);
+    expect(payload.repoConfig?.devCommand).toBe('pnpm dev --port {port}');
+    expect(payload.repoConfig?.maxConcurrentInstances).toBe(6);
+  });
+
+  it('API Key 清空提交空字符串、输入新 Key 提交新值并在保存后清空输入框，支持连通测试', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    const testAiSpy = vi
+      .spyOn(api, 'testAi')
+      .mockResolvedValue({ ok: true, provider: 'gemini', model: 'gemini-2.5-flash', latencyMs: 120 });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    // 显示脱敏 Key
+    expect(container.textContent).toContain('已存 AIza****7890');
+
+    // 场景 A：点击“清除”后提交 → apiKey: ''
+    const clearBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '清除',
+    )!;
+    await act(async () => {
+      clearBtn.click();
+    });
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        ai: expect.objectContaining({ apiKey: '' }),
+      }),
+    );
+
+    // 场景 B：输入新 Key → 测试连通 → 保存提交新 Key 且保存后清空输入框
+    const keyInput = container.querySelector('input[type="password"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(keyInput, 'AIza-fresh-key-999');
+    });
+
+    const testBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '测试连通',
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    expect(testAiSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'gemini', apiKey: 'AIza-fresh-key-999' }),
+    );
+    expect(container.textContent).toContain('✓ 连通成功 · gemini-2.5-flash (120ms)');
+
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        ai: expect.objectContaining({ apiKey: 'AIza-fresh-key-999' }),
+      }),
+    );
+    expect(keyInput.value).toBe('');
+  });
+
+  it('隐藏 Tab 中存在无效输入时，点击保存按钮自动切回对应 Tab 并聚焦该字段且不调用保存接口', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const repoTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '项目启动参数',
+    )!;
+    const aiTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'AI 批注模型',
+    )!;
+
+    // 切到项目启动参数 Tab 填入超出 max=8 的值 9
+    await act(async () => {
+      repoTabBtn.click();
+    });
+    const maxInput = container.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(maxInput, '9');
+    });
+
+    // 切回 AI Tab 并真实点击“保存配置”提交按钮
+    await act(async () => {
+      aiTabBtn.click();
+    });
+    expect(aiTabBtn.getAttribute('aria-selected')).toBe('true');
+
+    const saveBtn = Array.from(container.querySelectorAll('button[type="submit"]'))[0] as HTMLButtonElement;
+    await act(async () => {
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(repoTabBtn.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(maxInput);
+  });
+
+  it('Agent（Codex）区块默认 gpt-6.2-astra 与 high 推理强度，支持配置 codexModel、codexReasoningEffort、并发与超时并提交', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    // 默认不传 agent 字段，验证默认值升级为 gpt-6.2-astra + high
+    useRepoStore.setState({
+      config: makeConfig({ agent: undefined }),
+    });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Agent（Codex）',
+    )!;
+    await act(async () => {
+      agentTabBtn.click();
+    });
+
+    const modelInput = container.querySelector('#bl-agent-codex-model') as HTMLInputElement;
+    const concInput = container.querySelector('#bl-agent-max-concurrent') as HTMLInputElement;
+    const timeoutInput = container.querySelector('#bl-agent-timeout-min') as HTMLInputElement;
+    const highEffortBtn = container.querySelector(
+      '[data-reasoning-effort="high"]',
+    ) as HTMLButtonElement;
+    const xhighEffortBtn = container.querySelector(
+      '[data-reasoning-effort="xhigh"]',
+    ) as HTMLButtonElement;
+
+    const agentSection = container.querySelector('[data-settings-tab="agent"]')!;
+    const expectedPresets = [
+      'gpt-6.2-astra',
+      'gpt-6.2-sol',
+      'gpt-6.1-terra',
+      'gpt-6.1-sol',
+      'gpt-6-astra',
+      'gpt-6-sol',
+      'gpt-6-luna',
+    ];
+    for (const preset of expectedPresets) {
+      const btn = Array.from(agentSection.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === preset,
+      );
+      expect(btn, `预设模型按钮 ${preset} 应存在`).toBeDefined();
+    }
+    expect(agentSection.textContent).not.toContain('gpt-5-codex');
+    expect(
+      Array.from(agentSection.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'o3'),
+    ).toBeUndefined();
+
+    expect(modelInput.value).toBe('gpt-6.2-astra');
+    expect(highEffortBtn.getAttribute('aria-checked')).toBe('true');
+
+    await act(async () => {
+      setInputValue(modelInput, 'gpt-6.2-custom');
+      xhighEffortBtn.click();
+      setInputValue(concInput, '4');
+      setInputValue(timeoutInput, '30');
+    });
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent: {
+          codexModel: 'gpt-6.2-custom',
+          codexReasoningEffort: 'xhigh',
+          maxConcurrentTasks: 4,
+          timeoutMinutes: 30,
+        },
+      }),
+    );
+  });
+
+  it('项目启动参数页支持配置双保险免登录与 routeParams，且 autoLogin.url 留空时不发送 autoLogin', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const repoTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '项目启动参数',
+    )!;
+    await act(async () => {
+      repoTabBtn.click();
+    });
+
+    const presetStorage = container.querySelector(
+      'textarea[aria-label="预置 localStorage"]',
+    ) as HTMLTextAreaElement;
+    const autoUrl = container.querySelector(
+      'input[aria-label="自动登录接口路径"]',
+    ) as HTMLInputElement;
+    const autoBody = container.querySelector(
+      'input[aria-label="自动登录请求体 JSON"]',
+    ) as HTMLInputElement;
+    const autoTokenPath = container.querySelector(
+      'input[aria-label="Token JSON 路径"]',
+    ) as HTMLInputElement;
+    const autoStorageKey = container.querySelector(
+      'input[aria-label="写入 localStorage 键名"]',
+    ) as HTMLInputElement;
+    const mockToggle = container.querySelector(
+      'input[aria-label="启用 Mock 免登模式"]',
+    ) as HTMLInputElement;
+    const mockPaths = container.querySelector(
+      'input[aria-label="自定义鉴权探针路径"]',
+    ) as HTMLInputElement;
+    const mockUser = container.querySelector(
+      'textarea[aria-label="Mock 用户信息 JSON"]',
+    ) as HTMLTextAreaElement;
+    const routeParams = container.querySelector(
+      'textarea[aria-label="参数化路由默认参数"]',
+    ) as HTMLTextAreaElement;
+
+    // 场景 1：autoLogin.url 为空但填了其他免登与 routeParams 字段 → 不发送 autoLogin
+    await act(async () => {
+      setInputValue(presetStorage, 'token=demo-tok\nrole=admin');
+      mockToggle.click();
+      setInputValue(mockPaths, '/api/auth/me, /api/user/profile');
+      setInputValue(mockUser, '{"id":1,"name":"Demo"}');
+      setInputValue(routeParams, 'id=42\n/orders/:id=/orders/42');
+    });
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    const firstPayload = updateSpy.mock.calls[0][0];
+    expect(firstPayload.repoConfig?.routeParams).toEqual({
+      id: '42',
+      '/orders/:id': '/orders/42',
+    });
+    expect(firstPayload.repoConfig?.auth).toEqual({
+      mockAuthEnabled: true,
+      mockAuthPaths: ['/api/auth/me', '/api/user/profile'],
+      mockUserJson: '{"id":1,"name":"Demo"}',
+      presetLocalStorage: { token: 'demo-tok', role: 'admin' },
+    });
+    expect(firstPayload.repoConfig?.auth?.autoLogin).toBeUndefined();
+
+    // 场景 2：填写 autoLogin.url 后提交 → 完整组装 auth.autoLogin
+    await act(async () => {
+      setInputValue(autoUrl, '/api/auth/login');
+      setInputValue(autoBody, '{"username":"demo","password":"secret"}');
+      setInputValue(autoTokenPath, 'data.token');
+      setInputValue(autoStorageKey, 'auth_token');
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    const secondPayload = updateSpy.mock.calls[1][0];
+    expect(secondPayload.repoConfig?.auth?.autoLogin).toEqual({
+      url: '/api/auth/login',
+      bodyJson: '{"username":"demo","password":"secret"}',
+      tokenPath: 'data.token',
+      storageKey: 'auth_token',
+    });
+  });
+
+  it('REQ-005 差异说明来源策略、本机 codex-agent 免 Key 连通测试、一键复制联动规范与重开回显', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const savedCfg = makeConfig({
+      ai: {
+        provider: 'codex-agent',
+        baseUrl: '',
+        model: '',
+        hasApiKey: false,
+        apiKeyMasked: '',
+        autoAnalyzeNewBranches: true,
+        explainSourceMode: 'agent-only',
+      },
+      agent: {
+        codexModel: 'gpt-6.2-astra',
+        codexReasoningEffort: 'high',
+        maxConcurrentTasks: 2,
+        timeoutMinutes: 15,
+      },
+    });
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(savedCfg);
+    const testAiSpy = vi.spyOn(api, 'testAi').mockResolvedValue({
+      ok: true,
+      provider: 'codex-agent',
+      model: 'gpt-6.2-astra',
+      latencyMs: 88,
+    });
+
+    useRepoStore.setState({
+      config: makeConfig({
+        ai: {
+          provider: 'gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com',
+          model: 'gemini-2.5-flash',
+          hasApiKey: false,
+          apiKeyMasked: '',
+          autoAnalyzeNewBranches: true,
+        },
+        agent: {
+          codexModel: 'gpt-6.2-astra',
+          codexReasoningEffort: 'high',
+          maxConcurrentTasks: 2,
+          timeoutMinutes: 15,
+        },
+      }),
+    });
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'ai', toasts: [] });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    // 1. 默认选中 agent-first，且展示 REQ-007 双层主标题与副标签，支持切换到 agent-only 与 builtin
+    const agentFirstBtn = container.querySelector('[data-explain-source-mode="agent-first"]') as HTMLButtonElement;
+    const agentOnlyBtn = container.querySelector('[data-explain-source-mode="agent-only"]') as HTMLButtonElement;
+    const builtinBtn = container.querySelector('[data-explain-source-mode="builtin"]') as HTMLButtonElement;
+    expect(agentFirstBtn.getAttribute('aria-checked')).toBe('true');
+    expect(agentFirstBtn.textContent).toContain('外部 Agent 优先');
+    expect(agentFirstBtn.textContent).toContain('推荐');
+    expect(agentOnlyBtn.textContent).toContain('仅外部 Agent');
+    expect(agentOnlyBtn.textContent).toContain('零 API');
+    expect(builtinBtn.textContent).toContain('仅内置引擎');
+    expect(builtinBtn.textContent).toContain('API / 本地');
+
+    await act(async () => {
+      builtinBtn.click();
+    });
+    expect(builtinBtn.getAttribute('aria-checked')).toBe('true');
+
+    await act(async () => {
+      agentOnlyBtn.click();
+    });
+    expect(agentOnlyBtn.getAttribute('aria-checked')).toBe('true');
+
+    // 2. 选择本机 Codex Agent：隐藏 Base URL 与 API Key 输入框，免 Key 直接测试连通
+    const codexProviderBtn = container.querySelector('[data-ai-provider="codex-agent"]') as HTMLButtonElement;
+    await act(async () => {
+      codexProviderBtn.click();
+    });
+    expect(container.querySelector('[data-codex-agent-panel="true"]')).not.toBeNull();
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+
+    const testBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '测试连通',
+    ) as HTMLButtonElement;
+    expect(testBtn).toBeDefined();
+    expect(testBtn.disabled).toBe(false);
+
+    await act(async () => {
+      testBtn.click();
+      await Promise.resolve();
+    });
+    expect(testAiSpy).toHaveBeenCalledWith({
+      provider: 'codex-agent',
+      model: 'gpt-6.2-astra',
+    });
+    expect(container.textContent).toContain('✓ 连通成功 · gpt-6.2-astra (88ms)');
+
+    // 3. 点击「一键复制 Agent 联动规范」写入剪贴板并弹出 Toast
+    const copyGuideBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('一键复制 Agent 联动规范'),
+    ) as HTMLButtonElement;
+    expect(copyGuideBtn).toBeDefined();
+    await act(async () => {
+      copyGuideBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledTimes(1);
+    expect(writeTextMock.mock.calls[0][0]).toContain('submit_branch_report');
+    expect(writeTextMock.mock.calls[0][0]).toContain('branch-lens report submit');
+    expect(useUiStore.getState().toasts.some((t) => t.title.includes('已复制 Agent 联动规范'))).toBe(true);
+
+    // 4. 保存提交包含 provider: 'codex-agent' 与 explainSourceMode: 'agent-only'
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ai: expect.objectContaining({
+          provider: 'codex-agent',
+          explainSourceMode: 'agent-only',
+        }),
+      }),
+    );
+
+    // 5. 关闭并重新打开弹窗，验证 codex-agent 与 agent-only 准确回显不丢失
+    await act(async () => {
+      useUiStore.setState({ settingsOpen: false });
+    });
+    await act(async () => {
+      useRepoStore.setState({ config: savedCfg });
+      useUiStore.setState({ settingsOpen: true, settingsTab: 'ai' });
+    });
+    expect(
+      container.querySelector('[data-ai-provider="codex-agent"]')?.getAttribute('data-active'),
+    ).toBe('true');
+    expect(
+      container.querySelector('[data-explain-source-mode="agent-only"]')?.getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it('REQ-006 Agent（Codex）支持切换关联模式（分叉继承 / 直接续接 / 清空独立）并保存默认 Codex 项目与历史对话', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Agent（Codex）',
+    )!;
+    await act(async () => {
+      agentTabBtn.click();
+    });
+
+    const agentSection = container.querySelector('[data-settings-tab="agent"]')!;
+    expect(agentSection.textContent).toContain('匹配项目：branch-lens');
+
+    // 切到「分叉继承」并从下拉列表选中历史对话
+    const forkBtn = Array.from(agentSection.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('分叉继承'),
+    )!;
+    await act(async () => {
+      forkBtn.click();
+    });
+    expect(agentSection.textContent).toContain('thread/fork');
+    expect(agentSection.textContent).not.toContain('codex exec fork');
+
+    const sessionSelect = agentSection.querySelector(
+      'select[aria-label="关联 Codex 对话"]',
+    ) as HTMLSelectElement;
+    expect(sessionSelect).not.toBeNull();
+    await act(async () => {
+      sessionSelect.value = 'sess-history-1';
+      sessionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // 切到「直接续接」并提交保存
+    const resumeBtn = Array.from(agentSection.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('直接续接'),
+    )!;
+    await act(async () => {
+      resumeBtn.click();
+    });
+    expect(agentSection.textContent).toContain('thread/resume');
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        repoConfig: expect.objectContaining({
+          codexSessionMode: 'resume',
+          codexSessionId: 'sess-history-1',
+          codexSessionTitle: '修好顶栏布局与分支树性能',
+        }),
+      }),
+    );
+
+    // 切回「独立新会话」提交应清空关联会话 ID 与标题
+    const newBtn = Array.from(agentSection.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('独立新会话'),
+    )!;
+    await act(async () => {
+      newBtn.click();
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        repoConfig: expect.objectContaining({
+          codexSessionMode: 'new',
+          codexSessionId: '',
+          codexSessionTitle: '',
+        }),
+      }),
+    );
+  });
+
+  it('REQ-009 本机环境 Tab 集成 7 项自检清单与复检，且隐藏底部保存配置按钮', async () => {
+    const doctorSpy = vi.spyOn(api, 'getDoctor');
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const envTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '本机环境',
+    )!;
+    await act(async () => {
+      envTabBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(doctorSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('button[type="submit"]')).toBeNull();
+    const envSection = container.querySelector('[data-settings-tab="env"]')!;
+    expect(envSection.querySelectorAll('[data-doctor-check]')).toHaveLength(7);
+
+    // 快捷跳转到 Agent 设置 Tab
+    const jumpAgentBtn = envSection.querySelector('[data-doctor-settings="agent"]') as HTMLButtonElement;
+    expect(jumpAgentBtn).not.toBeNull();
+    await act(async () => {
+      jumpAgentBtn.click();
+    });
+    expect(useUiStore.getState().settingsTab).toBe('agent');
+    expect(container.querySelector('button[type="submit"]')).not.toBeNull();
+  });
+
+  it('REQ-009 新增「关于」Tab 展示版本/数据目录/端口/宿主、隐藏保存按钮，并完整处理 npm 更新检查各状态', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ version: '0.3.0' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ version: '0.2.0' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+      .mockRejectedValueOnce(new Error('network offline'));
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const aboutTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '关于',
+    )!;
+    expect(aboutTabBtn).toBeDefined();
+
+    await act(async () => {
+      aboutTabBtn.click();
+      await Promise.resolve();
+    });
+
+    // 关于 Tab 不显示「保存配置」按钮
+    expect(container.querySelector('button[type="submit"]')).toBeNull();
+    expect(container.querySelector('[data-testid="about-field-version"]')?.textContent).toContain('v0.2.0');
+    expect(container.querySelector('[data-testid="about-field-port"]')?.textContent).toContain('4950');
+    expect(container.querySelector('[data-testid="about-field-host"]')?.textContent).toContain('browser');
+    expect(container.querySelector('[data-testid="about-field-data-home"]')?.textContent).toContain(
+      '/Users/dev/.branch-lens',
+    );
+
+    const checkBtn = container.querySelector('[data-testid="about-check-update-btn"]') as HTMLButtonElement;
+
+    // 1. 发现新版本 0.3.0 + 复制 npx branch-lens@latest
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://registry.npmjs.org/branch-lens/latest',
+      expect.objectContaining({ headers: { Accept: 'application/json' } }),
+    );
+    const statusBox = container.querySelector('[data-testid="about-update-status"]')!;
+    expect(statusBox.textContent).toContain('发现新版本 v0.3.0');
+    expect(statusBox.textContent).toContain('npx branch-lens@latest');
+
+    const copyUpgradeBtn = container.querySelector(
+      '[data-testid="about-copy-upgrade-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      copyUpgradeBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('npx branch-lens@latest');
+    expect(copyUpgradeBtn.textContent).toContain('已复制');
+
+    // 2. 已是最新版本 0.2.0
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain(
+      '当前已是最新版本',
+    );
+
+    // 3. 404 未发布友好提示
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain('404');
+
+    // 4. 离线/网络异常友好提示
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain(
+      '无法连接 npm 仓库',
+    );
+  });
+});

@@ -1,0 +1,35 @@
+import { analysisApi } from './analysis';
+import { annotateApi } from './annotate';
+import { branchesApi } from './branches';
+import { chronicleApi } from './chronicle';
+import { configApi } from './config';
+import { instancesApi } from './instances';
+import { repoApi } from './repo';
+import { snapshotsApi } from './snapshots';
+import { tasksApi } from './tasks';
+
+export { ApiError, request } from './client';
+export { subscribeEvents } from './events';
+export {
+  analysisApi,
+  annotateApi,
+  branchesApi,
+  chronicleApi,
+  configApi,
+  instancesApi,
+  repoApi,
+  snapshotsApi,
+  tasksApi,
+};
+
+export const api = {
+  ...configApi,
+  ...repoApi,
+  ...chronicleApi,
+  ...instancesApi,
+  ...annotateApi,
+  ...snapshotsApi,
+  ...analysisApi,
+  ...branchesApi,
+  ...tasksApi,
+};

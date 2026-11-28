@@ -1,0 +1,599 @@
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
+import {
+  VIEWPORT_PRESETS,
+  useRepoStore,
+  useTaskStore,
+  useUiStore,
+  writeStoredCodeDiffMode,
+  type CodeDiffDisplayMode,
+  type CompareSurface,
+  type ViewportPreset,
+} from '../../stores';
+import type {
+  BranchNode,
+  CompareTarget,
+  CompareTargetsResponse,
+  DiscoveredPageRoute,
+  PreviewInstance,
+  ResponsiveViewportSpec,
+} from '../../types';
+import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
+
+const LazyCodeDiffStage = React.lazy(() =>
+  import('./CodeDiffStage').then((m) => ({ default: m.CodeDiffStage })),
+);
+const LazyResponsiveMatrixStage = React.lazy(() =>
+  import('./ResponsiveMatrixStage').then((m) => ({ default: m.ResponsiveMatrixStage })),
+);
+import { LiveDiffPanel } from './LiveDiffPanel';
+import { PickedElementsTray } from './PickedElementsTray';
+import { ViewportRuler } from './ViewportRuler';
+import { useElementPicker, type PickedElementEntry } from './hooks/useElementPicker';
+import { useFrameBridge, type FrameSlot } from './hooks/useFrameBridge';
+import { useScrollSync } from './hooks/useScrollSync';
+import { useSessionCapture } from './hooks/useSessionCapture';
+import { useSpotlight } from './hooks/useSpotlight';
+import { buildFrameUrl } from './lib/buildFrameUrl';
+import { computeLiveDiffs } from './lib/computeLiveDiffs';
+import { resolveNonLoginTargetRoute } from './lib/loginRoute';
+import { StageCanvas } from './views/StageCanvas';
+import { computeHiddenSlots } from './views/stageLayout';
+
+export type { CompareViewMode };
+
+interface CompareStageProps {
+  branches: BranchNode[];
+  instances: Record<string, PreviewInstance>;
+  baseRef: string | null;
+  targetRef: string | null;
+  compareSurface?: CompareSurface;
+  codeDiffMode?: CodeDiffDisplayMode;
+  changeSummary?: CompareTargetsResponse['changeSummary'] | null;
+  onCompareSurfaceChange?: (surface: CompareSurface) => void;
+  onCodeDiffModeChange?: (mode: CodeDiffDisplayMode) => void;
+  onOpenBackendDiff?: (mode: CodeDiffDisplayMode) => void;
+  route: string;
+  onRouteChange: (route: string) => void;
+  compareTargets: CompareTarget[];
+  allRoutes?: DiscoveredPageRoute[];
+  routeParams?: Record<string, string>;
+  onSaveRouteParams?: (patch: Record<string, string>) => Promise<void> | void;
+  mockAuthEnabled?: boolean;
+  onToggleMockAuth?: (next: boolean) => Promise<void> | void;
+  canAutoLogin?: boolean;
+  onAutoLogin?: () => Promise<void> | void;
+  sessionSyncVersion?: number;
+  hasSavedSession: boolean;
+  onSessionSaved: () => void;
+  onClearSession: () => void;
+  viewport: ViewportPreset;
+  onViewportChange: (v: ViewportPreset) => void;
+  onBaseChange: (ref: string) => void;
+  onTargetChange: (ref: string) => void;
+  onSwap: () => void;
+  onRetryStart: (ref: string) => void;
+  onGoAnnotate: () => void;
+  onOpenPrDraft?: () => void;
+  onBackToTree: () => void;
+  onOpenLogs: () => void;
+}
+
+export const CompareStage: React.FC<CompareStageProps> = ({
+  branches,
+  instances,
+  baseRef,
+  targetRef,
+  compareSurface = 'visual',
+  codeDiffMode,
+  changeSummary,
+  onCompareSurfaceChange,
+  onCodeDiffModeChange,
+  onOpenBackendDiff,
+  route,
+  onRouteChange,
+  compareTargets,
+  allRoutes,
+  routeParams,
+  onSaveRouteParams,
+  mockAuthEnabled,
+  onToggleMockAuth,
+  canAutoLogin,
+  onAutoLogin,
+  sessionSyncVersion,
+  hasSavedSession,
+  onSessionSaved,
+  onClearSession,
+  viewport,
+  onViewportChange,
+  onBaseChange,
+  onTargetChange,
+  onSwap,
+  onRetryStart,
+  onGoAnnotate,
+  onOpenPrDraft,
+  onBackToTree,
+  onOpenLogs,
+}) => {
+  const [viewMode, setViewMode] = useState<CompareViewMode>('split');
+  const [sliderPos, setSliderPos] = useState(50);
+  const [opacity, setOpacity] = useState(50);
+  const [draggingSlider, setDraggingSlider] = useState(false);
+  const [holdingOriginal, setHoldingOriginal] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [syncEnabled, setSyncEnabled] = useState(true);
+  const [mockAuthBusy, setMockAuthBusy] = useState(false);
+  const [autoLoginBusy, setAutoLoginBusy] = useState(false);
+  const [localCodeDiffMode, setLocalCodeDiffMode] = useState<CodeDiffDisplayMode | undefined>(
+    undefined,
+  );
+  const effectiveCodeDiffMode = codeDiffMode ?? localCodeDiffMode;
+
+  const sliderContainerRef = useRef<HTMLDivElement>(null);
+  const iframeARef = useRef<HTMLIFrameElement>(null);
+  const iframeBRef = useRef<HTMLIFrameElement>(null);
+
+  const baseInst = baseRef ? instances[baseRef] : undefined;
+  const targetInst = targetRef ? instances[targetRef] : undefined;
+  const baseLabel = branches.find((b) => b.ref === baseRef)?.label || baseRef || '未选择';
+  const targetLabel = branches.find((b) => b.ref === targetRef)?.label || targetRef || '未选择';
+
+  const trustedBasePreviewUrl = baseInst?.status === 'ready' ? baseInst.previewUrl : null;
+  const trustedTargetPreviewUrl = targetInst?.status === 'ready' ? targetInst.previewUrl : null;
+  const baseInstanceId = baseInst?.status === 'ready' ? baseInst.id : null;
+  const targetInstanceId = targetInst?.status === 'ready' ? targetInst.id : null;
+  const baseUrl = buildFrameUrl(trustedBasePreviewUrl, route, reloadNonce, 'a');
+  const targetUrl = buildFrameUrl(trustedTargetPreviewUrl, route, reloadNonce, 'b');
+  const hiddenSlots = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
+  const anySlotHidden = hiddenSlots.a || hiddenSlots.b;
+
+  const bridgeA = useFrameBridge(iframeARef, 'a', baseUrl, route, hiddenSlots.a);
+  const bridgeB = useFrameBridge(iframeBRef, 'b', targetUrl, route, hiddenSlots.b);
+  const { post: postA, rescan: rescanA, resetSnapshot: resetSnapshotA } = bridgeA;
+  const { post: postB, rescan: rescanB, resetSnapshot: resetSnapshotB } = bridgeB;
+
+  const liveDiffs = useMemo(
+    () => computeLiveDiffs(bridgeA.snapshot, bridgeB.snapshot),
+    [bridgeA.snapshot, bridgeB.snapshot],
+  );
+  const isOnLoginScreen = !!(bridgeA.snapshot?.isLoginLike || bridgeB.snapshot?.isLoginLike);
+
+  const postToFrame = useCallback(
+    (slot: FrameSlot, payload: Record<string, unknown>) => {
+      if (slot === 'a') postA(payload);
+      else postB(payload);
+    },
+    [postA, postB],
+  );
+
+  const triggerDomRescan = useCallback(() => {
+    if (!hiddenSlots.a) rescanA();
+    if (!hiddenSlots.b) rescanB();
+  }, [rescanA, rescanB, hiddenSlots.a, hiddenSlots.b]);
+
+  const { spotlightEnabled, activeDiffIdx, toggleSpotlight, resetActiveDiff, focusDiffSpot } =
+    useSpotlight(liveDiffs, postToFrame, anySlotHidden);
+
+  const {
+    picking,
+    canPick,
+    pickedItems,
+    stopPicking,
+    togglePicking,
+    removePicked,
+    clearPicked,
+  } = useElementPicker({
+    iframeARef,
+    iframeBRef,
+    basePreviewUrl: trustedBasePreviewUrl,
+    targetPreviewUrl: trustedTargetPreviewUrl,
+    baseInstanceId,
+    targetInstanceId,
+    baseRef,
+    targetRef,
+    route,
+    reloadNonce,
+    hiddenSlots,
+    postToFrame,
+  });
+
+  const handleSendPickedToCodex = useCallback(
+    (entries: PickedElementEntry[]) => {
+      if (entries.length === 0 || entries.some((e) => e.sourceVerifying)) return;
+      stopPicking();
+      const repoBranches = useRepoStore.getState().repo?.branches ?? [];
+      const currentNonWorkingBranch =
+        branches.find((b) => b.isCurrent && !b.isWorkingTree)?.ref ||
+        repoBranches.find((b) => b.isCurrent && !b.isWorkingTree)?.ref ||
+        '';
+      const nonWorking = (ref: string | null | undefined) =>
+        ref && ref !== '__working__' ? ref : null;
+
+      const entryRef = (e: PickedElementEntry) => (e.slot === 'a' ? baseRef : targetRef) || e.ref;
+      const hasDetachedWorkingEntry =
+        !currentNonWorkingBranch && entries.some((e) => entryRef(e) === '__working__');
+
+      const uniqueSlots = new Set(entries.map((e) => e.slot));
+      let sourceRef = '';
+      let requireExplicitSourceRef = false;
+      let compareWith: string | undefined;
+
+      if (hasDetachedWorkingEntry) {
+        // 含游离工作区（detached HEAD）条目时强制显式选择基准分支，绝不静默回退另一侧对比分支或 baseBranch
+        sourceRef = '';
+        requireExplicitSourceRef = true;
+        compareWith = nonWorking(targetRef) || nonWorking(baseRef) || undefined;
+      } else if (uniqueSlots.size === 1) {
+        const onlySlot = entries[0].slot;
+        const rawSlotRef = entryRef(entries[0]);
+        const otherSlotRef = onlySlot === 'a' ? targetRef : baseRef;
+        sourceRef = rawSlotRef === '__working__' ? currentNonWorkingBranch : rawSlotRef || '';
+        const safeOther = nonWorking(otherSlotRef);
+        if (safeOther && safeOther !== sourceRef) {
+          compareWith = safeOther;
+        }
+      } else {
+        const resolvedTarget = targetRef === '__working__' ? currentNonWorkingBranch : targetRef || '';
+        const resolvedBase = baseRef === '__working__' ? currentNonWorkingBranch : baseRef || '';
+        sourceRef =
+          nonWorking(resolvedTarget) ||
+          nonWorking(resolvedBase) ||
+          useRepoStore.getState().repo?.baseBranch ||
+          'main';
+        const other = sourceRef === nonWorking(resolvedTarget)
+          ? nonWorking(resolvedBase)
+          : nonWorking(resolvedTarget);
+        if (other && other !== sourceRef) {
+          compareWith = other;
+        }
+      }
+
+      const effectiveRoute = entries[entries.length - 1]?.route || route;
+
+      useTaskStore.getState().openComposer({
+        sourceRef,
+        ...(requireExplicitSourceRef ? { requireExplicitSourceRef: true } : {}),
+        regions: [],
+        pickedElements: entries.map((e) => ({ ...e.element, route: e.route || route })),
+        route: effectiveRoute,
+        viewport: { width: viewport.width, height: viewport.height },
+        compareWith,
+      });
+    },
+    [stopPicking, branches, targetRef, baseRef, route, viewport.width, viewport.height],
+  );
+
+  useEffect(() => {
+    resetSnapshotA();
+    resetSnapshotB();
+    resetActiveDiff();
+  }, [route, baseRef, targetRef, reloadNonce, resetSnapshotA, resetSnapshotB, resetActiveDiff]);
+
+  useEffect(() => {
+    if (hiddenSlots.a && document.activeElement === iframeARef.current) iframeARef.current?.blur();
+    if (hiddenSlots.b && document.activeElement === iframeBRef.current) iframeBRef.current?.blur();
+  }, [hiddenSlots.a, hiddenSlots.b]);
+
+  const nonLoginTargetRoute = useMemo(
+    () => resolveNonLoginTargetRoute(route, compareTargets),
+    [route, compareTargets],
+  );
+
+  const handleToggleMockAuth = useCallback(async () => {
+    if (!onToggleMockAuth || mockAuthBusy) return;
+    setMockAuthBusy(true);
+    try {
+      await onToggleMockAuth(!mockAuthEnabled);
+      setReloadNonce((n) => n + 1);
+    } catch (err) {
+      useUiStore.getState().pushToast({
+        tone: 'warning',
+        title: '切换 Mock 免登失败',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setMockAuthBusy(false);
+    }
+  }, [onToggleMockAuth, mockAuthBusy, mockAuthEnabled]);
+
+  const handleAutoLogin = useCallback(async () => {
+    if (!onAutoLogin || autoLoginBusy) return;
+    setAutoLoginBusy(true);
+    try {
+      await onAutoLogin();
+      setReloadNonce((n) => n + 1);
+    } catch (err) {
+      useUiStore.getState().pushToast({
+        tone: 'warning',
+        title: '一键测试登录失败',
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setAutoLoginBusy(false);
+    }
+  }, [onAutoLogin, autoLoginBusy]);
+
+  useScrollSync(syncEnabled, {
+    iframeARef,
+    iframeBRef,
+    baseUrl,
+    targetUrl,
+    postToFrame,
+    rescanAll: triggerDomRescan,
+    isLoginLikeA: bridgeA.snapshot?.isLoginLike,
+    isLoginLikeB: bridgeB.snapshot?.isLoginLike,
+    hiddenSlots,
+  });
+  useSessionCapture({
+    iframeARef,
+    iframeBRef,
+    baseUrl,
+    targetUrl,
+    postToFrame,
+    onSessionSaved,
+    isLoginLikeA: bridgeA.snapshot?.isLoginLike,
+    isLoginLikeB: bridgeB.snapshot?.isLoginLike,
+    targetRoute: nonLoginTargetRoute,
+    sessionSyncVersion,
+    hiddenSlots,
+  });
+
+  const handleCodeDiffModeChange = useCallback(
+    (mode: CodeDiffDisplayMode) => {
+      if (onCodeDiffModeChange) {
+        onCodeDiffModeChange(mode);
+      } else {
+        setLocalCodeDiffMode(mode);
+        writeStoredCodeDiffMode(mode);
+      }
+    },
+    [onCodeDiffModeChange],
+  );
+
+  const handleJumpBackendDiff = useCallback(
+    (mode: CodeDiffDisplayMode) => {
+      if (onOpenBackendDiff) {
+        onOpenBackendDiff(mode);
+        return;
+      }
+      handleCodeDiffModeChange(mode);
+      onCompareSurfaceChange?.('code');
+    },
+    [onOpenBackendDiff, handleCodeDiffModeChange, onCompareSurfaceChange],
+  );
+
+  const backendFilesCount = changeSummary?.backendFiles ?? 0;
+  const showNoVisualDiffBanner =
+    compareSurface === 'visual' &&
+    Boolean(bridgeA.snapshot && bridgeB.snapshot) &&
+    !anySlotHidden &&
+    liveDiffs.length === 0 &&
+    !isOnLoginScreen &&
+    backendFilesCount > 0;
+
+  const handleJumpToViewport = useCallback(
+    (nextRoute: string, spec: ResponsiveViewportSpec) => {
+      onRouteChange(nextRoute);
+      const matched =
+        VIEWPORT_PRESETS.find((p) => p.id === spec.id) ||
+        VIEWPORT_PRESETS.find((p) => p.width === spec.width && p.height === spec.height) ||
+        VIEWPORT_PRESETS[0];
+      onViewportChange(matched);
+      onCompareSurfaceChange?.('visual');
+    },
+    [onRouteChange, onViewportChange, onCompareSurfaceChange],
+  );
+
+  useEffect(() => {
+    if (compareSurface !== 'visual') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && !e.repeat) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        setHoldingOriginal(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setHoldingOriginal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [compareSurface]);
+
+  useEffect(() => {
+    if (!draggingSlider) return;
+    const onMove = (e: MouseEvent) => {
+      const rect = sliderContainerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
+      setSliderPos(pct);
+    };
+    const onUp = () => setDraggingSlider(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingSlider]);
+
+  return (
+    <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
+      <CompareToolbar
+        branches={branches}
+        baseRef={baseRef}
+        targetRef={targetRef}
+        compareSurface={compareSurface}
+        changeSummary={changeSummary}
+        onCompareSurfaceChange={onCompareSurfaceChange}
+        viewMode={viewMode}
+        opacity={opacity}
+        holdingOriginal={holdingOriginal}
+        picking={picking}
+        pickedCount={pickedItems.length}
+        canPick={canPick}
+        onViewModeChange={setViewMode}
+        onOpacityChange={setOpacity}
+        onHoldingOriginalChange={setHoldingOriginal}
+        onTogglePicking={togglePicking}
+        onBaseChange={onBaseChange}
+        onTargetChange={onTargetChange}
+        onSwap={onSwap}
+        onReload={() => setReloadNonce((n) => n + 1)}
+        onGoAnnotate={onGoAnnotate}
+        onOpenPrDraft={onOpenPrDraft}
+        onBackToTree={onBackToTree}
+      />
+
+      {compareSurface === 'code' ? (
+        <Suspense
+          fallback={
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+              <div className="bl-spinner" />
+              <span>正在加载后端差异与 AI 总结…</span>
+            </div>
+          }
+        >
+          <LazyCodeDiffStage
+            baseRef={baseRef}
+            targetRef={targetRef}
+            baseLabel={baseLabel}
+            targetLabel={targetLabel}
+            changeSummary={changeSummary}
+            displayMode={effectiveCodeDiffMode}
+            onDisplayModeChange={
+              onCodeDiffModeChange || localCodeDiffMode !== undefined
+                ? handleCodeDiffModeChange
+                : undefined
+            }
+          />
+        </Suspense>
+      ) : compareSurface === 'matrix' ? (
+        <Suspense
+          fallback={
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+              <div className="bl-spinner" />
+              <span>正在加载响应式矩阵…</span>
+            </div>
+          }
+        >
+          <LazyResponsiveMatrixStage
+            branches={branches}
+            baseRef={baseRef}
+            targetRef={targetRef}
+            route={route}
+            compareTargets={compareTargets}
+            allRoutes={allRoutes}
+            onJumpToViewport={handleJumpToViewport}
+          />
+        </Suspense>
+      ) : (
+        <>
+          <LiveDiffPanel
+            route={route}
+            onRouteChange={onRouteChange}
+            compareTargets={compareTargets}
+            allRoutes={allRoutes}
+            routeParams={routeParams}
+            onSaveRouteParams={onSaveRouteParams}
+            mockAuthEnabled={mockAuthEnabled}
+            mockAuthBusy={mockAuthBusy}
+            onToggleMockAuth={onToggleMockAuth ? () => void handleToggleMockAuth() : undefined}
+            canAutoLogin={canAutoLogin}
+            autoLoginBusy={autoLoginBusy}
+            onAutoLogin={onAutoLogin ? () => void handleAutoLogin() : undefined}
+            liveDiffs={anySlotHidden ? [] : liveDiffs}
+            activeDiffIdx={activeDiffIdx}
+            baseUrl={baseUrl}
+            targetUrl={targetUrl}
+            spotlightEnabled={spotlightEnabled}
+            syncEnabled={syncEnabled}
+            hasSavedSession={hasSavedSession}
+            isOnLoginScreen={isOnLoginScreen}
+            onFocusDiffSpot={focusDiffSpot}
+            onToggleSpotlight={toggleSpotlight}
+            onTriggerRescan={triggerDomRescan}
+            onToggleSync={() => setSyncEnabled((v) => !v)}
+            onClearSession={onClearSession}
+          />
+
+          {showNoVisualDiffBanner && (
+            <div
+              role="status"
+              data-testid="no-visual-diff-banner"
+              className="bl-handoff-banner px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                <span className="font-medium" style={{ color: 'var(--ink)' }}>
+                  当前前端界面未发现明显视觉差异，检测到 {backendFilesCount} 处后端变动
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleJumpBackendDiff('plain')}
+                  className="sheet-btn sheet-btn-primary text-xs py-1 px-2.5"
+                >
+                  查看 AI 通俗总结
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleJumpBackendDiff('code')}
+                  className="sheet-btn text-xs py-1 px-2.5"
+                >
+                  查看代码差异
+                </button>
+              </div>
+            </div>
+          )}
+
+          <PickedElementsTray
+            picking={picking}
+            items={pickedItems}
+            onStopPicking={stopPicking}
+            onRemoveItem={removePicked}
+            onClearAll={clearPicked}
+            onSendToCodex={handleSendPickedToCodex}
+          />
+
+          <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">
+            <StageCanvas
+              viewMode={viewMode}
+              holdingOriginal={holdingOriginal}
+              sliderPos={sliderPos}
+              opacity={opacity}
+              draggingSlider={draggingSlider}
+              viewport={viewport}
+              branches={branches}
+              baseRef={baseRef}
+              targetRef={targetRef}
+              baseLabel={baseLabel}
+              targetLabel={targetLabel}
+              baseUrl={baseUrl}
+              targetUrl={targetUrl}
+              baseInst={baseInst}
+              targetInst={targetInst}
+              sliderContainerRef={sliderContainerRef}
+              iframeARef={iframeARef}
+              iframeBRef={iframeBRef}
+              onDragStart={() => setDraggingSlider(true)}
+              onBaseChange={onBaseChange}
+              onTargetChange={onTargetChange}
+              onRetryStart={onRetryStart}
+              onBackToTree={onBackToTree}
+              onOpenLogs={onOpenLogs}
+            />
+
+            <ViewportRuler route={route} viewport={viewport} onViewportChange={onViewportChange} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
