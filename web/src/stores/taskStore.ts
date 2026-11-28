@@ -12,6 +12,7 @@ import {
   type CreateTaskRequest,
   type PickedElement,
   type PrDraftRequest,
+  type TaskKind,
 } from '../types';
 import { registerStoreBridge } from './shared';
 import { useUiStore } from './uiStore';
@@ -20,6 +21,8 @@ export const MAX_TASK_EVENTS = 500;
 
 export interface TaskComposerDraft {
   sourceRef: string;
+  /** 可选精确基准提交 SHA（7–40 位十六进制），后端据此检出任务 worktree */
+  sourceSha?: string;
   /** 为 true 且 sourceRef 为空时，强制由用户在弹窗中显式选择源分支，绝不自动回退到默认/对比分支 */
   requireExplicitSourceRef?: boolean;
   annotationCacheKey?: string;
@@ -28,6 +31,7 @@ export interface TaskComposerDraft {
   route?: string;
   viewport?: { width: number; height: number };
   compareWith?: string;
+  defaultKind?: TaskKind;
   defaultTitle?: string;
   defaultInstruction?: string;
 }

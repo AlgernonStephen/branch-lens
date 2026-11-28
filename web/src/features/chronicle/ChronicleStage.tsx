@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useHost } from '../../hooks/useHost';
 import { useChronicleStore, useRepoStore } from '../../stores';
 import type { AgentChronicleInput } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
+import { collapseTrunkMilestones } from './canvas/graphView';
 import { ChronicleDetailDrawer } from './ChronicleDetailDrawer';
 import {
   DEFAULT_CHRONICLE_FILTERS,
@@ -10,7 +11,6 @@ import {
   filterChronicleNodes,
   formatChronicleDate,
   hasActiveFilters,
-  type ChronicleFilters,
   type ChronicleImpactFilter,
   type ChronicleOriginFilter,
   type ChronicleStatusFilter,
@@ -19,6 +19,12 @@ import {
 import { ChronicleSubmitForm } from './ChronicleSubmitForm';
 import { ChronicleSwimlaneGraph } from './ChronicleSwimlaneGraph';
 import { ChronicleTimelineView } from './ChronicleTimelineView';
+import {
+  createDefaultRepoViewState,
+  useChronicleViewStore,
+} from './chronicleViewStore';
+
+const EMPTY_POSITIONS = {};
 
 export const ChronicleStage: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
@@ -32,24 +38,57 @@ export const ChronicleStage: React.FC = () => {
   const clearChronicle = useChronicleStore((s) => s.clearChronicle);
 
   const { isHarnessPanel } = useHost();
-  const userPickedViewRef = useRef(false);
-  const [viewMode, setViewModeState] = useState<ChronicleViewMode>(() =>
-    isHarnessPanel ? 'timeline' : 'swimlane',
-  );
-  const setViewMode = (next: ChronicleViewMode) => {
-    userPickedViewRef.current = true;
-    setViewModeState(next);
-  };
+  const repoKey = repo?.repoHash || chronicle?.repoPath || '__default__';
+  const defaultViewMode: ChronicleViewMode = isHarnessPanel ? 'timeline' : 'swimlane';
 
-  useEffect(() => {
-    if (isHarnessPanel && !userPickedViewRef.current) {
-      setViewModeState('timeline');
-    }
-  }, [isHarnessPanel]);
-  const [filters, setFilters] = useState<ChronicleFilters>(DEFAULT_CHRONICLE_FILTERS);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const ensureRepo = useChronicleViewStore((s) => s.ensureRepo);
+  const repoView = useChronicleViewStore((s) => s.byRepo[repoKey]);
+  const lockedPositions = useChronicleViewStore(
+    (s) => s.lockedPositionsByRepo[repoKey] ?? EMPTY_POSITIONS,
+  );
+  const setRepoViewMode = useChronicleViewStore((s) => s.setViewMode);
+  const setRepoFilters = useChronicleViewStore((s) => s.setFilters);
+  const setRepoSelectedNodeId = useChronicleViewStore((s) => s.setSelectedNodeId);
+  const setRepoFocusedNodeId = useChronicleViewStore((s) => s.setFocusedNodeId);
+  const setTrunkCollapseEnabled = useChronicleViewStore((s) => s.setTrunkCollapseEnabled);
+  const toggleExpandTrunkSegment = useChronicleViewStore((s) => s.toggleExpandTrunkSegment);
+  const toggleCollapseBranch = useChronicleViewStore((s) => s.toggleCollapseBranch);
+  const setRepoCamera = useChronicleViewStore((s) => s.setCamera);
+  const setLockedPosition = useChronicleViewStore((s) => s.setLockedPosition);
+  const autoArrange = useChronicleViewStore((s) => s.autoArrange);
+
   const [submitOpen, setSubmitOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'failed'>('idle');
+
+  useEffect(() => {
+    ensureRepo(repoKey, defaultViewMode);
+  }, [ensureRepo, repoKey, defaultViewMode]);
+
+  useEffect(() => {
+    if (isHarnessPanel && repoView && !repoView.userPickedView && repoView.viewMode !== 'timeline') {
+      setRepoViewMode(repoKey, 'timeline', false);
+    }
+  }, [isHarnessPanel, repoKey, repoView, setRepoViewMode]);
+
+  const activeView = repoView ?? createDefaultRepoViewState(defaultViewMode);
+  const {
+    viewMode,
+    filters,
+    selectedNodeId,
+    focusedNodeId,
+    trunkCollapseEnabled,
+    expandedTrunkSegmentIds,
+    collapsedBranchIds,
+    camera,
+    cameraInitialized,
+    arrangeSeq,
+  } = activeView;
+
+  const expandedTrunkSet = useMemo(
+    () => new Set(expandedTrunkSegmentIds),
+    [expandedTrunkSegmentIds],
+  );
+  const collapsedBranchSet = useMemo(() => new Set(collapsedBranchIds), [collapsedBranchIds]);
 
   // 初次进入或收到 SSE chronicle:update 标记过期时自动拉取
   useEffect(() => {
@@ -59,28 +98,45 @@ export const ChronicleStage: React.FC = () => {
     }
   }, [repo, chronicle, staleVersion, loading, loadChronicle]);
 
-  // 节点列表变化时，若当前选中节点不存在则自动清理
+  // 节点列表变化时，若当前选中/聚焦节点不存在则自动清理
   useEffect(() => {
-    if (!selectedNodeId || !chronicle) return;
-    if (!chronicle.nodes.some((n) => n.id === selectedNodeId)) {
-      setSelectedNodeId(null);
+    if (!chronicle) return;
+    if (selectedNodeId && !chronicle.nodes.some((n) => n.id === selectedNodeId)) {
+      setRepoSelectedNodeId(repoKey, null);
     }
-  }, [chronicle, selectedNodeId]);
+    if (focusedNodeId && !chronicle.nodes.some((n) => n.id === focusedNodeId)) {
+      setRepoFocusedNodeId(repoKey, null);
+    }
+  }, [chronicle, focusedNodeId, repoKey, selectedNodeId, setRepoFocusedNodeId, setRepoSelectedNodeId]);
 
-  // Escape 关闭详情抽屉
+  // Escape 关闭详情抽屉（仅在画布未消费 Escape 取消手势时生效）
   useEffect(() => {
     if (!selectedNodeId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedNodeId(null);
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        setRepoSelectedNodeId(repoKey, null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedNodeId]);
+  }, [repoKey, selectedNodeId, setRepoSelectedNodeId]);
 
   const filteredNodes = useMemo(
     () => (chronicle ? filterChronicleNodes(chronicle.nodes, filters) : []),
     [chronicle, filters],
   );
+
+  const trunkPreviewSummary = useMemo(() => {
+    if (!chronicle) return { hiddenCount: 0, segmentCount: 0 };
+    const fold = collapseTrunkMilestones(chronicle.nodes, chronicle.edges, {
+      enabled: trunkCollapseEnabled,
+      expandedSegmentIds: expandedTrunkSet,
+    });
+    return {
+      hiddenCount: fold.hiddenTrunkIds.size,
+      segmentCount: fold.segments.length,
+    };
+  }, [chronicle, expandedTrunkSet, trunkCollapseEnabled]);
 
   const hasStaleNodes = useMemo(
     () => Boolean(chronicle?.nodes.some((n) => n.origin.stale)),
@@ -92,12 +148,36 @@ export const ChronicleStage: React.FC = () => {
     [chronicle, selectedNodeId],
   );
 
+  const focusedNode = useMemo(
+    () => chronicle?.nodes.find((n) => n.id === focusedNodeId) ?? null,
+    [chronicle, focusedNodeId],
+  );
+
+  const selectedNodeHasForkChildren = useMemo(() => {
+    if (!selectedNode || !chronicle) return false;
+    return chronicle.edges.some((e) => e.kind === 'fork' && e.fromId === selectedNode.id);
+  }, [chronicle, selectedNode]);
+
   const selectedPhase = useMemo(
     () =>
       selectedNode && chronicle
         ? chronicle.phases.find((p) => p.id === selectedNode.phaseId)
         : undefined,
     [chronicle, selectedNode],
+  );
+
+  const handlePersistCamera = useCallback(
+    (cam: NonNullable<typeof camera>, initialized = true) => {
+      setRepoCamera(repoKey, cam, initialized);
+    },
+    [repoKey, setRepoCamera],
+  );
+
+  const handleCommitCardDrag = useCallback(
+    (nodeId: string, pos: { x: number; y: number }) => {
+      setLockedPosition(repoKey, nodeId, pos);
+    },
+    [repoKey, setLockedPosition],
   );
 
   const handleCopyMarkdown = async () => {
@@ -168,7 +248,14 @@ export const ChronicleStage: React.FC = () => {
         ? '原开发 Agent 一手档案驱动'
         : '本地 Git 拓扑与已沉淀产物驱动';
 
+  // PRE #2：仅当存在私有提交来源（mcp/cli/http，且非仓内只读 repo-file）时显示「清除私有提交」
+  const canClearPrivateChronicle = Boolean(
+    chronicle.agentChronicleSource && chronicle.agentChronicleSource !== 'repo-file',
+  );
+  const isRepoFileChronicle = chronicle.agentChronicleSource === 'repo-file';
+
   const filtersActive = hasActiveFilters(filters);
+  const hasLockedPositions = Object.keys(lockedPositions).length > 0;
 
   return (
     <div className="bl-ch-stage" data-testid="chronicle-stage">
@@ -184,6 +271,15 @@ export const ChronicleStage: React.FC = () => {
               <span className="bl-ch-engine-pill" data-testid="chronicle-engine-status">
                 {engineStatusLabel}
               </span>
+              {isRepoFileChronicle && (
+                <span
+                  className="bl-ch-engine-pill"
+                  data-testid="chronicle-repo-file-badge"
+                  title="来自仓库内 .branch-lens/chronicle.* 文件，只读不可在界面直接删除"
+                >
+                  仓内历程文件（只读）
+                </span>
+              )}
               {chronicle.generatedAt && (
                 <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
                   更新于 {formatChronicleDate(chronicle.generatedAt)}
@@ -217,9 +313,27 @@ export const ChronicleStage: React.FC = () => {
           </div>
         </div>
 
-        {/* 温和提醒条：降级原因 / 过期资料 / 请求错误 */}
-        {(chronicle.aiFallbackReason || hasStaleNodes || error) && (
+        {/* 温和提醒条：降级原因 / 过期资料 / 聚焦范围 / 请求错误 */}
+        {(chronicle.aiFallbackReason || hasStaleNodes || focusedNode || error) && (
           <div className="bl-ch-notices">
+            {focusedNode && (
+              <div
+                className="bl-ch-notice flex items-center justify-between gap-2"
+                data-testid="chronicle-focus-banner"
+              >
+                <span>
+                  当前聚焦子树：<strong>{focusedNode.title}</strong>（仅展示该节点及派生分支，镜头保持原位）
+                </span>
+                <button
+                  type="button"
+                  data-testid="chronicle-exit-focus-btn"
+                  onClick={() => setRepoFocusedNodeId(repoKey, null)}
+                  className="bl-pill-action text-[11.5px] shrink-0"
+                >
+                  退出聚焦
+                </button>
+              </div>
+            )}
             {chronicle.aiFallbackReason && (
               <div className="bl-ch-notice" data-tone="info" data-testid="chronicle-fallback-notice">
                 <span>提示：{chronicle.aiFallbackReason}</span>
@@ -249,7 +363,7 @@ export const ChronicleStage: React.FC = () => {
               role="tab"
               aria-selected={viewMode === 'swimlane'}
               data-testid="chronicle-tab-swimlane"
-              onClick={() => setViewMode('swimlane')}
+              onClick={() => setRepoViewMode(repoKey, 'swimlane', true)}
               className="bl-ch-switch-btn"
               data-active={viewMode === 'swimlane' ? 'true' : 'false'}
             >
@@ -260,7 +374,7 @@ export const ChronicleStage: React.FC = () => {
               role="tab"
               aria-selected={viewMode === 'timeline'}
               data-testid="chronicle-tab-timeline"
-              onClick={() => setViewMode('timeline')}
+              onClick={() => setRepoViewMode(repoKey, 'timeline', true)}
               className="bl-ch-switch-btn"
               data-active={viewMode === 'timeline' ? 'true' : 'false'}
             >
@@ -273,7 +387,9 @@ export const ChronicleStage: React.FC = () => {
             <select
               aria-label="按阶段筛选"
               value={filters.phaseId}
-              onChange={(e) => setFilters((prev) => ({ ...prev, phaseId: e.target.value }))}
+              onChange={(e) =>
+                setRepoFilters(repoKey, (prev) => ({ ...prev, phaseId: e.target.value }))
+              }
               className="sheet-select bl-ch-filter-select"
             >
               <option value="all">全部阶段 ({chronicle.phases.length})</option>
@@ -288,7 +404,7 @@ export const ChronicleStage: React.FC = () => {
               aria-label="按来源筛选"
               value={filters.originGroup}
               onChange={(e) =>
-                setFilters((prev) => ({
+                setRepoFilters(repoKey, (prev) => ({
                   ...prev,
                   originGroup: e.target.value as ChronicleOriginFilter,
                 }))
@@ -305,7 +421,7 @@ export const ChronicleStage: React.FC = () => {
               aria-label="按状态筛选"
               value={filters.statusGroup}
               onChange={(e) =>
-                setFilters((prev) => ({
+                setRepoFilters(repoKey, (prev) => ({
                   ...prev,
                   statusGroup: e.target.value as ChronicleStatusFilter,
                 }))
@@ -324,7 +440,7 @@ export const ChronicleStage: React.FC = () => {
               aria-label="按前后端类型筛选"
               value={filters.impact}
               onChange={(e) =>
-                setFilters((prev) => ({
+                setRepoFilters(repoKey, (prev) => ({
                   ...prev,
                   impact: e.target.value as ChronicleImpactFilter,
                 }))
@@ -342,7 +458,7 @@ export const ChronicleStage: React.FC = () => {
             {filtersActive && (
               <button
                 type="button"
-                onClick={() => setFilters(DEFAULT_CHRONICLE_FILTERS)}
+                onClick={() => setRepoFilters(repoKey, DEFAULT_CHRONICLE_FILTERS)}
                 className="bl-pill-action text-[12px]"
               >
                 重置 ({filteredNodes.length}/{chronicle.nodes.length})
@@ -352,6 +468,33 @@ export const ChronicleStage: React.FC = () => {
 
           {/* 右侧操作组 */}
           <div className="bl-ch-actions">
+            {viewMode === 'swimlane' && (
+              <>
+                <button
+                  type="button"
+                  aria-pressed={trunkCollapseEnabled}
+                  onClick={() => setTrunkCollapseEnabled(repoKey, !trunkCollapseEnabled)}
+                  data-testid="chronicle-trunk-collapse-toggle"
+                  className="bl-pill-action text-[12px] font-medium whitespace-nowrap"
+                  style={{ color: trunkCollapseEnabled ? 'var(--accent)' : undefined }}
+                  title="开启时折叠无分叉/合入锚点且无标签的常规主干提交，点击折叠胶囊可单段展开"
+                >
+                  主干精简：{trunkCollapseEnabled ? '开' : '关'}
+                  {trunkCollapseEnabled && trunkPreviewSummary.hiddenCount > 0
+                    ? ` (-${trunkPreviewSummary.hiddenCount})`
+                    : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => autoArrange(repoKey)}
+                  data-testid="chronicle-auto-arrange-btn"
+                  className="bl-pill-action text-[12px] font-medium whitespace-nowrap"
+                  title="清空手动拖拽位置并重新适配画布视角"
+                >
+                  自动整理{hasLockedPositions ? ' *' : ''}
+                </button>
+              </>
+            )}
             <button
               type="button"
               disabled={loading}
@@ -390,7 +533,7 @@ export const ChronicleStage: React.FC = () => {
             >
               录入 / 更新历程
             </button>
-            {chronicle.primaryOrigin === 'agent-chronicle' && (
+            {canClearPrivateChronicle && (
               <button
                 type="button"
                 disabled={submitting}
@@ -409,7 +552,8 @@ export const ChronicleStage: React.FC = () => {
         {submitOpen && (
           <ChronicleSubmitForm
             submitting={submitting}
-            hasAgentChronicle={chronicle.primaryOrigin === 'agent-chronicle'}
+            canClearPrivate={canClearPrivateChronicle}
+            isRepoFileSource={isRepoFileChronicle}
             onSubmit={handleSubmitChronicle}
             onClear={handleClearChronicle}
             onClose={() => setSubmitOpen(false)}
@@ -417,7 +561,7 @@ export const ChronicleStage: React.FC = () => {
         )}
       </header>
 
-      {/* 主内容分栏：可视化图谱 / 纵向编年 + 节点溯源详情抽屉 */}
+      {/* 主内容分栏：交互式画布 / 纵向编年 + 节点溯源详情抽屉 */}
       <div className="bl-ch-workspace">
         <div className="bl-ch-main-pane">
           {filteredNodes.length === 0 ? (
@@ -429,7 +573,7 @@ export const ChronicleStage: React.FC = () => {
               {filtersActive && (
                 <button
                   type="button"
-                  onClick={() => setFilters(DEFAULT_CHRONICLE_FILTERS)}
+                  onClick={() => setRepoFilters(repoKey, DEFAULT_CHRONICLE_FILTERS)}
                   className="sheet-btn"
                 >
                   重置全部筛选
@@ -440,17 +584,33 @@ export const ChronicleStage: React.FC = () => {
             <ChronicleSwimlaneGraph
               baseBranch={chronicle.baseBranch}
               phases={chronicle.phases}
-              nodes={filteredNodes}
+              nodes={chronicle.nodes}
               edges={chronicle.edges}
+              filters={filters}
               selectedNodeId={selectedNodeId}
-              onSelectNode={(id) => setSelectedNodeId((prev) => (prev === id ? null : id))}
+              focusedNodeId={focusedNodeId}
+              trunkCollapseEnabled={trunkCollapseEnabled}
+              expandedTrunkSegmentIds={expandedTrunkSet}
+              collapsedBranchIds={collapsedBranchSet}
+              lockedPositions={lockedPositions}
+              savedCamera={camera}
+              cameraInitialized={cameraInitialized}
+              arrangeSeq={arrangeSeq}
+              onSelectNode={(id) =>
+                setRepoSelectedNodeId(repoKey, selectedNodeId === id ? null : id)
+              }
+              onFocusNode={(id) => setRepoFocusedNodeId(repoKey, id)}
+              onToggleCollapseBranch={(id) => toggleCollapseBranch(repoKey, id)}
+              onExpandTrunkSegment={(segId) => toggleExpandTrunkSegment(repoKey, segId)}
+              onPersistCamera={handlePersistCamera}
+              onCommitCardDrag={handleCommitCardDrag}
             />
           ) : (
             <ChronicleTimelineView
               phases={chronicle.phases}
               nodes={filteredNodes}
               selectedNodeId={selectedNodeId}
-              onSelectNode={(id) => setSelectedNodeId(id)}
+              onSelectNode={(id) => setRepoSelectedNodeId(repoKey, id)}
             />
           )}
         </div>
@@ -459,8 +619,12 @@ export const ChronicleStage: React.FC = () => {
           <ChronicleDetailDrawer
             key={selectedNode.id}
             node={selectedNode}
+            baseBranch={chronicle.baseBranch}
             phase={selectedPhase}
-            onClose={() => setSelectedNodeId(null)}
+            hasForkChildren={selectedNodeHasForkChildren}
+            isFocused={focusedNodeId === selectedNode.id}
+            onFocusNode={(id) => setRepoFocusedNodeId(repoKey, id)}
+            onClose={() => setRepoSelectedNodeId(repoKey, null)}
           />
         )}
       </div>

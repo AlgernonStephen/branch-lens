@@ -286,6 +286,8 @@
   display: flex;
   overflow: hidden;
   position: relative;
+  container-type: inline-size;
+  container-name: chronicle-workspace;
 }
 
 .bl-ch-main-pane {
@@ -297,19 +299,47 @@
   overflow: hidden;
 }
 
-/* ---------- 视图 1：SVG 演进泳道图 ---------- */
+/* ---------- 视图 1：交互式 SVG 演进泳道画布（REQ-012） ---------- */
 .bl-ch-canvas-wrap {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
-  padding: 18px 24px 16px;
+  overflow: hidden;
+  position: relative;
+}
+
+.bl-ch-canvas-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  outline: none;
+  cursor: grab;
+  user-select: none;
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 10%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.bl-ch-canvas-viewport:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.bl-ch-canvas-viewport[data-panning="true"],
+.bl-ch-canvas-viewport[data-dragging-card="true"] {
+  cursor: grabbing;
+}
+
+.bl-ch-canvas-viewport[data-space-pan="true"] {
+  cursor: grab;
 }
 
 .bl-ch-canvas-stage {
-  position: relative;
-  flex-shrink: 0;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
 }
 
 .bl-ch-lane-rail {
@@ -484,10 +514,48 @@
   stroke-width: 2;
 }
 
+.bl-ch-svg-edge-group[data-spanning="true"] .bl-ch-svg-edge {
+  stroke-dasharray: 5 5;
+  stroke-opacity: 0.72;
+}
+
 .bl-ch-svg-edge-group[data-highlighted="true"] .bl-ch-svg-edge {
   stroke: var(--accent);
   stroke-opacity: 1;
   stroke-width: 3;
+}
+
+/* 主干里程碑折叠段胶囊 */
+.bl-ch-trunk-segment-pill {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px dashed var(--hair-strong);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.16s ease, color 0.16s ease, transform 0.16s var(--spring), box-shadow 0.16s ease;
+}
+
+.bl-ch-trunk-segment-pill:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  transform: translate(-50%, -50%) scale(1.04);
+}
+
+[data-style="glass"] .bl-ch-trunk-segment-pill {
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  box-shadow: var(--glass-shadow);
 }
 
 .bl-ch-svg-anchor {
@@ -539,6 +607,85 @@
 
 .bl-ch-node-card[data-dimmed="true"] {
   opacity: 0.42;
+}
+
+.bl-ch-node-card[data-dragging="true"] {
+  z-index: 10;
+  transition: none;
+  cursor: grabbing;
+  border-color: var(--accent);
+  box-shadow: 0 20px 44px -14px rgba(15, 23, 42, 0.32);
+}
+
+.bl-ch-node-card-overview {
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.bl-ch-node-card-overview .bl-ch-node-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.bl-ch-node-card-overview .bl-ch-node-ref {
+  font-size: 12px;
+}
+
+.bl-ch-overview-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--faint);
+}
+
+.bl-ch-overview-dot[data-tone="merged"] {
+  background: var(--diff-add-ink);
+}
+
+.bl-ch-overview-dot[data-tone="active"] {
+  background: var(--accent);
+}
+
+.bl-ch-overview-dot[data-tone="trunk"] {
+  background: var(--ink);
+}
+
+.bl-ch-overview-dot[data-tone="working"] {
+  background: #d97706;
+}
+
+.bl-ch-fold-count {
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 999px;
+}
+
+.bl-ch-card-mini-btn {
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.45;
+  font-weight: 600;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.bl-ch-card-mini-btn:hover,
+.bl-ch-card-mini-btn[data-active="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-ch-card-mini-btn {
+  border-radius: 999px;
 }
 
 [data-style="sheet"] .bl-ch-node-card[data-status="trunk"] {
@@ -722,27 +869,54 @@
   border-color: var(--hair);
 }
 
-/* 图例栏 */
-.bl-ch-legend {
-  margin-top: auto;
-  padding-top: 12px;
+/* 底部画布图例与缩放控制条 */
+.bl-ch-canvas-bar {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  z-index: 8;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-  font-size: 11.5px;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.bl-ch-legend {
+  pointer-events: auto;
+  padding: 6px 12px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
   color: var(--muted);
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-ch-legend,
+[data-style="glass"] .bl-ch-zoom-controls {
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow);
 }
 
 .bl-ch-legend-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 
 .bl-ch-legend-line {
   display: inline-block;
-  width: 22px;
+  width: 20px;
   height: 0;
 }
 
@@ -757,6 +931,63 @@
 
 .bl-ch-legend-merge {
   border-top: 2px dashed var(--accent);
+}
+
+.bl-ch-legend-span {
+  border-top: 2px dotted var(--muted);
+}
+
+.bl-ch-region-pill {
+  padding: 1px 7px;
+  font-size: 10.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+}
+
+.bl-ch-zoom-controls {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+}
+
+.bl-ch-zoom-btn {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.bl-ch-zoom-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+[data-style="glass"] .bl-ch-zoom-btn {
+  border-radius: 999px;
+}
+
+.bl-ch-zoom-pct {
+  min-width: 48px;
+  text-align: center;
+  font-weight: 650;
+}
+
+.bl-ch-zoom-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--hair-strong);
+  margin: 0 3px;
 }
 
 /* ---------- 视图 2：纵向编年汇报 ---------- */
@@ -873,8 +1104,8 @@
 
 /* ---------- 右侧节点溯源详情抽屉 ---------- */
 .bl-ch-drawer {
-  width: 440px;
-  max-width: 46vw;
+  width: min(460px, calc(100% - 320px));
+  max-width: 100%;
   flex-shrink: 0;
   border-left: 1px solid var(--hair-strong);
   background: var(--bg);
@@ -882,6 +1113,34 @@
   flex-direction: column;
   min-height: 0;
   z-index: 5;
+}
+
+/* 选区带入任务浮动条 */
+.bl-ch-selection-bar {
+  flex-shrink: 0;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--hair);
+  background: var(--accent-soft);
+}
+
+.bl-ch-phrase-chip {
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 550;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.bl-ch-phrase-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+[data-style="glass"] .bl-ch-phrase-chip {
+  border-radius: 999px;
 }
 
 [data-style="glass"] .bl-ch-drawer {
@@ -1130,5 +1389,43 @@
     max-width: 100%;
     border-left: 0;
     z-index: 20;
+  }
+
+  .bl-ch-canvas-bar {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+
+  .bl-ch-legend {
+    display: none;
+  }
+
+  .bl-ch-zoom-controls {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+@container chronicle-workspace (max-width: 760px) {
+  .bl-ch-drawer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: 100%;
+    border-left: 0;
+    z-index: 20;
+  }
+
+  .bl-ch-canvas-bar {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    gap: 6px;
+  }
+
+  .bl-ch-legend {
+    display: none;
   }
 }

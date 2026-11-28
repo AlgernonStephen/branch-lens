@@ -102,6 +102,7 @@ export const TaskComposer: React.FC = () => {
   const [raceCount, setRaceCount] = useState<2 | 3>(2);
   const [raceAttempts, setRaceAttempts] = useState<RaceAttemptDraft[]>(defaultRaceAttempts);
   const [sourceRef, setSourceRef] = useState('');
+  const [sourceSha, setSourceSha] = useState('');
   const [title, setTitle] = useState('');
   const [instruction, setInstruction] = useState('');
   const [sessionMode, setSessionMode] = useState<CodexSessionMode>('new');
@@ -117,7 +118,7 @@ export const TaskComposer: React.FC = () => {
 
   useEffect(() => {
     if (!draft) return;
-    setKind('visual-fix');
+    setKind(draft.defaultKind ?? 'visual-fix');
     setMode('direct');
     setStrategy('single');
     setSingleModel('');
@@ -131,6 +132,8 @@ export const TaskComposer: React.FC = () => {
           ? ''
           : repo?.baseBranch || branchOptions[0]?.ref || 'main';
     setSourceRef(safeSource);
+    const cleanSha = draft.sourceSha?.trim() || '';
+    setSourceSha(/^[0-9a-f]{7,40}$/i.test(cleanSha) ? cleanSha : '');
     const picked = draft.pickedElements ?? [];
     setTitle(
       draft.defaultTitle ||
@@ -220,6 +223,7 @@ export const TaskComposer: React.FC = () => {
         title: title.trim() || undefined,
         instruction: instruction.trim(),
         sourceRef: sourceRef.trim(),
+        ...(sourceSha ? { sourceSha } : {}),
         mode,
         sessionMode: effectiveSessionMode,
         ...(effectiveSessionMode !== 'new'
@@ -389,6 +393,25 @@ export const TaskComposer: React.FC = () => {
                 </option>
               ))}
             </select>
+            {sourceSha && (
+              <div
+                className="flex items-center justify-between gap-2 mt-1.5 px-2 py-0.5 rounded-lg text-[10.5px] mono"
+                style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+                data-testid="task-composer-source-sha"
+              >
+                <span style={{ color: 'var(--muted)' }}>
+                  精确基线提交：<code>{sourceSha.slice(0, 7)}</code>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSourceSha('')}
+                  className="text-[10.5px] sheet-link"
+                  title="改为跟随分支最新提交"
+                >
+                  清除
+                </button>
+              </div>
+            )}
           </div>
           <div>
             <label className="caps block mb-1">任务标题（可选）</label>

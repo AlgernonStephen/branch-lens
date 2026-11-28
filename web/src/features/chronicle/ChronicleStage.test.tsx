@@ -12,6 +12,7 @@ import {
 } from '../../stores';
 import type { ProjectChronicle } from '../../types';
 import { ChronicleStage } from './ChronicleStage';
+import { useChronicleViewStore } from './chronicleViewStore';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,6 +26,7 @@ function makeChronicleFixture(overrides: Partial<ProjectChronicle> = {}): Projec
     cached: false,
     sourceMode: 'agent-first',
     primaryOrigin: 'agent-chronicle',
+    agentChronicleSource: 'mcp',
     aiPowered: false,
     aiFallbackReason: '未配置外部大模型 API 密钥，已使用原开发 Agent 档案与 Git 拓扑梳理。',
     overview: '从最小可用主干起步，完成登录会话同步、顶栏瘦身与历史任务清理三个演进节点。',
@@ -249,6 +251,8 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     });
     useTaskStore.getState().resetTaskState();
     useChronicleStore.getState().resetChronicle();
+    useChronicleViewStore.getState().resetAll();
+    window.localStorage.clear();
   });
 
   afterEach(async () => {
@@ -438,10 +442,14 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
   it('支持手动录入与清除私有 Agent 历程档案，以及复制导出 Markdown（复用剪贴板工具）', async () => {
     const initial = makeChronicleFixture({
       primaryOrigin: 'git-static',
+      agentChronicleSource: undefined,
       sourceMode: 'agent-only',
       aiFallbackReason: undefined,
     });
-    const afterSubmit = makeChronicleFixture({ primaryOrigin: 'agent-chronicle' });
+    const afterSubmit = makeChronicleFixture({
+      primaryOrigin: 'agent-chronicle',
+      agentChronicleSource: 'http',
+    });
 
     const getSpy = vi
       .spyOn(api, 'getProjectChronicle')

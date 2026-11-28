@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useCompareStore, useTaskStore, useUiStore } from '../../stores';
 import type { ChronicleNode, ChroniclePhase } from '../../types';
 import { SafeMarkdown } from '../tasks/SafeMarkdown';
@@ -9,20 +9,73 @@ import {
   formatChronicleDate,
   formatOriginBadgeText,
 } from './chronicleMeta';
+import { useChronicleViewStore } from './chronicleViewStore';
+
+const MAX_SELECTION_LEN = 4000;
 
 interface ChronicleDetailDrawerProps {
   node: ChronicleNode;
+  baseBranch: string;
   phase?: ChroniclePhase;
+  hasForkChildren?: boolean;
+  isFocused?: boolean;
+  onFocusNode?: (nodeId: string | null) => void;
   onClose: () => void;
+}
+
+function resolveNodeSourceRef(node: ChronicleNode, baseBranch: string): string {
+  if (node.ref && node.ref !== '__working__') return node.ref;
+  return baseBranch || 'main';
+}
+
+function resolveNodeSourceSha(node: ChronicleNode): string | undefined {
+  const sha = node.sha?.trim() || '';
+  if (!sha || sha.startsWith('working-')) return undefined;
+  return /^[0-9a-f]{7,40}$/i.test(sha) ? sha : undefined;
+}
+
+function buildNodeTaskInstruction(
+  node: ChronicleNode,
+  mode: 'continue' | 'fork',
+  sourceRef: string,
+  sourceSha?: string,
+): string {
+  const shortSha = sourceSha ? sourceSha.slice(0, 7) : node.shortSha || 'HEAD';
+  const header =
+    mode === 'fork'
+      ? `请基于节点「${node.title}」（基准分支 ${sourceRef}，提交 ${shortSha}）派生新分支进行探索与实现：`
+      : `请基于节点「${node.title}」（分支 ${sourceRef}，提交 ${shortSha}）继续推进迭代：`;
+  const parts = [header, `\n【需求由来】\n${node.requirementOrigin}`];
+  if (node.improvements.length > 0) {
+    parts.push(
+      `\n【已有改进点】\n${node.improvements.map((item, idx) => `${idx + 1}. ${item}`).join('\n')}`,
+    );
+  } else if (node.summary) {
+    parts.push(`\n【阶段摘要】\n${node.summary}`);
+  }
+  return parts.join('\n');
 }
 
 export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
   node,
+  baseBranch,
   phase,
+  hasForkChildren = false,
+  isFocused = false,
+  onFocusNode,
   onClose,
 }) => {
   const [markdownExpanded, setMarkdownExpanded] = useState(true);
   const [showAllFiles, setShowAllFiles] = useState(false);
+  const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
+  const [phraseEditorOpen, setPhraseEditorOpen] = useState(false);
+  const [newPhrase, setNewPhrase] = useState('');
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  const quickPhrases = useChronicleViewStore((s) => s.quickPhrases);
+  const addQuickPhrase = useChronicleViewStore((s) => s.addQuickPhrase);
+  const removeQuickPhrase = useChronicleViewStore((s) => s.removeQuickPhrase);
+  const resetQuickPhrases = useChronicleViewStore((s) => s.resetQuickPhrases);
 
   const originMeta = ORIGIN_META[node.origin.kind];
   const statusMeta = STATUS_META[node.status];
@@ -34,6 +87,50 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
     sha,
     message: node.evidence.commitMessages?.[idx] || '',
   }));
+
+  const readSelectionQuote = useCallback(() => {
+    const container = bodyRef.current;
+    const sel = window.getSelection?.();
+    if (!container || !sel || sel.rangeCount === 0 || sel.isCollapsed) {
+      setSelectedQuote(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const startEl =
+      range.startContainer instanceof Element
+        ? range.startContainer
+        : range.startContainer.parentElement;
+    const endEl =
+      range.endContainer instanceof Element
+        ? range.endContainer
+        : range.endContainer.parentElement;
+    if (!startEl || !endEl) {
+      setSelectedQuote(null);
+      return;
+    }
+    const startZone = startEl.closest('[data-chronicle-selectable="true"]');
+    const endZone = endEl.closest('[data-chronicle-selectable="true"]');
+    if (!startZone || !endZone || !container.contains(startZone) || !container.contains(endZone)) {
+      setSelectedQuote(null);
+      return;
+    }
+    const text = sel.toString().trim();
+    if (text.length === 0 || text.length > MAX_SELECTION_LEN) {
+      setSelectedQuote(null);
+      return;
+    }
+    setSelectedQuote(text);
+  }, []);
+
+  useEffect(() => {
+    const onSelectionChange = () => {
+      readSelectionQuote();
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => {
+      document.removeEventListener('selectionchange', onSelectionChange);
+    };
+  }, [readSelectionQuote]);
 
   const jumpToCompare = (displayMode: 'plain' | 'code') => {
     const pair = node.evidence.comparePair;
@@ -53,6 +150,52 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
     if (!taskId) return;
     void useTaskStore.getState().selectTask(taskId);
     useUiStore.getState().setTaskPanelOpen(true);
+  };
+
+  const launchNodeTask = (launchMode: 'continue' | 'fork') => {
+    const sourceRef = resolveNodeSourceRef(node, baseBranch);
+    const sourceSha = resolveNodeSourceSha(node);
+    useTaskStore.getState().openComposer({
+      sourceRef,
+      sourceSha,
+      regions: [],
+      route: node.evidence.route,
+      defaultKind: 'code-change',
+      defaultTitle:
+        launchMode === 'fork' ? `派生新分支：${node.title}` : `基于 ${node.title} 继续迭代`,
+      defaultInstruction: buildNodeTaskInstruction(node, launchMode, sourceRef, sourceSha),
+    });
+  };
+
+  const launchSelectionTask = (phrase?: string) => {
+    if (!selectedQuote) return;
+    const sourceRef = resolveNodeSourceRef(node, baseBranch);
+    const sourceSha = resolveNodeSourceSha(node);
+    const shortSha = sourceSha ? sourceSha.slice(0, 7) : node.shortSha || 'HEAD';
+    const suffix = phrase ? `\n\n请重点：${phrase}` : '\n\n请基于以上引用内容继续分析并落实修改。';
+    useTaskStore.getState().openComposer({
+      sourceRef,
+      sourceSha,
+      regions: [],
+      route: node.evidence.route,
+      defaultKind: 'code-change',
+      defaultTitle: phrase ? `${phrase}：${node.title}` : `引用追问：${node.title}`,
+      defaultInstruction: `引用自节点「${node.title}」（${sourceRef} @ ${shortSha}）：\n\n> ${selectedQuote.replace(/\n/g, '\n> ')}${suffix}`,
+    });
+    setSelectedQuote(null);
+    setPhraseEditorOpen(false);
+    try {
+      window.getSelection?.()?.removeAllRanges();
+    } catch {
+      // Ignore selection clear failures in non-browser environments.
+    }
+  };
+
+  const handleAddPhrase = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (addQuickPhrase(newPhrase)) {
+      setNewPhrase('');
+    }
   };
 
   return (
@@ -87,28 +230,138 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
             <span>{formatChronicleDate(node.timestamp)}</span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="关闭溯源详情"
-          className="bl-pill-action bl-icon-pill flex items-center justify-center shrink-0 text-[15px]"
-        >
-          ×
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {(hasForkChildren || isFocused) && onFocusNode && (
+            <button
+              type="button"
+              data-testid="chronicle-drawer-focus-btn"
+              onClick={() => onFocusNode(isFocused ? null : node.id)}
+              className="bl-pill-action text-[11.5px] whitespace-nowrap"
+              style={{ color: isFocused ? 'var(--accent)' : undefined }}
+            >
+              {isFocused ? '退出聚焦' : '聚焦子树'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭溯源详情"
+            className="bl-pill-action bl-icon-pill flex items-center justify-center shrink-0 text-[15px]"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
+      {/* 选区带入任务浮动条（选中 1..4000 字时展示） */}
+      {selectedQuote && (
+        <div
+          className="bl-ch-selection-bar"
+          data-testid="chronicle-selection-bar"
+          onMouseDown={(e) => {
+            // Keep text selection alive when clicking toolbar buttons (except phrase input).
+            if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] truncate" style={{ color: 'var(--muted)' }}>
+              已选 {selectedQuote.length} 字：「{selectedQuote.slice(0, 28)}
+              {selectedQuote.length > 28 ? '…' : ''}」
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="chronicle-selection-to-task"
+                onClick={() => launchSelectionTask()}
+                className="sheet-btn sheet-btn-primary h-6 px-2.5 text-[11.5px]"
+              >
+                带入任务
+              </button>
+              <button
+                type="button"
+                data-testid="chronicle-quick-phrases-edit-btn"
+                onClick={() => setPhraseEditorOpen((v) => !v)}
+                className="bl-pill-action text-[11px] px-2 py-0.5"
+              >
+                {phraseEditorOpen ? '完成' : '词条'}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+            {quickPhrases.map((phrase, idx) => (
+              <span key={phrase} className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  data-testid={`chronicle-quick-phrase-${idx}`}
+                  onClick={() => launchSelectionTask(phrase)}
+                  className="bl-ch-phrase-chip"
+                >
+                  + {phrase}
+                </button>
+                {phraseEditorOpen && (
+                  <button
+                    type="button"
+                    aria-label={`删除快捷词 ${phrase}`}
+                    onClick={() => removeQuickPhrase(idx)}
+                    className="text-[11px] px-1 opacity-70 hover:opacity-100"
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+
+          {phraseEditorOpen && (
+            <form onSubmit={handleAddPhrase} className="flex items-center gap-1.5 mt-2">
+              <input
+                type="text"
+                value={newPhrase}
+                onChange={(e) => setNewPhrase(e.target.value)}
+                placeholder="新增快捷补充词（最多16字）"
+                data-testid="chronicle-quick-phrase-input"
+                className="sheet-input h-7 text-[11.5px] flex-1"
+              />
+              <button
+                type="submit"
+                data-testid="chronicle-quick-phrase-add-btn"
+                className="sheet-btn h-7 px-2 text-[11px]"
+              >
+                添加
+              </button>
+              <button
+                type="button"
+                onClick={resetQuickPhrases}
+                className="text-[11px] sheet-link shrink-0"
+              >
+                恢复默认
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
       {/* 滚动正文 */}
-      <div className="bl-ch-drawer-body">
+      <div
+        ref={bodyRef}
+        className="bl-ch-drawer-body"
+        onMouseUp={readSelectionQuote}
+        onKeyUp={readSelectionQuote}
+      >
         {/* ① 需求由来 */}
         <section className="bl-ch-drawer-section">
           <div className="caps mb-1.5">01 · 需求由来</div>
-          <div className="bl-ch-callout text-[12.5px] leading-relaxed">
+          <div
+            className="bl-ch-callout text-[12.5px] leading-relaxed"
+            data-chronicle-selectable="true"
+          >
             {node.requirementOrigin}
           </div>
         </section>
 
         {/* ② 改善内容与原 Agent 文档 */}
-        <section className="bl-ch-drawer-section">
+        <section className="bl-ch-drawer-section" data-chronicle-selectable="true">
           <div className="caps mb-1.5">02 · 改善内容与说明</div>
           <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--ink)' }}>
             {node.summary}
@@ -265,53 +518,70 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
         )}
       </div>
 
-      {/* 固定底栏：一键直达原始证据 */}
-      {(node.evidence.comparePair || node.evidence.taskId) && (
-        <div className="bl-ch-drawer-foot">
-          {node.evidence.comparePair && (
-            <>
-              <button
-                type="button"
-                data-testid="chronicle-goto-plain-diff"
-                onClick={() => jumpToCompare('plain')}
-                className="sheet-btn sheet-btn-primary w-full justify-center text-[12.5px]"
-              >
-                查看此次对比（AI 通俗总结）
-              </button>
-              <div className={node.evidence.taskId ? 'grid grid-cols-2 gap-2' : 'flex'}>
-                <button
-                  type="button"
-                  data-testid="chronicle-goto-code-diff"
-                  onClick={() => jumpToCompare('code')}
-                  className="sheet-btn w-full justify-center text-[12.5px]"
-                >
-                  查看代码差异
-                </button>
-                {node.evidence.taskId && (
-                  <button
-                    type="button"
-                    data-testid="chronicle-goto-task"
-                    onClick={jumpToTask}
-                    className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
-                  >
-                    查看关联任务
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-          {!node.evidence.comparePair && node.evidence.taskId && (
+      {/* 固定底栏：从节点继续迭代 / 派生新分支 + 一键直达原始证据 */}
+      <div className="bl-ch-drawer-foot">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            data-testid="chronicle-launch-task-btn"
+            onClick={() => launchNodeTask('continue')}
+            className="sheet-btn sheet-btn-accent w-full justify-center text-[12px]"
+          >
+            基于此节点发起任务
+          </button>
+          <button
+            type="button"
+            data-testid="chronicle-fork-task-btn"
+            onClick={() => launchNodeTask('fork')}
+            className="sheet-btn w-full justify-center text-[12px]"
+          >
+            从此节点 fork 新分支
+          </button>
+        </div>
+
+        {node.evidence.comparePair && (
+          <>
             <button
               type="button"
-              data-testid="chronicle-goto-task"
-              onClick={jumpToTask}
-              className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
+              data-testid="chronicle-goto-plain-diff"
+              onClick={() => jumpToCompare('plain')}
+              className="sheet-btn sheet-btn-primary w-full justify-center text-[12.5px]"
             >
-              查看关联任务{node.evidence.taskStatus ? `（${node.evidence.taskStatus}）` : ''}
+              查看此次对比（AI 通俗总结）
             </button>
-          )}
-        </div>
-      )}
+            <div className={node.evidence.taskId ? 'grid grid-cols-2 gap-2' : 'flex'}>
+              <button
+                type="button"
+                data-testid="chronicle-goto-code-diff"
+                onClick={() => jumpToCompare('code')}
+                className="sheet-btn w-full justify-center text-[12.5px]"
+              >
+                查看代码差异
+              </button>
+              {node.evidence.taskId && (
+                <button
+                  type="button"
+                  data-testid="chronicle-goto-task"
+                  onClick={jumpToTask}
+                  className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
+                >
+                  查看关联任务
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        {!node.evidence.comparePair && node.evidence.taskId && (
+          <button
+            type="button"
+            data-testid="chronicle-goto-task"
+            onClick={jumpToTask}
+            className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
+          >
+            查看关联任务{node.evidence.taskStatus ? `（${node.evidence.taskStatus}）` : ''}
+          </button>
+        )}
+      </div>
     </aside>
   );
 };

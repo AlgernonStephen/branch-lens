@@ -61,6 +61,9 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
       void useRepoStore.getState().loadRepoTree();
     }
   } else if (ev.type === 'chronicle:update') {
+    const payload = ev.data && typeof ev.data === 'object' ? (ev.data as { repoHash?: string }) : null;
+    const activeHash = useRepoStore.getState().repo?.repoHash;
+    if (payload?.repoHash && activeHash && payload.repoHash !== activeHash) return;
     if (useUiStore.getState().mode === 'chronicle') {
       void useChronicleStore.getState().loadChronicle(false);
     } else {

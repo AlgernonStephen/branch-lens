@@ -4,7 +4,6 @@ import { ToastStack } from '../ui/ToastStack';
 import { DiffModal } from '../components/DiffModal';
 import { LogDrawer } from '../components/LogDrawer';
 import { TopBar } from '../features/shell/TopBar';
-import { TaskComposer } from '../features/tasks/TaskComposer';
 import { TaskPanel } from '../features/tasks/TaskPanel';
 import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
 import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
@@ -23,6 +22,9 @@ import {
 const LazySettingsModal = React.lazy(() =>
   import('../features/settings/SettingsModal').then((m) => ({ default: m.SettingsModal })),
 );
+const LazyTaskComposer = React.lazy(() =>
+  import('../features/tasks/TaskComposer').then((m) => ({ default: m.TaskComposer })),
+);
 const LazyVerificationModal = React.lazy(() =>
   import('../features/tasks/VerificationView').then((m) => ({ default: m.VerificationModal })),
 );
@@ -38,6 +40,7 @@ export default function App() {
   const visualStyle = useUiStore((s) => s.visualStyle);
   const mode = useUiStore((s) => s.mode);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const composerDraft = useTaskStore((s) => s.composerDraft);
   const verificationTaskId = useTaskStore((s) => s.verificationTaskId);
   const prDraftRequest = useTaskStore((s) => s.prDraftRequest);
   const globalError = useUiStore((s) => s.globalError);
@@ -115,7 +118,11 @@ export default function App() {
         onClose={closeDeleteBranchModal}
         onDeleted={advanceDeleteBranchQueue}
       />
-      <TaskComposer />
+      {composerDraft && (
+        <Suspense fallback={null}>
+          <LazyTaskComposer />
+        </Suspense>
+      )}
       <TaskPanel />
       {verificationTaskId && (
         <Suspense fallback={null}>
