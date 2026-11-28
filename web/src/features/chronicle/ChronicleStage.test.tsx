@@ -322,11 +322,19 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     expect(container.querySelectorAll('[data-chronicle-node-id]')).toHaveLength(5);
 
     const setSelect = async (ariaLabel: string, value: string) => {
-      const sel = container.querySelector(`select[aria-label="${ariaLabel}"]`) as HTMLSelectElement;
-      expect(sel).not.toBeNull();
+      const trigger = container.querySelector(
+        `button[role="combobox"][aria-label="${ariaLabel}"]`,
+      ) as HTMLButtonElement;
+      expect(trigger).not.toBeNull();
       await act(async () => {
-        sel.value = value;
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        trigger.click();
+      });
+      const option = document.body.querySelector(
+        `[role="listbox"][aria-label="${ariaLabel}"] [role="option"][data-option-value="${value}"]`,
+      ) as HTMLButtonElement;
+      expect(option).not.toBeNull();
+      await act(async () => {
+        option.click();
       });
     };
 

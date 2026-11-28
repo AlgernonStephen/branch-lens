@@ -4,6 +4,7 @@ import { useHost } from '../../hooks/useHost';
 import { useChronicleStore, useRepoStore } from '../../stores';
 import type { AgentChronicleInput, ChronicleGranularity, ChronicleNode } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
+import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
 import type { CameraState } from './canvas/camera';
 import {
   collapseTrunkMilestones,
@@ -52,6 +53,31 @@ function matchesChronicleSearch(node: ChronicleNode, q: string): boolean {
   ];
   return fields.some((val) => typeof val === 'string' && val.toLowerCase().includes(q));
 }
+
+const ORIGIN_FILTER_OPTIONS: ReadonlyArray<LiquidSelectOption<ChronicleOriginFilter>> = [
+  { value: 'all', label: '全部来源' },
+  { value: 'agent', label: '开发 Agent' },
+  { value: 'task', label: 'BranchLens 任务' },
+  { value: 'ai-git', label: 'AI · Git' },
+];
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<LiquidSelectOption<ChronicleStatusFilter>> = [
+  { value: 'all', label: '全部状态' },
+  { value: 'merged', label: '已合入 / 采纳' },
+  { value: 'active', label: '进行中' },
+  { value: 'trunk', label: '主干' },
+  { value: 'working', label: '未提交' },
+  { value: 'archived', label: '已归档' },
+];
+
+const IMPACT_FILTER_OPTIONS: ReadonlyArray<LiquidSelectOption<ChronicleImpactFilter>> = [
+  { value: 'all', label: '全部类型' },
+  { value: 'frontend', label: '前端' },
+  { value: 'backend', label: '后端' },
+  { value: 'fullstack', label: '全栈' },
+  { value: 'config', label: '配置' },
+  { value: 'docs', label: '文档' },
+];
 
 const GRANULARITY_OPTIONS: ReadonlyArray<{
   id: ChronicleGranularity;
@@ -817,78 +843,65 @@ export const ChronicleStage: React.FC = () => {
               )}
             </div>
 
-            {/* 4 维筛选 */}
+            {/* 4 维筛选（Apple Liquid Glass 3D 锚定下拉框） */}
             <div className="bl-ch-filters">
-              <select
-                aria-label="按阶段筛选"
+              <LiquidSelect
+                ariaLabel="按阶段筛选"
+                testId="chronicle-filter-phase"
                 value={filters.phaseId}
-                onChange={(e) =>
-                  setRepoFilters(canvasKey, (prev) => ({ ...prev, phaseId: e.target.value }))
+                defaultValue="all"
+                minMenuWidth={184}
+                options={[
+                  { value: 'all', label: `全部阶段 (${chronicle.phases.length})` },
+                  ...chronicle.phases.map((p) => ({
+                    value: p.id,
+                    label: `${String(p.order).padStart(2, '0')} · ${p.title}`,
+                  })),
+                ]}
+                onChange={(next) =>
+                  setRepoFilters(canvasKey, (prev) => ({ ...prev, phaseId: next }))
                 }
-                className="sheet-select bl-ch-filter-select"
-              >
-                <option value="all">全部阶段 ({chronicle.phases.length})</option>
-                {chronicle.phases.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {String(p.order).padStart(2, '0')} · {p.title}
-                  </option>
-                ))}
-              </select>
+                className="bl-ch-filter-select"
+              />
 
-              <select
-                aria-label="按来源筛选"
+              <LiquidSelect
+                ariaLabel="按来源筛选"
+                testId="chronicle-filter-origin"
                 value={filters.originGroup}
-                onChange={(e) =>
-                  setRepoFilters(canvasKey, (prev) => ({
-                    ...prev,
-                    originGroup: e.target.value as ChronicleOriginFilter,
-                  }))
+                defaultValue="all"
+                minMenuWidth={164}
+                options={ORIGIN_FILTER_OPTIONS}
+                onChange={(next) =>
+                  setRepoFilters(canvasKey, (prev) => ({ ...prev, originGroup: next }))
                 }
-                className="sheet-select bl-ch-filter-select"
-              >
-                <option value="all">全部来源</option>
-                <option value="agent">开发 Agent</option>
-                <option value="task">BranchLens 任务</option>
-                <option value="ai-git">AI · Git</option>
-              </select>
+                className="bl-ch-filter-select"
+              />
 
-              <select
-                aria-label="按状态筛选"
+              <LiquidSelect
+                ariaLabel="按状态筛选"
+                testId="chronicle-filter-status"
                 value={filters.statusGroup}
-                onChange={(e) =>
-                  setRepoFilters(canvasKey, (prev) => ({
-                    ...prev,
-                    statusGroup: e.target.value as ChronicleStatusFilter,
-                  }))
+                defaultValue="all"
+                minMenuWidth={154}
+                options={STATUS_FILTER_OPTIONS}
+                onChange={(next) =>
+                  setRepoFilters(canvasKey, (prev) => ({ ...prev, statusGroup: next }))
                 }
-                className="sheet-select bl-ch-filter-select"
-              >
-                <option value="all">全部状态</option>
-                <option value="merged">已合入 / 采纳</option>
-                <option value="active">进行中</option>
-                <option value="trunk">主干</option>
-                <option value="working">未提交</option>
-                <option value="archived">已归档</option>
-              </select>
+                className="bl-ch-filter-select"
+              />
 
-              <select
-                aria-label="按前后端类型筛选"
+              <LiquidSelect
+                ariaLabel="按前后端类型筛选"
+                testId="chronicle-filter-impact"
                 value={filters.impact}
-                onChange={(e) =>
-                  setRepoFilters(canvasKey, (prev) => ({
-                    ...prev,
-                    impact: e.target.value as ChronicleImpactFilter,
-                  }))
+                defaultValue="all"
+                minMenuWidth={140}
+                options={IMPACT_FILTER_OPTIONS}
+                onChange={(next) =>
+                  setRepoFilters(canvasKey, (prev) => ({ ...prev, impact: next }))
                 }
-                className="sheet-select bl-ch-filter-select"
-              >
-                <option value="all">全部类型</option>
-                <option value="frontend">前端</option>
-                <option value="backend">后端</option>
-                <option value="fullstack">全栈</option>
-                <option value="config">配置</option>
-                <option value="docs">文档</option>
-              </select>
+                className="bl-ch-filter-select"
+              />
 
               {filtersActive && (
                 <button
