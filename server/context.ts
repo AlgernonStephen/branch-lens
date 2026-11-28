@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ConfigStore, dataHome } from './store/configStore.js';
+import { drainChronicleJobs } from './store/chronicleStore.js';
 import { git, inspectRepo, mapLimit, repoHash, resolveRefToSha, snapshotFolder } from './git/tree.js';
 import { InstancePool } from './runner/pool.js';
 import { buildAllowedParentOrigins } from './runner/proxy.js';
@@ -109,6 +110,8 @@ export interface AppContext {
     mcpCapturePageFn?: typeof capturePage;
     webRootDir?: string;
     emit: (type: BusEvent['type'], data: unknown) => void;
+    chronicleSignal: AbortSignal;
+    closeChronicleEnrichment: () => Promise<void>;
     repo: () => Promise<string>;
     tree: (triggerAutoAnalyze?: boolean, forceRefresh?: boolean) => Promise<RepoTreeResponse>;
     runAnalysisBatch: (
@@ -162,6 +165,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
     const treeCache = new Map<string, { data: RepoTreeResponse; ts: number; heads: string; detachedHead?: string }>();
     const treeInFlight = new Map<string, Promise<RepoTreeResponse>>();
     const chronicleTimers = new Map<string, NodeJS.Timeout>();
+    const chronicleController = new AbortController();
 
     const emit = (type: BusEvent['type'], data: unknown) => {
         bus.emit({ type, data });
@@ -169,6 +173,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
 
     // 任务事件已携带仓库哈希，与报告和 Git 变化共用同一个防抖键。
     function scheduleChronicleUpdate(hash: string) {
+        if (chronicleController.signal.aborted) return;
         clearTimeout(chronicleTimers.get(hash));
         const timer = setTimeout(() => emitChronicleUpdate(hash), options.chronicleDebounceMs ?? 800);
         chronicleTimers.set(hash, timer.unref());
@@ -450,6 +455,13 @@ export function createAppContext(options: AppContextOptions): AppContext {
         mcpCapturePageFn: options.mcpCapturePageFn,
         webRootDir: options?.webRootDir,
         emit,
+        chronicleSignal: chronicleController.signal,
+        closeChronicleEnrichment: async () => {
+            chronicleController.abort();
+            for (const timer of chronicleTimers.values()) clearTimeout(timer);
+            chronicleTimers.clear();
+            await drainChronicleJobs(chronicleController.signal);
+        },
         repo,
         tree,
         runAnalysisBatch,

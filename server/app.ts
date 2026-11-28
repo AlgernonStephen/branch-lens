@@ -51,6 +51,7 @@ export function createApp(options: AppContextOptions) {
         bus: ctx.bus,
         taskStore: ctx.taskStore,
         taskRunner: ctx.taskRunner,
+        closeChronicleEnrichment: ctx.closeChronicleEnrichment,
         mcpToken: ctx.mcpToken
     };
 }

@@ -33,7 +33,7 @@ function assertGraph(result: ProjectChronicle) {
 test('真实 Git 历程融合项目与分支报告、任务、缓存和静态证据，展示合入前分叉点与过期资料', async t => {
     const f = await reportFixture(t), store = new ConfigStore(), taskStore = new TaskStore();
     await store.update({ ai: { provider: 'openai', apiKey: 'testing', explainSourceMode: 'agent-first' } });
-    const api = t.mock.method(globalThis, 'fetch', async () => { throw new Error('不应调用外部 API'); });
+    const api = t.mock.method(globalThis, 'fetch', async () => { throw new Error('模拟 AI 服务不可用'); });
     const hash = repoHash(f.repo);
     await f.run('switch', '-qc', 'bl/task-search');
     await f.write('web/src/Search.tsx', 'export function Search() { return null; }\n');
@@ -81,7 +81,7 @@ test('真实 Git 历程融合项目与分支报告、任务、缓存和静态证
     });
     const first = await buildProjectChronicle(f.repo, store, taskStore);
     assertGraph(first);
-    assert.equal(api.mock.callCount(), 0);
+    assert.equal(api.mock.callCount(), 1);
     assert.equal(first.cached, false);
     assert.equal(first.primaryOrigin, 'agent-chronicle');
     assert.equal(first.aiPowered, false);
@@ -215,7 +215,7 @@ test('没有密钥时仅使用 Git 与已缓存差异，AI 输出失败或包含
     fetchFn.mock.mockImplementation(async () => Response.json({
         choices: [{ message: { content: JSON.stringify({
             overview: '从界面到服务完成首次交付', phases: [{ title: '交付', goal: '完成上线准备', summary: '前后端协作', nodeIds: [node.id] }],
-            nodes: [{ id: node.id, summary: '补齐演进描述', improvements: ['增加页面和服务'] }]
+            nodes: [{ id: node.id, title: '交付页面与服务', summary: '补齐演进描述', improvements: ['增加页面和服务'] }]
         }) } }]
     }));
     const built = await buildProjectChronicle(f.repo, store, taskStore, true);
@@ -225,7 +225,7 @@ test('没有密钥时仅使用 Git 与已缓存差异，AI 输出失败或包含
     assertGraph(built);
 });
 
-test('AI 历程允许省略字段和重复归属，但整篇拒绝编造的节点', async t => {
+test('AI 历程兼容阶段整理，过滤不存在的阶段归属和节点说明', async t => {
     const f = await reportFixture(t), store = new ConfigStore(), taskStore = new TaskStore();
     const firstId = 'trunk:' + f.base;
     await f.write('src/index.ts', 'export const count = 2;\n');
@@ -238,11 +238,15 @@ test('AI 历程允许省略字段和重复归属，但整篇拒绝编造的节�
     const read = () => buildProjectChronicle(f.repo, store, taskStore, true);
     const phases = [{ title: '初始阶段', nodeIds: [firstId] }, { title: '后续阶段', nodeIds: [firstId, nextId] }];
     const nodes = [
-        { id: firstId, summary: '初始版本说明' },
-        { id: nextId, summary: '更新版本说明', improvements: ['', '  更新计数  ', ' \t '] }
+        { id: firstId, title: '建立初版', summary: '初始版本说明', improvements: [] },
+        { id: nextId, title: '更新计数', summary: '更新版本说明', improvements: ['', '  更新计数  ', ' \t '] }
     ];
     const overview = '开发概述';
-    for (const input of [{ overview, phases, nodes }, { overview, phases }, { overview, nodes }]) {
+    for (const input of [
+        { overview, phases, nodes }, { overview, phases }, { overview, nodes },
+        { overview, phases: [...phases, { title: '未知阶段', nodeIds: ['fake'] }], nodes },
+        { overview, phases, nodes: [...nodes, { id: 'fake', title: '虚构功能', summary: '编造说明', improvements: [] }] }
+    ]) {
         narrative = input;
         const result = await read();
         assert.equal(result.aiPowered, true);
@@ -259,11 +263,7 @@ test('AI 历程允许省略字段和重复归属，但整篇拒绝编造的节�
         assertGraph(result);
     }
 
-    for (const input of [
-        { overview, phases: [...phases, { title: '未知阶段', nodeIds: ['fake'] }], nodes },
-        { overview, phases, nodes: [...nodes, { id: 'fake', summary: '编造说明' }] },
-        { overview }
-    ]) {
+    for (const input of [{ overview, nodes: [{ id: firstId, summary: '缺少标题' }] }, { overview }]) {
         narrative = input;
         const result = await read();
         assert.equal(result.aiPowered, false);
@@ -280,7 +280,7 @@ test('本机 Codex 历程编排复用只读通道且无需密钥', async t => {
     testEnv(t, 'BRANCH_LENS_CODEX_BIN', path.resolve('test/fixtures/fake-codex.mjs'));
     testEnv(t, 'FAKE_CODEX_LOG_FILE', log);
     testEnv(t, 'FAKE_CODEX_RESULT_JSON', JSON.stringify({
-        overview: '首个里程碑', nodes: [{ id: 'trunk:' + f.base, summary: '初始化项目' }]
+        overview: '首个里程碑', nodes: [{ id: 'trunk:' + f.base, title: '建立项目', summary: '初始化项目', improvements: [] }]
     }));
     await store.update({ ai: { provider: 'codex-agent' } });
     const output = await buildProjectChronicle(f.repo, store, taskStore);

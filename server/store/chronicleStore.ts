@@ -4,9 +4,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { git, repoHash, resolveRefToSha } from '../git/tree.js';
 import { HttpError } from '../http/errors.js';
-import type { AgentChronicleInput, ChronicleGranularity, StoredAgentChronicle } from '../types.js';
+import type { AgentChronicleInput, ChronicleGranularity, ProjectChronicle, StoredAgentChronicle } from '../types.js';
 import { isReportFresh } from './branchReportStore.js';
 import { dataHome, writePrivateJson } from './configStore.js';
+import { createRepoLock } from '../core/repoLock.js';
 
 const text = z.string().trim().min(1);
 const optionalText = text.optional();
@@ -125,13 +126,56 @@ const directory = (root: string) => path.join(dataHome(), 'chronicles', repoHash
 const chronicleFile = (root: string) => path.join(directory(root), 'agent-chronicle.json');
 export const chronicleCacheFile = (root: string, granularity: ChronicleGranularity = 'commit') =>
     path.join(directory(root), granularity === 'commit' ? 'chronicle-cache.json' : `project-chronicle-${granularity}.json`);
+export const chronicleNodeCacheFile = (root: string) => path.join(directory(root), 'node-ai-cache.json');
+
+const lock = createRepoLock(key => key);
+export const withChronicleCacheLock = <T>(root: string, run: () => Promise<T>) => lock(directory(root), run);
+
+interface ChronicleJob {
+    preview: ProjectChronicle;
+    controller: AbortController;
+    owner?: AbortSignal;
+    onSaved?: () => void | Promise<void>;
+    completion: Promise<ProjectChronicle>;
+}
+const chronicleJobs = new Map<string, ChronicleJob>();
+const activeChronicleJobs = new Set<ChronicleJob>();
+
+export const getChronicleJob = (file: string) => chronicleJobs.get(file);
+export const finishChronicleJob = (file: string) => chronicleJobs.delete(file);
+
+export function cancelChronicleJob(file: string) {
+    chronicleJobs.get(file)?.controller.abort();
+    chronicleJobs.delete(file);
+}
+
+export function startChronicleJob(file: string, preview: ProjectChronicle, owner: AbortSignal | undefined,
+    onSaved: ChronicleJob['onSaved'], run: (signal: AbortSignal, notify: () => void | Promise<void>) => Promise<ProjectChronicle>): ChronicleJob {
+    const controller = new AbortController();
+    const signal = owner ? AbortSignal.any([owner, controller.signal]) : controller.signal;
+    const completion = Promise.resolve().then(() => run(signal, () => job.onSaved?.())).finally(() => {
+        if (chronicleJobs.get(file) === job) chronicleJobs.delete(file);
+        activeChronicleJobs.delete(job);
+    });
+    const job: ChronicleJob = { preview, controller, owner, onSaved, completion };
+    chronicleJobs.set(file, job);
+    activeChronicleJobs.add(job);
+    return job;
+}
+
+export async function drainChronicleJobs(owner: AbortSignal) {
+    await Promise.allSettled([...activeChronicleJobs].filter(job => job.owner === owner).map(job => job.completion));
+}
 
 const repoRoot = (repo: string) => git(repo, 'rev-parse', '--show-toplevel');
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 export async function invalidateChronicleCache(root: string) {
-    await Promise.all((['commit', 'branch', 'requirement'] as const)
-        .map(granularity => fs.rm(chronicleCacheFile(root, granularity), { force: true })));
+    await withChronicleCacheLock(root, async () => {
+        const files = (['commit', 'branch', 'requirement'] as const).map(granularity => chronicleCacheFile(root, granularity));
+        for (const file of files) cancelChronicleJob(file);
+        await Promise.all(files.map(file => fs.rm(file, { force: true })));
+    });
 }
 
 export async function saveAgentChronicle(repo: string, input: AgentChronicleInput & { source: StoredAgentChronicle['source'] }) {

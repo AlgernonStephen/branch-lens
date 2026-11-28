@@ -66,7 +66,8 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
     };
 }
 
-export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000): Promise<unknown> {
+export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000,
+    signal?: AbortSignal): Promise<unknown> {
     if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
     if (!ai.apiKey || ai.provider === 'none')
         throw new Error('未配置 AI 密钥');
@@ -122,11 +123,12 @@ export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buf
             }]
         };
     }
+    const requestSignal = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     let response = await fetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs)
+        signal: requestSignal()
     });
     if (ai.provider === 'openai' && response.status === 400) {
         const { response_format: _ignored, ...retryBody } = body as Record<string, unknown>;
@@ -135,7 +137,7 @@ export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buf
             method: 'POST',
             headers,
             body: JSON.stringify(retryBody),
-            signal: AbortSignal.timeout(timeoutMs)
+            signal: requestSignal()
         });
     }
     if (!response.ok) {

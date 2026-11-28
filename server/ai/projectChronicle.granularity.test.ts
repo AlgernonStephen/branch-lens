@@ -322,6 +322,9 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     assert.deepEqual(report.evidence.commitShas, [reportSha]);
     const inferred = byPrompt('fix: REQ-001 历史导航');
     assert.deepEqual([inferred.origin.label, inferred.evidence.commitShas, inferred.evidence.changedFilesCount], ['Git 归纳', [legacy2, legacy], 1]);
+    assert.ok([dsh, codex, taskTurn, followUp, report, byPrompt('独立的 BranchLens 任务')]
+        .every(node => node.hasRecordedRequirement === true));
+    assert.equal(inferred.hasRecordedRequirement, false);
 
     await f.get('branch');
     await appendFile(child, jsonl([dshEvent('user/message', '新增一轮 DSH 对话', '09:15')]));

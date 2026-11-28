@@ -495,6 +495,7 @@ export interface ChronicleNode {
   phaseId: string;
   ref: string;
   title: string;
+  rawTitle?: string;
   sha: string;
   shortSha: string;
   parentRef: string;
@@ -503,6 +504,7 @@ export interface ChronicleNode {
   status: ChronicleNodeStatus;
   timestamp: string;
   requirementOrigin: string;
+  hasRecordedRequirement?: boolean;
   summary: string;
   improvements: string[];
   impactCategory: ChronicleImpactCategory;
@@ -582,6 +584,8 @@ export interface ProjectChronicle {
   primaryOrigin: ChronicleOriginKind;
   agentChronicleSource?: AgentChronicleSource;
   aiPowered: boolean;
+  aiEnriching?: boolean;
+  aiPendingCount?: number;
   aiProvider?: string;
   aiFallbackReason?: string;
   overview: string;

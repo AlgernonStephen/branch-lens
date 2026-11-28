@@ -145,7 +145,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
             id: 'branch:' + branch.ref, ref: branch.ref, title: task?.title || branch.ref, parentRef,
             status: task?.status === 'accepted' ? 'accepted' : mergedIntoRef ? 'merged' : 'active',
             mergedIntoRef
-        }, { sha: branch.sha, subject: branch.subject, date: branch.date, parents: [] }, fork || branch.sha, files, history,
+        }, { sha: branch.sha, subject: history.length ? branch.subject : '', date: branch.date, parents: [] }, fork || branch.sha, files, history,
         fork && fork !== branch.sha ? { baseRef: fork, targetRef: branch.ref } : undefined);
         return { node, fork: compact || fork !== branch.sha ? fork : undefined, mergeSha: merge?.sha ?? acceptedSha, task };
     });
@@ -225,10 +225,11 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
     const trunkNodes = await mapLimit(retained, 6, async ({ commit, from, to }) => {
         const parent = trunk[from].parents[0];
         const tagNames = tagsBySha.get(commit.sha);
-        const title = tagNames?.length ? `${commit.subject || baseBranch}（${tagNames.join('、')}）` : commit.subject || baseBranch;
+        const title = commit.subject || baseBranch;
         const node = nodeFromGit({
             id: idForTrunk(commit.sha), ref: baseBranch, title, parentRef: baseBranch, status: 'trunk'
         }, commit, parent ?? commit.sha, await chronicleChangedPaths(repo, commit.sha, parent), [commit]);
+        if (tagNames?.length) node.branchMeta = { isMilestone: true, tagNames, commitCount: 1 };
         if (compact) {
             const included = trunk.slice(from, to + 1).reverse();
             node.branchMeta = { isMilestone: true, tagNames: tagNames ?? [], commitCount: included.length, absorbedTrunkCommits: to - from };

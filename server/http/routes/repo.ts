@@ -32,7 +32,12 @@ export function register(app: Hono, ctx: AppContext): void {
             throw new HttpError(400, '历程粒度必须为 branch、requirement 或 commit');
         }
         const root = await ctx.repo();
-        return c.json(await buildProjectChronicle(root, ctx.store, ctx.taskStore, c.req.query('refresh') === '1', granularity));
+        const refresh = c.req.query('refresh') === '1';
+        return c.json(await buildProjectChronicle(root, ctx.store, ctx.taskStore, refresh, granularity, {
+            asyncEnrich: !refresh,
+            signal: ctx.chronicleSignal,
+            onEnriched: (repoPath, granularity) => ctx.emit('chronicle:update', { repoHash: repoHash(repoPath), granularity })
+        }));
     });
     app.post('/api/repo/chronicle', async c => {
         const root = await ctx.repo();

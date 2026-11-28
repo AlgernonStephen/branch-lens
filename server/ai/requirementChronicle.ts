@@ -372,8 +372,11 @@ export async function buildRequirementChronicle(input: {
         const head = compare?.targetRef === '__working__' ? anchor?.sha : compare?.targetRef ?? shas[0];
         const files = unique([...turn.commits.flatMap(commit => filesByCommit.get(commit.sha)!), ...working?.changedFiles ?? []]);
         const summary = turn.outcomeSummary || excerpt(items[0]?.subject, 500);
+        const title = turn.title || excerpt(turn.userPrompt, 72);
+        const inferredSubject = turn.source === 'git-inferred' ? turn.commits[0].subject : undefined;
         return {
-            id: turn.id, phaseId, ref, title: turn.title || excerpt(turn.userPrompt, 72),
+            id: turn.id, phaseId, ref, title,
+            ...(inferredSubject && inferredSubject !== title ? { rawTitle: inferredSubject } : {}),
             parentRef: anchor?.parentRef ?? baseRef, mergedIntoRef: anchor?.mergedIntoRef,
             sha: head ?? '', shortSha: (head ?? '').replace(/^working-/, '').slice(0, 7), mergeBaseSha: compare?.baseRef ?? '',
             status: anchor?.status ?? (shas.length ? 'merged' : 'archived'), timestamp: turn.timestamp,

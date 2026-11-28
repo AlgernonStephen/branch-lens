@@ -253,7 +253,7 @@ async function launch(opts: InProcessStartOptions): Promise<LaunchResult> {
         if (!await portAvailable(port)) continue;
         const startedAt = new Date().toISOString();
         const mcpToken = generateMcpToken();
-        const { app, store, pool, taskRunner } = createApp({
+        const { app, store, pool, taskRunner, closeChronicleEnrichment } = createApp({
             serverPort: port, devMode: resolveDevMode(import.meta.url, process.env), mcpToken, host, startedAt, cwd,
             extraOrigins: opts.extraOrigins, webRootDir: opts.webRootDir
         });
@@ -285,7 +285,9 @@ async function launch(opts: InProcessStartOptions): Promise<LaunchResult> {
 
         let stopping: Promise<void> | undefined;
         const stop = () => stopping ??= withStartupLock(async () => {
-            const results = await Promise.allSettled([closeServer(server), pool.stopAll(), taskRunner.cancelAll(), closeBrowser()]);
+            const results = await Promise.allSettled([
+                closeServer(server), pool.stopAll(), taskRunner.cancelAll(), closeBrowser(), closeChronicleEnrichment()
+            ]);
             await removeRuntimeInfo(process.pid);
             const failed = results.find(result => result.status === 'rejected');
             if (failed) throw failed.reason;
