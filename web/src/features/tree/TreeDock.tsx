@@ -28,7 +28,7 @@ export const TreeDock: React.FC<TreeDockProps> = ({
       className="bl-dock flex items-center justify-between gap-4 flex-nowrap"
       data-ready={canCompare ? 'true' : undefined}
     >
-      <div className="flex items-center gap-2.5 min-w-0 flex-nowrap">
+      <div className="bl-dock-selection flex items-center gap-2.5 min-w-0 flex-nowrap">
         <span className="caps shrink-0">已选对比</span>
 
         <span
@@ -75,7 +75,7 @@ export const TreeDock: React.FC<TreeDockProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-3 shrink-0">
+      <div className="bl-dock-actions flex items-center gap-3 shrink-0">
         <button
           type="button"
           onClick={onEnterCompare}

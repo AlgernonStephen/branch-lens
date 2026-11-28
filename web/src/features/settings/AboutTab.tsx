@@ -1,7 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, CheckCircle2, Copy, Info, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Copy,
+  FolderOpen,
+  Info,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import { api } from '../../api';
-import { HOST_LABELS, useHost } from '../../hooks/useHost';
+import {
+  HOST_LABELS,
+  useHost,
+  type DesktopUpdateResult,
+  type DesktopVersionInfo,
+} from '../../hooks/useHost';
+import { useUiStore } from '../../stores';
 import type { AppConfigResponse, HealthResponse } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
 
@@ -15,7 +30,8 @@ type UpdateState =
   | { kind: 'up-to-date'; latest: string }
   | { kind: 'update-available'; latest: string }
   | { kind: 'not-published'; detail: string }
-  | { kind: 'offline'; detail: string };
+  | { kind: 'offline'; detail: string }
+  | { kind: 'desktop'; result: DesktopUpdateResult };
 
 function parseSemver(version: string): { nums: [number, number, number]; pre: string } | null {
   const cleaned = version.trim().replace(/^v/i, '');
@@ -45,13 +61,19 @@ interface AboutTabProps {
 }
 
 export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
-  const { host, isDesktop, isDesktopBridgeAvailable } = useHost();
+  const { host, isDesktop, isDesktopBridgeAvailable, desktopBridge } = useHost();
+  const desktopUpdateCheckSeq = useUiStore((s) => s.desktopUpdateCheckSeq);
+  const useDesktopApi = isDesktop && isDesktopBridgeAvailable && Boolean(desktopBridge);
+
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [desktopVersions, setDesktopVersions] = useState<DesktopVersionInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState>({ kind: 'idle' });
   const [copiedUpgrade, setCopiedUpgrade] = useState(false);
 
   const mountedRef = useRef(true);
   const fetchedHealthRef = useRef(false);
+  const fetchedDesktopVersionsRef = useRef(false);
+  const lastHandledUpdateSeqRef = useRef(0);
   const copyTimerRef = useRef<number | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -79,12 +101,53 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
       });
   }, [hidden]);
 
-  const currentVersion = health?.version || config?.version || '0.2.0';
+  useEffect(() => {
+    if (
+      hidden ||
+      !useDesktopApi ||
+      !desktopBridge ||
+      typeof desktopBridge.getVersions !== 'function' ||
+      fetchedDesktopVersionsRef.current
+    ) {
+      return;
+    }
+    fetchedDesktopVersionsRef.current = true;
+    void desktopBridge
+      .getVersions()
+      .then((info) => {
+        if (mountedRef.current) setDesktopVersions(info);
+      })
+      .catch(() => {
+        // 降级显示共享内核版本
+      });
+  }, [hidden, useDesktopApi, desktopBridge]);
+
+  const coreVersion = desktopVersions?.coreVersion || health?.version || config?.version || '0.2.0';
+  const appVersion = desktopVersions?.appVersion || coreVersion;
   const dataHome = health?.dataHome || config?.dataHome || '~/.branch-lens';
   const port = health?.port ?? config?.port ?? null;
   const hostDisplay = `${HOST_LABELS[host]} (${host})`;
 
   const handleCheckUpdate = useCallback(async () => {
+    if (useDesktopApi && desktopBridge && typeof desktopBridge.checkForUpdates === 'function') {
+      setUpdateState({ kind: 'checking' });
+      try {
+        const result = await desktopBridge.checkForUpdates();
+        if (!mountedRef.current) return;
+        setUpdateState({ kind: 'desktop', result });
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setUpdateState({
+          kind: 'desktop',
+          result: {
+            status: 'error',
+            message: err instanceof Error ? err.message : '检查桌面客户端更新失败，请稍后重试。',
+          },
+        });
+      }
+      return;
+    }
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -121,7 +184,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
         });
         return;
       }
-      if (compareSemver(latest, currentVersion) > 0) {
+      if (compareSemver(latest, coreVersion) > 0) {
         setUpdateState({ kind: 'update-available', latest });
       } else {
         setUpdateState({ kind: 'up-to-date', latest });
@@ -135,7 +198,21 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
     } finally {
       window.clearTimeout(timeoutId);
     }
-  }, [currentVersion]);
+  }, [coreVersion, desktopBridge, useDesktopApi]);
+
+  // 响应原生菜单触发的 check-updates 动作
+  useEffect(() => {
+    if (
+      hidden ||
+      !useDesktopApi ||
+      desktopUpdateCheckSeq === 0 ||
+      desktopUpdateCheckSeq <= lastHandledUpdateSeqRef.current
+    ) {
+      return;
+    }
+    lastHandledUpdateSeqRef.current = desktopUpdateCheckSeq;
+    void handleCheckUpdate();
+  }, [hidden, useDesktopApi, desktopUpdateCheckSeq, handleCheckUpdate]);
 
   const handleCopyUpgrade = useCallback(async () => {
     const ok = await copyTextToClipboard(UPGRADE_COMMAND);
@@ -149,6 +226,37 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
     }, 1800);
   }, []);
 
+  const handleOpenDataDir = useCallback(() => {
+    if (desktopBridge && typeof desktopBridge.openDataDir === 'function') {
+      void desktopBridge.openDataDir();
+    }
+  }, [desktopBridge]);
+
+  const desktopStatusStyle = (status: DesktopUpdateResult['status']): React.CSSProperties => {
+    if (status === 'available') {
+      return {
+        background: 'var(--accent-soft)',
+        border: '1px solid color-mix(in srgb, var(--accent) 34%, transparent)',
+      };
+    }
+    if (status === 'up-to-date') {
+      return {
+        background: 'var(--bl-ok-bg)',
+        border: '1px solid var(--bl-ok-border)',
+      };
+    }
+    if (status === 'error') {
+      return {
+        background: 'var(--bl-missing-bg)',
+        border: '1px solid var(--bl-missing-border)',
+      };
+    }
+    return {
+      background: 'var(--surface)',
+      border: '1px solid var(--hair-strong)',
+    };
+  };
+
   return (
     <div
       data-settings-tab="about"
@@ -161,7 +269,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
         style={{ borderBottom: '1px solid var(--hair)' }}
       >
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[16px] font-semibold">枝镜 · BranchLens</span>
             <span
               className="mono text-[11px] px-2 py-0.5 rounded-full font-semibold"
@@ -171,8 +279,21 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
                 color: 'var(--accent)',
               }}
             >
-              v{currentVersion}
+              {useDesktopApi ? `客户端 v${appVersion}` : `v${coreVersion}`}
             </span>
+            {useDesktopApi && (
+              <span
+                className="mono text-[10.5px] px-2 py-0.5 rounded-full font-medium"
+                data-testid="about-core-version-badge"
+                style={{
+                  background: 'var(--surface)',
+                  color: 'var(--muted)',
+                  border: '1px solid var(--hair-strong)',
+                }}
+              >
+                内核 v{coreVersion}
+              </span>
+            )}
           </div>
           <p className="text-[11.5px] leading-relaxed m-0" style={{ color: 'var(--muted)' }}>
             面向前端团队的本地 Git 多分支视觉校图、代码评审与 Agent 协作工作台。
@@ -199,24 +320,71 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
         <div
           role="status"
           data-testid="about-update-status"
+          data-desktop-update-status={
+            updateState.kind === 'desktop' ? updateState.result.status : undefined
+          }
           className="p-3 rounded-xl space-y-2"
           style={
-            updateState.kind === 'update-available'
-              ? {
-                  background: 'var(--accent-soft)',
-                  border: '1px solid color-mix(in srgb, var(--accent) 34%, transparent)',
-                }
-              : updateState.kind === 'up-to-date'
+            updateState.kind === 'desktop'
+              ? desktopStatusStyle(updateState.result.status)
+              : updateState.kind === 'update-available'
                 ? {
-                    background: 'var(--bl-ok-bg)',
-                    border: '1px solid var(--bl-ok-border)',
+                    background: 'var(--accent-soft)',
+                    border: '1px solid color-mix(in srgb, var(--accent) 34%, transparent)',
                   }
-                : {
-                    background: 'var(--surface)',
-                    border: '1px solid var(--hair-strong)',
-                  }
+                : updateState.kind === 'up-to-date'
+                  ? {
+                      background: 'var(--bl-ok-bg)',
+                      border: '1px solid var(--bl-ok-border)',
+                    }
+                  : {
+                      background: 'var(--surface)',
+                      border: '1px solid var(--hair-strong)',
+                    }
           }
         >
+          {updateState.kind === 'desktop' && (
+            <div className="space-y-1">
+              <div
+                className="flex items-center gap-1.5 font-semibold"
+                style={{
+                  color:
+                    updateState.result.status === 'available'
+                      ? 'var(--accent)'
+                      : updateState.result.status === 'up-to-date'
+                        ? 'var(--bl-ok-ink)'
+                        : updateState.result.status === 'error'
+                          ? 'var(--bl-missing-ink)'
+                          : 'var(--ink)',
+                }}
+              >
+                {updateState.result.status === 'available' ? (
+                  <Sparkles size={13} />
+                ) : updateState.result.status === 'up-to-date' ? (
+                  <CheckCircle2 size={13} />
+                ) : updateState.result.status === 'error' ? (
+                  <AlertTriangle size={13} />
+                ) : (
+                  <Info size={13} />
+                )}
+                <span>
+                  {updateState.result.status === 'available'
+                    ? `发现桌面客户端新版本${updateState.result.latestVersion ? ` v${updateState.result.latestVersion}` : ''}`
+                    : updateState.result.status === 'up-to-date'
+                      ? '桌面客户端已是最新版本'
+                      : updateState.result.status === 'disabled'
+                        ? '自动更新未启用'
+                        : updateState.result.status === 'checking'
+                          ? '正在检查更新…'
+                          : '检查更新失败'}
+                </span>
+              </div>
+              <div className="text-[11.5px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                {updateState.result.message}
+              </div>
+            </div>
+          )}
+
           {updateState.kind === 'update-available' && (
             <>
               <div
@@ -225,7 +393,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
               >
                 <Sparkles size={13} />
                 <span>
-                  发现新版本 v{updateState.latest}（当前 v{currentVersion}）
+                  发现新版本 v{updateState.latest}（当前 v{coreVersion}）
                 </span>
               </div>
               <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>
@@ -253,7 +421,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
             >
               <CheckCircle2 size={13} />
               <span>
-                当前已是最新版本（v{currentVersion}，npm 最新 v{updateState.latest}）。
+                当前已是最新版本（v{coreVersion}，npm 最新 v{updateState.latest}）。
               </span>
             </div>
           )}
@@ -267,13 +435,18 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
         </div>
       )}
 
-      {/* 运行时元数据 2×2 卡片 */}
+      {/* 运行时元数据卡片 */}
       <div className="bl-about-grid" data-testid="about-runtime-grid">
         <div className="bl-about-cell space-y-1">
-          <div className="caps">当前版本</div>
+          <div className="caps">{useDesktopApi ? '客户端与内核版本' : '当前版本'}</div>
           <div className="mono text-[13px] font-semibold" data-testid="about-field-version">
-            v{currentVersion}
+            {useDesktopApi ? `客户端 v${appVersion}` : `v${coreVersion}`}
           </div>
+          {useDesktopApi && (
+            <div className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+              共享内核 v{coreVersion}
+            </div>
+          )}
           {health?.apiLevel !== undefined && (
             <div className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
               API Level {health.apiLevel}
@@ -305,7 +478,20 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
         </div>
 
         <div className="bl-about-cell space-y-1">
-          <div className="caps">数据目录</div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="caps">数据目录</span>
+            {useDesktopApi && typeof desktopBridge?.openDataDir === 'function' && (
+              <button
+                type="button"
+                onClick={handleOpenDataDir}
+                data-testid="about-open-data-dir-btn"
+                className="bl-doctor-mini-btn"
+              >
+                <FolderOpen size={11} />
+                <span>打开目录</span>
+              </button>
+            )}
+          </div>
           <div
             className="mono text-[11.5px] break-all leading-snug"
             data-testid="about-field-data-home"
@@ -314,6 +500,23 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
           </div>
         </div>
       </div>
+
+      {/* 桌面端运行时栈卡片（Electron / Chromium / Node / 架构 / 打包态） */}
+      {useDesktopApi && desktopVersions && (
+        <div className="bl-about-cell space-y-1.5" data-testid="about-desktop-runtime">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="caps">桌面运行时栈</span>
+            <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+              {desktopVersions.platform} / {desktopVersions.arch} ·{' '}
+              {desktopVersions.packaged ? '已打包发布版' : '本地开发版'}
+            </span>
+          </div>
+          <div className="mono text-[12px] font-medium" style={{ color: 'var(--ink)' }}>
+            Electron {desktopVersions.electronVersion} · Chromium {desktopVersions.chromeVersion} ·
+            Node {desktopVersions.nodeVersion}
+          </div>
+        </div>
+      )}
 
       {/* 本地数据隐私说明 */}
       <div

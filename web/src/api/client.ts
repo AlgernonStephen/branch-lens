@@ -10,8 +10,40 @@ export class ApiError extends Error {
   }
 }
 
+const APP_BASE_PREFIX_RE = /^(.*\/branch-lens)(?:\/.*)?$/;
+const ABSOLUTE_OR_SCHEME_URL_RE = /^(?:https?:|data:|blob:|\/\/)/i;
+
+/**
+ * 解析当前页面挂载的同源子路径前缀（如 `/branch-lens` 或 `/ui/branch-lens`）；
+ * 根路径 `/` 下返回空字符串 `''`。
+ */
+export function getAppBasePrefix(
+  pathname: string = typeof window !== 'undefined' ? window.location.pathname : '',
+): string {
+  if (!pathname) return '';
+  const match = APP_BASE_PREFIX_RE.exec(pathname);
+  return match ? match[1] : '';
+}
+
+/**
+ * 将 `/api/...` 路径自动拼接当前挂载前缀（幂等，不重复拼接）；
+ * 绝对 URL（http/https/data/blob）或非 `/api/` 路径原样返回。
+ */
+export function resolveApiUrl(url: string, pathname?: string): string {
+  if (!url || ABSOLUTE_OR_SCHEME_URL_RE.test(url)) return url;
+  const prefix = getAppBasePrefix(pathname);
+  if (!prefix) return url;
+  if (url === `${prefix}/api` || url.startsWith(`${prefix}/api/`)) {
+    return url;
+  }
+  if (url === '/api' || url.startsWith('/api/')) {
+    return `${prefix}${url}`;
+  }
+  return url;
+}
+
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers ?? {}),

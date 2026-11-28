@@ -70,24 +70,24 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   const backendFiles = changeSummary?.backendFiles ?? 0;
 
   return (
-    <div className="bl-subbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
+    <div className="bl-subbar bl-compare-toolbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
       {/* 返回分支树 + A ⇄ B */}
-      <div className="flex items-center gap-2.5 text-[13.5px]">
+      <div className="bl-compare-refs flex items-center gap-2.5 text-[13.5px] flex-wrap min-w-0 max-w-full">
         <button
           type="button"
           onClick={onBackToTree}
-          className="hover:underline underline-offset-4 mr-1.5 font-medium"
+          className="hover:underline underline-offset-4 mr-1.5 font-medium shrink-0"
           style={{ color: 'var(--ink)' }}
         >
           ← 分支树
         </button>
         <span style={{ color: 'var(--hair-strong)' }}>|</span>
-        <span className="caps">A 原版</span>
+        <span className="caps shrink-0">A 原版</span>
         <select
           value={baseRef || ''}
           onChange={(e) => onBaseChange(e.target.value)}
           aria-label="选择原版分支"
-          className="sheet-select text-[13px] font-medium py-0.5 max-w-[170px]"
+          className="sheet-select bl-compare-ref-select text-[13px] font-medium py-0.5 max-w-[170px] min-w-0"
         >
           <option value="" disabled>
             选择原版
@@ -106,19 +106,19 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
           type="button"
           onClick={onSwap}
           title="互换原版与对比版"
-          className="mono px-1 hover:opacity-100 opacity-65"
+          className="mono px-1 hover:opacity-100 opacity-65 shrink-0"
         >
           ⇄
         </button>
 
-        <span className="caps" style={{ color: 'var(--accent)' }}>
+        <span className="caps shrink-0" style={{ color: 'var(--accent)' }}>
           B 对比
         </span>
         <select
           value={targetRef || ''}
           onChange={(e) => onTargetChange(e.target.value)}
           aria-label="选择对比分支"
-          className="sheet-select text-[13px] font-medium py-0.5 max-w-[170px]"
+          className="sheet-select bl-compare-ref-select text-[13px] font-medium py-0.5 max-w-[170px] min-w-0"
         >
           <option value="" disabled>
             选择分支
@@ -139,7 +139,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
         <div
           role="tablist"
           aria-label="对比舞台模式"
-          className="bl-surface-tabs inline-flex items-center gap-1"
+          className="bl-surface-tabs inline-flex items-center gap-1 flex-wrap max-w-full"
         >
           <button
             type="button"
@@ -184,13 +184,13 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
       {/* 视觉对比模式切换与操作（仅界面对比舞台展示） */}
       {isVisualSurface && (
         <>
-          <div className="flex items-center gap-4">
+          <div className="bl-compare-viewmodes flex items-center gap-4 flex-wrap min-w-0 max-w-full">
             {VIEW_MODE_ITEMS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onViewModeChange(item.id)}
-                className="text-[13.5px] pb-0.5 transition-colors"
+                className="text-[13.5px] pb-0.5 transition-colors whitespace-nowrap"
                 style={{
                   color: viewMode === item.id ? 'var(--ink)' : 'var(--muted)',
                   fontWeight: viewMode === item.id ? 600 : 480,
@@ -203,7 +203,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-4 text-[13px] font-medium">
+          <div className="bl-compare-actions flex items-center gap-4 text-[13px] font-medium flex-wrap min-w-0 max-w-full">
             {viewMode === 'onion' && (
               <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
                 <span>透叠</span>

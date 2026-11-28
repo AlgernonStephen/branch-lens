@@ -32,11 +32,17 @@ export interface StoreBridge {
     forceRefresh?: boolean,
     routeOverride?: string,
   ) => Promise<void>;
-  enterAnnotate?: (baseOverride?: string, targetOverride?: string) => Promise<void>;
+  enterAnnotate?: (
+    baseOverride?: string,
+    targetOverride?: string,
+    routeOverride?: string,
+  ) => Promise<void>;
   resetSnapshotState?: () => void;
   resetAnalysisState?: () => void;
+  invalidateChronicleRequest?: () => void;
   resetChronicleState?: () => void;
   markChronicleStale?: () => void;
+  getActiveRepoPath?: () => string | null;
   loadTasks?: () => Promise<void>;
   refreshAgentStatus?: () => Promise<void>;
   resetTaskState?: () => void;

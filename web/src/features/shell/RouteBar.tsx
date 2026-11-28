@@ -22,8 +22,8 @@ export const RouteBar: React.FC<RouteBarProps> = ({ route, onRouteApply, classNa
   };
 
   return (
-    <form onSubmit={submitRoute} className={`flex items-center gap-1.5 shrink-0 ${className || ''}`}>
-      <span className="caps">路由</span>
+    <form onSubmit={submitRoute} className={`flex items-center gap-1.5 min-w-0 max-w-full shrink ${className || ''}`}>
+      <span className="caps shrink-0">路由</span>
       <input
         type="text"
         value={routeInput}
@@ -31,7 +31,7 @@ export const RouteBar: React.FC<RouteBarProps> = ({ route, onRouteApply, classNa
         placeholder="/"
         title={routeInput}
         aria-label="同步路由路径"
-        className="sheet-input w-44 sm:w-56 h-7 text-xs mono"
+        className="sheet-input bl-route-input w-44 sm:w-56 min-w-0 max-w-full h-7 text-xs mono"
       />
     </form>
   );

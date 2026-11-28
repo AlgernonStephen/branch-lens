@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useHost } from '../../hooks/useHost';
 import type { AppConfigResponse, RepoTreeResponse } from '../../types';
 
 interface RepoSwitcherProps {
@@ -14,6 +15,8 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
   const [switchingPath, setSwitchingPath] = useState<string | null>(null);
   const [repoSwitchError, setRepoSwitchError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const { isDesktop, isDesktopBridgeAvailable, desktopBridge } = useHost();
+  const canPickFolder = isDesktop && isDesktopBridgeAvailable && typeof desktopBridge?.pickFolder === 'function';
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -50,6 +53,19 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
     }
   };
 
+  const handlePickFolder = async () => {
+    if (!canPickFolder || switchingRepo || !desktopBridge) return;
+    setRepoSwitchError(null);
+    try {
+      const picked = await desktopBridge.pickFolder();
+      if (picked) {
+        await handleSwitchRepo(picked);
+      }
+    } catch (err) {
+      setRepoSwitchError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <div className="relative min-w-0" ref={menuRef}>
       <button
@@ -66,13 +82,26 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
 
       {repoMenuOpen && (
         <div className="bl-popover absolute left-0 top-10 w-[420px] max-w-[calc(100vw-32px)] p-4 z-50">
-          <div className="flex items-baseline justify-between mb-3">
+          <div className="flex items-center justify-between gap-2 mb-3">
             <span className="caps">切换本地仓库</span>
-            {repo && (
-              <span className="mono text-xs" style={{ color: 'var(--muted)' }}>
-                {repo.framework} · {repo.packageManager}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {repo && (
+                <span className="mono text-xs" style={{ color: 'var(--muted)' }}>
+                  {repo.framework} · {repo.packageManager}
+                </span>
+              )}
+              {canPickFolder && (
+                <button
+                  type="button"
+                  disabled={switchingRepo}
+                  onClick={() => void handlePickFolder()}
+                  data-testid="repo-switcher-pick-folder"
+                  className="bl-pill-action text-[12px] font-medium whitespace-nowrap disabled:opacity-50"
+                >
+                  选择文件夹…
+                </button>
+              )}
+            </div>
           </div>
 
           <form

@@ -10,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../../api';
+import { useHost } from '../../hooks/useHost';
 import {
   readStoredCodeDiffMode,
   writeStoredCodeDiffMode,
@@ -103,9 +104,12 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   const [filesLoading, setFilesLoading] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
 
+  const { isHarnessPanel } = useHost();
   const [filter, setFilter] = useState<FileGroupFilter>('all');
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>('split');
+  const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>(() =>
+    isHarnessPanel ? 'unified' : 'split',
+  );
 
   const [patchLoading, setPatchLoading] = useState(false);
   const [patchError, setPatchError] = useState<string | null>(null);
@@ -331,14 +335,14 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden" data-code-diff-stage={activeDisplayMode}>
       {/* 顶部双模式切换栏：AI 通俗总结 vs 代码差异 */}
       <div
-        className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs"
+        className="bl-codediff-topbar px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs"
         style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}
       >
-        <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap min-w-0 max-w-full">
           <div
             role="tablist"
             aria-label="后端差异展示模式"
-            className="bl-surface-tabs inline-flex items-center gap-1"
+            className="bl-surface-tabs inline-flex items-center gap-1 flex-wrap max-w-full"
           >
             <button
               type="button"
@@ -366,12 +370,12 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
             </button>
           </div>
 
-          <span className="mono text-[11px]" style={{ color: 'var(--muted)' }}>
+          <span className="mono text-[11px] truncate max-w-full" style={{ color: 'var(--muted)' }}>
             {baseLabel || baseRef} → {targetLabel || targetRef}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
           {explanation?.cached && (
             <span
               className="mono text-[10.5px] px-2 py-0.5 rounded-full"

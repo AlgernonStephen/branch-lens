@@ -63,7 +63,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
         value={keyword}
         onChange={(e) => onKeywordChange(e.target.value)}
         placeholder="筛选分支或提交…"
-        className="sheet-input w-44 h-8.5 text-[13px]"
+        className="sheet-input bl-tree-search w-44 h-8.5 text-[13px]"
       />
       <button
         type="button"

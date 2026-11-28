@@ -2,11 +2,12 @@ import React from 'react';
 import type { ChronicleNode, ChroniclePhase } from '../../types';
 import {
   IMPACT_META,
-  ORIGIN_META,
   STATUS_META,
   formatChronicleDate,
   formatOriginBadgeText,
   formatShortDate,
+  hasRecordedNodeRequirement,
+  resolveOriginTone,
 } from './chronicleMeta';
 
 interface ChronicleTimelineViewProps {
@@ -91,9 +92,15 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
               <ol className="bl-ch-tl-list">
                 {items.map((node) => {
                   const selected = selectedNodeId === node.id;
-                  const originMeta = ORIGIN_META[node.origin.kind];
+                  const originTone = resolveOriginTone(node.origin);
                   const statusMeta = STATUS_META[node.status];
                   const impactMeta = IMPACT_META[node.impactCategory];
+                  const recordedReq = hasRecordedNodeRequirement(node);
+                  const branchMeta = node.branchMeta;
+                  const reqMeta = node.requirementMeta;
+                  const hasDistinctRawTitle = Boolean(
+                    node.rawTitle && node.rawTitle.trim() && node.rawTitle.trim() !== node.title.trim(),
+                  );
 
                   return (
                     <li key={node.id} className="bl-ch-tl-item">
@@ -110,7 +117,10 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                            <span className="bl-ch-badge" data-tone={originMeta.tone}>
+                            {reqMeta && (
+                              <span className="bl-ch-turn-badge mono">#{reqMeta.turnIndex}</span>
+                            )}
+                            <span className="bl-ch-badge" data-tone={originTone}>
                               {formatOriginBadgeText(node.origin)}
                             </span>
                             {node.origin.stale && (
@@ -135,16 +145,32 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
                         </div>
 
                         <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
-                          <h3 className="text-[14.5px] font-semibold">{node.title}</h3>
-                          <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+                          <h3
+                            className="text-[14.5px] font-semibold"
+                            title={hasDistinctRawTitle ? `原始标题：${node.rawTitle}` : node.title}
+                          >
+                            {node.title}
+                          </h3>
+                          <span
+                            className="mono text-[11px]"
+                            style={{ color: 'var(--faint)' }}
+                            title={hasDistinctRawTitle ? `原始标题：${node.rawTitle}` : undefined}
+                          >
                             {node.ref} · {node.shortSha || '无提交坐标'}
+                            {branchMeta && branchMeta.commitCount > 0
+                              ? ` · ${branchMeta.commitCount} 次提交`
+                              : reqMeta && reqMeta.linkedCommitCount > 0
+                                ? ` · 关联 ${reqMeta.linkedCommitCount} 提交`
+                                : ''}
                           </span>
                         </div>
 
-                        <div className="bl-ch-tl-origin mt-2">
-                          <span className="bl-ch-origin-prefix">需求由来</span>
-                          <span>{node.requirementOrigin}</span>
-                        </div>
+                        {recordedReq && (
+                          <div className="bl-ch-tl-origin mt-2">
+                            <span className="bl-ch-origin-prefix">需求由来</span>
+                            <span>{reqMeta?.userPrompt?.trim() || node.requirementOrigin}</span>
+                          </div>
+                        )}
 
                         <p className="text-[12.5px] leading-relaxed mt-2" style={{ color: 'var(--ink)' }}>
                           {node.summary}
@@ -161,6 +187,9 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
                         <div className="mt-3 pt-2 flex flex-wrap items-center justify-between gap-2" style={{ borderTop: '1px solid var(--hair)' }}>
                           <div className="flex flex-wrap items-center gap-3 text-[11px] mono" style={{ color: 'var(--faint)' }}>
                             <span>变动 {node.evidence.changedFilesCount} 个文件</span>
+                            {branchMeta?.absorbedTrunkCommits && branchMeta.absorbedTrunkCommits > 0 && (
+                              <span>含 {branchMeta.absorbedTrunkCommits} 历史提交</span>
+                            )}
                             {node.mergedIntoRef && <span>合入 → {node.mergedIntoRef}</span>}
                           </div>
                           <button

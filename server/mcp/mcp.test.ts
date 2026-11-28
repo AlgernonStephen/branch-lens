@@ -36,6 +36,7 @@ import {
 } from './runtime.js';
 import { MCP_TOOL_DESCRIPTIONS, createBranchLensMcpServer } from './server.js';
 import { getStoredAgentChronicle } from '../store/chronicleStore.js';
+import { APP_VERSION } from '../version.js';
 
 const TEST_TIMEOUT_MS = 30000;
 const FAKE_CODEX_SCRIPT = path.resolve(process.cwd(), 'test/fixtures/fake-codex.mjs');
@@ -313,10 +314,12 @@ test('MCP submit_branch_report 经内存传输校验令牌和 Origin，持久化
     const { report } = JSON.parse((result.content as { text: string }[])[0].text) as { report: BranchChangeReport };
     assert.deepEqual([report.source, report.agentName, report.headSha], ['mcp', input.agentName, gitSync(fx.repoDir, ['rev-parse', 'HEAD'])]);
     assert.deepEqual(report.attentionPoints, ['复核关键词']);
-    assert.deepEqual(events.map(e => e.type), ['analysis:update', 'repo:update']);
-    const analysis = (events[0].data as { analysis: BranchAnalysis }).analysis;
+    const reportEvents = events.filter(e => e.type !== 'chronicle:update');
+    assert.deepEqual(reportEvents.map(e => e.type), ['analysis:update', 'repo:update']);
+    const { ref, status, analysis } = reportEvents[0].data as { ref: string; status: string; analysis: BranchAnalysis };
+    assert.deepEqual([ref, status], [input.ref, 'ok']);
     assert.deepEqual([analysis.sourceKind, analysis.reportMarkdown, analysis.reportStale], ['external-agent', input.markdown, false]);
-    assert.equal((events[1].data as RepoTreeResponse).branches.find(b => b.ref === input.ref)?.agentReport?.agentName, input.agentName);
+    assert.equal((reportEvents[1].data as RepoTreeResponse).branches.find(b => b.ref === input.ref)?.agentReport?.agentName, input.agentName);
     assert.equal(gitSync(fx.repoDir, ['status', '--porcelain']), '');
 });
 
@@ -341,6 +344,15 @@ async function connectInMemoryMcp(options: Parameters<typeof createBranchLensMcp
     };
     return { server, client, close };
 }
+
+test('MCP 握手默认使用应用版本并保留显式版本覆盖', async t => {
+    const defaults = await connectInMemoryMcp({});
+    t.after(defaults.close);
+    const overridden = await connectInMemoryMcp({ version: '1.2.3' });
+    t.after(overridden.close);
+    assert.equal(defaults.client.getServerVersion()?.version, APP_VERSION);
+    assert.equal(overridden.client.getServerVersion()?.version, '1.2.3');
+});
 
 test('MCP runtime.json 权限 0600、PID 存活校验、优雅退出清理与常量时间 token 校验', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupMcpFixture();

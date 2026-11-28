@@ -28,17 +28,23 @@ async function usesVite(cwd: string): Promise<boolean> {
     }
 }
 
-export async function previewCommand(cwd: string, override?: string) {
+export async function previewCommand(cwd: string, override?: string, platform = process.platform) {
     if (override) {
         return (port: number) => ({ command: override.replaceAll('{port}', String(port)), args: [], shell: true });
     }
     const vite = await usesVite(cwd);
-    const bin = path.join(cwd, 'node_modules/.bin/vite');
+    const windows = platform === 'win32';
+    const bin = path.join(cwd, 'node_modules', '.bin', windows ? 'vite.cmd' : 'vite');
     const localVite = vite && existsSync(bin);
     return (port: number) => {
         const args = vite ? (localVite ? [] : ['vite']) : ['run', 'dev', '--'];
         args.push('--port', String(port), '--host', '127.0.0.1');
         if (vite) args.push('--strictPort');
+        if (windows) {
+            // cwd 已传给 spawn，使用固定相对路径使仓库路径无需经过 cmd.exe 解析。
+            const command = vite ? (localVite ? 'node_modules\\.bin\\vite.cmd' : 'npx') : 'npm';
+            return { command: 'cmd.exe', args: ['/d', '/c', command, ...args], shell: false };
+        }
         return { command: vite ? (localVite ? bin : 'npx') : 'npm', args, shell: false };
     };
 }

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, FolderGit2, FolderOpen, Layers, Sparkles, Eye } from 'lucide-react';
 import { api } from '../../api';
+import { useHost } from '../../hooks/useHost';
 import { useRepoStore, useUiStore } from '../../stores';
 import type { DoctorCheck, DoctorResponse } from '../../types';
 import { DoctorChecklist, formatPlatformLabel } from './DoctorChecklist';
@@ -21,6 +22,9 @@ export const WelcomeDoctorView: React.FC = () => {
   const initRepoInput = useUiStore((s) => s.initRepoInput);
   const setInitRepoInput = useUiStore((s) => s.setInitRepoInput);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const { isDesktop, isDesktopBridgeAvailable, desktopBridge } = useHost();
+  const canPickFolder =
+    isDesktop && isDesktopBridgeAvailable && typeof desktopBridge?.pickFolder === 'function';
 
   const [report, setReport] = useState<DoctorResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,6 +79,21 @@ export const WelcomeDoctorView: React.FC = () => {
     },
     [openingPath, selectRepo],
   );
+
+  const handlePickFolder = useCallback(async () => {
+    if (!canPickFolder || openingPath || !desktopBridge) return;
+    setOpenError(null);
+    try {
+      const picked = await desktopBridge.pickFolder();
+      if (picked) {
+        await handleOpenRepo(picked);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setOpenError(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }, [canPickFolder, desktopBridge, handleOpenRepo, openingPath]);
 
   const capabilitySummary = useMemo(() => {
     const checks = report?.checks ?? [];
@@ -280,6 +299,20 @@ export const WelcomeDoctorView: React.FC = () => {
                   <ArrowRight size={14} />
                 </button>
               </div>
+            )}
+
+            {/* 桌面客户端原生文件夹选择器 */}
+            {canPickFolder && (
+              <button
+                type="button"
+                disabled={Boolean(openingPath)}
+                onClick={() => void handlePickFolder()}
+                data-testid="welcome-pick-folder-btn"
+                className="sheet-btn sheet-btn-accent w-full"
+              >
+                <FolderOpen size={14} />
+                <span>选择文件夹…</span>
+              </button>
             )}
 
             {/* 手动输入仓库绝对路径 */}

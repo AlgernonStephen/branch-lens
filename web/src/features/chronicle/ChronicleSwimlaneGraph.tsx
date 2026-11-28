@@ -1,333 +1,470 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { ChronicleEdge, ChronicleNode, ChroniclePhase } from '../../types';
+import type { CameraState } from './canvas/camera';
+import type { TrunkCollapseResult } from './canvas/graphView';
+import type { Point } from './canvas/regionIndex';
 import {
-  IMPACT_META,
-  ORIGIN_META,
-  STATUS_META,
-  SWIMLANE_LEFT_RAIL,
+  ChronicleCanvasContent,
+  ChronicleRegionBadge,
+  type RegionBadgeSnapshot,
+  type RegionSchedulerHandle,
+} from './ChronicleCanvasContent';
+import type { EdgeDragUpdater } from './ChronicleCanvasItems';
+import {
   SWIMLANE_NODE_H,
   SWIMLANE_NODE_W,
-  SWIMLANE_PHASE_HEADER_H,
-  SWIMLANE_ROW_GAP,
   computeConnectedLineage,
   computeSwimlaneLayout,
-  formatOriginBadgeText,
-  formatShortDate,
+  type ChronicleFilters,
 } from './chronicleMeta';
+import { useChronicleViewStore } from './chronicleViewStore';
+import { useCanvasCamera } from './useCanvasCamera';
 
-interface ChronicleSwimlaneGraphProps {
+export interface ChronicleCanvasHandle {
+  getCamera: () => CameraState;
+  restoreCamera: (camera: CameraState) => void;
+  focusNodeInView: (nodeId: string) => void;
+}
+
+export interface ChronicleSwimlaneGraphProps {
+  repoKey?: string;
   baseBranch: string;
   phases: ChroniclePhase[];
   nodes: ChronicleNode[];
   edges: ChronicleEdge[];
+  filters?: ChronicleFilters;
   selectedNodeId: string | null;
+  focusedNodeId?: string | null;
+  trunkCollapseEnabled?: boolean;
+  expandedTrunkSegmentIds?: ReadonlySet<string>;
+  collapsedBranchIds?: ReadonlySet<string>;
+  lockedPositions?: Readonly<Record<string, Point>>;
+  /** Optional precomputed trunk collapse result shared with ChronicleStage toolbar. */
+  trunkFold?: TrunkCollapseResult;
+  /** Optional explicit initial/controlled camera (primarily for standalone callers/tests). */
+  savedCamera?: CameraState | null;
+  cameraInitialized?: boolean;
+  arrangeSeq?: number;
+  /** Optional imperative handle ref for search-to-focus & camera snapshot/restore (P1-6). */
+  canvasHandleRef?: React.RefObject<ChronicleCanvasHandle | null>;
+  /** Optional active search match node IDs for card highlighting (P1-6). */
+  searchMatchIds?: ReadonlySet<string>;
   onSelectNode: (nodeId: string) => void;
+  onFocusNode?: (nodeId: string | null) => void;
+  onToggleCollapseBranch?: (nodeId: string) => void;
+  onExpandTrunkSegment?: (segmentId: string) => void;
+  onPersistCamera?: (camera: CameraState, initialized?: boolean) => void;
+  onCommitCardDrag?: (nodeId: string, position: Point) => void;
 }
 
-export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = ({
-  baseBranch,
-  phases,
-  nodes,
-  edges,
-  selectedNodeId,
-  onSelectNode,
-}) => {
-  const layout = useMemo(
-    () => computeSwimlaneLayout(phases, nodes, edges, baseBranch),
-    [phases, nodes, edges, baseBranch],
-  );
+const SHORTCUT_ITEMS: ReadonlyArray<{ label: string; keys: string }> = [
+  { label: '平移画布', keys: '滚轮 / 拖空白区 / Space+拖' },
+  { label: '缩放画布', keys: '⌘/Ctrl+滚轮 · + / − · 0(100%)' },
+  { label: '适配视角', keys: 'Shift+1 全部 · Shift+2 选中 · F 居中' },
+  { label: '快速搜索定位', keys: '/ 搜索 · Enter 定位 · Esc 复原' },
+  { label: '关闭与取消', keys: 'Esc 关抽屉 / 取消拖卡' },
+];
 
-  const lineage = useMemo(
-    () =>
-      computeConnectedLineage(
-        selectedNodeId,
-        layout.edges.map((item) => item.edge),
-      ),
-    [selectedNodeId, layout.edges],
-  );
+const EMPTY_SET = new Set<string>();
+const EMPTY_POSITIONS: Record<string, Point> = {};
+const NOOP_PERSIST_CAMERA = (_camera: CameraState, _initialized?: boolean): void => {};
+const NOOP_COMMIT_DRAG = (_nodeId: string, _position: Point): void => {};
+const NOOP_FOCUS_NODE = (_nodeId: string | null): void => {};
+const NOOP_TOGGLE_BRANCH = (_nodeId: string): void => {};
+const NOOP_EXPAND_SEGMENT = (_segmentId: string): void => {};
 
-  const hasSelection = Boolean(selectedNodeId);
+const ShortcutsHelpButton: React.FC = React.memo(() => {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (anchorRef.current && e.target instanceof Node && !anchorRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
 
   return (
-    <div className="bl-ch-canvas-wrap" data-testid="chronicle-swimlane-view">
-      <div
-        className="bl-ch-canvas-stage"
-        style={{ width: `${layout.width}px`, height: `${layout.height}px` }}
+    <div ref={anchorRef} className="relative inline-flex items-center">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label="画布快捷键帮助"
+        title="画布快捷键帮助"
+        data-testid="chronicle-shortcuts-btn"
+        data-active={open ? 'true' : 'false'}
+        className="bl-ch-zoom-btn bl-ch-shortcuts-btn mono"
       >
-        {/* 左侧泳道标尺 */}
+        ?
+      </button>
+      {open && (
         <div
-          className="bl-ch-lane-rail"
-          style={{ width: `${SWIMLANE_LEFT_RAIL - 10}px`, height: `${layout.height}px` }}
-          aria-hidden="true"
+          role="dialog"
+          aria-label="画布快捷键列表"
+          data-testid="chronicle-shortcuts-popover"
+          className="bl-ch-shortcuts-popover"
         >
-          {layout.laneLabels.map((label, idx) => {
-            const top = SWIMLANE_PHASE_HEADER_H + 20 + idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
-            return (
-              <div
-                key={label}
-                className="bl-ch-lane-label"
-                data-trunk={idx === 0 ? 'true' : 'false'}
-                style={{ top: `${top + SWIMLANE_NODE_H / 2 - 14}px` }}
-                title={label}
-              >
-                <span className="bl-ch-lane-dot" />
-                <span className="truncate">{label}</span>
+          <div className="bl-ch-shortcuts-title">画布快捷键</div>
+          <dl className="bl-ch-shortcuts-list">
+            {SHORTCUT_ITEMS.map((item) => (
+              <div key={item.label} className="bl-ch-shortcuts-row">
+                <dt>{item.label}</dt>
+                <dd className="mono">{item.keys}</dd>
               </div>
-            );
-          })}
+            ))}
+          </dl>
         </div>
-
-        {/* 阶段头卡片（按阶段列对齐） */}
-        {layout.phaseBands.map((band, idx) => (
-          <div
-            key={band.phase.id}
-            className="bl-ch-phase-head"
-            style={{ left: `${band.x}px`, width: `${band.width}px` }}
-            data-phase-band={band.phase.id}
-          >
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="bl-ch-phase-ord mono">
-                  {String(band.phase.order || idx + 1).padStart(2, '0')}
-                </span>
-                <span className="bl-ch-phase-title truncate" title={band.phase.title}>
-                  {band.phase.title}
-                </span>
-              </div>
-              <span className="bl-ch-phase-count mono shrink-0">{band.nodeCount} 节点</span>
-            </div>
-            {band.phase.goal && (
-              <p className="bl-ch-phase-goal truncate" title={band.phase.goal}>
-                {band.phase.goal}
-              </p>
-            )}
-          </div>
-        ))}
-
-        {/* SVG 背景带、泳道导轨与拓扑贝塞尔连线 */}
-        <svg
-          className="bl-ch-svg"
-          data-testid="chronicle-swimlane-svg"
-          width={layout.width}
-          height={layout.height}
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          aria-label="软件开发历程演进泳道图"
-        >
-          <defs>
-            <marker
-              id="bl-ch-arrow-trunk"
-              viewBox="0 0 10 10"
-              refX="8"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 1 2 L 9 5 L 1 8 z" fill="currentColor" />
-            </marker>
-            <marker
-              id="bl-ch-arrow-accent"
-              viewBox="0 0 10 10"
-              refX="8"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 1 2 L 9 5 L 1 8 z" fill="var(--accent)" />
-            </marker>
-          </defs>
-
-          {/* 阶段列背景带 */}
-          {layout.phaseBands.map((band, idx) => (
-            <rect
-              key={`band-${band.phase.id}`}
-              x={band.x}
-              y={SWIMLANE_PHASE_HEADER_H + 6}
-              width={band.width}
-              height={layout.height - SWIMLANE_PHASE_HEADER_H - 18}
-              rx={14}
-              className="bl-ch-svg-phase-band"
-              data-alt={idx % 2 === 1 ? 'true' : 'false'}
-            />
-          ))}
-
-          {/* 水平泳道导轨线 */}
-          {Array.from({ length: layout.laneCount }, (_, idx) => {
-            const y =
-              SWIMLANE_PHASE_HEADER_H +
-              20 +
-              idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) +
-              SWIMLANE_NODE_H / 2;
-            return (
-              <line
-                key={`guide-${idx}`}
-                x1={SWIMLANE_LEFT_RAIL}
-                y1={y}
-                x2={layout.width - 20}
-                y2={y}
-                className="bl-ch-svg-lane-guide"
-                data-trunk={idx === 0 ? 'true' : 'false'}
-              />
-            );
-          })}
-
-          {/* 拓扑连线（trunk / fork / merge） */}
-          {layout.edges.map(({ edge, path, from, to }) => {
-            const highlighted = lineage.edgeIds.has(edge.id);
-            const dimmed = hasSelection && !highlighted;
-            const useAccentMarker = highlighted || edge.kind === 'merge';
-            return (
-              <g
-                key={edge.id}
-                className="bl-ch-svg-edge-group"
-                data-edge-kind={edge.kind}
-                data-highlighted={highlighted ? 'true' : 'false'}
-                data-dimmed={dimmed ? 'true' : 'false'}
-              >
-                <path
-                  d={path}
-                  fill="none"
-                  className="bl-ch-svg-edge"
-                  markerEnd={
-                    useAccentMarker ? 'url(#bl-ch-arrow-accent)' : 'url(#bl-ch-arrow-trunk)'
-                  }
-                />
-                {edge.kind === 'fork' && (
-                  <circle
-                    cx={from.x + SWIMLANE_NODE_W}
-                    cy={from.cy}
-                    r={highlighted ? 4 : 3}
-                    className="bl-ch-svg-anchor"
-                  />
-                )}
-                {edge.kind === 'merge' && (
-                  <circle
-                    cx={to.x}
-                    cy={to.cy}
-                    r={highlighted ? 4.2 : 3.2}
-                    className="bl-ch-svg-anchor bl-ch-svg-anchor-merge"
-                  />
-                )}
-              </g>
-            );
-          })}
-        </svg>
-
-        {/* 节点交互卡片层 */}
-        {layout.nodes.map(({ node, x, y }) => {
-          const selected = selectedNodeId === node.id;
-          const related = !hasSelection || lineage.nodeIds.has(node.id);
-          const originMeta = ORIGIN_META[node.origin.kind];
-          const statusMeta = STATUS_META[node.status];
-          const impactMeta = IMPACT_META[node.impactCategory];
-
-          return (
-            <button
-              key={node.id}
-              type="button"
-              data-chronicle-node-id={node.id}
-              data-selected={selected ? 'true' : 'false'}
-              data-dimmed={related ? 'false' : 'true'}
-              data-status={node.status}
-              data-origin-tone={originMeta.tone}
-              aria-pressed={selected}
-              onClick={() => onSelectNode(node.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectNode(node.id);
-                }
-              }}
-              className="bl-ch-node-card"
-              style={{
-                left: `${x}px`,
-                top: `${y}px`,
-                width: `${SWIMLANE_NODE_W}px`,
-                height: `${SWIMLANE_NODE_H}px`,
-              }}
-            >
-              {/* 行 1：来源徽标 + 旧提交提示 + 状态 */}
-              <div className="flex items-center justify-between gap-1.5 w-full min-w-0 shrink-0">
-                <div className="flex items-center gap-1 min-w-0 flex-1">
-                  <span
-                    className="bl-ch-badge bl-ch-badge-clip"
-                    data-tone={originMeta.tone}
-                    title={formatOriginBadgeText(node.origin)}
-                  >
-                    <span className="truncate block">{formatOriginBadgeText(node.origin)}</span>
-                  </span>
-                  {node.origin.stale && (
-                    <span
-                      className="bl-ch-badge shrink-0"
-                      data-tone="stale"
-                      data-stale-badge="true"
-                      title="该 Agent 说明基于旧提交生成"
-                    >
-                      旧提交
-                    </span>
-                  )}
-                </div>
-                <span className="bl-ch-status shrink-0" data-tone={statusMeta.tone}>
-                  {statusMeta.label}
-                </span>
-              </div>
-
-              {/* 行 2：标题与 Git 引用 */}
-              <div className="w-full min-w-0 text-left">
-                <div className="bl-ch-node-title truncate" title={node.title}>
-                  {node.title}
-                </div>
-                <div className="bl-ch-node-ref mono truncate">
-                  <span>{node.ref}</span>
-                  <span className="mx-1 opacity-45">·</span>
-                  <span>{node.shortSha || '无提交'}</span>
-                </div>
-              </div>
-
-              {/* 行 3：需求由来摘要 */}
-              <p className="bl-ch-node-origin" title={node.requirementOrigin}>
-                <span className="bl-ch-origin-prefix">由来</span>
-                <span>{node.requirementOrigin}</span>
-              </p>
-
-              {/* 行 4：前后端分类 + 文件数 + 日期 */}
-              <div className="flex items-center justify-between gap-2 w-full mt-auto pt-1 text-[11px]">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="bl-ch-impact" data-impact={impactMeta.tone}>
-                    {impactMeta.label}
-                  </span>
-                  <span className="mono" style={{ color: 'var(--faint)' }}>
-                    {node.evidence.changedFilesCount} 文件
-                  </span>
-                </div>
-                <span className="mono shrink-0" style={{ color: 'var(--faint)' }}>
-                  {formatShortDate(node.timestamp)}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 图例栏 */}
-      <div className="bl-ch-legend">
-        <span className="bl-ch-legend-item">
-          <span className="bl-ch-legend-line bl-ch-legend-trunk" />
-          主干演进
-        </span>
-        <span className="bl-ch-legend-item">
-          <span className="bl-ch-legend-line bl-ch-legend-fork" />
-          分支分叉
-        </span>
-        <span className="bl-ch-legend-item">
-          <span className="bl-ch-legend-line bl-ch-legend-merge" />
-          合入 / 采纳回流
-        </span>
-        <span className="ml-auto text-[11px]" style={{ color: 'var(--faint)' }}>
-          点击任意节点高亮上下游脉络并在右侧展开全程溯源抽屉
-        </span>
-      </div>
+      )}
     </div>
   );
-};
+});
+
+ShortcutsHelpButton.displayName = 'ShortcutsHelpButton';
+
+export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = React.memo(
+  ({
+    repoKey,
+    baseBranch,
+    phases,
+    nodes,
+    edges,
+    filters,
+    selectedNodeId,
+    focusedNodeId = null,
+    trunkCollapseEnabled = false,
+    expandedTrunkSegmentIds = EMPTY_SET,
+    collapsedBranchIds = EMPTY_SET,
+    lockedPositions = EMPTY_POSITIONS,
+    trunkFold,
+    savedCamera,
+    cameraInitialized,
+    arrangeSeq = 0,
+    canvasHandleRef,
+    searchMatchIds,
+    onSelectNode,
+    onFocusNode,
+    onToggleCollapseBranch,
+    onExpandTrunkSegment,
+    onPersistCamera = NOOP_PERSIST_CAMERA,
+    onCommitCardDrag = NOOP_COMMIT_DRAG,
+  }) => {
+    const wrapRef = useRef<HTMLDivElement | null>(null);
+    const viewportRef = useRef<HTMLDivElement | null>(null);
+    const stageRef = useRef<HTMLDivElement | null>(null);
+    const svgWorldGroupRef = useRef<SVGGElement | null>(null);
+    const zoomPctTextRef = useRef<HTMLSpanElement | null>(null);
+    const zoomPctBtnRef = useRef<HTMLButtonElement | null>(null);
+    const schedulerRef = useRef<RegionSchedulerHandle | null>(null);
+    const edgeDragUpdaterRef = useRef<EdgeDragUpdater | null>(null);
+    const badgeUpdaterRef = useRef<((badge: RegionBadgeSnapshot) => void) | null>(null);
+
+    // Read persisted camera snapshot for this repoKey imperatively (NOT via reactive Zustand selector)
+    // so camera flushes NEVER re-render ChronicleStage or ChronicleSwimlaneGraph.
+    const initialSnap = useMemo(() => {
+      if (savedCamera !== undefined || cameraInitialized !== undefined) {
+        return {
+          camera: savedCamera ?? null,
+          initialized: Boolean(cameraInitialized),
+        };
+      }
+      if (!repoKey) {
+        return { camera: null, initialized: false };
+      }
+      const slice = useChronicleViewStore.getState().byRepo[repoKey];
+      return {
+        camera: slice?.camera ?? null,
+        initialized: Boolean(slice?.cameraInitialized),
+      };
+      // Only re-read snapshot when switching repos or when standalone caller passes new initial props
+    }, [repoKey, savedCamera, cameraInitialized]);
+
+    const layout = useMemo(
+      () =>
+        computeSwimlaneLayout(phases, nodes, edges, baseBranch, {
+          filters,
+          focusedNodeId,
+          trunkCollapseEnabled,
+          expandedTrunkSegmentIds,
+          collapsedBranchIds,
+          lockedPositions,
+          trunkFold,
+        }),
+      [
+        phases,
+        nodes,
+        edges,
+        baseBranch,
+        filters,
+        focusedNodeId,
+        trunkCollapseEnabled,
+        expandedTrunkSegmentIds,
+        collapsedBranchIds,
+        lockedPositions,
+        trunkFold,
+      ],
+    );
+
+    const allCardRects = useMemo(
+      () =>
+        layout.nodes.map((ln) => ({
+          id: ln.id,
+          rect: { x: ln.x, y: ln.y, width: SWIMLANE_NODE_W, height: SWIMLANE_NODE_H },
+        })),
+      [layout.nodes],
+    );
+
+    const fitExtraRects = useMemo(
+      () =>
+        layout.collapsedSegments.map((cs) => ({
+          x: cs.x - 72,
+          y: cs.y - 20,
+          width: 144,
+          height: 40,
+        })),
+      [layout.collapsedSegments],
+    );
+
+    const {
+      cameraRef,
+      viewportSizeRef,
+      suppressClickRef,
+      initialZoomPct,
+      syncCameraToDom,
+      clearPendingDragTransform,
+      zoomIn,
+      zoomOut,
+      resetZoom100,
+      fitAll,
+      fitSelected,
+      centerCurrent,
+      focusNodeInView,
+      restoreCamera,
+      beginCardPointerDown,
+    } = useCanvasCamera({
+      viewportRef,
+      stageRef,
+      svgWorldGroupRef,
+      zoomPctTextRef,
+      zoomPctBtnRef,
+      schedulerRef,
+      edgeDragUpdaterRef,
+      repoKey,
+      initialCamera: initialSnap.camera,
+      initialCameraInitialized: initialSnap.initialized,
+      externalCamera: savedCamera !== undefined ? savedCamera : undefined,
+      arrangeSeq,
+      allCardRects,
+      fitExtraRects,
+      selectedNodeId,
+      onPersistCamera,
+      onCommitCardDrag,
+    });
+
+    const lineage = useMemo(
+      () =>
+        computeConnectedLineage(
+          selectedNodeId,
+          layout.edges.map((item) => item.edge),
+          layout.adjacency,
+        ),
+      [selectedNodeId, layout.edges, layout.adjacency],
+    );
+
+    const registerBadgeUpdater = useCallback((fn: (badge: RegionBadgeSnapshot) => void) => {
+      badgeUpdaterRef.current = fn;
+    }, []);
+
+    const handleRegionBadgeChange = useCallback((badge: RegionBadgeSnapshot) => {
+      badgeUpdaterRef.current?.(badge);
+    }, []);
+
+    useImperativeHandle(
+      canvasHandleRef,
+      () => ({
+        getCamera: () => ({
+          x: cameraRef.current.x,
+          y: cameraRef.current.y,
+          zoom: cameraRef.current.zoom,
+        }),
+        restoreCamera,
+        focusNodeInView,
+      }),
+      [cameraRef, focusNodeInView, restoreCamera],
+    );
+
+    if (layout.nodes.length === 0) {
+      return (
+        <div
+          className="bl-ch-canvas-wrap flex items-center justify-center p-10 text-center"
+          data-testid="chronicle-swimlane-view"
+        >
+          <div className="space-y-2">
+            <div className="text-[14px] font-medium">当前视图范围内暂无可展示的节点</div>
+            <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
+              尝试调整筛选条件或退出当前聚焦范围。
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        ref={wrapRef}
+        className="bl-ch-canvas-wrap"
+        data-testid="chronicle-swimlane-view"
+        data-overview="false"
+      >
+        <div
+          ref={viewportRef}
+          tabIndex={0}
+          role="region"
+          aria-label="软件开发历程交互式画布"
+          data-testid="chronicle-canvas-viewport"
+          data-panning="false"
+          data-space-pan="false"
+          data-dragging-card="false"
+          data-zoom={(initialSnap.camera?.zoom ?? 1).toFixed(3)}
+          data-overview="false"
+          data-trunk-columns={layout.keptTrunkColumns}
+          className="bl-ch-canvas-viewport"
+        >
+          <ChronicleCanvasContent
+            layout={layout}
+            selectedNodeId={selectedNodeId}
+            focusedNodeId={focusedNodeId}
+            collapsedBranchIds={collapsedBranchIds}
+            searchMatchIds={searchMatchIds}
+            lineageNodeIds={lineage.nodeIds}
+            lineageEdgeIds={lineage.edgeIds}
+            wrapRef={wrapRef}
+            viewportRef={viewportRef}
+            stageRef={stageRef}
+            svgWorldGroupRef={svgWorldGroupRef}
+            cameraRef={cameraRef}
+            viewportSizeRef={viewportSizeRef}
+            suppressClickRef={suppressClickRef}
+            schedulerRef={schedulerRef}
+            edgeDragUpdaterRef={edgeDragUpdaterRef}
+            onRegionBadgeChange={handleRegionBadgeChange}
+            onSyncCameraToDom={syncCameraToDom}
+            onLayoutCommitted={clearPendingDragTransform}
+            hasToggleCollapseBranch={Boolean(onToggleCollapseBranch)}
+            hasFocusNode={Boolean(onFocusNode)}
+            onBeginCardPointerDown={beginCardPointerDown}
+            onSelectNode={onSelectNode}
+            onFocusNode={onFocusNode ?? NOOP_FOCUS_NODE}
+            onToggleCollapseBranch={onToggleCollapseBranch ?? NOOP_TOGGLE_BRANCH}
+            onExpandTrunkSegment={onExpandTrunkSegment ?? NOOP_EXPAND_SEGMENT}
+          />
+
+          {/* 底部画布图例 + 缩放控制条 */}
+          <div className="bl-ch-canvas-bar" data-testid="chronicle-canvas-controls">
+            <div className="bl-ch-legend">
+              <span className="bl-ch-legend-item">
+                <span className="bl-ch-legend-line bl-ch-legend-trunk" />
+                主干演进
+              </span>
+              <span className="bl-ch-legend-item">
+                <span className="bl-ch-legend-line bl-ch-legend-fork" />
+                分支分叉
+              </span>
+              <span className="bl-ch-legend-item">
+                <span className="bl-ch-legend-line bl-ch-legend-merge" />
+                合入回流
+              </span>
+              <span className="bl-ch-legend-item">
+                <span className="bl-ch-legend-line bl-ch-legend-span" />
+                筛选跨越
+              </span>
+              <ChronicleRegionBadge registerBadgeUpdater={registerBadgeUpdater} />
+            </div>
+
+            <div className="bl-ch-zoom-controls" role="toolbar" aria-label="画布缩放与视图控制">
+              <button
+                type="button"
+                onClick={zoomOut}
+                data-testid="chronicle-zoom-out"
+                aria-label="缩小画布"
+                title="缩小 (-)"
+                className="bl-ch-zoom-btn mono"
+              >
+                −
+              </button>
+              <button
+                ref={zoomPctBtnRef}
+                type="button"
+                onClick={resetZoom100}
+                data-testid="chronicle-zoom-pct"
+                aria-label={`当前缩放 ${initialZoomPct}%，点击恢复 100%`}
+                title="恢复 100% (0)"
+                className="bl-ch-zoom-btn bl-ch-zoom-pct mono"
+              >
+                <span ref={zoomPctTextRef}>{`${initialZoomPct}%`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={zoomIn}
+                data-testid="chronicle-zoom-in"
+                aria-label="放大画布"
+                title="放大 (+)"
+                className="bl-ch-zoom-btn mono"
+              >
+                +
+              </button>
+              <span className="bl-ch-zoom-sep" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={fitAll}
+                data-testid="chronicle-fit-all"
+                title="适配全部节点 (Shift+1)"
+                className="bl-ch-zoom-btn"
+              >
+                适配全部
+              </button>
+              <button
+                type="button"
+                onClick={fitSelected}
+                disabled={!selectedNodeId}
+                data-testid="chronicle-fit-selected"
+                title="适配选中节点 (Shift+2)"
+                className="bl-ch-zoom-btn disabled:opacity-40"
+              >
+                适配选中
+              </button>
+              <button
+                type="button"
+                onClick={centerCurrent}
+                data-testid="chronicle-center-current"
+                title="居中当前节点 (F)"
+                className="bl-ch-zoom-btn"
+              >
+                定位当前
+              </button>
+              <span className="bl-ch-zoom-sep" aria-hidden="true" />
+              <ShortcutsHelpButton />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  },
+);
+
+ChronicleSwimlaneGraph.displayName = 'ChronicleSwimlaneGraph';

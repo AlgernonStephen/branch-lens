@@ -21,11 +21,6 @@ function parsePositiveNumberQuery(raw: string | undefined, defaultValue: number,
 }
 
 export function register(app: Hono, ctx: AppContext): void {
-    const emitFreshTree = async () => {
-        const fresh = await ctx.tree(false, true);
-        ctx.emit('repo:update', fresh);
-    };
-
     app.get('/api/branches/stale', async (c) => {
         const r = await ctx.repo();
         const cfg = (await ctx.store.public()).repoConfig;
@@ -65,7 +60,7 @@ export function register(app: Hono, ctx: AppContext): void {
             {
                 pool: ctx.pool,
                 baseBranchOverride: cfg.baseBranch,
-                onRepoMutated: emitFreshTree
+                onRepoMutated: () => ctx.onRepoMutated(r)
             }
         ));
     });
@@ -74,7 +69,7 @@ export function register(app: Hono, ctx: AppContext): void {
         const body = await readJsonObjectBody(c.req);
         const r = await ctx.repo();
         return c.json(await undoBranchDelete(r, body.undoToken, {
-            onRepoMutated: emitFreshTree
+            onRepoMutated: () => ctx.onRepoMutated(r)
         }));
     });
 }

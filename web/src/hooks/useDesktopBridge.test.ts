@@ -1,0 +1,332 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../api';
+import {
+  useAnnotationStore,
+  useCompareStore,
+  useRepoStore,
+  useTaskStore,
+  useUiStore,
+} from '../stores';
+import type { AppConfigResponse, RepoTreeResponse } from '../types';
+import { useDesktopBridge } from './useDesktopBridge';
+import type { BranchLensDesktopBridge, DesktopMenuAction } from './useHost';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeMockConfig(): AppConfigResponse {
+  return {
+    activeRepoPath: '/Users/dev/opened-from-menu',
+    recentRepos: [],
+    repoConfig: { defaultRoute: '/dashboard' },
+    ai: {
+      provider: 'none',
+      baseUrl: '',
+      model: '',
+      hasApiKey: false,
+      apiKeyMasked: '',
+      autoAnalyzeNewBranches: false,
+    },
+    chromePath: null,
+    host: 'desktop',
+  };
+}
+
+function makeMockTree(): RepoTreeResponse {
+  return {
+    repoPath: '/Users/dev/opened-from-menu',
+    repoHash: 'aabbccddeeff',
+    repoName: 'opened-from-menu',
+    baseBranch: 'main',
+    currentBranch: 'main',
+    framework: 'vite',
+    packageManager: 'npm',
+    detectedDevCommand: 'npm run dev',
+    branches: [],
+    instances: {},
+  };
+}
+
+describe('REQ-011 useDesktopBridge 原生动作订阅与窗口拖拽打开目录', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let latestDropActive = false;
+
+  const Probe: React.FC = () => {
+    const { dropActive } = useDesktopBridge();
+    latestDropActive = dropActive;
+    return React.createElement('div', { 'data-drop-active': dropActive ? 'true' : 'false' });
+  };
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    latestDropActive = false;
+    window.history.replaceState({}, '', '/?host=desktop');
+    delete window.branchLensDesktop;
+
+    useUiStore.setState({
+      mode: 'tree',
+      theme: 'light',
+      settingsOpen: false,
+      settingsTab: 'ai',
+      taskPanelOpen: false,
+      desktopUpdateCheckSeq: 0,
+      toasts: [],
+      globalError: null,
+    });
+    useCompareStore.setState({
+      compareBaseRef: null,
+      compareTargetRef: null,
+      route: '/',
+    });
+    useRepoStore.setState({
+      config: makeMockConfig(),
+      repo: makeMockTree(),
+      booting: false,
+      instances: {},
+    });
+    useTaskStore.getState().resetTaskState();
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    delete window.branchLensDesktop;
+    window.history.replaceState({}, '', '/');
+  });
+
+  it('响应全部 6 种原生桌面动作并在组件卸载时清理 onAction 订阅', async () => {
+    let emitAction: ((action: DesktopMenuAction) => void) | null = null;
+    const unsubscribeSpy = vi.fn();
+
+    const bridge: BranchLensDesktopBridge = {
+      platform: 'darwin',
+      isMac: true,
+      pickFolder: vi.fn().mockResolvedValue(null),
+      resolveDroppedPath: vi.fn().mockReturnValue(null),
+      notify: vi.fn().mockResolvedValue(true),
+      getVersions: vi.fn().mockResolvedValue({
+        appVersion: '0.2.0',
+        coreVersion: '0.2.0',
+        electronVersion: '35.0.0',
+        chromeVersion: '134.0.0',
+        nodeVersion: '22.14.0',
+        platform: 'darwin',
+        arch: 'arm64',
+        packaged: true,
+      }),
+      checkForUpdates: vi.fn().mockResolvedValue({ status: 'up-to-date', message: '已是最新' }),
+      openDataDir: vi.fn().mockResolvedValue(true),
+      onAction: vi.fn((listener) => {
+        emitAction = listener;
+        return unsubscribeSpy;
+      }),
+    };
+    window.branchLensDesktop = bridge;
+
+    const getConfigSpy = vi.spyOn(api, 'getConfig').mockResolvedValue(makeMockConfig());
+    const getTreeSpy = vi.spyOn(api, 'getRepoTree').mockResolvedValue(makeMockTree());
+    const listTasksSpy = vi.spyOn(api, 'listTasks').mockResolvedValue([
+      {
+        id: 'task-42',
+        repoHash: 'aabbccddeeff',
+        kind: 'visual-fix',
+        title: '来自通知的任务',
+        instruction: '检查详情',
+        sourceRef: 'main',
+        taskBranch: 'bl/task-42',
+        worktreePath: null,
+        context: {},
+        mode: 'direct',
+        agent: 'codex',
+        status: 'done',
+        createdAt: '2026-11-28T00:00:00Z',
+        updatedAt: '2026-11-28T00:01:00Z',
+      },
+    ]);
+    const getTaskEventsSpy = vi.spyOn(api, 'getTaskEvents').mockResolvedValue([]);
+    const getAgentStatusSpy = vi.spyOn(api, 'getAgentStatus').mockResolvedValue({
+      codex: { installed: true, model: 'gpt-6.2-astra' },
+    });
+    const enterAnnotateSpy = vi
+      .spyOn(useAnnotationStore.getState(), 'enterAnnotate')
+      .mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(React.createElement(Probe));
+    });
+
+    expect(bridge.onAction).toHaveBeenCalledTimes(1);
+    expect(emitAction).not.toBeNull();
+
+    // 1. open-repo：主进程已切仓，前端同步最新 config 与树并回到 tree
+    await act(async () => {
+      emitAction!({ type: 'open-repo', repoPath: '/Users/dev/opened-from-menu' });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(getConfigSpy).toHaveBeenCalledTimes(1);
+    expect(getTreeSpy).toHaveBeenCalledTimes(1);
+    expect(getAgentStatusSpy).toHaveBeenCalled();
+    expect(useCompareStore.getState().route).toBe('/dashboard');
+    expect(useUiStore.getState().mode).toBe('tree');
+
+    // 2. navigate-mode：chronicle 正常直达；compare 未选分支时温和退回 tree；选中后可进入 annotate
+    await act(async () => {
+      emitAction!({ type: 'navigate-mode', mode: 'chronicle' });
+    });
+    expect(useUiStore.getState().mode).toBe('chronicle');
+
+    await act(async () => {
+      emitAction!({ type: 'navigate-mode', mode: 'compare' });
+    });
+    expect(useUiStore.getState().mode).toBe('tree');
+
+    useCompareStore.setState({ compareBaseRef: 'main', compareTargetRef: 'feat/ui' });
+    await act(async () => {
+      emitAction!({ type: 'navigate-mode', mode: 'annotate' });
+    });
+    expect(enterAnnotateSpy).toHaveBeenCalledWith('main', 'feat/ui', undefined);
+
+    // 3. open-settings（指定 tab 与默认 ai）
+    await act(async () => {
+      emitAction!({ type: 'open-settings', tab: 'agent' });
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('agent');
+
+    await act(async () => {
+      emitAction!({ type: 'open-settings' });
+    });
+    expect(useUiStore.getState().settingsTab).toBe('ai');
+
+    // 4. open-task：打开任务抽屉、按需先拉取列表再选中目标任务（防竞态覆盖）
+    await act(async () => {
+      emitAction!({ type: 'open-task', taskId: 'task-42' });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(useUiStore.getState().taskPanelOpen).toBe(true);
+    expect(useTaskStore.getState().selectedTaskId).toBe('task-42');
+    expect(listTasksSpy).toHaveBeenCalled();
+    expect(getTaskEventsSpy).toHaveBeenCalledWith('task-42');
+
+    // 5. toggle-theme
+    await act(async () => {
+      emitAction!({ type: 'toggle-theme' });
+    });
+    expect(useUiStore.getState().theme).toBe('dark');
+
+    // 6. check-updates：切至关于 Tab 并递增触发信号
+    const beforeSeq = useUiStore.getState().desktopUpdateCheckSeq;
+    await act(async () => {
+      emitAction!({ type: 'check-updates' });
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('about');
+    expect(useUiStore.getState().desktopUpdateCheckSeq).toBe(beforeSeq + 1);
+
+    // 卸载时清理 onAction 监听
+    await act(async () => {
+      root.unmount();
+    });
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+    root = createRoot(container);
+  });
+
+  it('窗口拖拽本地目录触发浮层，松手调用 resolveDroppedPath 并打开仓库；无效拖入弹出温和提示', async () => {
+    const resolveDroppedPath = vi
+      .fn()
+      .mockReturnValueOnce('/Users/dev/dropped-repo')
+      .mockReturnValueOnce(null);
+    const selectRepoSpy = vi
+      .spyOn(useRepoStore.getState(), 'selectRepo')
+      .mockResolvedValue(undefined);
+
+    window.branchLensDesktop = {
+      platform: 'darwin',
+      isMac: true,
+      pickFolder: vi.fn().mockResolvedValue(null),
+      resolveDroppedPath,
+      notify: vi.fn().mockResolvedValue(true),
+      getVersions: vi.fn(),
+      checkForUpdates: vi.fn(),
+      openDataDir: vi.fn(),
+      onAction: vi.fn().mockReturnValue(() => {}),
+    };
+
+    await act(async () => {
+      root.render(React.createElement(Probe));
+    });
+    expect(latestDropActive).toBe(false);
+
+    // dragenter 含 Files 激活浮层
+    const dragEnterEv = new Event('dragenter', { cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEnterEv, 'dataTransfer', {
+      value: { types: ['Files'] },
+    });
+    await act(async () => {
+      window.dispatchEvent(dragEnterEv);
+    });
+    expect(latestDropActive).toBe(true);
+
+    // drop 有效目录 -> resolveDroppedPath + selectRepo + 关闭浮层
+    const fakeFile = new File([''], 'dropped-repo');
+    const dropEv = new Event('drop', { cancelable: true }) as DragEvent;
+    Object.defineProperty(dropEv, 'dataTransfer', {
+      value: { types: ['Files'], files: [fakeFile] },
+    });
+    await act(async () => {
+      window.dispatchEvent(dropEv);
+    });
+    expect(latestDropActive).toBe(false);
+    expect(resolveDroppedPath).toHaveBeenCalledWith(fakeFile);
+    expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/dropped-repo');
+
+    // drop 无法识别路径 -> 弹出温和 warning toast，不抛错
+    const badDropEv = new Event('drop', { cancelable: true }) as DragEvent;
+    Object.defineProperty(badDropEv, 'dataTransfer', {
+      value: { types: ['Files'], files: [fakeFile] },
+    });
+    await act(async () => {
+      window.dispatchEvent(badDropEv);
+    });
+    expect(useUiStore.getState().toasts.some((t) => t.title.includes('未识别到本地文件夹路径'))).toBe(
+      true,
+    );
+  });
+
+  it('浏览器模式下不订阅 onAction 也不响应桌面拖拽', async () => {
+    window.history.replaceState({}, '', '/?host=browser');
+    const onActionSpy = vi.fn().mockReturnValue(() => {});
+    window.branchLensDesktop = {
+      platform: 'darwin',
+      isMac: true,
+      pickFolder: vi.fn().mockResolvedValue(null),
+      resolveDroppedPath: vi.fn().mockReturnValue('/should/not/open'),
+      notify: vi.fn().mockResolvedValue(true),
+      getVersions: vi.fn(),
+      checkForUpdates: vi.fn(),
+      openDataDir: vi.fn(),
+      onAction: onActionSpy,
+    };
+
+    await act(async () => {
+      root.render(React.createElement(Probe));
+    });
+    expect(onActionSpy).not.toHaveBeenCalled();
+
+    const dragEnterEv = new Event('dragenter', { cancelable: true }) as DragEvent;
+    Object.defineProperty(dragEnterEv, 'dataTransfer', { value: { types: ['Files'] } });
+    await act(async () => {
+      window.dispatchEvent(dragEnterEv);
+    });
+    expect(latestDropActive).toBe(false);
+  });
+});

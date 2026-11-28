@@ -6,6 +6,7 @@ import { chronicleToolSchema, parseChronicleInput } from '../store/chronicleStor
 import { validateTaskId } from '../agent/taskStore.js';
 import { validateBranchRef } from '../git/hygiene.js';
 import type { AgentEventBrief, AgentTask, AnnotatedRegion, AnnotationResult, StoredAgentChronicle } from '../types.js';
+import { APP_VERSION } from '../version.js';
 import { BranchLensMcpClient, type McpHttpClientOptions } from './client.js';
 
 /**
@@ -79,7 +80,7 @@ export function createBranchLensMcpServer(options: CreateMcpServerOptions = {}):
     const client = new BranchLensMcpClient(options);
     const server = new McpServer({
         name: options.name ?? 'branch-lens',
-        version: options.version ?? '0.1.0'
+        version: options.version ?? APP_VERSION
     });
 
     server.registerTool(

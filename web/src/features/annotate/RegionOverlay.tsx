@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolveApiUrl } from '../../api';
 import type { AnnotatedRegion, RouteSideEffect } from '../../types';
 import type { CanvasSubMode } from './SubModeSwitch';
 
@@ -234,7 +235,7 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
                 style={{ borderRadius: 'inherit' }}
               >
                 <img
-                  src={baseImageUrl}
+                  src={resolveApiUrl(baseImageUrl)}
                   alt=""
                   draggable={false}
                   style={{

@@ -12,11 +12,12 @@ interface Subscription {
     fn: (e: BusEvent) => void;
 }
 
-export function createEventBus(): EventBus {
+export function createEventBus(onEmit?: (event: BusEvent) => void): EventBus {
     const subscribers = new Set<Subscription>();
 
     return {
         emit(e: BusEvent) {
+            onEmit?.(e);
             for (const sub of [...subscribers]) {
                 try {
                     sub.fn(e);

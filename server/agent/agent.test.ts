@@ -537,6 +537,74 @@ test('direct 任务成功：批注上下文裁剪、容忍启动期 item.type=er
     }
 });
 
+test('历史 sourceSha 固定任务工作区起点，采纳仍写回源分支当前提交', { timeout: TEST_TIMEOUT_MS }, async () => {
+    const fx = await setupAgentFixture();
+    try {
+        const sha1 = gitSync(fx.repoDir, ['rev-parse', 'HEAD']);
+        await writeFile(path.join(fx.repoDir, 'README.md'), '主干新内容\n');
+        gitSync(fx.repoDir, ['add', 'README.md']);
+        gitSync(fx.repoDir, ['commit', '-m', '推进主干']);
+        const sha2 = gitSync(fx.repoDir, ['rev-parse', 'HEAD']);
+        process.env.FAKE_CODEX_EDIT_FILE = 'src/App.tsx';
+        process.env.FAKE_CODEX_EDIT_CONTENT = 'export const App = () => <h1>历史节点改动</h1>;\n';
+
+        let workspaceHead: string | undefined;
+        const { app, store, taskStore, taskRunner } = createApp({
+            serverPort: 4950,
+            taskCreateWorktreeFn: async (...args) => {
+                const created = await createTaskWorktree(...args);
+                workspaceHead = gitSync(created.worktreePath, ['rev-parse', 'HEAD']);
+                return created;
+            }
+        });
+        activeRunners.add(taskRunner);
+        await store.select(fx.repoDir);
+        const response = await app.request('/api/tasks', {
+            method: 'POST',
+            body: JSON.stringify({ kind: 'code-change', instruction: '从历史节点继续', sourceRef: 'main',
+                sourceSha: ` ${sha1.slice(0, 12).toUpperCase()} ` })
+        });
+        assert.equal(response.status, 201);
+        const created = await response.json() as AgentTask;
+        await taskRunner.waitForIdle();
+        assert.equal(created.sourceSha, sha1);
+        assert.equal(workspaceHead, sha1);
+        const done = await taskStore.require(fx.hash, created.id);
+        assert.equal(done.status, 'done', done.error ?? undefined);
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', `${done.taskBranch}^`]), sha1);
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', 'main']), sha2);
+
+        gitSync(fx.repoDir, ['switch', '-c', 'review']);
+        const accepted = await app.request(`/api/tasks/${created.id}/accept`, { method: 'POST', body: '{}' });
+        assert.equal(accepted.status, 200, await accepted.clone().text());
+        assert.equal(gitSync(fx.repoDir, ['rev-parse', 'main^']), sha2);
+        assert.equal(gitSync(fx.repoDir, ['show', 'main:README.md']), '主干新内容');
+        assert.match(gitSync(fx.repoDir, ['show', 'main:src/App.tsx']), /历史节点改动/);
+    }
+    finally {
+        await fx.cleanup();
+    }
+});
+
+test('任务创建拒绝非法、缺失或解析成分支引用的 sourceSha', async t => {
+    const fx = await setupAgentFixture();
+    t.after(fx.cleanup);
+    const { app, store, taskStore, taskRunner } = createApp({ serverPort: 4950 });
+    activeRunners.add(taskRunner);
+    await store.select(fx.repoDir);
+    gitSync(fx.repoDir, ['branch', 'abcd1234']);
+    for (const [sourceSha, status] of [['HEAD', 400], ['abcdef', 400], [42, 400], [null, 400], ['abcd1234', 404],
+        ['0'.repeat(40), 404]] as const) {
+        const response = await app.request('/api/tasks', {
+            method: 'POST', body: JSON.stringify({ kind: 'code-change', instruction: '校验起点', sourceRef: 'main', sourceSha })
+        });
+        assert.equal(response.status, status, JSON.stringify(sourceSha));
+        const { error } = await response.json() as { error: string };
+        if (status === 400) assert.equal(error, '无效的源提交标识（sourceSha）');
+    }
+    assert.deepEqual(await taskStore.list(fx.hash), []);
+});
+
 test('无代码改动：不建分支，状态记为 done 并附“未产生代码改动”说明', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupAgentFixture();
     try {

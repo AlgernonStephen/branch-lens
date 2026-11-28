@@ -315,18 +315,107 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     expect(container.querySelector('[role="menu"]')).toBeNull();
   });
 
-  it('REQ-009 desktop 宿主保留完整顶栏表现并透出桌面原生桥接状态', async () => {
-    window.history.replaceState({}, '', '/?host=desktop');
-    window.branchLensDesktop = { version: '1.0.0' };
+  it('REQ-013 harness-page 宿主保留完整宽屏顶栏（含品牌、日志与外观菜单，不触发紧凑折叠）并标记 data-host="harness-page"', async () => {
+    window.history.replaceState({}, '', '/branch-lens/?host=harness-page');
     await act(async () => {
       root.render(<TopBar />);
     });
 
     const header = container.querySelector('header');
-    expect(header?.getAttribute('data-host')).toBe('desktop');
+    expect(header?.getAttribute('data-host')).toBe('harness-page');
     expect(header?.getAttribute('data-compact')).toBeNull();
-    expect(header?.getAttribute('data-desktop-bridge')).toBe('ready');
     expect(container.querySelector('[data-testid="topbar-brand"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="appearance-trigger"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="compact-more-trigger"]')).toBeNull();
+    expect(container.textContent).toContain('日志');
+
+    const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((t) =>
+      t.textContent?.trim(),
+    );
+    expect(tabs).toEqual(['分支树', '实时对比', '红框批注', '开发历程']);
+  });
+
+  it('REQ-009 & REQ-011 desktop 宿主标记 macOS 红绿灯避让状态并在 RepoSwitcher 展示原生选择文件夹按钮', async () => {
+    const pickFolder = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('/Users/dev/picked-from-switcher');
+    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
+
+    try {
+      // 1. 浏览器模式下 RepoSwitcher 不显示「选择文件夹…」
+      window.history.replaceState({}, '', '/?host=browser');
+      delete window.branchLensDesktop;
+      await act(async () => {
+        root.render(<TopBar />);
+      });
+      const switcherBtnBrowser = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('demo'),
+      ) as HTMLButtonElement;
+      await act(async () => {
+        switcherBtnBrowser.click();
+      });
+      expect(container.querySelector('[data-testid="repo-switcher-pick-folder"]')).toBeNull();
+
+      // 2. macOS desktop 宿主：data-macos-inset="true" + data-desktop-platform="darwin" + 原生选目录
+      window.history.replaceState({}, '', '/?host=desktop');
+      window.branchLensDesktop = {
+        platform: 'darwin',
+        isMac: true,
+        pickFolder,
+        resolveDroppedPath: vi.fn().mockReturnValue(null),
+        notify: vi.fn().mockResolvedValue(true),
+        getVersions: vi.fn(),
+        checkForUpdates: vi.fn(),
+        openDataDir: vi.fn(),
+        onAction: vi.fn().mockReturnValue(() => {}),
+      };
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await act(async () => {
+        root.render(<TopBar />);
+      });
+
+      const header = container.querySelector('header');
+      expect(header?.getAttribute('data-host')).toBe('desktop');
+      expect(header?.getAttribute('data-compact')).toBeNull();
+      expect(header?.getAttribute('data-desktop-bridge')).toBe('ready');
+      expect(header?.getAttribute('data-macos-inset')).toBe('true');
+      expect(header?.getAttribute('data-desktop-platform')).toBe('darwin');
+      expect(container.querySelector('[data-testid="topbar-brand"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="appearance-trigger"]')).not.toBeNull();
+
+      const switcherBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('demo'),
+      ) as HTMLButtonElement;
+      await act(async () => {
+        switcherBtn.click();
+      });
+      const pickBtn = container.querySelector(
+        '[data-testid="repo-switcher-pick-folder"]',
+      ) as HTMLButtonElement;
+      expect(pickBtn).not.toBeNull();
+
+      // 取消选择保持弹窗打开不切仓
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickFolder).toHaveBeenCalledTimes(1);
+      expect(selectRepoSpy).not.toHaveBeenCalled();
+
+      // 选中目录调用 selectRepo
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickFolder).toHaveBeenCalledTimes(2);
+      expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/picked-from-switcher');
+    } finally {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/');
+    }
   });
 });

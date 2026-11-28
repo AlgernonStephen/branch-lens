@@ -6,7 +6,7 @@ const milestoneLimit = 120;
 const phaseId = 'git-history';
 const idForTrunk = (sha: string) => 'trunk:' + sha;
 
-function impact(files: string[]): ChronicleImpactCategory {
+export function chronicleImpact(files: string[]): ChronicleImpactCategory {
     const categories = new Set(files.map(file => /(?:^|\/)docs\/|\.(?:md|mdx|rst|adoc|txt)$/i.test(file) ? 'docs' : classifyFile(file)));
     if (categories.has('frontend')) return categories.has('backend') ? 'fullstack' : 'frontend';
     if (categories.has('backend')) return 'backend';
@@ -14,22 +14,22 @@ function impact(files: string[]): ChronicleImpactCategory {
     return categories.has('docs') ? 'docs' : 'unknown';
 }
 
-interface Commit {
+export interface ChronicleCommit {
     sha: string;
     parents: string[];
     subject: string;
     date: string;
 }
 
-async function commits(repo: string, ...args: string[]): Promise<Commit[]> {
-    const raw = await git(repo, 'log', `-${milestoneLimit}`, '--format=%H%x00%P%x00%s%x00%cI', ...args);
+export async function chronicleCommits(repo: string, ...args: string[]): Promise<ChronicleCommit[]> {
+    const raw = await git(repo, 'log', '--format=%H%x00%P%x00%s%x00%cI', ...args);
     return raw.split('\n').filter(Boolean).map(line => {
         const [sha, parents, subject, date] = line.split('\0');
         return { sha, parents: parents.split(' ').filter(Boolean), subject, date };
     });
 }
 
-async function changedPaths(repo: string, sha: string, base?: string) {
+export async function chronicleChangedPaths(repo: string, sha: string, base?: string) {
     const common = ['--name-only', '-z', '--no-renames'];
     const raw = base
         ? await git(repo, 'diff', ...common, base, sha, '--')
@@ -60,7 +60,7 @@ function acceptedCommit(repo: string, task: AgentTask | undefined) {
 }
 
 function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'parentRef' | 'status' | 'mergedIntoRef'>,
-    head: Commit, base: string, files: string[], history: Commit[], comparePair?: ChronicleNode['evidence']['comparePair']): ChronicleNode {
+    head: ChronicleCommit, base: string, files: string[], history: ChronicleCommit[], comparePair?: ChronicleNode['evidence']['comparePair']): ChronicleNode {
     const working = identity.status === 'working';
     const shortSha = head.sha.replace(/^working-/, '').slice(0, 7);
     return {
@@ -68,7 +68,7 @@ function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'par
         requirementOrigin: '原始需求尚未记录',
         summary: head.subject || `涉及 ${files.length} 个改动文件`,
         improvements: history.filter(commit => commit.subject).slice(0, 5).map(commit => commit.subject),
-        impactCategory: impact(files), origin: { kind: 'git-static', label: 'Git 记录' },
+        impactCategory: chronicleImpact(files), origin: { kind: 'git-static', label: 'Git 记录' },
         evidence: {
             commitShas: history.map(commit => commit.sha), commitMessages: history.map(commit => commit.subject),
             changedFilesCount: files.length, changedFiles: files,
@@ -78,10 +78,11 @@ function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'par
 }
 
 export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTask[], headSha: string, workingSha: string,
-    tags: string, now: string) {
+    tags: string, now: string, compact = false) {
     const { repoPath: repo, baseBranch } = tree;
+    const commits = (...args: string[]) => chronicleCommits(repo, ...(!compact ? [`-${milestoneLimit}`] : []), ...args);
     const trunkSha = tree.branches.find(branch => branch.isBase)!.sha;
-    const trunk = (await commits(repo, '--first-parent', trunkSha)).reverse();
+    const trunk = (await commits('--first-parent', trunkSha)).reverse();
     const trunkBySha = new Map(trunk.map(commit => [commit.sha, commit]));
     const tagsBySha = new Map<string, string[]>();
     for (const row of tags.split('\n').filter(Boolean)) {
@@ -89,20 +90,12 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         const sha = peeledSha || objectSha;
         tagsBySha.set(sha, [...tagsBySha.get(sha) ?? [], name]);
     }
-    const trunkNodes = await mapLimit(trunk, 6, async commit => {
-        const parent = commit.parents[0];
-        const tagNames = tagsBySha.get(commit.sha);
-        const title = tagNames?.length ? `${commit.subject || baseBranch}（${tagNames.join('、')}）` : commit.subject || baseBranch;
-        return nodeFromGit({
-            id: idForTrunk(commit.sha), ref: baseBranch, title, parentRef: baseBranch, status: 'trunk'
-        }, commit, parent ?? commit.sha, await changedPaths(repo, commit.sha, parent), [commit]);
-    });
     const local = tree.branches.filter(branch => !branch.isBase && !branch.isWorkingTree);
     const taskByBranch = new Map([...tasks].reverse().map(task => [task.taskBranch, task]));
     const branchByRef = new Map(local.map(branch => [branch.ref, branch]));
 
     // 在一级父链上二分定位第一次包含该分支的真实提交。
-    async function integration(tip: string, history: Commit[]) {
+    async function integration(tip: string, history: ChronicleCommit[]) {
         let low = 0, high = history.length - 1;
         while (low < high) {
             const mid = Math.floor((low + high) / 2);
@@ -114,7 +107,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         // 合入点早于展示窗口。
     }
 
-    const otherHistories = new Map<string, Promise<Commit[]>>();
+    const otherHistories = new Map<string, Promise<ChronicleCommit[]>>();
     async function localMerge(tip: string) {
         const containing = await git(repo, 'for-each-ref', `--contains=${tip}`, '--format=%(refname:lstrip=2)%00%(objectname)', 'refs/heads');
         const merges = [];
@@ -122,7 +115,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
             const [ref, sha] = row.split('\0');
             const branch = branchByRef.get(ref);
             if (!branch || branch.sha !== sha || sha === tip) continue;
-            const history = otherHistories.get(branch.sha) ?? commits(repo, '--first-parent', branch.sha).then(list => list.reverse());
+            const history = otherHistories.get(branch.sha) ?? commits('--first-parent', branch.sha).then(list => list.reverse());
             otherHistories.set(branch.sha, history);
             const commit = await integration(tip, await history);
             // 任务或功能分支也可能是该分支的线性祖先。只有明确的合并提交能确定去向。
@@ -145,16 +138,16 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         const taskSource = task?.sourceSha ? await resolveCommit(repo, task.sourceSha) : undefined;
         if (taskSource && await contains(repo, taskSource, branch.sha)) fork = taskSource;
         const [files, history] = await Promise.all([
-            fork ? changedPaths(repo, branch.sha, fork) : branch.changedFiles.map(file => file.path),
-            commits(repo, fork ? `${fork}..${branch.sha}` : branch.sha)
+            fork ? chronicleChangedPaths(repo, branch.sha, fork) : branch.changedFiles.map(file => file.path),
+            commits(fork ? `${fork}..${branch.sha}` : branch.sha)
         ]);
         const node = nodeFromGit({
             id: 'branch:' + branch.ref, ref: branch.ref, title: task?.title || branch.ref, parentRef,
             status: task?.status === 'accepted' ? 'accepted' : mergedIntoRef ? 'merged' : 'active',
             mergedIntoRef
-        }, { sha: branch.sha, subject: branch.subject, date: branch.date, parents: [] }, fork || branch.sha, files, history,
+        }, { sha: branch.sha, subject: history.length ? branch.subject : '', date: branch.date, parents: [] }, fork || branch.sha, files, history,
         fork && fork !== branch.sha ? { baseRef: fork, targetRef: branch.ref } : undefined);
-        return { node, fork: fork !== branch.sha ? fork : undefined, mergeSha: merge?.sha ?? acceptedSha, task };
+        return { node, fork: compact || fork !== branch.sha ? fork : undefined, mergeSha: merge?.sha ?? acceptedSha, task };
     });
 
     const existingTaskIds = new Set(branches.map(branch => branch.task?.id));
@@ -169,7 +162,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         const base = source && await contains(repo, source, sha) ? source : sha;
         const hasDelivery = !!(delivery || acceptedSha);
         const [files, history] = hasDelivery
-            ? await Promise.all([changedPaths(repo, sha, base), commits(repo, `${base}..${sha}`)])
+            ? await Promise.all([chronicleChangedPaths(repo, sha, base), commits(`${base}..${sha}`)])
             : [task.changedFiles?.map(file => file.path) ?? [], []];
         const status = task.status === 'accepted' ? 'accepted' :
             !sha || ['rejected', 'cancelled', 'failed', 'interrupted'].includes(task.status) ? 'archived' : 'active';
@@ -190,24 +183,27 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         working.changedFiles.map(file => file.path), []), fork: headSha, mergeSha: undefined, task: undefined });
     }
 
-    const edges: ChronicleEdge[] = [];
+    const links: ChronicleEdge[] = [];
     function link(kind: ChronicleEdge['kind'], from: string, to: string) {
-        edges.push({ id: `${kind}:${from}->${to}`, fromId: from, toId: to, kind });
+        if (from !== to) links.push({ id: `${kind}:${from}->${to}`, fromId: from, toId: to, kind });
     }
-    trunkNodes.slice(1).forEach((node, i) => link('trunk', trunkNodes[i].id, node.id));
     const byRef = new Map(branches.map(branch => [branch.node.ref, branch.node]));
     const anchors = new Map<string, Promise<ChronicleNode>>();
+    const milestones = new Set([trunk[0]?.sha, trunkSha, ...tagsBySha.keys()]);
     async function anchor(sha: string, ref: string) {
-        if (trunkBySha.has(sha)) return idForTrunk(sha);
+        if (trunkBySha.has(sha)) {
+            milestones.add(sha);
+            return idForTrunk(sha);
+        }
         const branch = byRef.get(ref);
-        if (branch?.sha === sha) return branch.id;
+        if (branch && (compact || branch.sha === sha)) return branch.id;
         const id = 'commit:' + sha;
         if (!anchors.has(id)) {
             anchors.set(id, (async () => {
-                const [commit] = await commits(repo, '-1', sha);
+                const [commit] = await commits('-1', sha);
                 return nodeFromGit({
                     id, ref, title: commit.subject || `提交 ${sha.slice(0, 7)}`, parentRef: ref, status: 'archived'
-                }, commit, commit.parents[0] ?? sha, await changedPaths(repo, sha, commit.parents[0]), [commit]);
+                }, commit, commit.parents[0] ?? sha, await chronicleChangedPaths(repo, sha, commit.parents[0]), [commit]);
             })());
         }
         await anchors.get(id);
@@ -219,6 +215,34 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         if (mergeSha && node.mergedIntoRef) link('merge', node.id, await anchor(mergeSha, node.mergedIntoRef));
         if (task) taskByNode.set(node.id, task);
     }
-    const nodes = [...trunkNodes, ...await Promise.all(anchors.values()), ...graphBranches.map(branch => branch.node)];
+    let previous = -1;
+    const retained = trunk.flatMap((commit, index) => {
+        if (compact && !milestones.has(commit.sha)) return [];
+        const item = { commit, from: previous + 1, to: index };
+        previous = index;
+        return [item];
+    });
+    const trunkNodes = await mapLimit(retained, 6, async ({ commit, from, to }) => {
+        const parent = trunk[from].parents[0];
+        const tagNames = tagsBySha.get(commit.sha);
+        const title = commit.subject || baseBranch;
+        const node = nodeFromGit({
+            id: idForTrunk(commit.sha), ref: baseBranch, title, parentRef: baseBranch, status: 'trunk'
+        }, commit, parent ?? commit.sha, await chronicleChangedPaths(repo, commit.sha, parent), [commit]);
+        if (tagNames?.length) node.branchMeta = { isMilestone: true, tagNames, commitCount: 1 };
+        if (compact) {
+            const included = trunk.slice(from, to + 1).reverse();
+            node.branchMeta = { isMilestone: true, tagNames: tagNames ?? [], commitCount: included.length, absorbedTrunkCommits: to - from };
+            node.evidence.commitShas = included.map(item => item.sha);
+            node.evidence.commitMessages = included.map(item => item.subject);
+        }
+        return node;
+    });
+    const branchEdges = links.splice(0);
+    trunkNodes.slice(1).forEach((node, i) => link('trunk', trunkNodes[i].id, node.id));
+    const nonTrunk = [...await Promise.all(anchors.values()), ...graphBranches.map(branch => branch.node)];
+    if (compact) for (const node of nonTrunk) node.branchMeta = { commitCount: node.evidence.commitShas.length };
+    const nodes = [...trunkNodes, ...nonTrunk];
+    const edges = [...links, ...branchEdges];
     return { nodes, edges, taskByNode };
 }

@@ -1,0 +1,61 @@
+appId: com.branchlens.desktop
+productName: BranchLens
+asar: true
+directories:
+  buildResources: build
+  output: release
+files:
+  - dist/main.js
+  - dist/preload.cjs
+  - package.json
+  - '!src/**'
+  - '!tests/**'
+  - '!scripts/**'
+  - '!release/**'
+extraResources:
+  - from: ../../dist/web
+    to: web
+  - from: ../../dist/prompts
+    to: prompts
+  - from: ../../dist/cli.js
+    to: cli.js
+  - from: dist/runtime
+    to: .
+    filter:
+      - package.json
+      - node_modules/**/*
+  - from: build
+    to: .
+    filter:
+      - icon.png
+      - trayTemplate.png
+      - trayTemplate@2x.png
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.icns # scripts/package.mjs 在 ICNS 缺失时使用 PNG
+  identity: null
+  # notarize: true
+  target:
+    - target: dmg
+      arch: [arm64]
+  extendInfo:
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: 文件夹
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.folder]
+win:
+  icon: build/icon.ico
+  # signtoolOptions:
+  #   certificateSubjectName: 发布证书的主题
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+publish: null
+# publish:
+#   provider: github
+#   owner: branch-lens
+#   repo: branch-lens

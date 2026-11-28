@@ -232,7 +232,8 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 repoPath,
                 taskId,
                 task.sourceRef,
-                pubConfig.repoConfig.copyFiles
+                pubConfig.repoConfig.copyFiles,
+                { sourceSha: task.sourceSha }
             );
             worktreePath = workspace.worktreePath;
             untrackedCopiedFiles = workspace.untrackedCopiedFiles;
@@ -496,12 +497,20 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         }
 
         // 提交完成后释放仓库锁，再执行自动视觉验收。
+        const followUps = stage === 'follow-up' && task.followUps?.length ? [...task.followUps] : undefined;
+        if (followUps) {
+            followUps[followUps.length - 1] = {
+                ...followUps[followUps.length - 1], outcomeSummary: merged.summary ?? undefined,
+                commitSha: commitRes.hasChanges ? commitRes.commitSha : undefined
+            };
+        }
         const verifyingTask = await save({
             status: 'verifying',
             taskBranch: commitRes.taskBranch || task.taskBranch,
             taskBranchSha: commitRes.commitSha || task.taskBranchSha || null,
             changedFiles: commitRes.changedFiles,
             ...processInfo,
+            ...(followUps ? { followUps } : {}),
             cleanupError: null,
             resultSummary: merged.summary || `已完成修改并更新任务分支 ${commitRes.taskBranch || task.taskBranch}`,
             notes: merged.notes,
@@ -531,7 +540,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         await options.commitHooks?.beforeRepoMutated?.(taskId);
 
         try {
-            await options.onRepoMutated?.();
+            await options.onRepoMutated?.(repoPath);
         }
         catch (error) {
             console.error('任务完成后广播 repo:update 失败：', error);

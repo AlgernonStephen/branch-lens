@@ -4,7 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 async function resolvePromptsDir(): Promise<string> {
     const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+    const override = process.env.BRANCH_LENS_PROMPTS_DIR;
+    const { resourcesPath } = process as NodeJS.Process & { resourcesPath?: string };
     const candidates = [
+        ...(override ? [path.resolve(override)] : []),
+        ...(resourcesPath ? [path.join(resourcesPath, 'prompts')] : []),
         moduleDir,
         path.resolve(moduleDir, 'prompts'),
         path.resolve(moduleDir, '../server/agent/prompts'),

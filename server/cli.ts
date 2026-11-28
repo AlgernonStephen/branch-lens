@@ -12,6 +12,7 @@ const help = `BranchLens（枝镜） ${APP_VERSION}
 
 用法：branch-lens [仓库路径] [--port <端口>] [--no-open] [--host <宿主>]
   仓库路径     默认尝试使用当前 Git 仓库。
+  --repo      也可通过此选项指定仓库路径。
   --port      默认 4950。启动新服务时，若端口被占用则顺延。
   --no-open   只启动或连接服务，手动打开访问地址。
   --host      browser（默认）、desktop 或 harness-panel。
@@ -33,15 +34,20 @@ function parseStartOptions(args: string[]): StartOptions {
     for (let i = 0; i < args.length; i++) {
         const arg = args[i];
         if (arg === '--no-open') options.open = false;
-        else if (arg === '--port') {
-            const port = Number(args[++i]);
+        else if (arg === '--port' || arg.startsWith('--port=')) {
+            const port = Number(arg === '--port' ? args[++i] : arg.slice('--port='.length));
             if (!Number.isInteger(port) || port < 1 || port > 65535) usageError('--port 需要 1 至 65535 之间的整数。');
             options.port = port;
         }
-        else if (arg === '--host') {
-            const host = args[++i] as BranchLensHost;
+        else if (arg === '--host' || arg.startsWith('--host=')) {
+            const host = (arg === '--host' ? args[++i] : arg.slice('--host='.length)) as BranchLensHost;
             if (!BRANCH_LENS_HOSTS.includes(host)) usageError('--host 仅支持 browser、desktop 或 harness-panel。');
             options.host = host;
+        }
+        else if (arg === '--repo') {
+            if (options.repo !== undefined) usageError('请只指定一个仓库路径。');
+            if (!args[i + 1] || args[i + 1].startsWith('-')) usageError('--repo 需要仓库路径。');
+            options.repo = args[++i];
         }
         else if (arg.startsWith('-')) usageError(`未知参数 ${arg}。`);
         else {

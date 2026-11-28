@@ -83,6 +83,34 @@ test('路由表包含自动登录接口，兜底路由 /* 排在最后', () => {
     assert.deepEqual(actual[actual.length - 1], { method: 'GET', path: '/*' });
 });
 
+test('HTML 与 SPA 回退响应只允许明确配置的本机来源嵌入', async t => {
+    const { dir } = await reportFixture(t);
+    testEnv(t, 'BRANCH_LENS_EXTRA_ORIGINS', '');
+    const webRootDir = path.join(dir, 'web');
+    await mkdir(webRootDir);
+    await writeFile(path.join(webRootDir, 'index.html'), '<!doctype html>');
+    await writeFile(path.join(webRootDir, 'app.js'), 'export {};');
+
+    const options = { serverPort: 4950, webRootDir };
+    const header = 'content-security-policy';
+    const defaultPolicy = "frame-ancestors 'self' http://127.0.0.1:4950 http://localhost:4950";
+    const { app, taskRunner } = createApp(options);
+    await taskRunner.ensureRecovered();
+    assert.equal((await app.request('/')).headers.get(header), defaultPolicy);
+    assert.equal((await app.request('/app.js')).headers.get(header), null);
+
+    const extra = createApp({
+        ...options, devMode: true, extraOrigins: ['http://127.0.0.1:3080', 'http://127.0.0.1:3080']
+    });
+    await extra.taskRunner.ensureRecovered();
+    const policy = defaultPolicy + ' http://127.0.0.1:5179 http://localhost:5179 http://127.0.0.1:3080';
+    assert.equal((await extra.app.request('/index.html')).headers.get(header), policy);
+    assert.equal((await extra.app.request('/panel')).headers.get(header), policy);
+    for (const origin of ['https://example.com', 'http://localhost:3080; *', 'http://127.0.0.1:65536']) {
+        assert.throws(() => createApp({ ...options, extraOrigins: [origin] }), /BRANCH_LENS_EXTRA_ORIGINS.*非法/);
+    }
+});
+
 test('项目历程 HTTP 支持提交、缓存刷新、删除及事件广播', async t => {
     const f = await reportFixture(t);
     const { app, store, bus, taskRunner } = createApp({ serverPort: 4950 });
@@ -193,7 +221,11 @@ test('分支说明 HTTP 增删查、配置迁移、树节点鲜度和本机 Code
     events.length = 0;
     const deleted = await app.request(route + '?ref=main', { method: 'DELETE' });
     assert.equal(deleted.status, 200);
-    assert.deepEqual(events.map(e => e.type), ['repo:update']);
+    const reportEvents = events.filter(e => e.type !== 'chronicle:update');
+    assert.deepEqual(reportEvents.map(e => e.type), ['repo:update']);
+    const updatedTree = reportEvents[0].data as RepoTreeResponse;
+    assert.equal(updatedTree.repoPath, f.repo);
+    assert.equal(updatedTree.branches.find(branch => branch.ref === 'main')?.agentReport, null);
     assert.equal(await byRef(), null);
     assert.equal((await treeNode()).agentReport, null);
     assert.equal((await treeNode()).aiAnalysis?.reportSha, undefined);

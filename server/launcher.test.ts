@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -6,12 +7,13 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import ts from 'typescript';
 import pkg from '../package.json';
 import { findChrome } from './ai/capture.js';
 import { discoverCompareTargets } from './git/routeFinder.js';
-import { connectOrStart, IncompatibleRuntimeError, probeHealthyRuntime, startBranchLensServer } from './launcher.js';
-import { readLiveRuntimeInfo, runtimeFilePath, writeRuntimeInfo } from './mcp/runtime.js';
+import { buildBranchLensUrl, connectOrStart, connectOrStartDetached, IncompatibleRuntimeError, probeHealthyRuntime, startBranchLensServer } from './launcher.js';
+import { isProcessAlive, readLiveRuntimeInfo, runtimeFilePath, writeRuntimeInfo } from './mcp/runtime.js';
 import { reportFixture, testEnv } from './test/reportFixture.js';
 import type { HealthResponse } from './types.js';
 import { API_LEVEL, APP_VERSION } from './version.js';
@@ -110,6 +112,10 @@ test('兼容实例复用，按约定切仓并返回目标宿主 URL', async t =>
     assert.equal(result.stop, undefined);
     assert.equal(fetchSpy.mock.callCount(), 2);
     assert.equal((await readLiveRuntimeInfo())?.pid, process.pid);
+    const harnessPage = await connectOrStart({ host: 'harness-page' });
+    assert.equal(harnessPage.url, `http://127.0.0.1:${info.port}/?host=harness-page`);
+    assert.equal(buildBranchLensUrl(harnessPage.url, { host: 'harness-page', mode: 'chronicle' }),
+        `${harnessPage.url}&mode=chronicle`);
 });
 
 test('并发调用回收死进程留下的启动锁后仍串行进入探活', async t => {
@@ -189,6 +195,131 @@ test('编程入口从仓库启动，并在新启动时清理损坏记录', async
     finally {
         await result.stop?.();
     }
+});
+
+test('独立启动使用指定的数据目录，拉起方退出后仍可连接并切仓', async t => {
+    const f = await reportFixture(t);
+    const port = await listenOnLoopback(t);
+    if (port === null) return;
+    const dataHome = path.join(f.dir, 'detached');
+    const cliPath = path.join(f.dir, 'test-cli.mjs');
+    await writeFile(cliPath, `import { register } from ${JSON.stringify(import.meta.resolve('tsx/esm/api'))};
+register();
+await import(${JSON.stringify(new URL('./cli.ts', import.meta.url).href)});
+`);
+    try {
+        const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
+            import { connectOrStartDetached } from ${JSON.stringify(new URL('./launcher.ts', import.meta.url).href)};
+            const result = await connectOrStartDetached(${JSON.stringify({
+                dataHome, cliPath, port, cwd: f.dir, host: 'harness-panel', extraOrigins: ['http://127.0.0.1:3080']
+            })});
+            console.log(JSON.stringify({ ...result, launcherPid: process.pid }));
+        `], { timeout: 15000 });
+        const cold = JSON.parse(stdout);
+        assert.equal(cold.reused, false);
+        assert.equal(cold.health.dataHome, dataHome);
+        assert.equal(cold.health.activeRepoPath, null);
+        assert.equal(cold.health.host, 'harness-panel');
+        assert.ok(!('stop' in cold));
+        assert.notEqual(cold.health.pid, cold.launcherPid);
+        assert.equal(isProcessAlive(cold.launcherPid), false);
+        assert.equal(isProcessAlive(cold.health.pid), true);
+        assert.equal(await probeHealthyRuntime(), null);
+        const connected = await connectOrStartDetached({ dataHome, repo: f.repo });
+        assert.equal(connected.reused, true);
+        assert.equal(connected.health.pid, cold.health.pid);
+        assert.equal(connected.port, cold.port);
+        assert.equal(connected.health.activeRepoPath, f.repo);
+        assert.equal(process.env.BRANCH_LENS_HOME, f.home);
+        assert.ok(!('stop' in connected));
+    }
+    finally {
+        const runtime = await readLiveRuntimeInfo({ dataHome });
+        if (runtime) {
+            process.kill(runtime.pid, 'SIGTERM');
+            const recorded = () => stat(runtimeFilePath(dataHome)).then(() => true, error => {
+                if (error.code !== 'ENOENT') throw error;
+                return false;
+            });
+            for (let i = 0; i < 100 && await recorded(); i++) await delay(50);
+            assert.equal(await recorded(), false);
+        }
+    }
+});
+
+test('独立启动用退出码报告 CLI 提前失败并隔离环境变量', { timeout: 3000 }, async t => {
+    const home = await tempHome(t);
+    const dataHome = path.join(home, 'isolated');
+    const cliPath = path.join(home, 'fail.mjs');
+    await writeFile(cliPath, `process.exit(process.env.BRANCH_LENS_HOME === ${JSON.stringify(dataHome)} ? 17 : 18);`);
+    testEnv(t, 'BRANCH_LENS_EXTRA_ORIGINS', '');
+    await assert.rejects(connectOrStartDetached({ cliPath, dataHome }), /守护进程在就绪前退出.*退出码 17/);
+    await assert.rejects(connectOrStartDetached({ cliPath, dataHome, extraOrigins: ['https://example.com'] }),
+        /BRANCH_LENS_EXTRA_ORIGINS/);
+    assert.equal(process.env.BRANCH_LENS_HOME, home);
+});
+
+test('独立启动在 Electron 下为 CLI 设置 Node 模式，普通 Node 下保留变量缺省状态', async t => {
+    const home = await tempHome(t);
+    const cliPath = path.join(home, 'record-launch.mjs');
+    const launchFile = path.join(home, 'launch.json');
+    await writeFile(cliPath, `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(launchFile)}, JSON.stringify({
+    args: process.argv.slice(2), runAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null
+}));
+process.exit(17);
+`);
+
+    const electron = Object.getOwnPropertyDescriptor(process.versions, 'electron');
+    const runAsNode = process.env.ELECTRON_RUN_AS_NODE;
+    t.after(() => {
+        if (electron) Object.defineProperty(process.versions, 'electron', electron);
+        else Reflect.deleteProperty(process.versions, 'electron');
+        if (runAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+        else process.env.ELECTRON_RUN_AS_NODE = runAsNode;
+    });
+
+    async function assertLaunch(expectedRunAsNode: string | null) {
+        await assert.rejects(connectOrStartDetached({ cliPath, cwd: home, host: 'harness-panel' }),
+            /守护进程在就绪前退出.*退出码 17/);
+        assert.deepEqual(JSON.parse(await readFile(launchFile, 'utf8')), {
+            args: ['--port', '4950', '--no-open', '--host=harness-panel'], runAsNode: expectedRunAsNode
+        });
+    }
+
+    Reflect.deleteProperty(process.versions, 'electron');
+    delete process.env.ELECTRON_RUN_AS_NODE;
+    await assertLaunch(null);
+
+    Object.defineProperty(process.versions, 'electron', { value: '1.0.0', configurable: true });
+    await assertLaunch('1');
+    assert.equal(process.env.ELECTRON_RUN_AS_NODE, undefined);
+
+    Reflect.deleteProperty(process.versions, 'electron');
+    process.env.ELECTRON_RUN_AS_NODE = '0';
+    await assertLaunch('1');
+    assert.equal(process.env.ELECTRON_RUN_AS_NODE, '0');
+});
+
+test('面板链接只写入白名单查询项，保留分支名和站内路由的原值', () => {
+    const link = new URL(buildBranchLensUrl('http://127.0.0.1:4950/?token=hidden#old', {
+        host: 'harness-panel', mode: 'compare', surface: 'code', codeDiffMode: 'plain',
+        base: 'main', target: 'feature/中文&x=y', route: '/文档?a=1&mode=tree#节'
+    }));
+    assert.equal(link.origin, 'http://127.0.0.1:4950');
+    assert.equal(link.hash, '');
+    assert.deepEqual(Object.fromEntries(link.searchParams), {
+        host: 'harness-panel', mode: 'compare', surface: 'code', codeDiffMode: 'plain',
+        base: 'main', target: 'feature/中文&x=y', route: '/文档?a=1&mode=tree#节'
+    });
+    for (const baseUrl of ['https://127.0.0.1:4950', 'http://127.0.0.1:4950@evil.com', 'http://example.com:4950']) {
+        assert.throws(() => buildBranchLensUrl(baseUrl), /面板地址/);
+    }
+    for (const route of ['//evil.com', '/\\evil.com', '/%2f%2fevil.com', 'https://evil.com']) {
+        assert.throws(() => buildBranchLensUrl(link.href, { route }), /面板路由/);
+    }
+    assert.throws(() => buildBranchLensUrl(link.href, { base: '--help' }), /分支参数/);
+    assert.throws(() => buildBranchLensUrl(link.href, { mode: 'inject' as never }), /面板参数/);
 });
 
 test('浏览器探测按平台顺序搜索，显式路径优先', async () => {

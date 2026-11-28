@@ -29,17 +29,26 @@ export async function codexExplainOptions(ai: AiConfigInput, store: ConfigStore)
 }
 
 // 与任务复用同一 app-server 握手、超时和进程组回收路径，解读结果只在内存中传递。
-function readOnlyRequest(repo: string, title: string, schema: z.ZodObject, options: CodexExplainOptions) {
+function readOnlyRequest(repo: string, title: string, schema: z.ZodObject, options: CodexExplainOptions, signal?: AbortSignal) {
     return async (_ai: AiConfigInput, prompt: string): Promise<unknown> => {
+        signal?.throwIfAborted();
         const adapter = new CodexAdapter(options.binary ?? codexBinary());
-        const result = await adapter.run({
-            taskId: randomUUID(), threadName: '[枝镜解读] ' + title, worktreePath: repo,
+        const taskId = randomUUID();
+        const run = adapter.run({
+            taskId, threadName: '[枝镜解读] ' + title, worktreePath: repo,
             sandbox: 'read-only', enableMcp: false, model: options.model, reasoningEffort: options.effort,
             timeoutMs: options.timeoutMs ?? 60_000, cancelGraceMs: 500,
             prompt, images: [], outputSchema: z.toJSONSchema(schema)
         });
-        if (result.status !== 'succeeded') throw new Error('本地 Codex 解读失败');
-        return result.rawStructured;
+        const cancel = () => { void adapter.cancel(taskId).catch(() => {}); };
+        signal?.addEventListener('abort', cancel, { once: true });
+        try {
+            const result = await run;
+            if (result.status !== 'succeeded') throw new Error('本地 Codex 解读失败');
+            return result.rawStructured;
+        } finally {
+            signal?.removeEventListener('abort', cancel);
+        }
     };
 }
 
@@ -63,6 +72,7 @@ export function analyzeBranchDiffWithCodex(
         readOnlyRequest(repo, input.branchLabel, schema, options));
 }
 
-export function synthesizeProjectChronicleWithCodex(repo: string, prompt: string, schema: z.ZodObject, options: CodexExplainOptions) {
-    return readOnlyRequest(repo, '项目开发历程', schema, options)({ provider: 'codex-agent' }, prompt);
+export function synthesizeProjectChronicleWithCodex(repo: string, prompt: string, schema: z.ZodObject, options: CodexExplainOptions,
+    signal?: AbortSignal) {
+    return readOnlyRequest(repo, '项目开发历程', schema, options, signal)({ provider: 'codex-agent' }, prompt);
 }

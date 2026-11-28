@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
+import { test } from 'node:test';
+import { tsImport } from 'tsx/esm/api';
+
+const { isTrustedHostHeader, registerWebProxy } = await tsImport('../src/webProxy.ts', import.meta.url);
+const { getLocalDshOrigin } = await tsImport('../src/config.ts', import.meta.url);
+const hostPort = 3080;
+const host = `127.0.0.1:${hostPort}`;
+const health = { port: 4950, activeRepoPath: null, version: '0.2.0' };
+const blocked = { error: '禁止通过 Web 代理访问 MCP 接口' };
+
+test('Host 校验采用完整 authority 并限制本机端口', () => {
+    for (const authority of ['127.0.0.1:3080', 'LOCALHOST:3080', '[::1]:3080']) {
+        assert.equal(isTrustedHostHeader(authority, hostPort, []), true, authority);
+    }
+    for (const authority of [undefined, '', '127.0.0.1', 'localhost:3081', '[::1]:443', 'other.local',
+        ' localhost:3080', 'localhost:3080\t', 'localhost:3080\n', '127.0.0.1@localhost:3080',
+        'localhost:3080/path', 'localhost:3080\\', 'localhost:65536', '[::1', 'localhost:03080', 'local_host:3080']) {
+        assert.equal(isTrustedHostHeader(authority, hostPort, []), false, authority);
+    }
+    assert.equal(isTrustedHostHeader('localhost', undefined, []), true);
+    assert.equal(isTrustedHostHeader('localhost', 80, []), true);
+    assert.equal(isTrustedHostHeader('[::1]', 443, []), true);
+    assert.equal(isTrustedHostHeader('localhost:443', hostPort, ['localhost:443']), false);
+    const trusted = ['Example.Local:8443', 'dns.local'];
+    for (const authority of ['example.local:8443', 'dns.local', 'dns.local:80', 'dns.local:443']) {
+        assert.equal(isTrustedHostHeader(authority, hostPort, trusted), true, authority);
+    }
+    for (const authority of ['example.local', 'example.local:443', 'dns.local:8443', 'example.local.evil:8443']) {
+        assert.equal(isTrustedHostHeader(authority, hostPort, trusted), false, authority);
+    }
+});
+
+test('仅将已绑定的合法本机 HTTP 来源加入嵌入来源', () => {
+    assert.equal(getLocalDshOrigin({ getOrigin: () => 'http://127.0.0.1:31419' }), 'http://127.0.0.1:31419');
+    assert.equal(getLocalDshOrigin({ getOrigin: () => 'http://localhost:80' }), 'http://localhost:80');
+    assert.equal(getLocalDshOrigin({ getOrigin() { throw new Error('未绑定'); } }), undefined);
+    for (const origin of ['http://localhost:3080/', 'http://localhost:65536', 'http://localhost:03080',
+        'https://127.0.0.1:3080', 'http://evil.local:3080']) {
+        assert.equal(getLocalDshOrigin({ getOrigin: () => origin }), undefined);
+    }
+});
+
+function mountRoutes(port, runtime, trustedHosts = []) {
+    const routes = [];
+    const webServer = {
+        get port() { return port(); },
+        register(route) {
+            routes.push(route);
+            return () => routes.splice(routes.indexOf(route), 1);
+        }
+    };
+    const dispose = [...registerWebProxy(webServer, runtime, trustedHosts)];
+    const dispatch = (req, res) => {
+        // 按 DSH 实际协议，先规范化 URL，再精确匹配或在前缀后补斜杠匹配。
+        const { pathname } = new URL(req.url, 'http://placeholder');
+        const route = routes.find(route => route.kind === 'exact' && pathname === route.path) ??
+            routes.find(route => route.kind === 'prefix' && (pathname === route.path || pathname.startsWith(route.path + '/')));
+        if (route) return route.handler(req, res);
+        res.writeHead(404).end();
+    };
+    return { routes, dispose, dispatch };
+}
+
+async function dispatchMock(route, url, { method = 'GET', headers, body } = {}) {
+    const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), {
+        url, method, headers: { host, ...headers }
+    });
+    const res = {
+        headers: {},
+        setHeader(name, value) { this.headers[name] = value; },
+        writeHead(code, headers) { this.code = code; Object.assign(this.headers, headers); return this; },
+        end(body) { this.body = body; }
+    };
+    await route(req, res);
+    return { code: res.code, headers: res.headers, body: res.body && JSON.parse(res.body) };
+}
+
+test('代理入口保留查询，校验 Host，并在连接守护进程前拒绝 MCP 和路径穿越', async () => {
+    const { routes, dispose, dispatch } = mountRoutes(() => hostPort, { connect() { assert.fail('不应连接上游'); } });
+    assert.deepEqual(routes.map(({ kind, path }) => [kind, path]), [
+        ['exact', '/branch-lens'], ['exact', '/branch-lens/'], ['prefix', '/branch-lens']
+    ]);
+    const redirect = await dispatchMock(dispatch, '/branch-lens?mode=chronicle');
+    assert.equal(redirect.code, 302);
+    assert.equal(redirect.headers.Location, './branch-lens/?mode=chronicle');
+    assert.deepEqual((await dispatchMock(dispatch, '/branch-lens/', { headers: { host: 'outside.local' } })).body,
+        { error: '不被信任的 Host' });
+    const { handler } = routes.at(-1);
+    for (const url of ['/branch-lens/api/mcp', '/branch-lens/api/mcp/tasks', '/branch-lens/../api/mcp/tasks',
+        '/branch-lens/path/%2e%2e/api/mcp/tasks', '/branch-lens/api/%6Dcp/tasks', '/branch-lens/api%252fmcp/tasks',
+        '/branch-lens/api//mcp/tasks', '/branch-lens/api/./mcp/tasks']) {
+        const response = await dispatchMock(handler, url);
+        assert.equal(response.code, 403, url);
+        assert.deepEqual(response.body, blocked);
+    }
+    assert.equal((await dispatchMock(dispatch, '/branch-lens/path/../api/mcp/tasks')).code, 403);
+    assert.equal((await dispatchMock(dispatch, '/branch-lens/../api/mcp/tasks')).code, 404);
+    dispose.forEach(remove => remove());
+    assert.equal(routes.length, 0);
+});
+
+async function workspaces(t) {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-sync-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const plain = path.join(root, '非 Git');
+    const git = path.join(root, 'git');
+    const alias = path.join(root, 'alias');
+    await mkdir(plain);
+    await mkdir(git);
+    await symlink(git, alias, 'junction');
+    execFileSync('git', ['init', '-q', git]);
+    return { root, plain, git, alias };
+}
+
+test('测试路由层的状态、工作区校验、真实路径去重和切换结果', async t => {
+    const { root, plain, git, alias } = await workspaces(t);
+    let activeRepoPath = '/previous';
+    let offline = false;
+    const { dispatch } = mountRoutes(() => hostPort, {
+        async connect() {
+            if (offline) throw new Error('服务未运行');
+            return { ...health, activeRepoPath };
+        }
+    });
+    const upstream = t.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url, 'http://127.0.0.1:4950/api/repo/select');
+        assert.equal(options.method, 'POST');
+        const { repoPath } = JSON.parse(options.body);
+        if (repoPath === plain) return Response.json({}, { status: 400 });
+        assert.equal(repoPath, git);
+        activeRepoPath = repoPath;
+        return Response.json({ repoPath });
+    });
+    const status = () => dispatchMock(dispatch, '/branch-lens/dsh/status');
+    const sync = (repoPath, headers) => dispatchMock(dispatch, '/branch-lens/dsh/sync-repo', {
+        method: 'POST', headers, body: JSON.stringify({ repoPath })
+    });
+    assert.deepEqual((await status()).body, { ok: true, ...health, url: 'http://127.0.0.1:4950', activeRepoPath });
+    assert.equal((await sync(git, { 'sec-fetch-site': 'same-site' })).code, 403);
+    assert.equal((await sync(git, { origin: 'http://127.0.0.1:3081' })).code, 403);
+    assert.equal((await sync(git, { origin: 'https://127.0.0.1:3080' })).code, 403);
+    assert.equal((await sync('../relative')).code, 400);
+    assert.equal((await sync('/' + '长'.repeat(4097))).code, 400);
+    assert.equal((await sync('/' + '长'.repeat(16000))).code, 413);
+    assert.equal((await sync(path.join(root, 'missing'))).code, 400);
+    assert.equal(upstream.mock.callCount(), 0);
+    assert.deepEqual((await sync(plain)).body, { ok: false, skipped: true, reason: 'not-git-repo', activeRepoPath: '/previous' });
+    assert.deepEqual((await sync(alias, { 'sec-fetch-site': 'same-origin', origin: `http://${host}` })).body,
+        { ok: true, switched: true, activeRepoPath: git });
+    assert.deepEqual((await sync(git, { 'sec-fetch-site': 'none' })).body, { ok: true, switched: false, activeRepoPath: git });
+    assert.equal(upstream.mock.callCount(), 2);
+    offline = true;
+    const down = await status();
+    assert.equal(down.code, 503);
+    assert.deepEqual(down.body, { ok: false, error: '枝镜服务暂不可用：服务未运行' });
+});
+
+async function listen(t, server) {
+    t.after(() => {
+        if (!server.listening) return;
+        server.closeAllConnections();
+        return new Promise(resolve => server.close(resolve));
+    });
+    try {
+        await once(server.listen(0, '127.0.0.1'), 'listening');
+        return server.address().port;
+    } catch (error) {
+        if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+        t.skip('沙箱禁止监听本机端口');
+    }
+}
+
+function incoming(port, pathname, options = {}) {
+    return new Promise((resolve, reject) => {
+        const req = request({ hostname: '127.0.0.1', port, path: pathname, ...options }, resolve);
+        req.on('error', reject);
+        req.end(options.body);
+    });
+}
+
+test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回收断开的上游', { timeout: 10000 }, async t => {
+    let sse;
+    let sseClosed;
+    let activeRepoPath = '/previous';
+    const upstream = createServer(async (req, res) => {
+        if (req.url === '/api/events') {
+            sse = res;
+            sseClosed = once(res, 'close');
+            res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+            res.write('event: ready\ndata: 1\n\n');
+        } else if (req.url === '/api/echo?value=%E4%B8%AD') {
+            res.writeHead(201, { 'Content-Type': 'application/json', 'X-Trace': 'upstream' });
+            res.end(JSON.stringify({ method: req.method, type: req.headers['content-type'], body: await text(req) }));
+        } else if (req.url === '/api/repo/select') {
+            assert.equal(req.method, 'POST');
+            const { repoPath } = JSON.parse(await text(req));
+            try {
+                activeRepoPath = execFileSync('git', ['-C', repoPath, 'rev-parse', '--show-toplevel'],
+                    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ repoPath: activeRepoPath }));
+            } catch {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end('{}');
+            }
+        } else {
+            assert.equal(req.url, '/?host=harness-page');
+            res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY',
+                'Content-Security-Policy': "frame-ancestors 'none'"
+            });
+            res.end('<!doctype html><title>枝镜</title>');
+        }
+    });
+    const upstreamPort = await listen(t, upstream);
+    if (upstreamPort === undefined) return;
+    let proxyPort;
+    const { dispatch } = mountRoutes(() => proxyPort, {
+        async connect() { return { ...health, port: upstreamPort, activeRepoPath }; }
+    });
+    proxyPort = await listen(t, createServer(dispatch));
+    if (proxyPort === undefined) return;
+
+    const redirect = await incoming(proxyPort, '/branch-lens');
+    assert.equal(redirect.statusCode, 302);
+    assert.equal(redirect.headers.location, './branch-lens/');
+    redirect.resume();
+    const html = await incoming(proxyPort, '/branch-lens/?host=harness-page');
+    assert.equal(html.statusCode, 200);
+    assert.equal(html.headers['content-security-policy'], "frame-ancestors 'self'");
+    assert.equal(html.headers['x-frame-options'], undefined);
+    assert.match(await text(html), /<title>枝镜<\/title>/);
+    const echo = await incoming(proxyPort, '/branch-lens/api/echo?value=%E4%B8%AD', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"x":1}'
+    });
+    assert.equal(echo.statusCode, 201);
+    assert.equal(echo.headers['x-trace'], 'upstream');
+    assert.deepEqual(JSON.parse(await text(echo)), { method: 'POST', type: 'application/json', body: '{"x":1}' });
+    const mcp = await incoming(proxyPort, '/branch-lens/api/mcp/tasks');
+    assert.equal(mcp.statusCode, 403);
+    assert.deepEqual(JSON.parse(await text(mcp)), blocked);
+    const traversal = await incoming(proxyPort, '/branch-lens/sub/../api/mcp/tasks');
+    assert.equal(traversal.statusCode, 403);
+    assert.deepEqual(JSON.parse(await text(traversal)), blocked);
+
+    const { plain, git } = await workspaces(t);
+    const sync = repoPath => incoming(proxyPort, '/branch-lens/dsh/sync-repo', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+        body: JSON.stringify({ repoPath })
+    });
+    const skipped = await sync(plain);
+    assert.equal(skipped.statusCode, 200);
+    assert.deepEqual(JSON.parse(await text(skipped)), { ok: false, skipped: true, reason: 'not-git-repo', activeRepoPath: '/previous' });
+    const switched = await sync(git);
+    assert.equal(switched.statusCode, 200);
+    assert.deepEqual(JSON.parse(await text(switched)), { ok: true, switched: true, activeRepoPath: git });
+
+    const stream = await incoming(proxyPort, '/branch-lens/api/events');
+    assert.equal(stream.headers['content-type'], 'text/event-stream');
+    assert.equal(String((await once(stream, 'data'))[0]), 'event: ready\ndata: 1\n\n');
+    sse.write('event: live\ndata: 2\n\n');
+    assert.equal(String((await once(stream, 'data'))[0]), 'event: live\ndata: 2\n\n');
+    stream.destroy();
+    await sseClosed;
+    assert.equal(sse.writableFinished, false);
+});

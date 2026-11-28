@@ -12,6 +12,7 @@ import {
 } from '../../stores';
 import type { ProjectChronicle } from '../../types';
 import { ChronicleStage } from './ChronicleStage';
+import { useChronicleViewStore } from './chronicleViewStore';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,6 +26,7 @@ function makeChronicleFixture(overrides: Partial<ProjectChronicle> = {}): Projec
     cached: false,
     sourceMode: 'agent-first',
     primaryOrigin: 'agent-chronicle',
+    agentChronicleSource: 'mcp',
     aiPowered: false,
     aiFallbackReason: '未配置外部大模型 API 密钥，已使用原开发 Agent 档案与 Git 拓扑梳理。',
     overview: '从最小可用主干起步，完成登录会话同步、顶栏瘦身与历史任务清理三个演进节点。',
@@ -249,6 +251,8 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     });
     useTaskStore.getState().resetTaskState();
     useChronicleStore.getState().resetChronicle();
+    useChronicleViewStore.getState().resetAll();
+    window.localStorage.clear();
   });
 
   afterEach(async () => {
@@ -268,7 +272,7 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     });
     await flushRender();
 
-    expect(getSpy).toHaveBeenCalledWith(false);
+    expect(getSpy).toHaveBeenCalledWith(false, 'branch');
     expect(container.querySelector('[data-testid="chronicle-swimlane-view"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="chronicle-swimlane-svg"]')).not.toBeNull();
     expect(container.querySelectorAll('[data-edge-kind="trunk"]')).toHaveLength(1);
@@ -295,12 +299,16 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     expect(container.textContent).toContain('基础架构与免登闭环');
     expect(container.textContent).toContain('本地 Mock 免登与会话同步');
 
-    // 重新梳理历程调用 refresh=1
+    // 重新梳理历程（已收纳入「⋯ 更多」菜单）调用 refresh=1
+    const moreBtn = container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      moreBtn.click();
+    });
     const refreshBtn = container.querySelector('[data-testid="chronicle-refresh-btn"]') as HTMLButtonElement;
     await act(async () => {
       refreshBtn.click();
     });
-    expect(getSpy).toHaveBeenCalledWith(true);
+    expect(getSpy).toHaveBeenCalledWith(true, 'branch');
   });
 
   it('多维筛选（阶段 / 来源 / 状态 / 前后端类型）准确收敛节点，空结果时可一键重置', async () => {
@@ -438,10 +446,14 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
   it('支持手动录入与清除私有 Agent 历程档案，以及复制导出 Markdown（复用剪贴板工具）', async () => {
     const initial = makeChronicleFixture({
       primaryOrigin: 'git-static',
+      agentChronicleSource: undefined,
       sourceMode: 'agent-only',
       aiFallbackReason: undefined,
     });
-    const afterSubmit = makeChronicleFixture({ primaryOrigin: 'agent-chronicle' });
+    const afterSubmit = makeChronicleFixture({
+      primaryOrigin: 'agent-chronicle',
+      agentChronicleSource: 'http',
+    });
 
     const getSpy = vi
       .spyOn(api, 'getProjectChronicle')
@@ -482,7 +494,17 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
       '仅外部 Agent / 本地静态',
     );
 
-    // 复制 Markdown
+    // 复制 Markdown（在「⋯ 更多」菜单内）
+    const openMoreMenu = async () => {
+      const menu = container.querySelector('[data-testid="chronicle-more-menu"]');
+      if (menu) return;
+      const btn = container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        btn.click();
+      });
+    };
+
+    await openMoreMenu();
     const copyBtn = container.querySelector('[data-testid="chronicle-copy-md-btn"]') as HTMLButtonElement;
     await act(async () => {
       copyBtn.click();
@@ -491,6 +513,7 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     expect(copyBtn.textContent).toContain('已复制');
 
     // 打开录入表单并提交
+    await openMoreMenu();
     const toggleBtn = container.querySelector(
       '[data-testid="chronicle-toggle-submit-btn"]',
     ) as HTMLButtonElement;
@@ -516,7 +539,8 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     );
     expect(getSpy).toHaveBeenCalledTimes(2);
 
-    // 清除私有提交
+    // 清除私有提交（在「⋯ 更多」菜单内）
+    await openMoreMenu();
     const clearBtn = container.querySelector(
       '[data-testid="chronicle-toolbar-clear-btn"]',
     ) as HTMLButtonElement;
@@ -528,5 +552,31 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
 
     expect(deleteSpy).toHaveBeenCalledTimes(1);
     expect(getSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('REQ-010: ?host=harness-panel 默认采用纵向编年汇报（timeline）视图，browser 保持泳道图（swimlane）', async () => {
+    vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(makeChronicleFixture());
+
+    try {
+      window.history.replaceState({}, '', '/?host=harness-panel');
+      await act(async () => {
+        root.render(<ChronicleStage />);
+      });
+      await flushRender();
+
+      expect(container.querySelector('[data-testid="chronicle-timeline-view"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="chronicle-swimlane-view"]')).toBeNull();
+
+      // 用户仍可手动切回演进泳道图
+      const swimlaneTab = container.querySelector(
+        '[data-testid="chronicle-tab-swimlane"]',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        swimlaneTab.click();
+      });
+      expect(container.querySelector('[data-testid="chronicle-swimlane-view"]')).not.toBeNull();
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
   });
 });

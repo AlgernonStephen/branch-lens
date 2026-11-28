@@ -80,7 +80,7 @@ const CompactMoreMenu: React.FC<CompactMoreMenuProps> = ({
 
       {open && (
         <div
-          className="bl-popover absolute right-0 top-full mt-2 w-60 p-3.5 text-xs space-y-3 z-50"
+          className="bl-popover absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-24px)] p-3.5 text-xs space-y-3 z-50"
           role="menu"
           aria-label="更多工具与外观设置"
         >
@@ -141,7 +141,8 @@ export const TopBar: React.FC = () => {
   const tasks = useTaskStore((s) => s.tasks);
   const agentStatus = useTaskStore((s) => s.agentStatus);
 
-  const { host, isHarnessPanel, isDesktop, isDesktopBridgeAvailable } = useHost();
+  const { host, isHarnessPanel, isDesktop, isMacDesktop, desktopPlatform, isDesktopBridgeAvailable } =
+    useHost();
 
   const runningCount = Object.values(instances).filter(
     (i) =>
@@ -164,12 +165,14 @@ export const TopBar: React.FC = () => {
       }`}
       data-host={host}
       data-compact={isHarnessPanel ? 'true' : undefined}
+      data-desktop-platform={desktopPlatform ?? undefined}
+      data-macos-inset={isMacDesktop ? 'true' : undefined}
       data-desktop-bridge={
         isDesktop ? (isDesktopBridgeAvailable ? 'ready' : 'unavailable') : undefined
       }
     >
       {/* 左：品牌（harness-panel 紧凑模式下隐藏）+ 仓库选择 + 刷新 */}
-      <div className="flex items-center gap-2.5 min-w-0 shrink">
+      <div className="bl-topbar-left flex items-center gap-2.5 min-w-0 shrink">
         {!isHarnessPanel && (
           <>
             <button
@@ -205,16 +208,18 @@ export const TopBar: React.FC = () => {
       </div>
 
       {/* 中：带苹果阻尼弹簧滑动玻璃块的分段控制器 */}
-      <ModeTabs
-        mode={mode}
-        visualStyle={visualStyle}
-        branchTotal={repo?.branches.length ?? 0}
-        annotationCount={annotationCount}
-        onModeChange={changeMode}
-      />
+      <div className="bl-topbar-tabs">
+        <ModeTabs
+          mode={mode}
+          visualStyle={visualStyle}
+          branchTotal={repo?.branches.length ?? 0}
+          annotationCount={annotationCount}
+          onModeChange={changeMode}
+        />
+      </div>
 
       {/* 右：核心工具入口（harness-panel 紧凑模式下将日志与外观收敛至更多菜单） */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="bl-topbar-right flex items-center gap-1.5 shrink-0">
         <CodexStatusPill
           agentStatus={agentStatus}
           configuredModel={configuredModel}

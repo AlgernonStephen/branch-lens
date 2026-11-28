@@ -1,9 +1,21 @@
 import React, { useState } from 'react';
 import type { AgentChronicleInput } from '../../types';
 
+/**
+ * Matches `server/store/chronicleStore.ts` `parseMarkdown`:
+ * - `## 阶段标题` starts a phase section (body lines become phase summary)
+ * - `- 分支或标题：内容` creates an entry attached to the matching branch/commit node
+ */
+export const CHRONICLE_MARKDOWN_PLACEHOLDER = `## 阶段一：核心架构搭建
+建立仓库主干与基础认证闭环
+
+- feat/auth：实现本地 Mock 免登与会话同步，解决多分支预览频繁跳登录问题
+- main：初始化基础工程骨架并建立基线标签`;
+
 interface ChronicleSubmitFormProps {
   submitting: boolean;
-  hasAgentChronicle: boolean;
+  canClearPrivate: boolean;
+  isRepoFileSource?: boolean;
   onSubmit: (payload: AgentChronicleInput) => Promise<boolean>;
   onClear: () => Promise<void>;
   onClose: () => void;
@@ -11,7 +23,8 @@ interface ChronicleSubmitFormProps {
 
 export const ChronicleSubmitForm: React.FC<ChronicleSubmitFormProps> = ({
   submitting,
-  hasAgentChronicle,
+  canClearPrivate,
+  isRepoFileSource = false,
   onSubmit,
   onClear,
   onClose,
@@ -52,7 +65,7 @@ export const ChronicleSubmitForm: React.FC<ChronicleSubmitFormProps> = ({
         <div>
           <div className="text-[13.5px] font-semibold">录入 / 更新原开发 Agent 历程档案</div>
           <div className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>
-            写入本地私有存储（不污染业务仓库），优先于内置 AI 与静态 Git 展示；支持直接粘贴 Markdown 阶段脉络。
+            写入本地私有存储（不污染业务仓库），优先于内置 AI 与静态 Git 展示；支持直接粘贴 Markdown 阶段脉络（`##` 阶段 + `- 分支/标题：内容`）。
           </div>
         </div>
         <button
@@ -94,7 +107,7 @@ export const ChronicleSubmitForm: React.FC<ChronicleSubmitFormProps> = ({
           rows={5}
           value={markdown}
           onChange={(e) => setMarkdown(e.target.value)}
-          placeholder={`## 阶段一：核心架构搭建\n目标：建立最小可用闭环\n\n### feat/auth\n- 需求由来：解决多端免登与测试账号切换问题\n- 摘要：实现本地会话同步与一键测试登录`}
+          placeholder={CHRONICLE_MARKDOWN_PLACEHOLDER}
           className="bl-ch-textarea mono text-[12px]"
         />
       </label>
@@ -107,7 +120,7 @@ export const ChronicleSubmitForm: React.FC<ChronicleSubmitFormProps> = ({
 
       <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
         <div>
-          {hasAgentChronicle && (
+          {canClearPrivate ? (
             <button
               type="button"
               disabled={submitting}
@@ -118,7 +131,15 @@ export const ChronicleSubmitForm: React.FC<ChronicleSubmitFormProps> = ({
             >
               清除私有提交
             </button>
-          )}
+          ) : isRepoFileSource ? (
+            <span
+              className="text-[11.5px]"
+              style={{ color: 'var(--muted)' }}
+              data-testid="chronicle-repo-file-readonly-hint"
+            >
+              当前历程来自仓内 `.branch-lens/chronicle.*` 文件（只读）；此处保存将写入本地私有覆盖。
+            </span>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           <button type="button" onClick={onClose} className="sheet-btn">

@@ -295,7 +295,7 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
     useUiStore.setState({ mode: 'chronicle' });
     es.emitNamed('chronicle:update', { repoHash: 'abc123', updatedAt: '2026-11-28T01:11:00Z' });
     await vi.waitFor(() => {
-      expect(getChronicleSpy).toHaveBeenCalledWith(false);
+      expect(getChronicleSpy).toHaveBeenCalledWith(false, 'branch');
     });
     expect(useChronicleStore.getState().chronicle?.overview).toBe('SSE 刷新后的开发历程');
     expect(useChronicleStore.getState().staleVersion).toBe(0);

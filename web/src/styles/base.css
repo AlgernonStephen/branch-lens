@@ -131,6 +131,12 @@
   will-change: transform;
 }
 
+.bl-ambient-backdrop[data-static="true"] .bl-orb,
+.bl-ambient-backdrop[data-static="true"] .bl-light-sheen {
+  animation-play-state: paused;
+  will-change: auto;
+}
+
 /* 浅色银白环境下的四团苹果壁纸级低饱和柔光色彩（冰川蓝、珠光鸢尾、柔雾青、香槟暖银） */
 .bl-orb-1 {
   width: 56vw;

@@ -1,4 +1,5 @@
 import type {
+  ChronicleConversationSource,
   ChronicleEdge,
   ChronicleImpactCategory,
   ChronicleNode,
@@ -7,6 +8,21 @@ import type {
   ChronicleOriginKind,
   ChroniclePhase,
 } from '../../types';
+import { connectorPath } from './canvas/edges';
+import {
+  buildGraphAdjacency,
+  buildSpanningEdges,
+  collapseTrunkMilestones,
+  computeBranchCollapseView,
+  computeFocusScope,
+  computeLineage,
+  type CollapsedTrunkSegment,
+  type GraphAdjacency,
+  type SpanningEdge,
+  type TrunkCollapseResult,
+} from './canvas/graphView';
+import { placeCards } from './canvas/placement';
+import { RegionIndex, type Point } from './canvas/regionIndex';
 
 export type ChronicleViewMode = 'swimlane' | 'timeline';
 export type ChronicleOriginFilter = 'all' | 'agent' | 'task' | 'ai-git';
@@ -62,7 +78,38 @@ export const IMPACT_META: Record<ChronicleImpactCategory, { label: string; tone:
   unknown: { label: '其他', tone: 'unknown' },
 };
 
+export const CONVERSATION_SOURCE_META: Record<
+  ChronicleConversationSource,
+  { shortLabel: string; tone: OriginMeta['tone'] }
+> = {
+  dsh: { shortLabel: '✦ DSH 对话', tone: 'agent' },
+  codex: { shortLabel: '✦ Codex 对话', tone: 'agent' },
+  'branch-lens': { shortLabel: 'BranchLens 任务', tone: 'task' },
+  'agent-report': { shortLabel: '✦ 外部 Agent 说明', tone: 'agent' },
+  'git-inferred': { shortLabel: 'Git 归纳', tone: 'git' },
+};
+
+export const UNRECORDED_REQUIREMENT_PLACEHOLDER = '原始需求尚未记录';
+
+export function hasRecordedNodeRequirement(node: ChronicleNode): boolean {
+  if (typeof node.hasRecordedRequirement === 'boolean') {
+    return node.hasRecordedRequirement;
+  }
+  const trimmed = node.requirementOrigin?.trim() ?? '';
+  return Boolean(trimmed && trimmed !== UNRECORDED_REQUIREMENT_PLACEHOLDER);
+}
+
+export function resolveOriginTone(origin: ChronicleNodeOrigin): OriginMeta['tone'] {
+  if (origin.conversationSource && CONVERSATION_SOURCE_META[origin.conversationSource]) {
+    return CONVERSATION_SOURCE_META[origin.conversationSource].tone;
+  }
+  return ORIGIN_META[origin.kind]?.tone ?? 'git';
+}
+
 export function formatOriginBadgeText(origin: ChronicleNodeOrigin): string {
+  if (origin.conversationSource && CONVERSATION_SOURCE_META[origin.conversationSource]) {
+    return CONVERSATION_SOURCE_META[origin.conversationSource].shortLabel;
+  }
   const base = origin.label || ORIGIN_META[origin.kind]?.shortLabel || origin.kind;
   const prefix = origin.kind === 'agent-chronicle' || origin.kind === 'agent-report' ? '✦ ' : '';
   const suffix = origin.agentName ? ` · ${origin.agentName}` : '';
@@ -129,8 +176,11 @@ export const SWIMLANE_PHASE_HEADER_H = 70;
 export const SWIMLANE_PHASE_PAD_X = 20;
 export const SWIMLANE_PHASE_GAP = 18;
 export const SWIMLANE_PAD_BOTTOM = 28;
+export const COLLAPSED_LEAD_TRAIL_SLOT_W = 156;
+export const COLLAPSED_MIDDLE_MIN_GAP = 156;
 
 export interface LayoutNode {
+  id: string;
   node: ChronicleNode;
   col: number;
   lane: number;
@@ -138,6 +188,8 @@ export interface LayoutNode {
   y: number;
   cx: number;
   cy: number;
+  position: Point;
+  positionLocked: boolean;
 }
 
 export interface LayoutPhaseBand {
@@ -150,10 +202,34 @@ export interface LayoutPhaseBand {
 }
 
 export interface LayoutEdge {
-  edge: ChronicleEdge;
+  id: string;
+  fromId: string;
+  toId: string;
+  edge: SpanningEdge;
   from: LayoutNode;
   to: LayoutNode;
   path: string;
+  spanning: boolean;
+}
+
+export interface LayoutCollapsedSegment {
+  segment: CollapsedTrunkSegment;
+  kind: 'leading' | 'middle' | 'trailing';
+  x: number;
+  y: number;
+  lineStartX?: number;
+  lineEndX?: number;
+}
+
+export interface SwimlaneLayoutOptions {
+  filters?: ChronicleFilters;
+  focusedNodeId?: string | null;
+  trunkCollapseEnabled?: boolean;
+  expandedTrunkSegmentIds?: ReadonlySet<string>;
+  collapsedBranchIds?: ReadonlySet<string>;
+  lockedPositions?: Readonly<Record<string, Point>>;
+  /** Optional precomputed trunk collapse result shared with toolbar summary to avoid duplicate computation. */
+  trunkFold?: TrunkCollapseResult;
 }
 
 export interface SwimlaneLayout {
@@ -163,16 +239,39 @@ export interface SwimlaneLayout {
   laneLabels: string[];
   phaseBands: LayoutPhaseBand[];
   nodes: LayoutNode[];
+  allStructuralNodes: LayoutNode[];
+  nodeById: Map<string, LayoutNode>;
   edges: LayoutEdge[];
+  regionIndex: RegionIndex<LayoutNode>;
+  adjacency: GraphAdjacency;
+  childCounts: Map<string, number>;
+  descendantCounts: Map<string, number>;
+  collapsedSegments: LayoutCollapsedSegment[];
+  hiddenTrunkCount: number;
+  keptTrunkColumns: number;
 }
 
+/**
+ * Layout-first, filter-later swimlane engine:
+ * 1. Applies structural trunk milestone folding (when enabled).
+ * 2. Computes deterministic natural (x, y) coordinates on the full structural
+ *    graph (preserving phase bands & lane 0 = trunk) and resolves overlaps via
+ *    RegionIndex + user-locked positions.
+ * 3. Applies filter, focus scope, and branch subtree collapse strictly as a
+ *    visibility mask — remaining node coordinates NEVER shift.
+ * 4. Synthesizes dashed spanning edges across hidden intermediate nodes and
+ *    computes all paths through the canonical `connectorPath` implementation.
+ */
 export function computeSwimlaneLayout(
   phases: ChroniclePhase[],
-  visibleNodes: ChronicleNode[],
+  allNodes: ChronicleNode[],
   allEdges: ChronicleEdge[],
   baseBranch: string,
+  options: SwimlaneLayoutOptions = {},
 ): SwimlaneLayout {
-  if (visibleNodes.length === 0) {
+  const emptyIndex = new RegionIndex<LayoutNode>(1024, SWIMLANE_NODE_W, SWIMLANE_NODE_H);
+  const emptyAdjacency = buildGraphAdjacency([], []);
+  if (allNodes.length === 0) {
     return {
       width: 640,
       height: 260,
@@ -180,28 +279,44 @@ export function computeSwimlaneLayout(
       laneLabels: [`主干 · ${baseBranch}`],
       phaseBands: [],
       nodes: [],
+      allStructuralNodes: [],
+      nodeById: new Map(),
       edges: [],
+      regionIndex: emptyIndex,
+      adjacency: emptyAdjacency,
+      childCounts: new Map(),
+      descendantCounts: new Map(),
+      collapsedSegments: [],
+      hiddenTrunkCount: 0,
+      keptTrunkColumns: 0,
     };
   }
 
-  const visibleById = new Map(visibleNodes.map((n) => [n.id, n]));
-  const visibleEdges = allEdges.filter(
-    (e) => visibleById.has(e.fromId) && visibleById.has(e.toId),
-  );
+  // 1. Structural trunk milestone folding (reuse precomputed result when supplied)
+  const trunkFold =
+    options.trunkFold ??
+    collapseTrunkMilestones(allNodes, allEdges, {
+      enabled: Boolean(options.trunkCollapseEnabled),
+      expandedSegmentIds: options.expandedTrunkSegmentIds,
+    });
+  const structuralNodes = trunkFold.nodes;
+  const structuralEdges = trunkFold.edges;
+
   const incomingById = new Map<string, ChronicleEdge[]>();
-  for (const edge of visibleEdges) {
+  for (const edge of structuralEdges) {
     const list = incomingById.get(edge.toId) ?? [];
     list.push(edge);
     incomingById.set(edge.toId, list);
   }
 
+  // 2. Group ALL structural nodes by phase (never filtered before layout!)
   const orderedPhases = [...phases].sort((a, b) => a.order - b.order);
   const knownPhaseIds = new Set(orderedPhases.map((p) => p.id));
-  const orphanNodes = visibleNodes.filter((n) => !knownPhaseIds.has(n.phaseId));
+  const orphanNodes = structuralNodes.filter((n) => !knownPhaseIds.has(n.phaseId));
   const effectivePhases: Array<{ phase: ChroniclePhase; nodes: ChronicleNode[] }> = [];
 
   for (const phase of orderedPhases) {
-    const inPhase = visibleNodes
+    const inPhase = structuralNodes
       .filter((n) => n.phaseId === phase.id)
       .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
     if (inPhase.length > 0) {
@@ -228,9 +343,12 @@ export function computeSwimlaneLayout(
   const refPreferredLane = new Map<string, number>();
 
   const markOccupied = (col: number, lane: number) => {
-    const set = occupied.get(col) ?? new Set<number>();
+    let set = occupied.get(col);
+    if (!set) {
+      set = new Set<number>();
+      occupied.set(col, set);
+    }
     set.add(lane);
-    occupied.set(col, set);
   };
 
   let cursorCol = 0;
@@ -293,23 +411,78 @@ export function computeSwimlaneLayout(
     cursorCol = endCol + 1;
   }
 
-  // 计算每列对应的 X 坐标，同时给每个阶段块留出清晰边界与内边距
+  // Directly inspect trunkFold.segments to reserve zero-overlap slots for leading, middle (intra & cross-phase), and trailing pills.
+  const leadingSlotBeforeCol = new Set<number>();
+  const middleFromColByToCol = new Map<number, number>();
+  const trailingSlotAfterCol = new Set<number>();
+
+  for (const seg of trunkFold.segments) {
+    const fromCol = seg.fromNodeId ? nodeCol.get(seg.fromNodeId) : undefined;
+    const toCol = seg.toNodeId ? nodeCol.get(seg.toNodeId) : undefined;
+    if (fromCol === undefined && toCol !== undefined) {
+      leadingSlotBeforeCol.add(toCol);
+    } else if (fromCol !== undefined && toCol !== undefined) {
+      const prev = middleFromColByToCol.get(toCol);
+      middleFromColByToCol.set(toCol, prev === undefined ? fromCol : Math.max(prev, fromCol));
+    } else if (fromCol !== undefined && toCol === undefined) {
+      trailingSlotAfterCol.add(fromCol);
+    }
+  }
+
+  // Compute column X positions with dedicated slots for all collapsed trunk segment pills.
   const colX = new Map<number, number>();
   const phaseBands: LayoutPhaseBand[] = [];
   let currentX = SWIMLANE_LEFT_RAIL;
 
   for (const span of phaseSpans) {
-    const bandX = currentX;
-    const colsInBand = span.endCol - span.startCol + 1;
-    for (let c = span.startCol; c <= span.endCol; c += 1) {
-      const offsetIdx = c - span.startCol;
-      colX.set(c, bandX + SWIMLANE_PHASE_PAD_X + offsetIdx * (SWIMLANE_NODE_W + SWIMLANE_COL_GAP));
+    // Cross-phase middle collapsed segment: guarantee net gap >= COLLAPSED_MIDDLE_MIN_GAP before span.startCol.
+    const crossFromCol = middleFromColByToCol.get(span.startCol);
+    if (crossFromCol !== undefined && crossFromCol < span.startCol) {
+      const fromColX = colX.get(crossFromCol);
+      if (fromColX !== undefined) {
+        const projectedToX = currentX + SWIMLANE_PHASE_PAD_X;
+        const projectedGap = projectedToX - (fromColX + SWIMLANE_NODE_W);
+        if (projectedGap < COLLAPSED_MIDDLE_MIN_GAP) {
+          currentX += COLLAPSED_MIDDLE_MIN_GAP - projectedGap;
+        }
+      }
     }
-    const bandWidth =
-      SWIMLANE_PHASE_PAD_X * 2 +
-      colsInBand * SWIMLANE_NODE_W +
-      Math.max(0, colsInBand - 1) * SWIMLANE_COL_GAP;
 
+    const bandX = currentX;
+    let cursorX = bandX + SWIMLANE_PHASE_PAD_X;
+    for (let c = span.startCol; c <= span.endCol; c += 1) {
+      if (c === span.startCol) {
+        if (leadingSlotBeforeCol.has(c)) {
+          cursorX += COLLAPSED_LEAD_TRAIL_SLOT_W;
+        }
+      } else {
+        let gap = SWIMLANE_COL_GAP;
+        if (leadingSlotBeforeCol.has(c)) {
+          gap = Math.max(gap, COLLAPSED_LEAD_TRAIL_SLOT_W);
+        }
+        const intraFromCol = middleFromColByToCol.get(c);
+        if (intraFromCol !== undefined) {
+          const fromColX = colX.get(intraFromCol);
+          if (fromColX !== undefined) {
+            const projectedToX = cursorX + gap;
+            const projectedGap = projectedToX - (fromColX + SWIMLANE_NODE_W);
+            if (projectedGap < COLLAPSED_MIDDLE_MIN_GAP) {
+              gap += COLLAPSED_MIDDLE_MIN_GAP - projectedGap;
+            }
+          }
+        }
+        cursorX += gap;
+      }
+      colX.set(c, cursorX);
+      cursorX += SWIMLANE_NODE_W;
+    }
+
+    // Trailing collapsed segment at the right end of this phase band: reserve full slot inside bandWidth.
+    if (trailingSlotAfterCol.has(span.endCol)) {
+      cursorX += COLLAPSED_LEAD_TRAIL_SLOT_W;
+    }
+
+    const bandWidth = cursorX - bandX + SWIMLANE_PHASE_PAD_X;
     phaseBands.push({
       phase: span.phase,
       x: bandX,
@@ -318,129 +491,216 @@ export function computeSwimlaneLayout(
       endCol: span.endCol,
       nodeCount: span.nodes.length,
     });
-
     currentX = bandX + bandWidth + SWIMLANE_PHASE_GAP;
   }
 
-  const layoutNodes: LayoutNode[] = [];
-  const layoutById = new Map<string, LayoutNode>();
-
-  for (const span of phaseSpans) {
-    for (const node of span.nodes) {
+  // 3. Place all structural nodes with RegionIndex collision resolution + locked user positions
+  const naturalItems = phaseSpans.flatMap((span) =>
+    span.nodes.map((node) => {
       const col = nodeCol.get(node.id) ?? 0;
       const lane = nodeLane.get(node.id) ?? 0;
       const x = colX.get(col) ?? SWIMLANE_LEFT_RAIL;
-      const y =
-        SWIMLANE_PHASE_HEADER_H + 20 + lane * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
-      const item: LayoutNode = {
+      const y = SWIMLANE_PHASE_HEADER_H + 20 + lane * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
+      return {
+        id: node.id,
         node,
         col,
         lane,
-        x,
-        y,
-        cx: x + SWIMLANE_NODE_W / 2,
-        cy: y + SWIMLANE_NODE_H / 2,
+        naturalPosition: { x, y },
       };
-      layoutNodes.push(item);
-      layoutById.set(node.id, item);
-    }
+    }),
+  );
+
+  const placed = placeCards(naturalItems, options.lockedPositions ?? {}, {
+    width: SWIMLANE_NODE_W,
+    height: SWIMLANE_NODE_H,
+    gapY: SWIMLANE_ROW_GAP,
+    minY: SWIMLANE_PHASE_HEADER_H + 20,
+  });
+
+  const allStructuralLayoutNodes: LayoutNode[] = [];
+  const structuralLayoutById = new Map<string, LayoutNode>();
+  let maxRight = currentX + 12;
+  let maxBottom =
+    SWIMLANE_PHASE_HEADER_H +
+    20 +
+    (maxLane + 1) * SWIMLANE_NODE_H +
+    Math.max(0, maxLane) * SWIMLANE_ROW_GAP +
+    SWIMLANE_PAD_BOTTOM;
+
+  for (const item of placed) {
+    const layoutNode: LayoutNode = {
+      id: item.id,
+      node: item.node,
+      col: item.col,
+      lane: item.lane,
+      x: item.position.x,
+      y: item.position.y,
+      cx: item.position.x + SWIMLANE_NODE_W / 2,
+      cy: item.position.y + SWIMLANE_NODE_H / 2,
+      position: item.position,
+      positionLocked: item.positionLocked,
+    };
+    allStructuralLayoutNodes.push(layoutNode);
+    structuralLayoutById.set(item.id, layoutNode);
+    maxRight = Math.max(maxRight, item.position.x + SWIMLANE_NODE_W + 48);
+    maxBottom = Math.max(maxBottom, item.position.y + SWIMLANE_NODE_H + SWIMLANE_PAD_BOTTOM);
   }
 
+  // 4. Visibility masks (Focus scope + Branch collapse + Multi-dim filters) — NEVER alters coordinates!
+  const focusScope = computeFocusScope(
+    structuralNodes,
+    structuralEdges,
+    options.focusedNodeId ?? null,
+  );
+  const branchCollapse = computeBranchCollapseView(
+    structuralNodes,
+    structuralEdges,
+    options.collapsedBranchIds ?? new Set<string>(),
+  );
+  const filteredSet =
+    options.filters && hasActiveFilters(options.filters)
+      ? new Set(filterChronicleNodes(structuralNodes, options.filters).map((n) => n.id))
+      : null;
+
+  const visibleNodes: LayoutNode[] = [];
+  const visibleIdSet = new Set<string>();
+  const regionIndex = new RegionIndex<LayoutNode>(1024, SWIMLANE_NODE_W, SWIMLANE_NODE_H);
+
+  for (const ln of allStructuralLayoutNodes) {
+    if (focusScope !== null && !focusScope.has(ln.id)) continue;
+    if (branchCollapse.hiddenIds.has(ln.id)) continue;
+    if (filteredSet !== null && !filteredSet.has(ln.id)) continue;
+    visibleNodes.push(ln);
+    visibleIdSet.add(ln.id);
+    regionIndex.set(ln);
+  }
+
+  // 5. Spanning edges across hidden intermediate nodes + canonical connectorPath
+  const spanningEdges = buildSpanningEdges(structuralEdges, visibleIdSet);
   const layoutEdges: LayoutEdge[] = [];
-  for (const edge of visibleEdges) {
-    const from = layoutById.get(edge.fromId);
-    const to = layoutById.get(edge.toId);
+  for (const edge of spanningEdges) {
+    const from = structuralLayoutById.get(edge.fromId);
+    const to = structuralLayoutById.get(edge.toId);
     if (!from || !to) continue;
+    const path = connectorPath(from.position, to.position, SWIMLANE_NODE_W, SWIMLANE_NODE_H);
+    layoutEdges.push({
+      id: edge.id,
+      fromId: edge.fromId,
+      toId: edge.toId,
+      edge,
+      from,
+      to,
+      path,
+      spanning: edge.spanning,
+    });
+  }
 
-    let path: string;
-    if (to.x > from.x + SWIMLANE_NODE_W - 8) {
-      const sx = from.x + SWIMLANE_NODE_W;
-      const sy = from.cy;
-      const ex = to.x;
-      const ey = to.cy;
-      const dx = Math.max(28, (ex - sx) * 0.5);
-      path = `M ${sx} ${sy} C ${sx + dx} ${sy}, ${ex - dx} ${ey}, ${ex} ${ey}`;
-    } else {
-      // 同列或逆序坐标：由底部锚点柔和拐入目标顶部/左侧
-      const sx = from.cx;
-      const sy = from.lane <= to.lane ? from.y + SWIMLANE_NODE_H : from.y;
-      const ex = to.cx;
-      const ey = from.lane <= to.lane ? to.y : to.y + SWIMLANE_NODE_H;
-      const midY = (sy + ey) / 2;
-      path = `M ${sx} ${sy} C ${sx} ${midY}, ${ex} ${midY}, ${ex} ${ey}`;
+  // Compute world positions of visible collapsed trunk segment pills (and leading/trailing trunk guide extents)
+  const collapsedSegments: LayoutCollapsedSegment[] = [];
+  for (const seg of trunkFold.segments) {
+    const fromNode = seg.fromNodeId ? structuralLayoutById.get(seg.fromNodeId) : undefined;
+    const toNode = seg.toNodeId ? structuralLayoutById.get(seg.toNodeId) : undefined;
+    if (fromNode && toNode && visibleIdSet.has(fromNode.id) && visibleIdSet.has(toNode.id)) {
+      collapsedSegments.push({
+        segment: seg,
+        kind: 'middle',
+        x: (fromNode.x + SWIMLANE_NODE_W + toNode.x) / 2,
+        y: (fromNode.cy + toNode.cy) / 2,
+      });
+    } else if (!fromNode && toNode && visibleIdSet.has(toNode.id)) {
+      const slotLeft = toNode.x - COLLAPSED_LEAD_TRAIL_SLOT_W;
+      const pillX = slotLeft + COLLAPSED_LEAD_TRAIL_SLOT_W / 2;
+      collapsedSegments.push({
+        segment: seg,
+        kind: 'leading',
+        x: pillX,
+        y: toNode.cy,
+        lineStartX: Math.max(SWIMLANE_LEFT_RAIL + 8, slotLeft + 10),
+        lineEndX: toNode.x,
+      });
+    } else if (fromNode && !toNode && visibleIdSet.has(fromNode.id)) {
+      const slotLeft = fromNode.x + SWIMLANE_NODE_W;
+      const pillX = slotLeft + COLLAPSED_LEAD_TRAIL_SLOT_W / 2;
+      const slotRight = slotLeft + COLLAPSED_LEAD_TRAIL_SLOT_W;
+      collapsedSegments.push({
+        segment: seg,
+        kind: 'trailing',
+        x: pillX,
+        y: fromNode.cy,
+        lineStartX: slotLeft,
+        lineEndX: slotRight - 10,
+      });
+      maxRight = Math.max(maxRight, slotRight + SWIMLANE_PHASE_PAD_X + 12);
     }
-
-    layoutEdges.push({ edge, from, to, path });
   }
 
   const laneCount = maxLane + 1;
   const laneLabels: string[] = Array.from({ length: laneCount }, (_, idx) => {
     if (idx === 0) return `主干 · ${baseBranch}`;
-    const hasWorking = layoutNodes.some((n) => n.lane === idx && n.node.status === 'working');
-    if (hasWorking && layoutNodes.filter((n) => n.lane === idx).length === 1) {
+    const hasWorking = allStructuralLayoutNodes.some(
+      (n) => n.lane === idx && n.node.status === 'working',
+    );
+    if (hasWorking && allStructuralLayoutNodes.filter((n) => n.lane === idx).length === 1) {
       return '当前工作区';
     }
     return `迭代轨 ${String(idx).padStart(2, '0')}`;
   });
 
-  const width = Math.max(760, currentX + 12);
-  const height =
-    SWIMLANE_PHASE_HEADER_H +
-    20 +
-    laneCount * SWIMLANE_NODE_H +
-    Math.max(0, laneCount - 1) * SWIMLANE_ROW_GAP +
-    SWIMLANE_PAD_BOTTOM;
+  const adjacency = buildGraphAdjacency(
+    visibleNodes.map((ln) => ln.node),
+    layoutEdges.map((le) => le.edge),
+  );
 
   return {
-    width,
-    height,
+    width: Math.max(760, maxRight),
+    height: maxBottom,
     laneCount,
     laneLabels,
     phaseBands,
-    nodes: layoutNodes,
+    nodes: visibleNodes,
+    allStructuralNodes: allStructuralLayoutNodes,
+    nodeById: structuralLayoutById,
     edges: layoutEdges,
+    regionIndex,
+    adjacency,
+    childCounts: branchCollapse.childCounts,
+    descendantCounts: branchCollapse.descendantCounts,
+    collapsedSegments,
+    hiddenTrunkCount: trunkFold.hiddenTrunkIds.size,
+    keptTrunkColumns: trunkFold.keptTrunkIds.size,
   };
 }
 
 export function computeConnectedLineage(
   selectedNodeId: string | null,
   edges: ChronicleEdge[],
+  nodesOrAdjacency?: ReadonlyArray<ChronicleNode> | GraphAdjacency,
 ): { nodeIds: Set<string>; edgeIds: Set<string> } {
-  const nodeIds = new Set<string>();
-  const edgeIds = new Set<string>();
-  if (!selectedNodeId) return { nodeIds, edgeIds };
-
-  nodeIds.add(selectedNodeId);
-
-  // 上游追溯
-  const upQueue = [selectedNodeId];
-  while (upQueue.length > 0) {
-    const cur = upQueue.shift()!;
-    for (const edge of edges) {
-      if (edge.toId === cur && !edgeIds.has(edge.id)) {
-        edgeIds.add(edge.id);
-        if (!nodeIds.has(edge.fromId)) {
-          nodeIds.add(edge.fromId);
-          upQueue.push(edge.fromId);
-        }
-      }
-    }
+  if (!selectedNodeId) return { nodeIds: new Set(), edgeIds: new Set() };
+  if (nodesOrAdjacency && !Array.isArray(nodesOrAdjacency)) {
+    return computeLineage(selectedNodeId, nodesOrAdjacency as GraphAdjacency);
   }
-
-  // 下游去向
-  const downQueue = [selectedNodeId];
-  while (downQueue.length > 0) {
-    const cur = downQueue.shift()!;
-    for (const edge of edges) {
-      if (edge.fromId === cur && !edgeIds.has(edge.id)) {
-        edgeIds.add(edge.id);
-        if (!nodeIds.has(edge.toId)) {
-          nodeIds.add(edge.toId);
-          downQueue.push(edge.toId);
-        }
-      }
-    }
-  }
-
-  return { nodeIds, edgeIds };
+  const nodes: ChronicleNode[] = Array.isArray(nodesOrAdjacency)
+    ? (nodesOrAdjacency as ChronicleNode[])
+    : Array.from(new Set(edges.flatMap((e) => [e.fromId, e.toId]))).map((id) => ({
+        id,
+        phaseId: '',
+        ref: id,
+        title: id,
+        sha: '',
+        shortSha: '',
+        parentRef: '',
+        mergeBaseSha: '',
+        status: id.startsWith('trunk:') ? 'trunk' : 'active',
+        timestamp: '',
+        requirementOrigin: '',
+        summary: '',
+        improvements: [],
+        impactCategory: 'unknown',
+        origin: { kind: 'git-static', label: '' },
+        evidence: { commitShas: [], changedFilesCount: 0 },
+      }));
+  const adjacency = buildGraphAdjacency(nodes, edges);
+  return computeLineage(selectedNodeId, adjacency);
 }

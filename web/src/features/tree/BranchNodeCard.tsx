@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Clock, MoreHorizontal, Server, Sparkles, Trash2 } from 'lucide-react';
+import { resolveApiUrl } from '../../api';
 import { TiltGlass } from '../../ui/TiltGlass';
 import { REPORT_SOURCE_LABELS } from '../../ui/explainSource';
 import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
@@ -316,7 +317,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             }}
           >
             <img
-              src={branch.thumbnailUrl}
+              src={resolveApiUrl(branch.thumbnailUrl)}
               alt={branch.label}
               className="w-full h-full object-cover object-top block transition-transform duration-500 group-hover:scale-[1.03]"
             />

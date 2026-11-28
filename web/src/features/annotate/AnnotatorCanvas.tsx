@@ -1,4 +1,5 @@
 import React, { type RefObject } from 'react';
+import { resolveApiUrl } from '../../api';
 import type { AnnotationResult, BranchNode } from '../../types';
 import { RegionOverlay, type VerificationOverlayConfig } from './RegionOverlay';
 import type { CanvasSubMode } from './SubModeSwitch';
@@ -177,14 +178,14 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
           {effectiveMode === 'slider' ? (
             <>
               <img
-                src={result.baseImageUrl}
+                src={resolveApiUrl(result.baseImageUrl)}
                 alt="原版截图"
                 draggable={false}
                 className="absolute inset-0 w-full h-full object-contain"
               />
               <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${sliderPos}%)` }}>
                 <img
-                  src={result.targetImageUrl}
+                  src={resolveApiUrl(result.targetImageUrl)}
                   alt="新版截图"
                   draggable={false}
                   className="w-full h-full object-contain"
@@ -219,13 +220,13 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
             <>
               {/* 底层叠入 24% 原版参考轮廓，让红色像素差异点拥有清晰空间坐标 */}
               <img
-                src={result.baseImageUrl}
+                src={resolveApiUrl(result.baseImageUrl)}
                 alt="差异底图参考"
                 draggable={false}
                 className="w-full h-full object-contain block opacity-25 grayscale"
               />
               <img
-                src={result.diffImageUrl}
+                src={resolveApiUrl(result.diffImageUrl)}
                 alt="像素差异热力图"
                 draggable={false}
                 className="absolute inset-0 w-full h-full object-contain block pointer-events-none"
@@ -234,7 +235,9 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
           ) : (
             <>
               <img
-                src={effectiveMode === 'original' ? result.baseImageUrl : result.targetImageUrl}
+                src={resolveApiUrl(
+                  effectiveMode === 'original' ? result.baseImageUrl : result.targetImageUrl,
+                )}
                 alt="对比截图"
                 draggable={false}
                 className="w-full h-full object-contain block"

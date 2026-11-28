@@ -1,5 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import { useHost } from '../../hooks/useHost';
 import {
   VIEWPORT_PRESETS,
   useRepoStore,
@@ -115,7 +116,21 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   onBackToTree,
   onOpenLogs,
 }) => {
-  const [viewMode, setViewMode] = useState<CompareViewMode>('split');
+  const { isHarnessPanel } = useHost();
+  const userChangedViewModeRef = useRef(false);
+  const [viewMode, setViewModeState] = useState<CompareViewMode>(() =>
+    isHarnessPanel ? 'single' : 'split',
+  );
+  const setViewMode = useCallback((next: CompareViewMode) => {
+    userChangedViewModeRef.current = true;
+    setViewModeState(next);
+  }, []);
+
+  useEffect(() => {
+    if (isHarnessPanel && !userChangedViewModeRef.current) {
+      setViewModeState('single');
+    }
+  }, [isHarnessPanel]);
   const [sliderPos, setSliderPos] = useState(50);
   const [opacity, setOpacity] = useState(50);
   const [draggingSlider, setDraggingSlider] = useState(false);
@@ -562,7 +577,10 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             onSendToCodex={handleSendPickedToCodex}
           />
 
-          <div className="flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col">
+          <div
+            className="bl-compare-stage-body flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col"
+            data-compare-view-mode={viewMode}
+          >
             <StageCanvas
               viewMode={viewMode}
               holdingOriginal={holdingOriginal}

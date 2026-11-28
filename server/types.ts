@@ -330,7 +330,7 @@ export interface AgentConfig {
   verify?: AgentVerifyConfig;
 }
 
-export const BRANCH_LENS_HOSTS = ['browser', 'desktop', 'harness-panel'] as const;
+export const BRANCH_LENS_HOSTS = ['browser', 'desktop', 'harness-panel', 'harness-page'] as const;
 export type BranchLensHost = typeof BRANCH_LENS_HOSTS[number];
 
 export interface HealthResponse {
@@ -418,6 +418,7 @@ export interface DiffPlainSummary {
 }
 
 export interface BranchChangeReport {
+  requirementOrigin?: string;
   id: string;
   repoHash: string;
   ref: string;
@@ -441,11 +442,33 @@ export interface BranchChangeReport {
 }
 
 export type ChronicleOriginKind = 'agent-chronicle' | 'agent-report' | 'branch-lens-task' | 'ai-synthesis' | 'git-static';
+export type ChronicleGranularity = 'branch' | 'requirement' | 'commit';
+export type ChronicleConversationSource = 'dsh' | 'codex' | 'branch-lens' | 'agent-report' | 'git-inferred';
+
+export interface ChronicleRequirementMeta {
+  turnIndex: number;
+  conversationSource: ChronicleConversationSource;
+  sessionId?: string;
+  sessionTitle?: string;
+  parentSessionId?: string;
+  userPrompt: string;
+  outcomeSummary?: string;
+  linkedRefs: string[];
+  linkedCommitCount: number;
+}
+
+export interface ChronicleBranchMeta {
+  commitCount: number;
+  absorbedTrunkCommits?: number;
+  isMilestone?: boolean;
+  tagNames?: string[];
+}
 export type ChronicleNodeStatus = 'merged' | 'active' | 'trunk' | 'working' | 'accepted' | 'archived';
 export type ChronicleImpactCategory = 'frontend' | 'backend' | 'fullstack' | 'config' | 'docs' | 'unknown';
 
 export interface ChronicleNodeOrigin {
   kind: ChronicleOriginKind;
+  conversationSource?: ChronicleConversationSource;
   label: string;
   agentName?: string;
   sourceChannel?: string;
@@ -472,6 +495,7 @@ export interface ChronicleNode {
   phaseId: string;
   ref: string;
   title: string;
+  rawTitle?: string;
   sha: string;
   shortSha: string;
   parentRef: string;
@@ -480,11 +504,14 @@ export interface ChronicleNode {
   status: ChronicleNodeStatus;
   timestamp: string;
   requirementOrigin: string;
+  hasRecordedRequirement?: boolean;
   summary: string;
   improvements: string[];
   impactCategory: ChronicleImpactCategory;
   origin: ChronicleNodeOrigin;
   evidence: ChronicleEvidence;
+  requirementMeta?: ChronicleRequirementMeta;
+  branchMeta?: ChronicleBranchMeta;
 }
 
 export interface ChroniclePhase {
@@ -534,16 +561,19 @@ export interface AgentChronicleInput {
   markdown?: string;
 }
 
+export type AgentChronicleSource = 'mcp' | 'cli' | 'http' | 'repo-file';
+
 export interface StoredAgentChronicle extends AgentChronicleInput {
   id: string;
   repoHash: string;
   headSha: string;
   createdAt: string;
   updatedAt?: string;
-  source: 'mcp' | 'cli' | 'http' | 'repo-file';
+  source: AgentChronicleSource;
 }
 
 export interface ProjectChronicle {
+  granularity?: ChronicleGranularity;
   repoPath: string;
   repoName: string;
   baseBranch: string;
@@ -552,7 +582,10 @@ export interface ProjectChronicle {
   cached: boolean;
   sourceMode: ExplainSourceMode;
   primaryOrigin: ChronicleOriginKind;
+  agentChronicleSource?: AgentChronicleSource;
   aiPowered: boolean;
+  aiEnriching?: boolean;
+  aiPendingCount?: number;
   aiProvider?: string;
   aiFallbackReason?: string;
   overview: string;
@@ -938,6 +971,8 @@ export interface AgentTask {
   planRejectFeedback?: string | null;
   /** 已完成的追问轮数 */
   followUpCount?: number;
+  initialDelivery?: { outcomeSummary?: string; commitSha?: string };
+  followUps?: { prompt: string; createdAt: string; outcomeSummary?: string; commitSha?: string }[];
   resultSummary?: string;
   changedFiles?: ChangedFileStat[];
   /** 向后兼容：新任务写入 TaskVerification，旧磁盘数据可能保留为 AnnotationResult，读写均经由 normalizeVerification */
@@ -999,6 +1034,7 @@ export interface CreateTaskRequest {
   title?: string;
   instruction: string;
   sourceRef: string;
+  sourceSha?: string;
   mode?: 'plan-first' | 'direct';
   context?: Partial<TaskContext>;
   annotationCacheKey?: string;

@@ -75,8 +75,24 @@ export interface CreateTaskWorktreeHooks {
     removeWorktree?: (repo: string, wtPath: string) => Promise<unknown>;
 }
 
+interface CreateTaskWorktreeOptions extends CreateTaskWorktreeHooks {
+    sourceSha?: string;
+}
+
+export async function resolveTaskSourceSha(repo: string, sha: string): Promise<string> {
+    const resolved = await git(repo, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${sha}^{commit}`).catch(error => {
+        if (error.code !== 1) throw error;
+        return '';
+    });
+    // 十六进制字符串也可能是分支名。只接受原提交 ID 或其实际前缀。
+    if (resolved.length !== 40 || !resolved.startsWith(sha)) {
+        throw new HttpError(404, `源提交「${sha}」不存在`);
+    }
+    return resolved;
+}
+
 /**
- * 在 `withRepoLock` 内基于 `sourceRef` 的 HEAD 创建独立 detached worktree 并复制 `.env*`。
+ * 在 `withRepoLock` 内基于指定提交或 `sourceRef` 的 HEAD 创建独立 detached worktree 并复制 `.env*`。
  * `worktree add` 之后若发生任何错误（路径校验、复制失败等），必须在同一锁内执行
  * `worktree remove --force` 并 `prune` 回滚；回滚也失败时合并两个错误向上抛出。
  * 返回后即释放锁，Codex 运行期间绝不持有仓库锁。
@@ -86,22 +102,23 @@ export async function createTaskWorktree(
     taskId: string,
     sourceRef: string,
     copyFiles: string[] = [],
-    hooks: CreateTaskWorktreeHooks = {}
+    options: CreateTaskWorktreeOptions = {}
 ): Promise<CreatedTaskWorkspace> {
     const validId = validateTaskId(taskId);
     const validSource = validateBranchRef(sourceRef);
     const root = await git(repo, 'rev-parse', '--show-toplevel');
-    const doCp = hooks.cp ?? ((src: string, dst: string, opts: { recursive: boolean }) => fs.cp(src, dst, opts));
-    const doRollbackRemove = hooks.removeWorktree ?? ((r: string, wt: string) => removeWorktreeUnlocked(r, wt));
+    const doCp = options.cp ?? ((src: string, dst: string, opts: { recursive: boolean }) => fs.cp(src, dst, opts));
+    const doRollbackRemove = options.removeWorktree ?? ((r: string, wt: string) => removeWorktreeUnlocked(r, wt));
 
     return withRepoLock(root, async () => {
-        let sourceSha: string;
+        let branchSha: string;
         try {
-            sourceSha = await git(root, 'rev-parse', '--verify', `${validSource}^{commit}`);
+            branchSha = await git(root, 'rev-parse', '--verify', `${validSource}^{commit}`);
         }
         catch {
             throw new HttpError(404, `源分支「${validSource}」不存在`);
         }
+        const sourceSha = options.sourceSha === undefined ? branchSha : await resolveTaskSourceSha(root, options.sourceSha);
 
         const hash = repoHash(root);
         const dest = path.join(dataHome(), 'projects', hash, 'task-worktrees', validId);

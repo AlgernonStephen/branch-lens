@@ -10,7 +10,7 @@ import type {
   RepoOverrideConfig,
   RepoTreeResponse,
 } from '../types';
-import { storeBridge } from './shared';
+import { registerStoreBridge, storeBridge } from './shared';
 import { useUiStore } from './uiStore';
 
 export interface RepoState {
@@ -163,15 +163,17 @@ export const useRepoStore = create<RepoState>((set, get) => ({
 
   selectRepo: async (repoPath) => {
     useUiStore.getState().setGlobalError(null);
+    // 先使旧仓库在途 chronicle 请求失效，但暂不清空 chronicle，避免停留在历程页时提前按旧仓库重拉
+    storeBridge.invalidateChronicleRequest?.();
     storeBridge.resetSnapshotState?.();
     storeBridge.resetAnalysisState?.();
-    storeBridge.resetChronicleState?.();
     storeBridge.resetTaskState?.();
     const tree = await api.selectRepo(repoPath);
     set({
       repo: tree,
       instances: tree.instances || {},
     });
+    storeBridge.resetChronicleState?.();
     storeBridge.resetCompareSelection?.(tree.baseBranch);
     storeBridge.clearAnnotation?.();
     useUiStore.getState().setMode('tree');
@@ -246,3 +248,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     storeBridge.clearSavedSessionFlag?.();
   },
 }));
+
+registerStoreBridge({
+  getActiveRepoPath: () => useRepoStore.getState().repo?.repoPath ?? null,
+});

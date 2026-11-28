@@ -45,6 +45,7 @@ export interface UiState {
   settingsTab: SettingsTabId;
   globalError: string | null;
   initRepoInput: string;
+  desktopUpdateCheckSeq: number;
   toasts: ToastItem[];
   setTheme: (theme: 'light' | 'dark') => void;
   toggleTheme: () => void;
@@ -64,6 +65,7 @@ export interface UiState {
   setSettingsTab: (tab: SettingsTabId) => void;
   setGlobalError: (error: string | null) => void;
   setInitRepoInput: (value: string) => void;
+  requestDesktopUpdateCheck: () => void;
   pushToast: (toast: Omit<ToastItem, 'id'> & { durationMs?: number }) => string;
   dismissToast: (id: string) => void;
 }
@@ -83,6 +85,7 @@ export const useUiStore = create<UiState>((set) => ({
   settingsTab: 'ai',
   globalError: null,
   initRepoInput: '',
+  desktopUpdateCheckSeq: 0,
   toasts: [],
 
   setTheme: (theme) => {
@@ -145,6 +148,8 @@ export const useUiStore = create<UiState>((set) => ({
   setSettingsTab: (settingsTab) => set({ settingsTab }),
   setGlobalError: (globalError) => set({ globalError }),
   setInitRepoInput: (initRepoInput) => set({ initRepoInput }),
+  requestDesktopUpdateCheck: () =>
+    set((state) => ({ desktopUpdateCheckSeq: state.desktopUpdateCheckSeq + 1 })),
   pushToast: ({ durationMs, ...rest }) => {
     const id = `toast-${++toastSeq}-${Date.now()}`;
     const expiresAt = durationMs && durationMs > 0 ? Date.now() + durationMs : rest.expiresAt;

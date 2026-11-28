@@ -32,8 +32,9 @@ import {
     assertTaskBranchPrefix,
     buildTaskBranchName,
     removeTaskWorktree,
+    resolveTaskSourceSha,
     squashAcceptTaskBranch,
-    type CreatedTaskWorkspace,
+    type createTaskWorktree,
     type SquashAcceptOptions
 } from './taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './verify.js';
@@ -95,13 +96,8 @@ export interface TaskRunnerOptions {
     maxConcurrent?: number;
     timeoutMs?: number;
     cancelGraceMs?: number;
-    onRepoMutated?: () => Promise<void>;
-    createWorktreeFn?: (
-        repo: string,
-        taskId: string,
-        sourceRef: string,
-        copyFiles?: string[]
-    ) => Promise<CreatedTaskWorkspace>;
+    onRepoMutated?: (repoPath: string) => Promise<void>;
+    createWorktreeFn?: typeof createTaskWorktree;
     removeWorktreeFn?: (repo: string, worktreePath: string) => Promise<void>;
     probeProcessFn?: (pid: number | undefined | null) => Promise<ProcessProbeState>;
     verifyAnnotateFn?: AnnotateForVerifyFn;
@@ -279,6 +275,13 @@ export class TaskRunner {
             throw new HttpError(400, '请填写任务指令（instruction）');
         }
         const sourceRef = validateBranchRef(req.sourceRef);
+        let sourceSha: string | undefined;
+        if (req.sourceSha !== undefined) {
+            if (typeof req.sourceSha !== 'string' || !/^[0-9a-f]{7,40}$/i.test(req.sourceSha.trim())) {
+                throw new HttpError(400, '无效的源提交标识（sourceSha）');
+            }
+            sourceSha = req.sourceSha.trim().toLowerCase();
+        }
         if (req.mode !== undefined && req.mode !== 'direct' && req.mode !== 'plan-first') {
             throw new HttpError(400, '无效的执行模式（mode），仅支持 direct 或 plan-first');
         }
@@ -310,6 +313,7 @@ export class TaskRunner {
         catch {
             throw new HttpError(404, `源分支「${sourceRef}」不存在`);
         }
+        if (sourceSha !== undefined) sourceSha = await resolveTaskSourceSha(root, sourceSha);
 
         const repoConfig = (await this.store.read()).repoConfigs[root] ?? {};
         const binding = resolveSessionBinding(req, repoConfig);
@@ -330,6 +334,7 @@ export class TaskRunner {
             title: deriveTitle(req),
             instruction: req.instruction.trim(),
             sourceRef,
+            ...(sourceSha !== undefined ? { sourceSha } : {}),
             taskBranchSha: null,
             worktreePath: null,
             context: nextContext,
@@ -532,6 +537,10 @@ export class TaskRunner {
                 {
                     status: 'running',
                     followUpCount: usedFollowUps + 1,
+                    ...(usedFollowUps === 0 ? { initialDelivery: {
+                        outcomeSummary: current.resultSummary, commitSha: expectedOldBranchSha
+                    } } : {}),
+                    followUps: [...current.followUps ?? [], { prompt: message, createdAt: new Date().toISOString() }],
                     completionIntent: null,
                     error: null
                 },
@@ -648,14 +657,14 @@ export class TaskRunner {
         let deletedBranch: string | undefined;
         try {
             if (await this.deleteTaskBranch(repoPath, snapshot.taskBranch)) deletedBranch = snapshot.taskBranch;
-            else await this.options.onRepoMutated?.();
+            else await this.options.onRepoMutated?.(repoPath);
         }
         catch (err) {
             const msg = `清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`;
             cleanupError = cleanupError ? `${cleanupError}；${msg}` : msg;
             warnings.push(msg);
             // squash 已实际推进源分支，即使后续删除任务分支失败也要刷新仓库树状态
-            await this.options.onRepoMutated?.().catch(() => {});
+            await this.options.onRepoMutated?.(repoPath).catch(() => {});
         }
 
         const acceptedTask = await this.lockedUpdate(
@@ -805,7 +814,7 @@ export class TaskRunner {
         );
 
         if (!repoMutated) {
-            await this.options.onRepoMutated?.().catch(() => {});
+            await this.options.onRepoMutated?.(repoPath).catch(() => {});
         }
         return rejectedTask;
     }
@@ -816,12 +825,12 @@ export class TaskRunner {
             const { repoConfig } = await this.store.public();
             await deleteBranch(repoPath, { ref, force: true, deleteRemote: false }, {
                 pool: this.pool, baseBranchOverride: repoConfig.baseBranch,
-                onRepoMutated: this.options.onRepoMutated, hooks: this.options.hygieneHooks
+                onRepoMutated: async () => { await this.options.onRepoMutated?.(repoPath); }, hooks: this.options.hygieneHooks
             });
         }
         else {
             await git(repoPath, 'branch', '-D', '--', ref);
-            await this.options.onRepoMutated?.();
+            await this.options.onRepoMutated?.(repoPath);
         }
         return true;
     }

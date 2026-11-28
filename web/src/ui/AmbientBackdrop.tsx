@@ -2,6 +2,8 @@ import React, { useEffect, useRef } from 'react';
 
 interface AmbientBackdropProps {
   active: boolean;
+  /** 静态模式（如开发历程画布页）：保留同色系光团与点阵视觉，停止鼠标视差 rAF 与无限模糊动画 */
+  staticMode?: boolean;
 }
 
 /**
@@ -10,11 +12,19 @@ interface AmbientBackdropProps {
  * - 跟随鼠标产生极其克制的 GPU 3D 视差偏移，让前景液态玻璃实时产生动态折射
  * - 叠加超细微空间点阵肌理，增强纵深与精致度
  */
-export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({ active }) => {
+export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({
+  active,
+  staticMode = false,
+}) => {
   const parallaxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || staticMode) {
+      if (parallaxRef.current) {
+        parallaxRef.current.style.transform = '';
+      }
+      return;
+    }
     let raf = 0;
     let targetX = 0;
     let targetY = 0;
@@ -43,17 +53,21 @@ export const AmbientBackdrop: React.FC<AmbientBackdropProps> = ({ active }) => {
       window.removeEventListener('mousemove', onMove);
       cancelAnimationFrame(raf);
     };
-  }, [active]);
+  }, [active, staticMode]);
 
   if (!active) return null;
 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 overflow-hidden z-0 select-none"
+      data-static={staticMode ? 'true' : 'false'}
+      className="bl-ambient-backdrop pointer-events-none fixed inset-0 overflow-hidden z-0 select-none"
     >
       {/* 视差柔光云团层 */}
-      <div ref={parallaxRef} className="absolute -inset-16 will-change-transform">
+      <div
+        ref={parallaxRef}
+        className={staticMode ? 'absolute -inset-16' : 'absolute -inset-16 will-change-transform'}
+      >
         <div className="bl-orb bl-orb-1" />
         <div className="bl-orb bl-orb-2" />
         <div className="bl-orb bl-orb-3" />

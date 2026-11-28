@@ -33,7 +33,7 @@ export const SplitViewHeader: React.FC<SplitViewHeaderProps> = ({ slot, label, u
 
 export const SplitView = {
   Header: SplitViewHeader,
-  containerClass: 'flex-1 grid grid-cols-1 lg:grid-cols-2 gap-5 min-h-0',
-  slotAClass: 'bl-frame flex flex-col min-h-[360px]',
-  slotBClass: 'bl-frame bl-frame-primary flex flex-col min-h-[360px]',
+  containerClass: 'bl-split-grid flex-1 grid grid-cols-1 lg:grid-cols-2 gap-5 min-h-0',
+  slotAClass: 'bl-frame bl-split-slot flex flex-col min-h-[360px]',
+  slotBClass: 'bl-frame bl-frame-primary bl-split-slot flex flex-col min-h-[360px]',
 };

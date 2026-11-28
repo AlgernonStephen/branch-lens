@@ -4,10 +4,10 @@ import { ToastStack } from '../ui/ToastStack';
 import { DiffModal } from '../components/DiffModal';
 import { LogDrawer } from '../components/LogDrawer';
 import { TopBar } from '../features/shell/TopBar';
-import { TaskComposer } from '../features/tasks/TaskComposer';
 import { TaskPanel } from '../features/tasks/TaskPanel';
 import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
 import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
+import { useDesktopBridge } from '../hooks/useDesktopBridge';
 import { useServerEvents } from '../hooks/useServerEvents';
 import { useRepoStore, useTaskStore, useUiStore } from '../stores';
 import { useBootstrap } from './useBootstrap';
@@ -22,6 +22,9 @@ import {
 const LazySettingsModal = React.lazy(() =>
   import('../features/settings/SettingsModal').then((m) => ({ default: m.SettingsModal })),
 );
+const LazyTaskComposer = React.lazy(() =>
+  import('../features/tasks/TaskComposer').then((m) => ({ default: m.TaskComposer })),
+);
 const LazyVerificationModal = React.lazy(() =>
   import('../features/tasks/VerificationView').then((m) => ({ default: m.VerificationModal })),
 );
@@ -32,10 +35,12 @@ const LazyPrDraftModalHost = React.lazy(() =>
 export default function App() {
   useBootstrap();
   useServerEvents();
+  const { dropActive } = useDesktopBridge();
 
   const visualStyle = useUiStore((s) => s.visualStyle);
   const mode = useUiStore((s) => s.mode);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const composerDraft = useTaskStore((s) => s.composerDraft);
   const verificationTaskId = useTaskStore((s) => s.verificationTaskId);
   const prDraftRequest = useTaskStore((s) => s.prDraftRequest);
   const globalError = useUiStore((s) => s.globalError);
@@ -57,8 +62,8 @@ export default function App() {
     : null;
 
   return (
-    <div className="bl-root h-screen w-screen flex flex-col overflow-hidden">
-      <AmbientBackdrop active={visualStyle === 'glass'} />
+    <div className="bl-root h-screen w-screen flex flex-col overflow-hidden" data-mode={mode}>
+      <AmbientBackdrop active={visualStyle === 'glass'} staticMode={mode === 'chronicle'} />
       <TopBar />
 
       {globalError && (
@@ -113,7 +118,11 @@ export default function App() {
         onClose={closeDeleteBranchModal}
         onDeleted={advanceDeleteBranchQueue}
       />
-      <TaskComposer />
+      {composerDraft && (
+        <Suspense fallback={null}>
+          <LazyTaskComposer />
+        </Suspense>
+      )}
       <TaskPanel />
       {verificationTaskId && (
         <Suspense fallback={null}>
@@ -124,6 +133,22 @@ export default function App() {
         <Suspense fallback={null}>
           <LazyPrDraftModalHost />
         </Suspense>
+      )}
+      {dropActive && (
+        <div
+          className="bl-drop-overlay"
+          data-testid="desktop-drop-overlay"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="bl-drop-overlay-card">
+            <div className="caps mb-1.5">DROP LOCAL GIT REPOSITORY</div>
+            <div className="text-[17px] font-semibold">松开鼠标即可打开本地 Git 仓库</div>
+            <div className="text-xs mt-1.5" style={{ color: 'var(--muted)' }}>
+              仅在本机读取 Git 分支与预览，绝不上传代码
+            </div>
+          </div>
+        </div>
       )}
       <ToastStack />
     </div>

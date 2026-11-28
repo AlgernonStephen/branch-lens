@@ -16,7 +16,8 @@ const text = z.string().trim();
 const list = z.array(text.min(1));
 export const reportToolSchema = z.object({
     ref: z.string().min(1), baseRef: z.string().optional(), agentName: text.optional(),
-    headline: text.optional(), overview: text.optional(), plainChanges: z.array(diffPlainHighlightSchema).optional(),
+    headline: text.optional(), overview: text.optional(), requirementOrigin: text.min(1).optional(),
+    plainChanges: z.array(diffPlainHighlightSchema).optional(),
     contractChanges: list.optional(), risks: list.optional(), attentionPoints: list.optional(),
     affectedRoutes: list.optional(), tags: list.optional(), markdown: z.string().optional()
 });
@@ -123,7 +124,7 @@ async function readRepoDocuments(repo: string, ref: string, sha: string): Promis
             const stat = await fs.stat(file);
             if (!stat.isFile()) continue;
             markdown = await fs.readFile(file, 'utf8');
-            if (await git(repo, 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', relPath)) {
+            if (await git(repo, '--no-optional-locks', 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', relPath)) {
                 documents.push({ markdown, relPath, headSha: sha, createdAt: stat.mtime.toISOString() });
                 continue;
             }
