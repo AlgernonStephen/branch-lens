@@ -20,11 +20,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Darlinginthe02/branch-lens.git"
+    "url": "git+https://github.com/AlgernonStephen/branch-lens.git"
   },
-  "homepage": "https://github.com/Darlinginthe02/branch-lens#readme",
+  "homepage": "https://github.com/AlgernonStephen/branch-lens#readme",
   "bugs": {
-    "url": "https://github.com/Darlinginthe02/branch-lens/issues"
+    "url": "https://github.com/AlgernonStephen/branch-lens/issues"
   },
   "main": "./dist/launcher.js",
   "types": "./dist/launcher.d.ts",

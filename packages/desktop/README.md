@@ -2,7 +2,7 @@
 
 Electron 客户端支持通过系统菜单、文件夹选择器或拖放打开 Git 仓库。开发历程以画布呈现，可切换「按分支」「按对话需求」「完整提交」，配置 AI 后后台生成通俗中文标题和摘要。详情抽屉打开时画布自动避让，按 `/` 可搜索定位节点，点击 `?` 可查看快捷键。
 
-在 [GitHub Releases](https://github.com/Darlinginthe02/branch-lens/releases) 查找可用安装包，也可从源码构建。枝镜同时提供 `npx branch-lens` 浏览器工作台和 [DeepSeek Harness 插件 `branch-lens-dsh`](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/dsh-plugin#readme)。完整功能见 [BranchLens 仓库](https://github.com/Darlinginthe02/branch-lens)。
+在 [GitHub Releases](https://github.com/AlgernonStephen/branch-lens/releases) 查找可用安装包，也可从源码构建。枝镜同时提供 `npx branch-lens` 浏览器工作台和 [DeepSeek Harness 插件 `branch-lens-dsh`](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin#readme)。完整功能见 [BranchLens 仓库](https://github.com/AlgernonStephen/branch-lens)。
 
 桌面版通过工作区的 `branch-lens/launcher` 在 Electron 主进程启动服务，或连接由浏览器、CLI、DeepSeek Harness 已启动的共享服务。数据根目录由 `BRANCH_LENS_HOME` 指定，默认是 `~/.branch-lens`。窗口尺寸、位置和首次关闭偏好保存在 `desktop-state.json`，Electron 会话文件位于数据目录的 `desktop/`。退出桌面客户端时会停止由该客户端启动的服务，共享服务继续运行。
 

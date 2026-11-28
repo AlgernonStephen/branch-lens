@@ -7,11 +7,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Darlinginthe02/branch-lens.git",
+    "url": "git+https://github.com/AlgernonStephen/branch-lens.git",
     "directory": "packages/desktop"
   },
-  "homepage": "https://github.com/Darlinginthe02/branch-lens/tree/main/packages/desktop#readme",
-  "bugs": { "url": "https://github.com/Darlinginthe02/branch-lens/issues" },
+  "homepage": "https://github.com/AlgernonStephen/branch-lens/tree/main/packages/desktop#readme",
+  "bugs": { "url": "https://github.com/AlgernonStephen/branch-lens/issues" },
   "type": "module",
   "main": "dist/main.js",
   "scripts": {

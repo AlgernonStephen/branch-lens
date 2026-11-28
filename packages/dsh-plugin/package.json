@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Darlinginthe02/branch-lens.git",
+    "url": "git+https://github.com/AlgernonStephen/branch-lens.git",
     "directory": "packages/dsh-plugin"
   },
-  "homepage": "https://github.com/Darlinginthe02/branch-lens/tree/main/packages/dsh-plugin#readme",
-  "bugs": { "url": "https://github.com/Darlinginthe02/branch-lens/issues" },
+  "homepage": "https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin#readme",
+  "bugs": { "url": "https://github.com/AlgernonStephen/branch-lens/issues" },
   "main": "./dist/index.js",
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

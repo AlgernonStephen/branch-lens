@@ -1,145 +1,212 @@
-# 枝镜 · BranchLens
+# BranchLens（枝镜）
 
-> 给 AI 结对编程时代准备的本机 Git 分支视觉评审与开发历程工作台。  
-> **枝**，用来理清本地每一条分支与演进脉络；**镜**，用来把页面变化、代码差异和改动来由并排照清楚。
+一个跑在本地的 Git 分支对比、页面实时预览、AI 批注协同和项目开发历程工作台。
+
+平时用 Codex、Claude Code 或 DeepSeek Harness 写代码，写得越快，后面审查和回溯就越容易乱。枝镜把分支拓扑图、多模式页面实时对比、响应式断点矩阵、红框像素批注、Codex 方案审批与多方案竞速、后端代码 AI 解读，以及可按分支或对话回看的项目开发历程画布，全部收进了同一个本地页面里。
 
 <p align="left">
-  <a href="https://github.com/Darlinginthe02/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.3.0-2563eb?style=flat-square" alt="version v0.3.0" /></a>
-  <a href="https://github.com/Darlinginthe02/branch-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/AlgernonStephen/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.3.0-2563eb?style=flat-square" alt="version v0.3.0" /></a>
+  <a href="https://github.com/AlgernonStephen/branch-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D20-334155?style=flat-square" alt="Node 20+" />
-  <img src="https://img.shields.io/badge/local--first-127.0.0.1-0f172a?style=flat-square" alt="Local First" />
+  <img src="https://img.shields.io/badge/local-127.0.0.1-0f172a?style=flat-square" alt="127.0.0.1" />
 </p>
 
-![枝镜分支图谱](https://github.com/Darlinginthe02/branch-lens/raw/main/docs/images/branch-tree.png)
+![分支拓扑视图](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/branch-tree.png)
 
 ---
 
-## 为什么要写这个工具？
+## 为什么做这个？
 
-用 Codex、Claude Code、DeepSeek Harness 写代码久了，我发现一个挺真实的问题：**写代码本身越来越快，但“看懂改了啥”和“记住之前为什么这么改”越来越累。**
+现在用 AI 写代码很快，经常一个下午就拉出四五个分支试不同方案。但写得越快，后面几件事就越让人头疼：
 
-- 一个下午让 AI 并行拉出四五个分支试方案，过两小时就彻底忘了哪个分支长什么样；想对比，只能反复 `git checkout`、重启开发服务、切两个浏览器标签页肉眼找茬。
-- 碰到纯后端改动或者逻辑重构，页面上根本看不出变化，对着几百行红绿 Diff 还是得自己拼上下文。
-- 项目推进一两周后，当初提过的需求、追问的细节散落在 Codex 对话、DSH 会话和一堆 `fix(web): ...` 提交里，回头想复盘“这软件是怎么一步步长成现在这样的”，翻 Git 日志能翻到怀疑人生。
+1. **分支一多，根本记不清谁改了哪**。过两个小时回来，光看 `feat/ui-v2`、`fix/layout-bug` 这种分支名完全想不起画面，只能一个个 `git checkout`、重启开发服务、切两个浏览器窗口来回看。
+2. **改界面时，打字跟 AI 形容位置太费劲**。“把右上角第二个卡片里的按钮往左挪一点”，写三行字不如直接在页面上点选元素或者画个红框。
+3. **只改后端逻辑时，光啃红绿 Diff 很费脑子**。动了十几个接口或工具文件，得从头把改前改后的逻辑关系重新拼一遍。
+4. **过两周回头看，不知道项目是怎么一步步长成现在这样的**。当初提的需求散落在 DeepSeek Harness、Codex 对话记录和一堆零碎的 Git 提交里，想复盘整个演进脉络非常吃力。
 
-**枝镜（BranchLens）就是顺手把这些烦人的环节收进同一个本机工作台**——不侵入你的业务代码，也不把代码传到第三方服务器，就在你电脑 `127.0.0.1` 跑起来，专门帮你**看清、对比、批注、回溯**。
-
----
-
-## 工作台里都能干什么？
-
-### 1. 分支图谱：别再对着 `git branch` 盲猜了
-
-打开工作台第一眼就是整个本地仓库的分支拓扑：每条分支改了哪些页面、属于纯前端 / 纯后端 / 全栈、最新一次提交干了什么，一目了然。
-
-- **缩略图与改动页直达**：不用手动找路由，点进改动页直接看效果；
-- **一键选中 A / B 两个版本**：点选任意两个分支（包括当前还没提交的工作区），直接进入双预览或红框批注；
-- **顺手提醒清理**：已经合入主干、闲置太久的分支会给出清理建议，避免本地分支越攒越乱。
+枝镜只监听本机 `127.0.0.1`，不侵入业务代码，也不把你的仓库传到任何云端后台，专门解决上面这些日常评审与协作里的麻烦。
 
 ---
 
-### 2. 双预览与红框视觉批注：像给设计师改稿一样给 AI 下单
+## 功能总览
 
-![枝镜双预览与视觉批注](https://github.com/Darlinginthe02/branch-lens/raw/main/docs/images/visual-review.png)
-
-写前端最怕口头描述“右上角那个按钮间距好像歪了 4 像素”。在枝镜里：
-
-- **两个分支同屏跑起来**：原版和改动版并排实时预览，支持**卷帘对比、像素差异图、按住空格看原版**，还能一键扫一遍多尺寸响应式断点；
-- **直接在页面上画红框**：觉得哪块不对劲，框出来写两句大白话，点一下直接交给 Codex（或接入 MCP 的其他 Agent）接着修；
-- **多方案横向 PK + 自动验收**：同一处问题可以让 AI 开出不同分支做对比方案，修完自动跑视觉回归，满意后顺手导出一份带视觉证据的 PR 说明草稿。
-
----
-
-### 3. 代码对比 + AI 大白话讲解：页面没变化，也能一眼看懂
-
-![枝镜代码差异与 AI 对应讲解](https://github.com/Darlinginthe02/branch-lens/raw/main/docs/images/code-diff.png)
-
-如果一个分支只动了接口、数据库或工具函数，或者前端视觉几乎没变化，枝镜会自动把你接到**「AI 通俗总结 / 代码差异」**双视图：
-
-- 左边是精准的逐文件 Split / Unified Diff，右边直接用人话拆解**改前逻辑、改后逻辑、影响范围和审查要点**；
-- 支持三种说明来源策略（`agent-first` / `agent-only` / `builtin`）：如果原本写代码的 Agent 已经提交过一手分支说明，优先展示原开发者的交代；没提交时，再由你配好的模型或本机只读 Codex 补上解读。
+| 模块 | 能帮你解决什么 |
+| --- | --- |
+| 分支树 | 全局拓扑、未提交工作区直比、前后端改动分类、页面缩略图、批量 AI 分支总结、关联任务时间线、安全删分支与过期分支清理 |
+| 实时对比 | 独立 worktree 并排拉起两个分支、五种页面对照模式、全仓页面目录与改动页直达、Mock 免登与一键测试登录、页面元素点选、响应式多尺寸矩阵 |
+| 红框批注 | 自动像素比对并标出红框编号、变化占比统计、手动框选补充、一键生成带视觉证据的 PR 描述草稿 |
+| 代码差异与解读 | 纯后端或视觉无变化时自动承接、AI 通俗总结与逐文件 Split/Unified Diff 双视角、右侧逐文件逻辑拆解、优先读原开发 Agent 提交的说明 |
+| Codex 任务协同 | 派任务前先审分步计划与回答追问、多方案分支横向竞速、修改后自动视觉回归验收、多轮追问、关联已有 Codex 会话（支持 fork / resume）且在 Codex Desktop 同步可见 |
+| 开发历程 | 泳道画布与纵向编年双视图、按分支 / 按对话需求 / 完整提交三种粒度、后台 AI 润色人话标题与摘要、抽屉自动避让、快速搜索定位、选字引用继续发起任务、导出 Markdown |
+| 多端形态与定制 | 命令行浏览器版、DeepSeek Harness 原生全窗口插件（双样式顶栏入口）、Electron 桌面客户端、4 套内置外观主题、实时运行日志面板 |
 
 ---
 
-### 4. 60fps 开发历程画布：把提交和对话，拼成一张人能看懂的演进图
+## 详细功能介绍
 
-这是 `v0.3.0` 花了最多心思打磨的部分。很多时候我们想看的不是冰冷的 commit hash，而是**“这个项目经历过哪些阶段、每次改动是因为什么需求”**。
+### 1. 分支树：一眼看清仓库里所有的线
 
-![枝镜开发历程泳道图](https://github.com/Darlinginthe02/branch-lens/raw/main/docs/images/chronicle-graph.png)
+打开工作台第一屏就是本地仓库的完整分支拓扑，不只列出本地分支，还会把你当前还没 `git commit` 的本地工作区改动也当成一个实时节点挂在树上，随时可以和主干或历史分支做对比。
 
-![枝镜暗色玻璃开发历程画布与快速定位](https://github.com/Darlinginthe02/branch-lens/raw/main/docs/images/chronicle-canvas-dark.png)
+- **一眼看懂每条分支改了什么**：自动识别并标注纯前端、纯后端、全栈或工程配置改动，卡片内直接挂着对应页面的缩略图和最新提交摘要；你可以一键「AI 分析全部分支」，也可以打开「新分支自动分析」，让后台自动给新切出的分支补上中文解读。
+- **任意选两条进入对比**：在卡片上点选 A（原版）和 B（对比版），底部悬浮条立刻亮起，一键进入实时对比或红框批注；顶栏支持按分支名或提交信息快速过滤。
+- **卡片内嵌任务时间线**：如果在某条分支上跑过 Codex 修改任务，卡片下面会直接展开这条分支的任务轨迹（创建 → 方案 → 执行 → 验收 → 采纳/拒收），点一下直达详情。
+- **安全清理本地分支**：提供「分支清理建议」弹窗列出已合并或长期未动的分支；删除前会自动做安全预检，检查是否存在未合并提交、关联 worktree 或正在执行的任务，避免误删。
+
+---
+
+### 2. 实时对比：不用来回 `git checkout`，两个版本同屏跑
+
+![左右并排实时页面预览](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/live-compare.png)
+
+选好两个分支后，枝镜会在独立 git worktree 池里同时把两边的开发服务器拉起来（自动复用依赖、隔离端口，完全不打扰你当前正在写代码的工作目录）。
+
+- **五种页面对照模式**：支持并排（Split）、卷帘拖杆（Swipe）、实时像素差异（Diff）、透明叠图（Overlay）和单屏独览，浏览时随时按住 `Space` 键就能瞬间闪回原版页面。
+- **全仓页面图谱与改动页直达**：通过静态语法树与模块依赖图自动扫描前端项目的所有路由页面，并在顶部路由栏高亮标出「本次改动波及到的页面」，点一下直达，不用手动拼 URL。
+- **双保险免登录同步**：评审后台管理系统等需要登录的页面时，内置「Mock 免登」和「一键测试登录 / 登录态同步」，两个对比窗口同步保持登录态，省掉每次反复输账号密码。
+- **页面里直接点选元素给 AI**：开启「点选元素」后，可以像 Chrome 开发者工具一样直接在实时页面里点选多个组件收集进底部托盘；如果项目装了可选的 `branch-lens/vite` 插件，点选时会自动附带精确的 `.tsx / .jsx` 文件路径与行列号，直接塞进 Codex 任务里。
+- **响应式断点矩阵**：底部标尺可快速切换满屏 / `1440` / `1280` / `768` / `375` 宽度，也可以切到「响应式矩阵」子视图，把桌面、平板、手机多个尺寸同屏并排截出来，专门抓窄屏换行、按钮挤压和横向溢出问题。
+
+---
+
+### 3. 红框批注与视觉回归：哪里不顺眼，框出来派给 AI
+
+![页面差异红框与视觉批注](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/visual-review.png)
+
+切到「红框批注」页，枝镜会自动截取两个分支的同路由画面并做像素聚类比对：
+
+- **自动圈出变动区域**：页面上直接标出 `01`、`02` 等编号红框，右侧面板汇总变动区域数量、视觉变化面积占比和关联源码文件，支持在「红框新版 / 原版 / 卷帘 / 差异图 / 隐藏红框」之间自由切换。
+- **勾选或手画红框派单**：可以直接勾选自动识别出的差异区域，也可以拿鼠标在页面任意位置手动拉框，写几句修改意见一键转成 Codex 任务。
+- **一键生成 PR 描述**：点击右上角「生成 PR 描述」，自动把改动摘要、受影响路由和视觉比对结果整理成可直接贴进 GitHub PR 的 Markdown 草稿。
+
+---
+
+### 4. Codex 任务协同、多方案竞速与自动验收
+
+![Codex 任务方案确认与自动视觉验收](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/codex-task-plan.png)
+
+无论是从页面点选元素、红框批注，还是从分支树或开发历程节点发起任务，枝镜都把整个 AI 改代码流程做成了透明可控的工作流：
+
+- **先看方案再动手**：任务创建后先进入只读分析阶段，在右侧任务抽屉里给出分步修改计划、计划改动文件清单、潜在风险以及待你确认的澄清问题；你可以先回答问题、手动编辑修改计划或打回重写，点「确认执行」后它才会真正写代码。
+- **关联已有 Codex 会话，且在 Codex Desktop 同步可见**：所有 Codex 任务通过本地 App Server 执行，打开 Codex Desktop 就能看到同一条对话记录；发起任务时可以选择新建会话、继续某条历史会话（`resume`），或者从某条历史会话分叉出新分支探索（`fork`），不用重复交代背景。
+- **多方案横向竞速**（Race Mode）：对拿不准的交互或视觉改法，可以基于同一个需求同时跑多条候选方案分支，改完在对比条里直接横向 PK 效果，挑最顺眼的一版一键 squash 采纳，其余分支顺手清理。
+- **自动视觉回归验收与多轮追问**：代码写完后自动重跑预览并截图验收（同时检查是否误伤其他关联页面）；觉得还有小瑕疵，直接在当前任务里发追问（Follow-up）继续微调，直到满意再点采纳。
+
+---
+
+### 5. 代码对比与 AI 解读：页面没变化，也能一眼看懂改了啥
+
+![代码差异与右侧 AI 对应讲解](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/code-diff.png)
+
+碰到纯后端分支，或者前端页面肉眼看不出视觉差异的改动，工作台会自动切到「代码对比 + AI 讲解」视图：
+
+- **AI 通俗总结与代码差异双视图**：默认可以先看「AI 通俗总结」快速掌握这次改动的业务目标和核心变化，需要细审时切到「代码差异」，左侧看按前/后端/配置分组的文件树与 Split / Unified Diff，右侧针对当前选中的文件逐个讲清「改前逻辑、现处理逻辑、影响面和审查要点」。
+- **优先信任原开发 Agent 的交代**：设置里提供三种解读来源策略——优先展示原写代码的 Agent 通过 MCP/CLI 提交的一手说明（默认），或者完全不调外部 API 仅看原 Agent 与本地静态分析，也可以强制由你配置的大模型或本机只读 Codex 重新解读。
+
+---
+
+### 6. 开发历程画布：按分支、按每一轮对话回看项目演进
+
+![开发历程画布 · 按分支视图与详情抽屉](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/chronicle-branch-light.png)
+
+项目迭代久了，翻 `git log` 很难还原来龙去脉。「开发历程」把分散的 Git 拓扑、AI 对话和任务交付铺在一张可自由平移缩放的画布上（画布交互、视口虚拟化以及抽屉避让等体验参考了开源项目 [dsh-synapse](https://github.com/liangmianya/dsh-synapse) 的「会话地图」设计），同时也提供适合汇报阅读的「纵向编年」视图。
 
 - **三种粒度随时切换**：
-  - **按分支（默认）**：聚焦主干里程碑和各条功能/任务分支，视野最干净；
-  - **按对话需求**：自动只读聚合你本机关联该仓库的 **DeepSeek Harness 会话、Codex 会话、枝镜任务和历史 Git 归纳**，一轮真实对话就是一张演进卡；
-  - **完整提交**：细看主干每一步，常规提交默认折叠为简洁胶囊，点一下就能原位展开。
-- **彻底说人话**：配置好 AI 后，三种视图都会在后台为节点润色出通俗中文标题和一两句大白话摘要（告别满屏 `perf(tree): ...` 和 `原始需求尚未记录`），首屏秒开不白屏，历史节点本地缓存不重复花 Token；点开抽屉照样保留原始标题和精确 Git SHA 供查证。
-- **像用设计工具一样顺手**：60fps 丝滑平移缩放、按 `/` 搜索标题 / 分支 / SHA 秒定位、点 `?` 随时查快捷键、点开右侧抽屉时画布自动左移避让不盖住选中卡片；在抽屉里划选任意一句话，还能直接带入新任务继续迭代。
+  - **按分支**（默认）：只保留主干上的关键分叉/合并里程碑和各条功能分支，一眼看懂大块能力是怎么演进和汇合的。
+  - **按对话需求**：自动只读聚合你电脑上关联该仓库的 DeepSeek Harness 会话、Codex 会话和枝镜任务记录（早期没会话记录的部分自动按 Git 历史归并），把每一轮真实对话需求、修改结论和落地分支连成时间线。
+  - **完整提交**：细看主干上的每一步提交，中间平淡的连续提交默认收进 `··· N 个提交` 的小胶囊里，点一下原位展开。
+
+![开发历程画布 · 按对话需求演进视图](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/chronicle-requirement.png)
+
+- **节点全量人话化 + 本地增量缓存**：没人想在画布上看满屏 `perf(tree): ...` 代码腔。配置好 AI 后，三种视图都会在后台异步把节点润色成通俗中文标题和简明改动说明（首屏秒开不阻塞，已润色节点按语义指纹持久化缓存在本地，后续只对新增节点调 AI）；点开抽屉依然保留原始标题与精确 Git SHA 供查证。
+- **像用设计工具一样顺手**：
+  - 点开右侧详情抽屉时，如果抽屉会盖住当前选中的卡片，画布会自动往左做最小平移把卡片完整露出来（关抽屉若未手动拖画布则平滑复原）。
+  - 顶栏按 `/` 可直接搜标题、原始提交、分支名、短 SHA 或需求号，回车自动展开折叠祖先并跳到目标节点，`Esc` 复原原视角；右下角点 `?` 随时查看全部快捷键。
+  - 支持按阶段、来源、状态、前后端类型四维筛选；任意父节点可一键「聚焦子树」或「收起后代分支」；支持拖拽卡片微调排版并记住位置，也可以随时在「更多」里一键自动整理、复制或导出整份 Markdown 开发历程报告。
+  - **划选文字直接派新任务**：在详情抽屉里用鼠标选中任意一段描述，会弹出浮动条和可自定义的快捷补充词条，一键带着该节点的 `ref / SHA` 上下文发起继续迭代或从该历史节点 Fork 新分支。
 
 ---
 
-## 三种打开方式，按习惯挑一个
+### 7. 外观定制、多仓切换与运行日志
 
-不管你是终端重度用户、DeepSeek Harness 用户，还是喜欢点图标开软件，背后跑的都是同一套本机引擎，数据目录互通：
+- **四套内置视觉主题**：右上角调色板一键切换「浅色玻璃」「深色玻璃」「浅色图纸」「深色图纸」，兼顾柔和通透和高密度瑞士工程图纸风格。
+- **多仓库秒切与实时日志**：顶栏下拉随时切换本机不同 Git 仓库，全页面状态与开发历程即时刷新不串仓；右上角「日志」面板实时输出预览服务启动、Git 操作与任务执行过程，排查报错不用切回终端翻滚屏。
+- **灵活的 AI 与模型配置**：支持 OpenAI 兼容接口、Anthropic、Gemini 等常见模型预设，也可以直接选用本机已登录的 Codex 只读 Agent 做分支与历程解读，不强制额外购买 API Key。
 
-| 形态 | 适合谁 | 怎么启动 |
-| --- | --- | --- |
-| **浏览器工作台（CLI）** | 日常待在终端里，想随时在任意仓库拉起 | 在 Git 仓库里直接跑 `npx branch-lens` |
-| **DeepSeek Harness 插件** | 平时在 DSH 里写代码，不想来回切窗口 | 安装 [`branch-lens-dsh`](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/dsh-plugin#readme)，在 DSH 顶栏一键展开全窗口枝镜 |
-| **Electron 桌面客户端** | 不想总挂着命令行窗口，想当独立桌面软件用 | 去 [Releases](https://github.com/Darlinginthe02/branch-lens/releases) 下载，或看[桌面端指南](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/desktop#readme)本地打包 |
+---
 
-### 终端 10 秒上手
+## 怎么安装和使用？
 
-确保电脑装有 **Node.js 20+** 和 **Git**，切到你要看的项目目录：
+枝镜提供三种形态，底层共享同一个本机单实例服务和 `~/.branch-lens` 数据目录，随时可以混着用。
+
+### 方式一：终端命令行（最直接）
+
+电脑上有 Node.js 20+ 和 Git 即可。进入任意 Git 项目目录运行：
 
 ```bash
 npx branch-lens
 ```
 
-默认从 `127.0.0.1:4950` 起服务并自动帮你打开浏览器。如果你已经开着一个枝镜实例，再对别的仓库运行 `npx branch-lens /path/to/another-repo`，它会自动连上同一个实例并切过去，不会傻傻开一堆端口。
+默认会在 `http://127.0.0.1:4950` 启动并自动打开浏览器。如果后台已经开着枝镜，你在另一个仓库运行 `npx branch-lens /path/to/other-repo`，它会直接连上已有服务并切换过去，不会重复占端口。
 
-常用命令：
+日常用得多可以全局安装：
 
 ```bash
-npx branch-lens /path/to/repo --port 4950 --no-open   # 指定仓库和端口，不自动弹窗
-npx branch-lens doctor                                # 一键体检 Node / Git / Chrome / Codex / AI 配置
-npm i -g branch-lens && branch-lens                   # 常用可以直接全局装
+npm i -g branch-lens
+branch-lens                  # 在当前仓库启动
+branch-lens doctor           # 7 项本机环境体检（Node / Git / Chrome / Codex / AI 等）
+branch-lens --help           # 查看全部启动参数与子命令
 ```
 
-### 在 DeepSeek Harness 里用（双样式顶栏入口）
-
-装好 [`branch-lens-dsh`](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/dsh-plugin#readme) 后，不用敲任何命令，DSH 顶栏就会长出枝镜入口（也支持 `Alt+Shift+B` 随时切换，和 `dsh-synapse` 同屏共存、自动避让且切换互斥）。
-
-顶栏入口提供两套外观，**右键点击入口**或在枝镜「设置 → 本机环境」里可以随时秒切：
-- **极简单键（默认）**：聊天时只显示一枚清爽的 `打开枝镜 ⌥⇧B`，展开工作台后翻转为 `← 返回对话`，和 Synapse 并排不再重复出现两个黑色「对话」按钮；
-- **内凹白键（含分支角标）**：浅灰内凹槽配立体白键，直接在顶栏实时显示当前仓库的活跃分支数。
-
-对话里还顺带送了 4 个快捷命令（`/bl-open`、`/bl-compare`、`/bl-diff`、`/bl-chronicle`）和 9 个 MCP 工具，详见 [DSH 插件说明](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/dsh-plugin#readme)。
+![欢迎与本机环境自检页面](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/welcome-doctor.png)
 
 ---
 
-## 接入你常用的 AI 编程助手（MCP）
+### 方式二：作为 DeepSeek Harness 插件使用
 
-如果你平时用 Codex、Claude Code 或 Cursor 干活，可以让它们直接连上本机枝镜，读你的红框批注、自己截图自查，干完活顺手把改动说明交回工作台。
+如果你平时主要在 DeepSeek Harness（DSH）里写代码，可以安装 `branch-lens-dsh` 插件，直接在 DSH 窗口里展开全屏枝镜工作台：
 
-先保证枝镜主服务在运行，再按你的工具执行对应接入（如果自定义了 `BRANCH_LENS_HOME`，两端保持一致即可）：
-
-<details>
-<summary><b>Codex / Claude Code / Cursor 接入配置（点此展开）</b></summary>
-
-#### Codex
-枝镜内部派发的 Codex 任务默认自带枝镜 MCP。如果你想在自己的 Codex CLI 会话里也连上：
 ```bash
-codex mcp add branch-lens -- npx -y branch-lens mcp
+dsh plugin --profile web add branch-lens-dsh
+dsh --profile web
 ```
 
-#### Claude Code
+![DeepSeek Harness 顶栏双样式入口与设置面板](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/dsh-plugin-workbench.png)
+
+装好重开 DSH，窗口顶部会出现枝镜入口（快捷键 `Alt+Shift+B`）。入口准备了两种外观，直接在上面点右键，或者在枝镜「设置 → 本机环境」里点选就能实时切换：
+
+- **极简单键**（默认）：聊天时只显示一枚「打开枝镜 `⌥⇧B`」，点开后变成「`←` 返回对话」。如果你同时装了 `dsh-synapse`，两边排在一起不会出现两个重复的黑色「对话」按钮。
+- **内凹白键**（含分支角标）：浅灰底槽配白色按键，右边会实时显示当前仓库有几个分支。
+
+入口按住就能拖走，双击复位；和 `dsh-synapse` 同时装时会自动避让位置，切换时也会自动收起另一方的页面；在 DSH 里切换不同工作区时，枝镜还会自动同步切换到对应的 Git 仓库。聊天框里也支持 `/bl-open`、`/bl-compare`、`/bl-diff`、`/bl-chronicle` 四个快捷命令，完整说明见 [packages/dsh-plugin 文档](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin#readme)。
+
+---
+
+### 方式三：Electron 桌面客户端
+
+不想常驻终端窗口的话，可以在 [GitHub Releases](https://github.com/AlgernonStephen/branch-lens/releases) 下载打包好的桌面客户端（macOS Apple Silicon 开箱即用，不依赖全局 Node），或者按 [packages/desktop 说明](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/desktop#readme) 本地打包。支持原生目录选择器和直接把项目文件夹拖进窗口打开。
+
+---
+
+## 接入 Codex / Claude Code / Cursor（MCP）
+
+枝镜内置了 MCP Server（`branch-lens mcp`）。把它加进你的 AI 编程工具后，AI 就能直接读取你在页面上画的红框批注、自己调截图接口做视觉自查，并在干完活后把分支说明和开发历程写回工作台。
+
+<details>
+<summary><b>查看 Codex / Claude Code / Cursor 接入命令、9 个 MCP 工具与 AGENTS.md 约定</b></summary>
+
+#### 1. 接入命令
+先确保枝镜主服务在运行（若自定义了 `BRANCH_LENS_HOME`，两端保持一致）：
+
 ```bash
+# Codex CLI（枝镜内部派发的 Codex 任务已自动挂载，无需手动加）
+codex mcp add branch-lens -- npx -y branch-lens mcp
+
+# Claude Code
 claude mcp add branch-lens -- npx -y branch-lens mcp
 ```
 
-#### Cursor
-合并到项目的 `.cursor/mcp.json`：
+Cursor 写入项目的 `.cursor/mcp.json`：
 ```json
 {
   "mcpServers": {
@@ -151,36 +218,30 @@ claude mcp add branch-lens -- npx -y branch-lens mcp
 }
 ```
 
-接入后共有 **9 个 MCP 工具**可用：
-- 读任务与批注：`list_tasks`、`get_task`、`get_annotation`
+#### 2. 提供的 9 个 MCP 工具
+- 读取任务与批注：`list_tasks`、`get_task`、`get_annotation`
 - 视觉自查：`capture_preview`、`compare_visual`
-- 上报进度：`report_progress`、`complete_task`
-- 沉淀交付说明：`submit_branch_report`、`submit_project_chronicle`
+- 上报进度与交付：`report_progress`、`complete_task`
+- 沉淀分支说明与开发历程：`submit_branch_report`、`submit_project_chronicle`
 
-</details>
+#### 3. 在 `AGENTS.md` 里让干活的 Agent 顺手交份说明
+与其事后让别的模型对着 Diff 猜意图，不如在项目的 `AGENTS.md` 里加一句约定，让写代码的 Agent 收工时自己留一份说明：
 
-### 一个挺好用的小技巧：在 `AGENTS.md` 里定条规矩
+> 完成功能或修复后，用简体中文记录本次目标、主要改动、验证结果和未决问题，并对应到当前分支与提交；里程碑完成时可同步提交项目开发历程。
 
-与其事后让别的模型猜 Diff，不如让真正写代码的 Agent 干完活顺手留一张人话说明。你可以在项目的 `AGENTS.md` 里加一句：
-
-> 完成功能或修复后，用简体中文记录本次目标、主要改动、验证结果和未决问题，并对应到当前分支和提交；阶段性里程碑交付时，可同步提交项目开发历程。
-
-Agent（或你自己）随时可以用 CLI 提交：
-
+用命令行也可以直接提交（同时支持 `--stdin`，也支持在仓库里放只读 `.branch-lens/chronicle.md`）：
 ```bash
 npx branch-lens report submit --file ./branch-report.md --ref feature/review
 npx branch-lens chronicle submit --file ./chronicle.md --format md
 ```
 
----
-
-## 进阶集成（可选）
+</details>
 
 <details>
-<summary><b>Vite 源码定位插件 & Node.js 编程启动 API（点此展开）</b></summary>
+<summary><b>可选进阶：Vite 源码定位插件 & Node.js 编程启动接口</b></summary>
 
-### 1. Vite JSX/TSX 源码定位插件
-在业务项目安装 `npm i -D branch-lens typescript`，加入 `vite.config.ts` 后，页面上点选任何元素都能精准指回对应的源码文件与行列号：
+#### Vite 源码定位插件
+在业务项目安装 `npm i -D branch-lens typescript`，把插件加入 `vite.config.ts`，在预览页面里点选任意元素就能直接指回对应的 `.tsx / .jsx` 文件路径、行号和列号：
 
 ```ts
 import { defineConfig } from 'vite';
@@ -192,7 +253,7 @@ export default defineConfig({
 });
 ```
 
-### 2. 编程方式连接或启动单实例服务
+#### 用代码启动或复用本机单实例服务
 ```ts
 import { connectOrStart, IncompatibleRuntimeError } from 'branch-lens/launcher';
 
@@ -203,45 +264,42 @@ try {
     open: false,
   });
   console.log(instance.url, instance.health.version);
-  // 宿主退出且持有 stop 时：await instance.stop?.();
 } catch (error) {
   if (error instanceof IncompatibleRuntimeError) console.error(error.message);
   else throw error;
 }
 ```
 
-可通过 `GET /api/health` 查看版本、PID、端口与协议层级，通过 `GET /api/doctor` 获取结构化环境自检结果。
+服务提供 `GET /api/health` 查看运行版本、PID 与端口，提供 `GET /api/doctor` 返回环境体检结果。
 
 </details>
 
 ---
 
-## 隐私、边界与坦诚 Q&A
+## 几个常见问题
 
-- **我的代码和 API Key 安全吗？**  
-  安全。枝镜主服务**只监听 `127.0.0.1`**，没有云端后端。你的配置、API Key、预览缓存和任务记录全部只存在你电脑自己的 `~/.branch-lens` 目录（私有文件权限，可用 `BRANCH_LENS_HOME` 修改位置），**绝对不会写进 Git 仓库**。只有当你主动配置外部 AI API 或启用本机 Codex 解读时，对应改动上下文才会发给你选定的模型服务。
-- **没装 Chrome 能用吗？**  
-  能用大部分功能：分支图谱、代码差异、AI 解读、开发历程和实时双预览都正常；只有自动截图和红框像素比对需要本机 Chrome / Chromium（可用 `BRANCH_LENS_CHROME_PATH` 指定路径）。
-- **没有 AI API Key 能用吗？**  
-  可以。不填 Key 照样能看图谱、做视觉对比和本地清洗版开发历程；如果电脑上装了 Codex，也可以在设置里直接切到本机只读 Codex 做解读。
-- **项目没用 TypeScript 怎么办？**  
-  完全不影响。目录约定、基础模块依赖和静态 HTML 页面照样能识别；装有 TypeScript 时 AST 路由分析和可选的 Vite 源码定位会更精准。
-- **为什么双预览有时候起不来？**  
-  双预览本质上是帮你在独立 worktree 里拉起业务项目自己的 dev server，所以需要该项目本身的依赖和运行环境在本机是能跑通的。
+#### 我的代码和 API Key 会写进仓库或传到外网吗？
+不会。枝镜主服务只绑 `127.0.0.1`，你的 API Key 和所有缓存都只存在你自己电脑的 `~/.branch-lens` 目录里（仅当前系统用户可读），绝对不会写进你的项目仓库。只有当你主动开启 AI 解读或派发 Codex 任务时，相关的改动片段才会发给你自己配好的模型接口。
 
----
+#### 电脑上没装 Chrome 能用吗？
+大部分功能都能用：分支树、代码 Diff、AI 解读、开发历程画布和左右实时预览都不依赖 headless Chrome。只有「自动后台截图」「响应式矩阵批量截屏」和「红框像素差异比对」需要本机有 Chrome 或 Chromium（可以通过 `BRANCH_LENS_CHROME_PATH` 指定路径）。
 
-## 开源与致谢
+#### 不配 AI API Key 能用吗？
+能用。不填 Key 也能看分支图谱、并排跑预览、看代码 Diff 和本地整理的开发历程；如果你电脑上已经装了并登录过 Codex，也可以在设置里直接选本地只读 Codex 来做解读，不用另外掏 API Key。
 
-- 许可协议：[MIT License](https://github.com/Darlinginthe02/branch-lens/blob/main/LICENSE)
-- 更新记录：[CHANGELOG.md](https://github.com/Darlinginthe02/branch-lens/blob/main/CHANGELOG.md)
-- 问题与想法：欢迎直接在 [GitHub Issues](https://github.com/Darlinginthe02/branch-lens/issues) 提 Bug 或聊聊你的工作流需求
-- 致谢：开发历程画布的空间虚拟化与 DSH 顶栏双插件共存设计，从 MIT 开源项目 `dsh-synapse` 中获得了不少启发，特此致谢。
+#### 业务项目没用 TypeScript 怎么办？
+完全不影响。基础模块依赖、目录约定和静态 HTML 页面照样能识别；装有 TypeScript 时，AST 路由分析和可选的 Vite 源码定位插件会更精准。
 
 ---
 
-## English Summary
+## 许可与致谢
 
-**BranchLens (枝镜)** is a local-first Git branch visual review and development chronicle workbench built for AI-assisted coding workflows. When coding agents spin up multiple branches in an afternoon, BranchLens helps you see what changed, inspect live side-by-side previews, draw visual review annotations, hand fixes back to Codex / Claude Code / Cursor via MCP, and trace project evolution on a 60fps canvas—grouped by **branch**, **conversation requirement** (aggregating local DSH/Codex sessions, tasks, and Git history), or **commit**, with plain-language AI summaries.
+本项目基于 [MIT License](https://github.com/AlgernonStephen/branch-lens/blob/main/LICENSE) 开源，版本更新记录见 [CHANGELOG.md](https://github.com/AlgernonStephen/branch-lens/blob/main/CHANGELOG.md)。用着遇到 Bug 或者有想加的顺手小功能，欢迎直接提 [Issue](https://github.com/AlgernonStephen/branch-lens/issues)。
 
-Run `npx branch-lens` in any Git repo (Node.js 20+), install `branch-lens-dsh` inside DeepSeek Harness, or use the Electron desktop client. Everything binds strictly to `127.0.0.1` and stores your keys privately under `~/.branch-lens`.
+「开发历程」画布的交互形态、空间索引与视口虚拟化、以及 DeepSeek Harness 顶栏入口与双插件共存避让机制，参考了同样基于 MIT 协议开源的 [dsh-synapse](https://github.com/liangmianya/dsh-synapse)，特此致谢。
+
+---
+
+## English Overview
+
+BranchLens is a local-first Git branch review, side-by-side live preview, visual annotation, Codex task workflow, and interactive development chronicle workbench for AI-assisted coding. It brings together branch topology with safe cleanup, 5 live comparison modes (split, swipe, diff, overlay, single), full-repo route discovery, mock/synced login helpers, live DOM element picking, responsive breakpoint matrices, red-box visual diffing with PR draft export, Codex plan approval / fork-resume session binding / multi-branch race comparison, plain-language backend diff explanations, and an interactive chronicle canvas grouped by branch, conversation requirement, or commit. Run `npx branch-lens` (Node.js 20+), install `branch-lens-dsh` inside DeepSeek Harness, or launch the Electron desktop app—all strictly bound to `127.0.0.1` with private config under `~/.branch-lens`.
