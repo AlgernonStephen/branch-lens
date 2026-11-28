@@ -11,7 +11,7 @@ import { chronicleCacheFile, chronicleNodeCacheFile } from '../store/chronicleSt
 import { lookupChronicleNodeCache, updateChronicleNodeCache } from '../store/chronicleNodeCache.js';
 import { ConfigStore } from '../store/configStore.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
-import type { ChronicleGranularity, ProjectChronicle } from '../types.js';
+import type { ChronicleGranularity, ChronicleNode, ProjectChronicle } from '../types.js';
 import { buildProjectChronicle, type BuildChronicleOptions } from './projectChronicle.js';
 
 type InputNode = {
@@ -52,6 +52,11 @@ async function fixture(t: TestContext) {
     };
 }
 
+function assertFallbackSummary(node: ChronicleNode) {
+    assert.doesNotMatch(node.summary, /本次涉及|记录了|\d+\s*个(?:改动文件|提交)/);
+    assert.ok(!node.summary.startsWith(node.title), node.summary);
+}
+
 test('无密钥与仅 Agent 模式清洗 Git 标题，保留原文、标签和真实需求标记', async t => {
     const f = await fixture(t);
     const subjects = [
@@ -79,16 +84,69 @@ test('无密钥与仅 Agent 模式清洗 Git 标题，保留原文、标签和�
             const node = result.nodes.find(node => node.id === 'trunk:' + sha)!;
             assert.equal(node.rawTitle, subjects[i]);
             assert.match(node.title, [/分支树升级/, /^优化改动文件识别性能$/, /发布版本.*v0\.2\.0/][i]);
-            assert.match(node.summary, /前端界面.*1 个改动文件.*1 个提交/);
+            assert.equal(node.summary, '改动集中在前端界面，展开详情可查看具体文件。');
+            assertFallbackSummary(node);
         }
         const bare = result.nodes.find(node => node.ref === 'dev/agent-integration')!;
         assert.deepEqual([bare.title, bare.rawTitle], ['分支迭代：agent-integration', 'dev/agent-integration']);
+        assert.equal(bare.summary, '对应项目的阶段调整，展开详情可查看提交记录。');
+        assertFallbackSummary(bare);
         const branch = result.nodes.find(node => node.ref === 'feat/slim-topbar')!;
         assert.deepEqual([branch.title, branch.rawTitle], ['新增顶部工具栏', 'feat/slim-topbar']);
         assert.ok(result.nodes.every(node => node.hasRecordedRequirement === false));
         assert.deepEqual([result.aiPowered, result.aiEnriching, result.aiPendingCount], [false, false, 0]);
     }
     assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('分支兜底摘要提炼两条次要改动，跳过合并和重复要点', async t => {
+    const f = await fixture(t);
+    await f.run('switch', '-qc', 'feat/billing');
+    const subjects = [
+        'feat: add preview',
+        'fix: 修正账单状态提示。',
+        'fix: guard webhook retries',
+        'fix(webhook): handle API timeout',
+        'fix: stop billing from looping',
+        'merge: sync sidebar updates',
+        '临时提交 2',
+        'fix: handle uncategorized changes',
+        'fix(billing): handle API timeout'
+    ];
+    for (const [index, subject] of subjects.entries()) {
+        await f.write('server/billing/ledger.ts', `export const version = ${index};\n`);
+        await f.commit(subject);
+    }
+    const { nodes } = await f.build('branch');
+    const branch = nodes.find(node => node.ref === 'feat/billing')!;
+    assert.equal(branch.title, '修复账单');
+    assert.equal(branch.summary, '同时修复 Webhook 回调，并修正账单状态提示。');
+    assertFallbackSummary(branch);
+});
+
+test('提交与工作区兜底摘要去重并列出最多三个具体模块', async t => {
+    const f = await fixture(t);
+    const paths = [
+        'packages/dsh-plugin/src/index.ts', 'server/src/features/billing/invoice.ts', 'server/tests/Billing/ledger.test.ts',
+        'server/utils/webhook.ts', 'web/src/features/components/settings/Panel.tsx'
+    ];
+    for (const file of paths) await f.write(file, 'export default 1;\n');
+    const sha = await f.commit('fix: prevent stale changes in preview');
+    for (const file of paths) await f.write(file, 'export default 2;\n');
+
+    const { nodes } = await f.build('commit');
+    const commit = nodes.find(node => node.sha === sha)!;
+    assert.equal(commit.title, '修复预览');
+    assert.equal(commit.summary, '主要改动集中在 dsh-plugin、billing、webhook 模块。');
+    const working = nodes.find(node => node.ref === '__working__')!;
+    assert.equal(working.summary, '本地工作区有未提交改动，涉及 dsh-plugin、billing、webhook 模块。');
+    for (const node of [commit, working]) assertFallbackSummary(node);
+
+    await f.run('restore', '.');
+    await f.write('web/View.tsx', 'export default null;\n');
+    const withoutModule = (await f.build('commit')).nodes.find(node => node.ref === '__working__')!;
+    assert.equal(withoutModule.summary, '本地有尚未提交的改动，可直接对比或继续调整。');
+    assertFallbackSummary(withoutModule);
 });
 
 test('三种粒度润色并只修改呈现字段，保留对话原文和一手报告来源', async t => {
