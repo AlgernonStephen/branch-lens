@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect } from 'react';
+import { useHost } from '../hooks/useHost';
 import {
   STYLE_STORAGE_KEY,
   THEME_STORAGE_KEY,
@@ -9,6 +10,7 @@ import {
 export function useBootstrap(): void {
   const theme = useUiStore((s) => s.theme);
   const visualStyle = useUiStore((s) => s.visualStyle);
+  const { host } = useHost();
 
   useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -19,6 +21,10 @@ export function useBootstrap(): void {
     document.documentElement.setAttribute('data-style', visualStyle);
     localStorage.setItem(STYLE_STORAGE_KEY, visualStyle);
   }, [visualStyle]);
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.host = host;
+  }, [host]);
 
   useEffect(() => {
     void useRepoStore.getState().loadInitial();

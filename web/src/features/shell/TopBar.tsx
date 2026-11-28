@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { MoreHorizontal, Terminal } from 'lucide-react';
+import { useHost } from '../../hooks/useHost';
 import {
   VIEWPORT_PRESETS,
   useAnnotationStore,
@@ -15,12 +17,107 @@ import {
   DEFAULT_CODEX_REASONING_EFFORT,
 } from '../settings/codexPresets';
 import { findLatestModelErrorTask, isTaskActive } from '../tasks/taskStatusMeta';
-import { AppearanceMenu } from './AppearanceMenu';
+import { AppearanceControls, AppearanceMenu } from './AppearanceMenu';
 import { CodexStatusPill } from './CodexStatusPill';
 import { ModeTabs } from './ModeTabs';
 import { RepoSwitcher } from './RepoSwitcher';
 
 export { VIEWPORT_PRESETS, type ViewportPreset, type VisualStyle, type WorkspaceMode };
+
+interface CompactMoreMenuProps {
+  logOpen: boolean;
+  runningCount: number;
+  onToggleLogs: () => void;
+}
+
+const CompactMoreMenu: React.FC<CompactMoreMenuProps> = ({
+  logOpen,
+  runningCount,
+  onToggleLogs,
+}) => {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative" ref={containerRef}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="bl-pill-action bl-icon-pill relative inline-flex items-center justify-center shrink-0"
+        aria-label="更多工具与外观"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        data-testid="compact-more-trigger"
+        title="更多工具（日志与外观）"
+      >
+        <MoreHorizontal size={15} />
+        {(runningCount > 0 || logOpen) && (
+          <span
+            className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+            style={{ background: 'var(--accent)' }}
+            aria-hidden="true"
+          />
+        )}
+      </button>
+
+      {open && (
+        <div
+          className="bl-popover absolute right-0 top-full mt-2 w-60 p-3.5 text-xs space-y-3 z-50"
+          role="menu"
+          aria-label="更多工具与外观设置"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onToggleLogs();
+              setOpen(false);
+            }}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors text-left"
+            style={{
+              background: logOpen ? 'var(--accent-soft)' : 'var(--surface)',
+              color: logOpen ? 'var(--accent)' : 'var(--ink)',
+              border: `1px solid ${logOpen ? 'var(--accent)' : 'var(--hair)'}`,
+            }}
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Terminal size={13} />
+              <span>运行日志</span>
+            </span>
+            {runningCount > 0 ? (
+              <span className="bl-count-badge bl-count-badge-accent">{runningCount}</span>
+            ) : (
+              <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+                {logOpen ? '已展开' : '查看'}
+              </span>
+            )}
+          </button>
+
+          <div style={{ borderTop: '1px solid var(--hair)' }} className="pt-3">
+            <AppearanceControls />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const TopBar: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
@@ -44,6 +141,8 @@ export const TopBar: React.FC = () => {
   const tasks = useTaskStore((s) => s.tasks);
   const agentStatus = useTaskStore((s) => s.agentStatus);
 
+  const { host, isHarnessPanel, isDesktop, isDesktopBridgeAvailable } = useHost();
+
   const runningCount = Object.values(instances).filter(
     (i) =>
       i.status === 'ready' ||
@@ -59,22 +158,36 @@ export const TopBar: React.FC = () => {
   const aiConfigured = Boolean(config?.ai.hasApiKey || config?.ai.provider === 'codex-agent');
 
   return (
-    <header className="bl-topbar shrink-0 px-5 flex items-center justify-between gap-3 select-none z-30">
-      {/* 左：品牌 + 仓库选择 + 刷新 */}
+    <header
+      className={`bl-topbar shrink-0 flex items-center justify-between select-none z-30 ${
+        isHarnessPanel ? 'px-3 gap-2' : 'px-5 gap-3'
+      }`}
+      data-host={host}
+      data-compact={isHarnessPanel ? 'true' : undefined}
+      data-desktop-bridge={
+        isDesktop ? (isDesktopBridgeAvailable ? 'ready' : 'unavailable') : undefined
+      }
+    >
+      {/* 左：品牌（harness-panel 紧凑模式下隐藏）+ 仓库选择 + 刷新 */}
       <div className="flex items-center gap-2.5 min-w-0 shrink">
-        <button
-          type="button"
-          onClick={() => changeMode('tree')}
-          className="flex items-baseline gap-2 text-left transition-opacity hover:opacity-80 shrink-0"
-          title="返回分支树首页"
-        >
-          <span className="bl-brand-title">枝镜</span>
-          <span className="caps hidden xl:inline">BRANCHLENS</span>
-        </button>
+        {!isHarnessPanel && (
+          <>
+            <button
+              type="button"
+              onClick={() => changeMode('tree')}
+              className="flex items-baseline gap-2 text-left transition-opacity hover:opacity-80 shrink-0"
+              title="返回分支树首页"
+              data-testid="topbar-brand"
+            >
+              <span className="bl-brand-title">枝镜</span>
+              <span className="caps hidden xl:inline">BRANCHLENS</span>
+            </button>
 
-        <span style={{ color: 'var(--hair-strong)' }} className="shrink-0">
-          /
-        </span>
+            <span style={{ color: 'var(--hair-strong)' }} className="shrink-0">
+              /
+            </span>
+          </>
+        )}
 
         <RepoSwitcher repo={repo} config={config} onSelectRepo={selectRepo} />
 
@@ -100,7 +213,7 @@ export const TopBar: React.FC = () => {
         onModeChange={changeMode}
       />
 
-      {/* 右：瘦身收敛后的核心工具入口（Codex 状态 + 任务 + 日志 + 设置 + 外观菜单） */}
+      {/* 右：核心工具入口（harness-panel 紧凑模式下将日志与外观收敛至更多菜单） */}
       <div className="flex items-center gap-1.5 shrink-0">
         <CodexStatusPill
           agentStatus={agentStatus}
@@ -126,17 +239,19 @@ export const TopBar: React.FC = () => {
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={toggleLogs}
-          className="bl-pill-action inline-flex items-center text-[13px] font-medium whitespace-nowrap"
-          style={{ color: logOpen ? 'var(--accent)' : undefined }}
-        >
-          <span>日志</span>
-          {runningCount > 0 && (
-            <span className="bl-count-badge bl-count-badge-accent">{runningCount}</span>
-          )}
-        </button>
+        {!isHarnessPanel && (
+          <button
+            type="button"
+            onClick={toggleLogs}
+            className="bl-pill-action inline-flex items-center text-[13px] font-medium whitespace-nowrap"
+            style={{ color: logOpen ? 'var(--accent)' : undefined }}
+          >
+            <span>日志</span>
+            {runningCount > 0 && (
+              <span className="bl-count-badge bl-count-badge-accent">{runningCount}</span>
+            )}
+          </button>
+        )}
 
         <button
           type="button"
@@ -153,7 +268,15 @@ export const TopBar: React.FC = () => {
           )}
         </button>
 
-        <AppearanceMenu />
+        {isHarnessPanel ? (
+          <CompactMoreMenu
+            logOpen={logOpen}
+            runningCount={runningCount}
+            onToggleLogs={toggleLogs}
+          />
+        ) : (
+          <AppearanceMenu />
+        )}
       </div>
     </header>
   );

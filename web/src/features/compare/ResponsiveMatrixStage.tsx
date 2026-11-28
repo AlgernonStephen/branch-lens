@@ -24,6 +24,7 @@ import type {
   ResponsiveMatrixResult,
   ResponsiveViewportSpec,
 } from '../../types';
+import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
 
 const MATRIX_VIEWPORT_ORDER: ReadonlyArray<{ id: ViewportPreset['id']; label: string }> = [
   { id: 'mobile', label: '手机' },
@@ -92,6 +93,7 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
 }) => {
   const annotateProgress = useAnnotationStore((s) => s.annotateProgress);
   const setAnnotateProgress = useAnnotationStore((s) => s.setAnnotateProgress);
+  const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
 
   const routeOptions = useMemo(() => {
     const seen = new Map<string, { route: string; label: string }>();
@@ -373,6 +375,9 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 缺 Chrome 非阻塞降级提示 */}
+        {chromeMissing && <ChromeMissingBanner context="matrix" />}
 
         {/* 护栏提示或实时 SSE 进度 */}
         {guardrailReason && (

@@ -566,3 +566,46 @@
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* ==========================================================================
+   宿主自适应：harness-panel 紧凑顶栏（保障 ModeTabs 清晰不折行挤压）
+   ========================================================================== */
+.bl-topbar[data-host="harness-panel"],
+[data-host="harness-panel"] .bl-topbar {
+  height: 46px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"],
+[data-style="glass"][data-host="harness-panel"] .bl-topbar {
+  height: 52px;
+}
+
+.bl-topbar[data-host="harness-panel"] .bl-nav-tabs,
+[data-host="harness-panel"] .bl-nav-tabs {
+  gap: 16px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-nav-tabs,
+[data-style="glass"][data-host="harness-panel"] .bl-nav-tabs {
+  gap: 1px;
+  padding: 3px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-nav-tabs .sheet-tab,
+[data-style="glass"][data-host="harness-panel"] .bl-nav-tabs .sheet-tab {
+  padding: 5px 11px;
+  font-size: 13px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-pill-action,
+[data-style="glass"][data-host="harness-panel"] .bl-pill-action {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+[data-style="glass"] .bl-topbar[data-host="harness-panel"] .bl-icon-pill,
+[data-style="glass"][data-host="harness-panel"] .bl-icon-pill {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}

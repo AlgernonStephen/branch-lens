@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRepoStore, useUiStore, type SettingsTabId } from '../../stores';
+import { AboutTab } from './AboutTab';
 import { AgentSettingsTab, type AgentSettingsTabHandle } from './AgentSettingsTab';
 import { AiSettingsTab, type AiSettingsTabHandle } from './AiSettingsTab';
 import { EnvTab } from './EnvTab';
@@ -10,6 +11,7 @@ const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> = [
   { id: 'repo', label: '项目启动参数' },
   { id: 'agent', label: 'Agent（Codex）' },
   { id: 'env', label: '本机环境' },
+  { id: 'about', label: '关于' },
 ];
 
 export const SettingsModal: React.FC = () => {
@@ -101,7 +103,7 @@ export const SettingsModal: React.FC = () => {
       onClick={onClose}
     >
       <div
-        className="bl-modal w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden"
+        className="bl-modal w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
@@ -118,7 +120,10 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         {/* Tab */}
-        <div className="px-5 shrink-0 flex gap-6" style={{ borderBottom: '1px solid var(--hair)' }}>
+        <div
+          className="px-5 shrink-0 flex gap-5 overflow-x-auto"
+          style={{ borderBottom: '1px solid var(--hair)' }}
+        >
           {SETTINGS_TABS.map((item) => (
             <button
               key={item.id}
@@ -143,6 +148,7 @@ export const SettingsModal: React.FC = () => {
             <RepoSettingsTab ref={repoTabRef} open={open} hidden={tab !== 'repo'} config={config} />
             <AgentSettingsTab ref={agentTabRef} open={open} hidden={tab !== 'agent'} config={config} />
             <EnvTab hidden={tab !== 'env'} config={config} onCleanWorktrees={onCleanWorktrees} />
+            <AboutTab hidden={tab !== 'about'} config={config} />
           </div>
 
           <div
@@ -160,7 +166,7 @@ export const SettingsModal: React.FC = () => {
               <button type="button" onClick={onClose} className="sheet-btn">
                 关闭
               </button>
-              {tab !== 'env' && (
+              {tab !== 'env' && tab !== 'about' && (
                 <button type="submit" disabled={saving} className="sheet-btn sheet-btn-primary">
                   {saving ? '保存中…' : '保存配置'}
                 </button>

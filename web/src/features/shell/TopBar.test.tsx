@@ -90,6 +90,8 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       root.unmount();
     });
     container.remove();
+    window.history.replaceState({}, '', '/');
+    delete window.branchLensDesktop;
     globalThis.ResizeObserver = originalResizeObserver;
   });
 
@@ -267,5 +269,64 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     });
 
     expect(onRouteChange).toHaveBeenCalledWith('/design-review/room');
+  });
+
+  it('REQ-009 harness-panel 紧凑模式隐藏品牌字样并将日志与外观收敛至更多菜单，同时保留完整 ModeTabs', async () => {
+    window.history.replaceState({}, '', '/?host=harness-panel');
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const header = container.querySelector('header');
+    expect(header?.getAttribute('data-host')).toBe('harness-panel');
+    expect(header?.getAttribute('data-compact')).toBe('true');
+    expect(container.querySelector('[data-testid="topbar-brand"]')).toBeNull();
+    expect(container.textContent).not.toContain('BRANCHLENS');
+    expect(container.querySelector('[data-testid="appearance-trigger"]')).toBeNull();
+
+    // ModeTabs 4 个核心模式依然清晰完整展示
+    const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((t) => t.textContent?.trim());
+    expect(tabs).toEqual(['分支树', '实时对比', '红框批注', '开发历程']);
+
+    // 日志与外观收进更多菜单
+    const moreBtn = container.querySelector('[data-testid="compact-more-trigger"]') as HTMLButtonElement;
+    expect(moreBtn).not.toBeNull();
+    await act(async () => {
+      moreBtn.click();
+    });
+
+    const menu = container.querySelector('[role="menu"][aria-label="更多工具与外观设置"]')!;
+    expect(menu).not.toBeNull();
+    const sheetOpt = Array.from(menu.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('图纸纸墨'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      sheetOpt.click();
+    });
+    expect(useUiStore.getState().visualStyle).toBe('sheet');
+
+    const logBtn = Array.from(menu.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('运行日志'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      logBtn.click();
+    });
+    expect(useUiStore.getState().logOpen).toBe(true);
+    expect(container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it('REQ-009 desktop 宿主保留完整顶栏表现并透出桌面原生桥接状态', async () => {
+    window.history.replaceState({}, '', '/?host=desktop');
+    window.branchLensDesktop = { version: '1.0.0' };
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const header = container.querySelector('header');
+    expect(header?.getAttribute('data-host')).toBe('desktop');
+    expect(header?.getAttribute('data-compact')).toBeNull();
+    expect(header?.getAttribute('data-desktop-bridge')).toBe('ready');
+    expect(container.querySelector('[data-testid="topbar-brand"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="appearance-trigger"]')).not.toBeNull();
   });
 });

@@ -1,7 +1,18 @@
-import type { AgentConfig, AiConfigInput, AppConfigResponse, RepoOverrideConfig } from '../types';
+import type {
+  AgentConfig,
+  AiConfigInput,
+  AppConfigResponse,
+  DoctorResponse,
+  HealthResponse,
+  RepoOverrideConfig,
+} from '../types';
 import { request } from './client';
 
 export const configApi = {
+  getHealth: () => request<HealthResponse>('/api/health'),
+
+  getDoctor: () => request<DoctorResponse>('/api/doctor'),
+
   getConfig: () => request<AppConfigResponse>('/api/config'),
 
   updateConfig: (body: {

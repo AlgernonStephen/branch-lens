@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FileText, Sparkles } from 'lucide-react';
-import type { CodeDiffDisplayMode } from '../../stores';
+import { useRepoStore, type CodeDiffDisplayMode } from '../../stores';
 import type {
   AnnotatedRegion,
   AnnotationResult,
@@ -9,6 +9,7 @@ import type {
   CompareTargetsResponse,
   PrDraftRequest,
 } from '../../types';
+import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
 import { RouteBar } from '../shell/RouteBar';
 import { AnnotatorCanvas } from './AnnotatorCanvas';
 import { AnnotatorSidebar } from './AnnotatorSidebar';
@@ -75,6 +76,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   const [draggingSlider, setDraggingSlider] = useState(false);
   const [rightTab, setRightTab] = useState<'regions' | 'files'>('regions');
   const stageRef = useRef<HTMLDivElement>(null);
+  const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
 
   useEffect(() => {
     if (result && result.regions.length > 0) {
@@ -271,6 +273,9 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           </div>
         )}
       </div>
+
+      {/* 缺 Chrome 非阻塞降级提示 */}
+      {chromeMissing && <ChromeMissingBanner context="annotate" variant="bar" />}
 
       {/* 无明显视觉差异但存在后端变动时的引导横幅 */}
       {showNoVisualDiffBanner && (

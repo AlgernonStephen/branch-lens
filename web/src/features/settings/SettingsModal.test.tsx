@@ -47,6 +47,35 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(api, 'getDoctor').mockResolvedValue({
+      platform: 'darwin',
+      version: '0.2.0',
+      cwd: '/tmp/demo',
+      cwdIsGitRepo: true,
+      cwdRepoPath: '/tmp/demo',
+      activeRepoPath: '/tmp/demo',
+      checks: [
+        { id: 'node', status: 'ok', detail: 'Node.js 22.14.0' },
+        { id: 'git', status: 'ok', detail: 'git version 2.47.0' },
+        { id: 'packageManager', status: 'ok', detail: 'npm 10.9.0' },
+        { id: 'chrome', status: 'ok', detail: '已找到浏览器' },
+        { id: 'codex', status: 'warn', detail: '未找到 Codex CLI', fixCommand: 'npm i -g @openai/codex' },
+        { id: 'ai', status: 'ok', detail: 'AI 已配置，当前服务为 gemini。' },
+        { id: 'repo', status: 'ok', detail: '当前仓库为 /tmp/demo' },
+      ],
+    });
+    vi.spyOn(api, 'getHealth').mockResolvedValue({
+      ok: true,
+      name: 'branch-lens',
+      version: '0.2.0',
+      pid: 24680,
+      port: 4950,
+      startedAt: '2026-11-28T00:00:00.000Z',
+      dataHome: '/Users/dev/.branch-lens',
+      activeRepoPath: '/tmp/demo',
+      apiLevel: 1,
+      host: 'browser',
+    });
     vi.spyOn(api, 'getCodexSessions').mockResolvedValue({
       available: true,
       codexHome: '/tmp/.codex',
@@ -646,6 +675,134 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
           codexSessionTitle: '',
         }),
       }),
+    );
+  });
+
+  it('REQ-009 本机环境 Tab 集成 7 项自检清单与复检，且隐藏底部保存配置按钮', async () => {
+    const doctorSpy = vi.spyOn(api, 'getDoctor');
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const envTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '本机环境',
+    )!;
+    await act(async () => {
+      envTabBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(doctorSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('button[type="submit"]')).toBeNull();
+    const envSection = container.querySelector('[data-settings-tab="env"]')!;
+    expect(envSection.querySelectorAll('[data-doctor-check]')).toHaveLength(7);
+
+    // 快捷跳转到 Agent 设置 Tab
+    const jumpAgentBtn = envSection.querySelector('[data-doctor-settings="agent"]') as HTMLButtonElement;
+    expect(jumpAgentBtn).not.toBeNull();
+    await act(async () => {
+      jumpAgentBtn.click();
+    });
+    expect(useUiStore.getState().settingsTab).toBe('agent');
+    expect(container.querySelector('button[type="submit"]')).not.toBeNull();
+  });
+
+  it('REQ-009 新增「关于」Tab 展示版本/数据目录/端口/宿主、隐藏保存按钮，并完整处理 npm 更新检查各状态', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ version: '0.3.0' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ version: '0.2.0' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+      .mockRejectedValueOnce(new Error('network offline'));
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const aboutTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '关于',
+    )!;
+    expect(aboutTabBtn).toBeDefined();
+
+    await act(async () => {
+      aboutTabBtn.click();
+      await Promise.resolve();
+    });
+
+    // 关于 Tab 不显示「保存配置」按钮
+    expect(container.querySelector('button[type="submit"]')).toBeNull();
+    expect(container.querySelector('[data-testid="about-field-version"]')?.textContent).toContain('v0.2.0');
+    expect(container.querySelector('[data-testid="about-field-port"]')?.textContent).toContain('4950');
+    expect(container.querySelector('[data-testid="about-field-host"]')?.textContent).toContain('browser');
+    expect(container.querySelector('[data-testid="about-field-data-home"]')?.textContent).toContain(
+      '/Users/dev/.branch-lens',
+    );
+
+    const checkBtn = container.querySelector('[data-testid="about-check-update-btn"]') as HTMLButtonElement;
+
+    // 1. 发现新版本 0.3.0 + 复制 npx branch-lens@latest
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://registry.npmjs.org/branch-lens/latest',
+      expect.objectContaining({ headers: { Accept: 'application/json' } }),
+    );
+    const statusBox = container.querySelector('[data-testid="about-update-status"]')!;
+    expect(statusBox.textContent).toContain('发现新版本 v0.3.0');
+    expect(statusBox.textContent).toContain('npx branch-lens@latest');
+
+    const copyUpgradeBtn = container.querySelector(
+      '[data-testid="about-copy-upgrade-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      copyUpgradeBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('npx branch-lens@latest');
+    expect(copyUpgradeBtn.textContent).toContain('已复制');
+
+    // 2. 已是最新版本 0.2.0
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain(
+      '当前已是最新版本',
+    );
+
+    // 3. 404 未发布友好提示
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain('404');
+
+    // 4. 离线/网络异常友好提示
+    await act(async () => {
+      checkBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain(
+      '无法连接 npm 仓库',
     );
   });
 });

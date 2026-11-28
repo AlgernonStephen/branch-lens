@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { useUiStore, type VisualStyle } from '../../stores';
+import { useRepoStore, useUiStore, type VisualStyle } from '../../stores';
 import type { AgentTask, BranchNode, CommitBrief, PreviewInstance } from '../../types';
+import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
 import { TreeDock } from './TreeDock';
 import { SHOW_THUMBS_STORAGE_KEY, TreeToolbar } from './TreeToolbar';
 import { TrunkSpine } from './TrunkSpine';
@@ -86,6 +87,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
 
   const [keyword, setKeyword] = useState('');
   const [expandedAnalysis, setExpandedAnalysis] = useState<Record<string, boolean>>({});
+  const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
   const setStaleBranchesOpen = useUiStore((s) => s.setStaleBranchesOpen);
   const requestDeleteBranch = useUiStore((s) => s.requestDeleteBranch);
   const [showThumbs, setShowThumbs] = useState<boolean>(() => {
@@ -179,6 +181,8 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
             cleaning={cleaning}
             onOpenStaleBranches={handleOpenStaleBranches}
           />
+
+          {chromeMissing && <ChromeMissingBanner context="tree" className="mb-6" />}
 
           {(snapshotProgress || analysisProgress) && (
             <div className="mb-6 text-center mono text-xs font-medium space-y-1" style={{ color: 'var(--accent)' }}>

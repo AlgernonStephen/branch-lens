@@ -2,7 +2,7 @@ import type { RepoTreeResponse } from '../types';
 
 export type WorkspaceMode = 'tree' | 'compare' | 'annotate' | 'chronicle';
 export type VisualStyle = 'glass' | 'sheet';
-export type SettingsTabId = 'ai' | 'agent' | 'repo' | 'env';
+export type SettingsTabId = 'ai' | 'agent' | 'repo' | 'env' | 'about';
 
 export interface ViewportPreset {
   id: 'auto' | 'desktop' | 'laptop' | 'tablet' | 'mobile';

@@ -9,6 +9,9 @@ const LazyAiAnnotator = React.lazy(() =>
 const LazyChronicleStage = React.lazy(() =>
   import('../features/chronicle/ChronicleStage').then((m) => ({ default: m.ChronicleStage })),
 );
+const LazyWelcomeDoctorView = React.lazy(() =>
+  import('../features/doctor/WelcomeDoctorView').then((m) => ({ default: m.WelcomeDoctorView })),
+);
 import {
   useAnalysisStore,
   useAnnotationStore,
@@ -20,81 +23,20 @@ import {
   useUiStore,
 } from '../stores';
 
-export const EmptyRepoView: React.FC = () => {
-  const config = useRepoStore((s) => s.config);
-  const selectRepo = useRepoStore((s) => s.selectRepo);
-  const initRepoInput = useUiStore((s) => s.initRepoInput);
-  const setInitRepoInput = useUiStore((s) => s.setInitRepoInput);
-
-  return (
-    <div className="flex-1 flex items-center justify-center p-8 relative z-10">
-      <div className="bl-empty-card w-full max-w-lg">
-        <div className="caps mb-2">BRANCHLENS · 前端多分支视觉校图工作台</div>
-        <h1 className="text-[32px] font-semibold tracking-tight leading-tight">
-          打开一个前端仓库
-        </h1>
-        <p className="text-xs leading-relaxed mt-3 mb-6" style={{ color: 'var(--muted)' }}>
-          输入本地 Vite Git 仓库绝对路径，即可在居中分支树中挑选任意两个版本开启全屏对比与红框批注。
-        </p>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (initRepoInput.trim()) void selectRepo(initRepoInput.trim());
-          }}
-          className="flex items-end gap-3 mb-8"
-        >
-          <input
-            type="text"
-            value={initRepoInput}
-            onChange={(e) => setInitRepoInput(e.target.value)}
-            placeholder="/Users/you/my-vite-app"
-            className="sheet-input flex-1 h-9 text-xs mono"
-          />
-          <button
-            type="submit"
-            disabled={!initRepoInput.trim()}
-            className="sheet-btn sheet-btn-primary"
-          >
-            打开 →
-          </button>
-        </form>
-
-        {config && config.recentRepos.length > 0 && (
-          <div>
-            <div className="caps mb-2">最近打开</div>
-            <div style={{ borderTop: '1px solid var(--hair)' }}>
-              {config.recentRepos.slice(0, 5).map((item, idx) => (
-                <button
-                  key={item.path}
-                  type="button"
-                  onClick={() => void selectRepo(item.path)}
-                  className="w-full text-left py-2.5 flex items-baseline justify-between gap-4 group"
-                  style={{ borderBottom: '1px solid var(--hair)' }}
-                >
-                  <div className="flex items-baseline gap-3 min-w-0">
-                    <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <span className="text-sm font-medium group-hover:underline underline-offset-4 truncate">
-                      {item.name}
-                    </span>
-                  </div>
-                  <span
-                    className="mono text-[11px] truncate max-w-[240px]"
-                    style={{ color: 'var(--faint)' }}
-                  >
-                    {item.path}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+export const EmptyRepoView: React.FC = () => (
+  <Suspense
+    fallback={
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 relative z-10">
+        <div className="bl-spinner" />
+        <span className="text-xs" style={{ color: 'var(--muted)' }}>
+          正在检查本机环境…
+        </span>
       </div>
-    </div>
-  );
-};
+    }
+  >
+    <LazyWelcomeDoctorView />
+  </Suspense>
+);
 
 export const BranchTreeContainer: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
