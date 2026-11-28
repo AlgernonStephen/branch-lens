@@ -2,10 +2,18 @@
 
 在同一个工作台查看 Git 分支、并排预览页面、核对代码和视觉差异，并把批注交给 Codex 或其他支持 MCP 的开发助手。
 
-![枝镜分支图谱](docs/images/branch-tree.png)
-![枝镜双预览与视觉批注](docs/images/visual-review.png)
+![枝镜分支图谱](https://github.com/Darlinginthe02/branch-lens/raw/main/docs/images/branch-tree.png)
+![枝镜双预览与视觉批注](https://github.com/Darlinginthe02/branch-lens/raw/main/docs/images/visual-review.png)
 
-## 快速开始
+## 安装与启动
+
+| 形态 | 启动方式 |
+| --- | --- |
+| 浏览器工作台 | 在 Git 仓库中运行 `npx branch-lens`。 |
+| DeepSeek Harness 插件 | 安装 [`branch-lens-dsh`](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/dsh-plugin#readme)，在 DSH 顶部打开枝镜全窗口工作台。 |
+| Electron 桌面客户端 | 在 [GitHub Releases](https://github.com/Darlinginthe02/branch-lens/releases) 查找安装包，或按[桌面端指南](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/desktop#readme)从源码构建。 |
+
+### 终端快速开始
 
 在装有 Node.js 20 或更新版本及 Git 的终端中，进入要评审的仓库并运行：
 
@@ -28,7 +36,9 @@ npx branch-lens --help
 - **分支图谱与代码差异** · 查看本地分支、提交和变更文件。按改动页直达对应预览，纯后端改动可以直接查看逐文件差异和解读。
 - **双预览与视觉评审** · 并排运行两个分支，在页面中点选元素、对比像素、检查响应式断点，并导出带视觉证据的 PR 草稿。
 - **Codex 任务** · 从批注创建任务，审核计划，追踪执行与视觉验收，也可以为同一目标比较多个方案。
-- **开发历程** · 将 Git 提交、枝镜任务和开发助手提交的交付说明串起来，从每个环节追溯代码或原始说明。
+- **开发历程** · 在可平移和缩放的画布上串联 Git 提交、枝镜任务和交付说明，支持「按分支」「按对话需求」「完整提交」三种视图。配置 AI 后，三种视图都能在后台生成通俗中文标题和摘要，原始记录可在详情抽屉追溯。抽屉打开时画布会自动避让，按 `/` 可搜索定位节点，点击 `?` 可查看画布快捷键。
+
+在 [更新日志](https://github.com/Darlinginthe02/branch-lens/blob/main/CHANGELOG.md) 查看版本变化，在 [GitHub Issues](https://github.com/Darlinginthe02/branch-lens/issues) 反馈问题。
 
 ## 连接开发助手
 
@@ -125,4 +135,4 @@ try {
 
 ## English Overview
 
-BranchLens is a local Git branch review workspace for frontend teams. Browse branch history, compare two live previews, inspect code and visual changes, and hand off review notes to Codex or another MCP client. Run `npx branch-lens` in a Git repository with Node.js 20+ to get started. Use `npx branch-lens doctor` to inspect your setup, `branch-lens/launcher` for programmatic startup, and the optional `branch-lens/vite` plugin for precise JSX/TSX source locations.
+BranchLens is a local Git branch review workspace for frontend teams. Compare two live previews, inspect code and visual changes, and hand off review notes to Codex or another MCP client. Explore project history by branch, conversation requirement, or commit. Run `npx branch-lens` in a Git repository with Node.js 20+, install `branch-lens-dsh` in DeepSeek Harness, or use the Electron desktop app.

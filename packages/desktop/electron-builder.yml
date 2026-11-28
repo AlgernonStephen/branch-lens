@@ -19,6 +19,8 @@ extraResources:
     to: prompts
   - from: ../../dist/cli.js
     to: cli.js
+  - from: ../../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
   - from: dist/runtime
     to: .
     filter:
@@ -57,5 +59,5 @@ nsis:
 publish: null
 # publish:
 #   provider: github
-#   owner: branch-lens
+#   owner: Darlinginthe02
 #   repo: branch-lens

@@ -10,11 +10,12 @@ import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { tsImport } from 'tsx/esm/api';
 
+const { APP_VERSION } = await tsImport('../../../server/version.ts', import.meta.url);
 const { isTrustedHostHeader, registerWebProxy } = await tsImport('../src/webProxy.ts', import.meta.url);
 const { getLocalDshOrigin } = await tsImport('../src/config.ts', import.meta.url);
 const hostPort = 3080;
 const host = `127.0.0.1:${hostPort}`;
-const health = { port: 4950, activeRepoPath: null, version: '0.2.0' };
+const health = { port: 4950, activeRepoPath: null, version: APP_VERSION };
 const blocked = { error: '禁止通过 Web 代理访问 MCP 接口' };
 
 test('Host 校验采用完整 authority 并限制本机端口', () => {

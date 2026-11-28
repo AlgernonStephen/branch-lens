@@ -1,9 +1,16 @@
 {
   "name": "branch-lens-dsh",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "DeepSeek Harness 的 BranchLens（枝镜）连接插件",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Darlinginthe02/branch-lens.git",
+    "directory": "packages/dsh-plugin"
+  },
+  "homepage": "https://github.com/Darlinginthe02/branch-lens/tree/main/packages/dsh-plugin#readme",
+  "bugs": { "url": "https://github.com/Darlinginthe02/branch-lens/issues" },
   "main": "./dist/index.js",
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
@@ -24,6 +31,7 @@
     "./package.json": "./package.json"
   },
   "files": ["dist/**", "cordis.patch.yml", "README.md", "LICENSE"],
+  "publishConfig": { "access": "public" },
   "engines": { "node": ">=20" },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -33,7 +41,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0",
-    "branch-lens": "^0.2.0"
+    "branch-lens": "^0.3.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.1.0",

@@ -1,10 +1,17 @@
 {
   "name": "branch-lens-desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "BranchLens（枝镜）桌面客户端",
   "author": "BranchLens Contributors",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Darlinginthe02/branch-lens.git",
+    "directory": "packages/desktop"
+  },
+  "homepage": "https://github.com/Darlinginthe02/branch-lens/tree/main/packages/desktop#readme",
+  "bugs": { "url": "https://github.com/Darlinginthe02/branch-lens/issues" },
   "type": "module",
   "main": "dist/main.js",
   "scripts": {

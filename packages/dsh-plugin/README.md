@@ -2,19 +2,28 @@
 
 在 DeepSeek Harness（DSH）里打开全窗口枝镜工作台，使用分支对比、视觉预览和开发历程，并从对话生成本机面板链接。
 
+枝镜还提供 `npx branch-lens` 浏览器工作台和 [Electron 桌面客户端](https://github.com/Darlinginthe02/branch-lens/tree/main/packages/desktop#readme)。完整功能见 [BranchLens 仓库](https://github.com/Darlinginthe02/branch-lens)。
+
 ## 安装
 
-使用 Node.js 20 或更高版本。仓库检出后，在 BranchLens 根目录安装工作空间并构建主包与插件。以下命令安装到已有的 DSH Web 配置档 `web`，使用自定义配置档时替换该名称。
+使用 Node.js 20 或更高版本。以下命令将 npm 插件安装到已有的 DSH Web 配置档 `web`。使用自定义配置档时替换该名称，使用默认配置档时省略 `--profile web`。
 
 ```sh
-npm i
+dsh plugin --profile web add branch-lens-dsh
+dsh --profile web
+```
+
+### 从源码安装
+
+在 BranchLens 仓库根目录运行以下命令。
+
+```sh
+npm ci
 npm run build
 npm --workspace branch-lens-dsh run build
 dsh plugin --profile web add ./packages/dsh-plugin
 dsh --profile web
 ```
-
-插件发布后，可按包名安装。使用名为 `web` 的配置档时，执行 `dsh plugin --profile web add branch-lens-dsh`。使用默认配置档时，执行 `dsh plugin add branch-lens-dsh`。
 
 也可以在 DSH 已能解析 `branch-lens-dsh`、且配置档尚未应用该 Bundle 时，用启动参数临时应用同一份补丁。补丁启用 `ui-sidebar-browser` 并挂载主机插件。
 
@@ -26,7 +35,9 @@ dsh web --patch ./packages/dsh-plugin/cordis.patch.yml
 
 启用插件并打开 DSH 后，窗口顶部会出现「对话 | 枝镜」。点击「枝镜」打开工作台，点击「对话」返回会话。切回枝镜时会保留原页面和画布位置，也可按 `Alt+Shift+B` 切换。
 
-拖动「⋮⋮」可移动入口并记住位置，双击复位，聚焦后可用方向键微调。默认位置会自动避让 `dsh-synapse` 的入口。打开枝镜时，以及工作台展开后切换会话或工作区时，枝镜会尝试同步到 DSH 当前目录。当前目录不是 Git 仓库时保留枝镜已打开的仓库。
+拖动「⋮⋮」可移动入口并记住位置，双击复位，聚焦后可用方向键微调。枝镜可与 `dsh-synapse` 同时安装，入口自动避让，从枝镜切换到会话地图或切回时只显示当前选中的工作台。打开枝镜时，以及工作台展开后切换会话或工作区时，枝镜会尝试同步到 DSH 当前目录。当前目录不是 Git 仓库时保留枝镜已打开的仓库。
+
+开发历程支持在画布上按分支、按对话需求或按完整提交浏览。配置 AI 后，各视图在后台补充通俗中文标题与摘要，详情抽屉保留原始记录，打开时画布会自动避让。按 `/` 搜索定位节点，点击 `?` 查看快捷键。
 
 ## 配置
 
@@ -91,7 +102,7 @@ DSH、浏览器版与 CLI 使用同一 `BRANCH_LENS_HOME` 时复用健康的枝�
 
 枝镜仅监听 `127.0.0.1`。全窗口工作台使用 DSH 同源地址 `/branch-lens/?host=harness-page`。代理实时转发资源、API 和 SSE，并将 HTML 的嵌入策略设为 `frame-ancestors 'self'`。复用已启动的枝镜实例时，同源工作台也使用这条代理路径。冷启动时，插件会将已绑定的合法本机 DSH HTTP 来源加入枝镜预览的嵌入来源。
 
-同源代理拦截 MCP 路径与路径穿越。MCP stdio 使用数据目录中的令牌连接枝镜原有鉴权端点。部署时，`host=harness-page` 的前端构建需支持相对静态资源、`/branch-lens` 下的 API 和 SSE 前缀，以及 DSH 顶部入口的留白。
+同源代理拦截 MCP 路径与路径穿越。MCP stdio 使用数据目录中的令牌连接枝镜的鉴权端点。
 
 ## 验证
 

@@ -13,12 +13,13 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const root = await realpath(fileURLToPath(new URL('..', import.meta.url)));
 const offline = process.argv[2] === '--offline';
 assert.ok(process.argv.length === (offline ? 3 : 2), '用法：npm run smoke:pack [-- --offline]');
-const version = '0.2.0';
+const version = '0.3.0';
 const nodeArgs = ['--preserve-symlinks', '--no-global-search-paths'];
 const tools = ['list_tasks', 'get_task', 'get_annotation', 'capture_preview', 'compare_visual',
     'report_progress', 'complete_task', 'submit_branch_report', 'submit_project_chronicle'];
-const required = ['package.json', 'README.md', 'CHANGELOG.md', 'LICENSE', 'dist/cli.js', 'dist/launcher.js',
-    'dist/launcher.d.ts', 'dist/vite.js', 'dist/vite.d.ts', 'dist/web/index.html', 'dist/prompts/context.md'];
+const docs = ['README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md'];
+const required = ['package.json', ...docs, 'dist/cli.js', 'dist/launcher.js', 'dist/launcher.d.ts',
+    'dist/vite.js', 'dist/vite.d.ts', 'dist/web/index.html', 'dist/prompts/context.md'];
 const checkIds = ['node', 'git', 'packageManager', 'chrome', 'codex', 'ai', 'repo'];
 
 function run(command, args, options = {}) {
@@ -184,7 +185,9 @@ try {
     const entries = run('tar', ['-tzf', tarball]).split(/\r?\n/);
     for (const file of required) assert.ok(entries.includes(`package/${file}`), `包内缺少 ${file}`);
     for (const entry of entries) {
-        assert.ok(/^package\/(?:dist\/|package\.json$|README\.md$|CHANGELOG\.md$|LICENSE$)/.test(entry), `包内含有未授权文件 ${entry}`);
+        const file = entry.slice('package/'.length);
+        assert.ok(entry.startsWith('package/') && (file.startsWith('dist/') || file === 'package.json' || docs.includes(file)),
+            `包内含有未授权文件 ${entry}`);
         assert.ok(!/\/(?:server|test|tests|__tests__|\.supervision|scripts)\/|\/web\/src\//.test(entry), `包内含有源码或测试目录 ${entry}`);
     }
     run('tar', ['-xzf', tarball, '-C', temp]);
@@ -222,7 +225,7 @@ try {
         assert.equal(typeof connectOrStart, 'function');
         assert.equal(rootEntry, connectOrStart);
         assert.equal(subpathEntry, connectOrStart);
-        assert.equal(APP_VERSION, '0.2.0');
+        assert.equal(APP_VERSION, ${JSON.stringify(version)});
         assert.equal(API_LEVEL, 1);
         assert.throws(() => transformJsxSource('<div />', 'src/view.jsx'), /npm i -D typescript/);
     `], { env, cwd: unpacked });

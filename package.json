@@ -1,6 +1,6 @@
 {
   "name": "branch-lens",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "BranchLens（枝镜）— 面向 Vite 前端开发的全中文多分支可视化对比与 AI 视觉批注工作台",
   "type": "module",
   "workspaces": [
@@ -20,9 +20,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/branch-lens/branch-lens.git"
+    "url": "git+https://github.com/Darlinginthe02/branch-lens.git"
   },
-  "homepage": "https://github.com/branch-lens/branch-lens#readme",
+  "homepage": "https://github.com/Darlinginthe02/branch-lens#readme",
+  "bugs": {
+    "url": "https://github.com/Darlinginthe02/branch-lens/issues"
+  },
   "main": "./dist/launcher.js",
   "types": "./dist/launcher.d.ts",
   "bin": {
@@ -32,7 +35,8 @@
     "dist/**",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "exports": {
     ".": {

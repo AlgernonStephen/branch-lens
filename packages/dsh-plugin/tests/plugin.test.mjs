@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Context } from '@deepseek-ai/cordis';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { API_LEVEL, connectOrStartDetached, probeHealthyRuntime, resolveBranchLensCliPath } from 'branch-lens/launcher';
+import { API_LEVEL, APP_VERSION, connectOrStartDetached, probeHealthyRuntime, resolveBranchLensCliPath } from 'branch-lens/launcher';
 import * as plugin from 'branch-lens-dsh';
 
 test('配置默认值、端口、工具加载模式和嵌入来源', () => {
@@ -287,7 +287,7 @@ test('真实 Cordis、独立枝镜、MCP stdio、面板命令与插件卸载联�
             transport: 'stdio', command: process.execPath, args: [resolveBranchLensCliPath(), 'mcp'],
             env: { BRANCH_LENS_HOME: dataHome }, toolLoading: 'on-demand'
         });
-        client = new Client({ name: 'branch-lens-dsh-test', version: '0.2.0' });
+        client = new Client({ name: 'branch-lens-dsh-test', version: APP_VERSION });
         await client.connect(new StdioClientTransport({
             command: registration.command, args: registration.args, env: registration.env, cwd: repo
         }));
