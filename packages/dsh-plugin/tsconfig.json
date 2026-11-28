@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "branch-lens/launcher": ["../../server/launcher.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "tsup.config.ts", "../../server/**/*.d.ts"]
+}

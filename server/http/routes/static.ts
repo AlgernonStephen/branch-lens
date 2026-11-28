@@ -37,6 +37,9 @@ export function register(app: Hono, ctx: AppContext): void {
             }
             const data = await fs.readFile(file);
             const ext = path.extname(file);
+            if (ext === '.html') {
+                c.header('Content-Security-Policy', ["frame-ancestors 'self'", ...ctx.allowedParentOrigins].join(' '));
+            }
             return c.body(data, 200, { 'Content-Type': ({
                     '.html': 'text/html; charset=utf-8',
                     '.js': 'text/javascript',

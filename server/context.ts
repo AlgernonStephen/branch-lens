@@ -92,6 +92,7 @@ export interface AppContextOptions {
 
 export interface AppContext {
     serverPort: number;
+    allowedParentOrigins: readonly string[];
     host: BranchLensHost;
     startedAt: string;
     cwd: string;
@@ -404,6 +405,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
 
     return {
         serverPort,
+        allowedParentOrigins,
         host: options.host ?? 'browser',
         startedAt: options.startedAt ?? new Date().toISOString(),
         cwd: options.cwd ?? process.cwd(),

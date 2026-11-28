@@ -1,0 +1,35 @@
+{
+  "name": "branch-lens-dsh",
+  "version": "0.2.0",
+  "description": "DeepSeek Harness 的 BranchLens（枝镜）连接插件",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./client": { "types": "./dist/client.d.ts", "import": "./dist/client.js" },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist/**", "cordis.patch.yml", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsup",
+    "pretest": "npm --prefix ../.. run build && npm run build",
+    "test": "node --test --test-timeout=60000 tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "branch-lens": "^0.2.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.3"
+  }
+}

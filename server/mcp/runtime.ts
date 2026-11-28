@@ -16,8 +16,8 @@ export interface RuntimeInfo {
 
 export const MCP_SERVER_NOT_RUNNING_ERROR = '请先启动 BranchLens';
 
-export function runtimeFilePath(): string {
-    return path.join(dataHome(), 'runtime.json');
+export function runtimeFilePath(home = dataHome()): string {
+    return path.join(home, 'runtime.json');
 }
 
 export function generateMcpToken(): string {
@@ -71,8 +71,8 @@ export async function writeRuntimeInfo(info: RuntimeInfo): Promise<string> {
     return file;
 }
 
-export async function removeRuntimeInfo(expectedPid?: number): Promise<void> {
-    const file = runtimeFilePath();
+export async function removeRuntimeInfo(expectedPid?: number, home?: string): Promise<void> {
+    const file = runtimeFilePath(home);
     if (expectedPid !== undefined) {
         try {
             const raw = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<RuntimeInfo> | null;
@@ -93,8 +93,9 @@ export async function removeRuntimeInfo(expectedPid?: number): Promise<void> {
 export async function readLiveRuntimeInfo(opts: {
     checkPid?: (pid: number) => boolean;
     cleanupStale?: boolean;
+    dataHome?: string;
 } = {}): Promise<RuntimeInfo | null> {
-    const file = runtimeFilePath();
+    const file = runtimeFilePath(opts.dataHome);
     let parsed: unknown;
     try {
         parsed = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -102,7 +103,7 @@ export async function readLiveRuntimeInfo(opts: {
     catch (error) {
         if (opts.cleanupStale && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
             if (!(error instanceof SyntaxError)) throw error;
-            await removeRuntimeInfo();
+            await removeRuntimeInfo(undefined, opts.dataHome);
         }
         return null;
     }
@@ -119,12 +120,12 @@ export async function readLiveRuntimeInfo(opts: {
         || !obj.token
         || (opts.cleanupStale && (typeof obj.startedAt !== 'string' || !obj.startedAt))
     ) {
-        if (opts.cleanupStale) await removeRuntimeInfo();
+        if (opts.cleanupStale) await removeRuntimeInfo(undefined, opts.dataHome);
         return null;
     }
     const checkPid = opts.checkPid ?? isProcessAlive;
     if (!checkPid(obj.pid)) {
-        if (opts.cleanupStale) await removeRuntimeInfo(obj.pid);
+        if (opts.cleanupStale) await removeRuntimeInfo(obj.pid, opts.dataHome);
         return null;
     }
     return {
