@@ -255,6 +255,48 @@ test('独立启动用退出码报告 CLI 提前失败并隔离环境变量', { t
     assert.equal(process.env.BRANCH_LENS_HOME, home);
 });
 
+test('独立启动在 Electron 下为 CLI 设置 Node 模式，普通 Node 下保留变量缺省状态', async t => {
+    const home = await tempHome(t);
+    const cliPath = path.join(home, 'record-launch.mjs');
+    const launchFile = path.join(home, 'launch.json');
+    await writeFile(cliPath, `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(launchFile)}, JSON.stringify({
+    args: process.argv.slice(2), runAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null
+}));
+process.exit(17);
+`);
+
+    const electron = Object.getOwnPropertyDescriptor(process.versions, 'electron');
+    const runAsNode = process.env.ELECTRON_RUN_AS_NODE;
+    t.after(() => {
+        if (electron) Object.defineProperty(process.versions, 'electron', electron);
+        else delete process.versions.electron;
+        if (runAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+        else process.env.ELECTRON_RUN_AS_NODE = runAsNode;
+    });
+
+    async function assertLaunch(expectedRunAsNode: string | null) {
+        await assert.rejects(connectOrStartDetached({ cliPath, cwd: home, host: 'harness-panel' }),
+            /守护进程在就绪前退出.*退出码 17/);
+        assert.deepEqual(JSON.parse(await readFile(launchFile, 'utf8')), {
+            args: ['--port', '4950', '--no-open', '--host=harness-panel'], runAsNode: expectedRunAsNode
+        });
+    }
+
+    delete process.versions.electron;
+    delete process.env.ELECTRON_RUN_AS_NODE;
+    await assertLaunch(null);
+
+    Object.defineProperty(process.versions, 'electron', { value: '1.0.0', configurable: true });
+    await assertLaunch('1');
+    assert.equal(process.env.ELECTRON_RUN_AS_NODE, undefined);
+
+    delete process.versions.electron;
+    process.env.ELECTRON_RUN_AS_NODE = '0';
+    await assertLaunch('1');
+    assert.equal(process.env.ELECTRON_RUN_AS_NODE, '0');
+});
+
 test('面板链接只写入白名单查询项，保留分支名和站内路由的原值', () => {
     const link = new URL(buildBranchLensUrl('http://127.0.0.1:4950/?token=hidden#old', {
         host: 'harness-panel', mode: 'compare', surface: 'code', codeDiffMode: 'plain',

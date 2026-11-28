@@ -50,7 +50,12 @@ export async function apply(ctx: HostContext, config: Config) {
             transport: 'stdio',
             command: process.execPath,
             args: [resolveBranchLensCliPath(), 'mcp'],
-            env: { BRANCH_LENS_HOME: settings.dataHome },
+            env: {
+                BRANCH_LENS_HOME: settings.dataHome,
+                // DSH 会清洗继承的环境，Electron 的 Node 模式须显式传入。
+                ...(process.versions.electron || process.env.ELECTRON_RUN_AS_NODE !== undefined
+                    ? { ELECTRON_RUN_AS_NODE: '1' } : {})
+            },
             toolLoading: settings.mcpToolLoading
         }), '注册 BranchLens MCP');
     });

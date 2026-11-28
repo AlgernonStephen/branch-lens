@@ -101,6 +101,45 @@ async function waitFor(predicate, message) {
 
 const invoke = (command, rawInput = '') => command.handler({ rawInput, signal: new AbortController().signal });
 
+test('MCP 注册显式传入 Electron Node 模式，普通 Node 下只传入数据目录', async t => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-mcp-env-'));
+    const electron = Object.getOwnPropertyDescriptor(process.versions, 'electron');
+    const runAsNode = process.env.ELECTRON_RUN_AS_NODE;
+    t.after(async () => {
+        if (electron) Object.defineProperty(process.versions, 'electron', electron);
+        else delete process.versions.electron;
+        if (runAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+        else process.env.ELECTRON_RUN_AS_NODE = runAsNode;
+        await rm(home, { recursive: true, force: true });
+    });
+
+    async function assertRegistration(env) {
+        const ctx = new Context();
+        const { mcpManager } = mockRegistries(ctx, ['mcpManager']);
+        try {
+            await ctx.plugin(plugin, { autoStart: false, dataHome: home });
+            await waitFor(() => mcpManager.has('branch-lens'), 'MCP 未注册');
+            assert.deepEqual(mcpManager.get('branch-lens'), {
+                transport: 'stdio', command: process.execPath, args: [resolveBranchLensCliPath(), 'mcp'],
+                env: { BRANCH_LENS_HOME: home, ...env }, toolLoading: 'eager'
+            });
+        } finally {
+            await ctx.fiber.dispose();
+        }
+    }
+
+    delete process.versions.electron;
+    delete process.env.ELECTRON_RUN_AS_NODE;
+    await assertRegistration({});
+
+    Object.defineProperty(process.versions, 'electron', { value: '1.0.0', configurable: true });
+    await assertRegistration({ ELECTRON_RUN_AS_NODE: '1' });
+
+    delete process.versions.electron;
+    process.env.ELECTRON_RUN_AS_NODE = '0';
+    await assertRegistration({ ELECTRON_RUN_AS_NODE: '1' });
+});
+
 test('真实 Cordis 在关闭自动启动或缺少 MCP 服务时保留命令并提示离线', async () => {
     const ctx = new Context();
     const home = await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-offline-'));

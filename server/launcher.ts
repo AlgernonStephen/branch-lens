@@ -350,7 +350,13 @@ export async function connectOrStartDetached(opts: StartOptions = {}): Promise<O
     // 子进程的 CLI 与浏览器入口共用启动锁。父进程只探活，避免阻塞子进程抢锁。
     const child = spawn(process.execPath, args, {
         cwd, detached: true, stdio: 'ignore', windowsHide: true,
-        env: { ...process.env, BRANCH_LENS_HOME: home, BRANCH_LENS_EXTRA_ORIGINS: [...new Set(origins)].join(',') }
+        env: {
+            ...process.env,
+            BRANCH_LENS_HOME: home,
+            BRANCH_LENS_EXTRA_ORIGINS: [...new Set(origins)].join(','),
+            ...(process.versions.electron || process.env.ELECTRON_RUN_AS_NODE !== undefined
+                ? { ELECTRON_RUN_AS_NODE: '1' } : {})
+        }
     });
     const failed = new AbortController();
     const onError = (error: Error) => failed.abort(new Error(`无法启动枝镜守护进程：${error.message}`, { cause: error }));
