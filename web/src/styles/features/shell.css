@@ -702,3 +702,76 @@
     max-width: 104px;
   }
 }
+
+/* ==========================================================================
+   REQ-011：Electron 桌面客户端 macOS hiddenInset 红绿灯留白、窗口拖拽区与目录拖入浮层
+   ========================================================================== */
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar,
+.bl-topbar[data-macos-inset="true"] {
+  padding-left: 84px;
+  -webkit-app-region: drag;
+}
+
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar button,
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar a,
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar input,
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar select,
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar textarea,
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar [role="button"],
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar [role="tab"],
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar .bl-popover,
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar .bl-pill-action,
+[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar .bl-nav-tabs,
+.bl-topbar[data-macos-inset="true"] button,
+.bl-topbar[data-macos-inset="true"] a,
+.bl-topbar[data-macos-inset="true"] input,
+.bl-topbar[data-macos-inset="true"] select,
+.bl-topbar[data-macos-inset="true"] textarea,
+.bl-topbar[data-macos-inset="true"] [role="button"],
+.bl-topbar[data-macos-inset="true"] [role="tab"],
+.bl-topbar[data-macos-inset="true"] .bl-popover,
+.bl-topbar[data-macos-inset="true"] .bl-pill-action,
+.bl-topbar[data-macos-inset="true"] .bl-nav-tabs {
+  -webkit-app-region: no-drag;
+}
+
+.bl-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+[data-theme="dark"] .bl-drop-overlay {
+  background: rgba(6, 8, 14, 0.56);
+}
+
+.bl-drop-overlay-card {
+  max-width: 420px;
+  width: 100%;
+  padding: 28px 32px;
+  text-align: center;
+  background: var(--bg);
+  color: var(--ink);
+  border: 2px dashed var(--accent);
+  box-shadow: 0 24px 60px -16px rgba(15, 23, 42, 0.28);
+}
+
+[data-style="glass"] .bl-drop-overlay-card {
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  box-shadow: var(--glass-shadow-active);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-drop-overlay-card {
+  background: rgba(24, 28, 38, 0.94);
+}

@@ -8,6 +8,7 @@ import { TaskComposer } from '../features/tasks/TaskComposer';
 import { TaskPanel } from '../features/tasks/TaskPanel';
 import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
 import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
+import { useDesktopBridge } from '../hooks/useDesktopBridge';
 import { useServerEvents } from '../hooks/useServerEvents';
 import { useRepoStore, useTaskStore, useUiStore } from '../stores';
 import { useBootstrap } from './useBootstrap';
@@ -32,6 +33,7 @@ const LazyPrDraftModalHost = React.lazy(() =>
 export default function App() {
   useBootstrap();
   useServerEvents();
+  const { dropActive } = useDesktopBridge();
 
   const visualStyle = useUiStore((s) => s.visualStyle);
   const mode = useUiStore((s) => s.mode);
@@ -124,6 +126,22 @@ export default function App() {
         <Suspense fallback={null}>
           <LazyPrDraftModalHost />
         </Suspense>
+      )}
+      {dropActive && (
+        <div
+          className="bl-drop-overlay"
+          data-testid="desktop-drop-overlay"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="bl-drop-overlay-card">
+            <div className="caps mb-1.5">DROP LOCAL GIT REPOSITORY</div>
+            <div className="text-[17px] font-semibold">松开鼠标即可打开本地 Git 仓库</div>
+            <div className="text-xs mt-1.5" style={{ color: 'var(--muted)' }}>
+              仅在本机读取 Git 分支与预览，绝不上传代码
+            </div>
+          </div>
+        </div>
       )}
       <ToastStack />
     </div>

@@ -11,7 +11,7 @@ import {
 export function useBootstrap(): void {
   const theme = useUiStore((s) => s.theme);
   const visualStyle = useUiStore((s) => s.visualStyle);
-  const { host } = useHost();
+  const { host, desktopPlatform } = useHost();
   useDeepLink();
 
   useLayoutEffect(() => {
@@ -26,7 +26,12 @@ export function useBootstrap(): void {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.host = host;
-  }, [host]);
+    if (desktopPlatform) {
+      document.documentElement.dataset.desktopPlatform = desktopPlatform;
+    } else {
+      delete document.documentElement.dataset.desktopPlatform;
+    }
+  }, [host, desktopPlatform]);
 
   useEffect(() => {
     void useRepoStore.getState().loadInitial();

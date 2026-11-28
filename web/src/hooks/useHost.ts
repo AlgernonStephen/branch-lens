@@ -2,9 +2,52 @@ import { useEffect, useState } from 'react';
 import { useRepoStore } from '../stores';
 import { BRANCH_LENS_HOSTS, type BranchLensHost } from '../types';
 
+export interface DesktopVersionInfo {
+  appVersion: string;
+  coreVersion: string;
+  electronVersion: string;
+  chromeVersion: string;
+  nodeVersion: string;
+  platform: string;
+  arch: string;
+  packaged: boolean;
+}
+
+export interface DesktopUpdateResult {
+  status: 'disabled' | 'checking' | 'available' | 'up-to-date' | 'error';
+  message: string;
+  latestVersion?: string;
+}
+
+export type DesktopMenuAction =
+  | { type: 'open-repo'; repoPath: string }
+  | { type: 'navigate-mode'; mode: 'tree' | 'compare' | 'annotate' | 'chronicle' }
+  | { type: 'open-settings'; tab?: 'ai' | 'repo' | 'agent' | 'env' | 'about' }
+  | { type: 'open-task'; taskId: string }
+  | { type: 'toggle-theme' }
+  | { type: 'check-updates' };
+
+export interface DesktopNotification {
+  title: string;
+  body: string;
+  taskId?: string;
+}
+
+export interface BranchLensDesktopBridge {
+  readonly platform: string;
+  readonly isMac: boolean;
+  pickFolder: () => Promise<string | null>;
+  resolveDroppedPath: (file: File) => string | null;
+  notify: (payload: DesktopNotification) => Promise<boolean>;
+  getVersions: () => Promise<DesktopVersionInfo>;
+  checkForUpdates: () => Promise<DesktopUpdateResult>;
+  openDataDir: () => Promise<boolean>;
+  onAction: (listener: (action: DesktopMenuAction) => void) => () => void;
+}
+
 declare global {
   interface Window {
-    branchLensDesktop?: Record<string, unknown>;
+    branchLensDesktop?: BranchLensDesktopBridge;
   }
 }
 
@@ -42,9 +85,14 @@ export function resolveHost(search: string | undefined, configHost: unknown): Br
   return 'browser';
 }
 
+export function getDesktopBridge(): BranchLensDesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = window.branchLensDesktop;
+  return bridge && typeof bridge === 'object' ? bridge : null;
+}
+
 export function detectDesktopBridge(): boolean {
-  if (typeof window === 'undefined') return false;
-  return Boolean(window.branchLensDesktop);
+  return Boolean(getDesktopBridge());
 }
 
 export interface HostState {
@@ -52,9 +100,12 @@ export interface HostState {
   label: string;
   isBrowser: boolean;
   isDesktop: boolean;
+  isMacDesktop: boolean;
+  desktopPlatform: string | null;
   isHarnessPanel: boolean;
   isCompact: boolean;
   isDesktopBridgeAvailable: boolean;
+  desktopBridge: BranchLensDesktopBridge | null;
 }
 
 export function useHost(): HostState {
@@ -73,15 +124,21 @@ export function useHost(): HostState {
 
   const currentSearch = typeof window !== 'undefined' ? window.location.search : search;
   const host = resolveHost(currentSearch, configHost);
-  const isDesktopBridgeAvailable = detectDesktopBridge();
+  const desktopBridge = getDesktopBridge();
+  const isDesktop = host === 'desktop';
+  const desktopPlatform =
+    isDesktop && typeof desktopBridge?.platform === 'string' ? desktopBridge.platform : null;
 
   return {
     host,
     label: HOST_LABELS[host],
     isBrowser: host === 'browser',
-    isDesktop: host === 'desktop',
+    isDesktop,
+    isMacDesktop: isDesktop && Boolean(desktopBridge?.isMac),
+    desktopPlatform,
     isHarnessPanel: host === 'harness-panel',
     isCompact: host === 'harness-panel',
-    isDesktopBridgeAvailable,
+    isDesktopBridgeAvailable: Boolean(desktopBridge),
+    desktopBridge,
   };
 }

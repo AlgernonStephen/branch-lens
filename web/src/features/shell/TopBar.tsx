@@ -141,7 +141,8 @@ export const TopBar: React.FC = () => {
   const tasks = useTaskStore((s) => s.tasks);
   const agentStatus = useTaskStore((s) => s.agentStatus);
 
-  const { host, isHarnessPanel, isDesktop, isDesktopBridgeAvailable } = useHost();
+  const { host, isHarnessPanel, isDesktop, isMacDesktop, desktopPlatform, isDesktopBridgeAvailable } =
+    useHost();
 
   const runningCount = Object.values(instances).filter(
     (i) =>
@@ -164,6 +165,8 @@ export const TopBar: React.FC = () => {
       }`}
       data-host={host}
       data-compact={isHarnessPanel ? 'true' : undefined}
+      data-desktop-platform={desktopPlatform ?? undefined}
+      data-macos-inset={isMacDesktop ? 'true' : undefined}
       data-desktop-bridge={
         isDesktop ? (isDesktopBridgeAvailable ? 'ready' : 'unavailable') : undefined
       }

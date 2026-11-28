@@ -6,9 +6,33 @@ import { api } from '../api';
 import { useBootstrap } from '../app/useBootstrap';
 import { useRepoStore } from '../stores';
 import type { AppConfigResponse } from '../types';
-import { resolveHost, useHost, type HostState } from './useHost';
+import { resolveHost, useHost, type BranchLensDesktopBridge, type HostState } from './useHost';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function makeDesktopBridge(overrides: Partial<BranchLensDesktopBridge> = {}): BranchLensDesktopBridge {
+  return {
+    platform: 'darwin',
+    isMac: true,
+    pickFolder: vi.fn().mockResolvedValue(null),
+    resolveDroppedPath: vi.fn().mockReturnValue(null),
+    notify: vi.fn().mockResolvedValue(true),
+    getVersions: vi.fn().mockResolvedValue({
+      appVersion: '0.2.0',
+      coreVersion: '0.2.0',
+      electronVersion: '35.0.0',
+      chromeVersion: '134.0.0',
+      nodeVersion: '22.14.0',
+      platform: 'darwin',
+      arch: 'arm64',
+      packaged: true,
+    }),
+    checkForUpdates: vi.fn().mockResolvedValue({ status: 'up-to-date', message: '已是最新' }),
+    openDataDir: vi.fn().mockResolvedValue(true),
+    onAction: vi.fn().mockReturnValue(() => {}),
+    ...overrides,
+  };
+}
 
 function makeBaseConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
@@ -82,12 +106,14 @@ describe('REQ-009 useHost 宿主解析、桌面桥接检测与 useBootstrap data
     expect(latest!.isDesktopBridgeAvailable).toBe(false);
 
     // 2. config.host = desktop + 注入 window.branchLensDesktop
-    window.branchLensDesktop = { openExternal: vi.fn() };
+    window.branchLensDesktop = makeDesktopBridge({ platform: 'darwin', isMac: true });
     await act(async () => {
       useRepoStore.setState({ config: makeBaseConfig({ host: 'desktop' }) });
     });
     expect(latest!.host).toBe('desktop');
     expect(latest!.isDesktop).toBe(true);
+    expect(latest!.isMacDesktop).toBe(true);
+    expect(latest!.desktopPlatform).toBe('darwin');
     expect(latest!.isDesktopBridgeAvailable).toBe(true);
 
     // 3. URL ?host=harness-panel 优先级高于 config.host，并响应 popstate
@@ -108,16 +134,19 @@ describe('REQ-009 useHost 宿主解析、桌面桥接检测与 useBootstrap data
       return null;
     };
 
+    window.branchLensDesktop = makeDesktopBridge({ platform: 'darwin', isMac: true });
     window.history.replaceState({}, '', '/?host=desktop');
     await act(async () => {
       root.render(React.createElement(BootstrapProbe));
     });
     expect(document.documentElement.dataset.host).toBe('desktop');
+    expect(document.documentElement.dataset.desktopPlatform).toBe('darwin');
 
     await act(async () => {
       window.history.replaceState({}, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(document.documentElement.dataset.host).toBe('harness-panel');
+    expect(document.documentElement.dataset.desktopPlatform).toBeUndefined();
   });
 });

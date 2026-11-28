@@ -406,4 +406,70 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
     });
     expect(container.querySelector('[data-testid="chrome-missing-hint"]')).toBeNull();
   });
+
+  it('REQ-011: 桌面桥接就绪时 WelcomeDoctorView 展示原生「选择文件夹…」并调用 pickFolder()，浏览器模式隐藏', async () => {
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(makeDoctorReport());
+    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
+    const pickFolder = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('/Users/dev/picked-repo');
+
+    try {
+      // 1. 浏览器模式不显示原生选目录按钮
+      window.history.replaceState({}, '', '/?host=browser');
+      delete window.branchLensDesktop;
+      await act(async () => {
+        root.render(<WelcomeDoctorView />);
+        await Promise.resolve();
+      });
+      expect(container.querySelector('[data-testid="welcome-pick-folder-btn"]')).toBeNull();
+
+      // 2. 注入桌面桥接并切换为 desktop 宿主
+      window.branchLensDesktop = {
+        platform: 'darwin',
+        isMac: true,
+        pickFolder,
+        resolveDroppedPath: vi.fn().mockReturnValue(null),
+        notify: vi.fn().mockResolvedValue(true),
+        getVersions: vi.fn(),
+        checkForUpdates: vi.fn(),
+        openDataDir: vi.fn(),
+        onAction: vi.fn().mockReturnValue(() => {}),
+      };
+      window.history.replaceState({}, '', '/?host=desktop');
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await act(async () => {
+        root.render(<WelcomeDoctorView />);
+        await Promise.resolve();
+      });
+
+      const pickBtn = container.querySelector(
+        '[data-testid="welcome-pick-folder-btn"]',
+      ) as HTMLButtonElement;
+      expect(pickBtn).not.toBeNull();
+
+      // 取消选择（null）不调用 selectRepo
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickFolder).toHaveBeenCalledTimes(1);
+      expect(selectRepoSpy).not.toHaveBeenCalled();
+
+      // 确认选择后打开仓库
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickFolder).toHaveBeenCalledTimes(2);
+      expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/picked-repo');
+    } finally {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

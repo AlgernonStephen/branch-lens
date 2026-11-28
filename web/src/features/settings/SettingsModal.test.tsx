@@ -805,4 +805,113 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       '无法连接 npm 仓库',
     );
   });
+
+  it('REQ-011 桌面客户端「关于」Tab 展示客户端+内核+Electron 版本、改走桌面检查更新且支持打开数据目录', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const getVersions = vi.fn().mockResolvedValue({
+      appVersion: '0.2.1',
+      coreVersion: '0.2.0',
+      electronVersion: '35.1.0',
+      chromeVersion: '134.0.6998.0',
+      nodeVersion: '22.14.0',
+      platform: 'darwin',
+      arch: 'arm64',
+      packaged: true,
+    });
+    const checkForUpdates = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 'disabled', message: '未配置更新通道（开发构建或禁用自动更新）。' })
+      .mockResolvedValueOnce({
+        status: 'available',
+        latestVersion: '0.3.0',
+        message: '发现新版本 v0.3.0，可在发布页下载更新。',
+      })
+      .mockResolvedValueOnce({ status: 'up-to-date', message: '当前已是最新正式版本。' });
+    const openDataDir = vi.fn().mockResolvedValue(true);
+
+    try {
+      window.history.replaceState({}, '', '/?host=desktop');
+      window.branchLensDesktop = {
+        platform: 'darwin',
+        isMac: true,
+        pickFolder: vi.fn().mockResolvedValue(null),
+        resolveDroppedPath: vi.fn().mockReturnValue(null),
+        notify: vi.fn().mockResolvedValue(true),
+        getVersions,
+        checkForUpdates,
+        openDataDir,
+        onAction: vi.fn().mockReturnValue(() => {}),
+      };
+
+      await act(async () => {
+        useUiStore.setState({ settingsOpen: true, settingsTab: 'about', desktopUpdateCheckSeq: 0 });
+        root.render(<SettingsModal />);
+        await Promise.resolve();
+      });
+
+      expect(getVersions).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-testid="about-version-badge"]')?.textContent).toContain(
+        '客户端 v0.2.1',
+      );
+      expect(
+        container.querySelector('[data-testid="about-core-version-badge"]')?.textContent,
+      ).toContain('内核 v0.2.0');
+      const runtimeEl = container.querySelector('[data-testid="about-desktop-runtime"]');
+      expect(runtimeEl?.textContent).toContain('Electron 35.1.0');
+      expect(runtimeEl?.textContent).toContain('Chromium 134.0.6998.0');
+      expect(runtimeEl?.textContent).toContain('Node 22.14.0');
+      expect(runtimeEl?.textContent).toContain('darwin / arm64');
+
+      // 点击「打开目录」调用 openDataDir()
+      const openDirBtn = container.querySelector(
+        '[data-testid="about-open-data-dir-btn"]',
+      ) as HTMLButtonElement;
+      expect(openDirBtn).not.toBeNull();
+      await act(async () => {
+        openDirBtn.click();
+      });
+      expect(openDataDir).toHaveBeenCalledTimes(1);
+
+      const checkBtn = container.querySelector(
+        '[data-testid="about-check-update-btn"]',
+      ) as HTMLButtonElement;
+
+      // 1. disabled
+      await act(async () => {
+        checkBtn.click();
+        await Promise.resolve();
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(
+        container
+          .querySelector('[data-testid="about-update-status"]')
+          ?.getAttribute('data-desktop-update-status'),
+      ).toBe('disabled');
+
+      // 2. available
+      await act(async () => {
+        checkBtn.click();
+        await Promise.resolve();
+      });
+      expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain(
+        'v0.3.0',
+      );
+
+      // 3. 原生菜单触发 desktopUpdateCheckSeq -> up-to-date
+      await act(async () => {
+        useUiStore.getState().requestDesktopUpdateCheck();
+        await Promise.resolve();
+      });
+      expect(checkForUpdates).toHaveBeenCalledTimes(3);
+      expect(
+        container
+          .querySelector('[data-testid="about-update-status"]')
+          ?.getAttribute('data-desktop-update-status'),
+      ).toBe('up-to-date');
+    } finally {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/');
+      useUiStore.setState({ desktopUpdateCheckSeq: 0 });
+    }
+  });
 });
