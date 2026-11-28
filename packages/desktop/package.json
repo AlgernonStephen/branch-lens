@@ -1,0 +1,31 @@
+{
+  "name": "branch-lens-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "BranchLens（枝镜）桌面客户端",
+  "author": "BranchLens Contributors",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "start": "electron .",
+    "icons": "node scripts/generate-icons.mjs",
+    "stage:runtime": "node scripts/stage-runtime.mjs",
+    "dist:mac": "npm run stage:runtime && node scripts/package.mjs mac",
+    "dist:win": "npm run stage:runtime && node scripts/package.mjs win"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "branch-lens": "file:../..",
+    "electron": "45.5.0",
+    "electron-builder": "^26.18.0",
+    "tsup": "^8.4.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}

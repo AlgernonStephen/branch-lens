@@ -36,6 +36,16 @@ export interface InstallDepsOptions {
     terminateGraceMs?: number;
 }
 
+export function resolvePackageManagerSpawn(
+    manager: Awaited<ReturnType<typeof readPackageManagerLock>>['manager'],
+    args: string[],
+    platform = process.platform
+) {
+    return platform === 'win32' && manager !== 'bun'
+        ? { command: 'cmd.exe', args: ['/d', '/c', manager, ...args] }
+        : { command: manager, args };
+}
+
 export async function installDeps(
     main: string,
     worktree: string,
@@ -87,8 +97,10 @@ export async function installDeps(
     const args = l.manager === 'pnpm' ? ['install', '--prefer-offline'] : l.manager === 'npm' ? ['install', '--no-audit', '--no-fund'] : l.manager === 'yarn' ? ['install', '--prefer-offline'] : ['install'];
     if (command)
         await run(command, [], worktree, log, true, signal, terminateGraceMs);
-    else
-        await run(l.manager, args, worktree, log, false, signal, terminateGraceMs);
+    else {
+        const spawnSpec = resolvePackageManagerSpawn(l.manager, args);
+        await run(spawnSpec.command, spawnSpec.args, worktree, log, false, signal, terminateGraceMs);
+    }
     throwIfAborted(signal);
     await fs.writeFile(marker, l.hash);
 }

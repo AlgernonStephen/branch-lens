@@ -72,6 +72,8 @@ export function resolveMcpSpawnEntry(
     }
 
     // 生产模式：已打包至 dist/cli.js（兼容单文件 bundle、同目录 chunk 及向上查找 dist/cli.js）
+    const explicitCli = env.BRANCH_LENS_CLI_PATH;
+    if (explicitCli) return { command: process.execPath, args: [explicitCli, 'mcp'] };
     let distCli: string | null = null;
     if (path.basename(currentFile) === 'cli.js') {
         distCli = currentFile;
@@ -120,11 +122,14 @@ export function buildCodexMcpConfigArgs(options: BuildCodexMcpConfigArgsOptions 
         : resolveMcpSpawnEntry(options.entryMetaUrl, options.env);
     const homeDir = options.homeDir ?? dataHome();
     const argsLiteral = `[${entry.args.map(a => JSON.stringify(a)).join(',')}]`;
+    const env = options.env ?? process.env;
+    const runAsNode = process.versions.electron || env.ELECTRON_RUN_AS_NODE !== undefined
+        ? ',ELECTRON_RUN_AS_NODE="1"' : '';
 
     const out: string[] = [
         '-c', `mcp_servers.branch-lens.command=${JSON.stringify(entry.command)}`,
         '-c', `mcp_servers.branch-lens.args=${argsLiteral}`,
-        '-c', `mcp_servers.branch-lens.env={BRANCH_LENS_HOME=${JSON.stringify(homeDir)}}`
+        '-c', `mcp_servers.branch-lens.env={BRANCH_LENS_HOME=${JSON.stringify(homeDir)}${runAsNode}}`
     ];
     for (const toolName of BRANCH_LENS_MCP_TOOL_NAMES) {
         out.push('-c', `mcp_servers.branch-lens.tools.${toolName}.approval_mode="approve"`);

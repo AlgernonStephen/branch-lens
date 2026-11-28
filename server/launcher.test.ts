@@ -270,7 +270,7 @@ process.exit(17);
     const runAsNode = process.env.ELECTRON_RUN_AS_NODE;
     t.after(() => {
         if (electron) Object.defineProperty(process.versions, 'electron', electron);
-        else delete process.versions.electron;
+        else Reflect.deleteProperty(process.versions, 'electron');
         if (runAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
         else process.env.ELECTRON_RUN_AS_NODE = runAsNode;
     });
@@ -283,7 +283,7 @@ process.exit(17);
         });
     }
 
-    delete process.versions.electron;
+    Reflect.deleteProperty(process.versions, 'electron');
     delete process.env.ELECTRON_RUN_AS_NODE;
     await assertLaunch(null);
 
@@ -291,7 +291,7 @@ process.exit(17);
     await assertLaunch('1');
     assert.equal(process.env.ELECTRON_RUN_AS_NODE, undefined);
 
-    delete process.versions.electron;
+    Reflect.deleteProperty(process.versions, 'electron');
     process.env.ELECTRON_RUN_AS_NODE = '0';
     await assertLaunch('1');
     assert.equal(process.env.ELECTRON_RUN_AS_NODE, '0');

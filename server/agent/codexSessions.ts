@@ -42,8 +42,9 @@ async function repoRoots(repo: string) {
     return roots;
 }
 
-async function readDatabase(dbPath: string): Promise<Index> {
-    const { DatabaseSync } = await import('node:sqlite');
+function readDatabase(dbPath: string): Index {
+    // node:sqlite 必须保留前缀，tsup 会从静态可解析的 import 中移除 node:。
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
         db.exec('BEGIN');
@@ -108,7 +109,7 @@ async function readIndex(dbPath: string): Promise<Index> {
         if (walBefore) await copyFile(wal, snapshot + '-wal', constants.COPYFILE_FICLONE);
         if (dbBefore !== await fileVersion(dbPath) || walBefore !== await fileVersion(wal))
             throw new Error('Codex 索引在读取期间发生变化');
-        return await readDatabase(snapshot);
+        return readDatabase(snapshot);
     }
     finally {
         await rm(dir, { recursive: true, force: true });
