@@ -775,3 +775,26 @@
 [data-style="glass"][data-theme="dark"] .bl-drop-overlay-card {
   background: rgba(24, 28, 38, 0.94);
 }
+
+/* ==========================================================================
+   REQ-013：DSH 原生全窗口工作台（harness-page）顶部悬浮切换胶囊（y=12..48px）避让
+   ========================================================================== */
+.bl-topbar[data-host="harness-page"],
+[data-host="harness-page"] .bl-topbar,
+[data-style="glass"] .bl-topbar[data-host="harness-page"],
+[data-style="glass"][data-host="harness-page"] .bl-topbar {
+  height: auto;
+  min-height: 108px;
+  padding-top: 56px;
+  padding-bottom: 10px;
+}
+
+@media (max-width: 720px) {
+  .bl-topbar[data-host="harness-page"],
+  [data-host="harness-page"] .bl-topbar,
+  [data-style="glass"] .bl-topbar[data-host="harness-page"],
+  [data-style="glass"][data-host="harness-page"] .bl-topbar {
+    min-height: 102px;
+    padding: 56px 10px 8px;
+  }
+}

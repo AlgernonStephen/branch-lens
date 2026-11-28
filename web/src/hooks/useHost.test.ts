@@ -80,11 +80,13 @@ describe('REQ-009 useHost 宿主解析、桌面桥接检测与 useBootstrap data
 
   it('resolveHost 遵循白名单优先级：URL ?host= > config.host > 默认 browser', () => {
     expect(resolveHost('?host=harness-panel', 'desktop')).toBe('harness-panel');
+    expect(resolveHost('?host=harness-page', 'harness-panel')).toBe('harness-page');
     expect(resolveHost('?host=desktop', 'browser')).toBe('desktop');
     expect(resolveHost('?host=browser', 'harness-panel')).toBe('browser');
     expect(resolveHost('?host=evil-host', 'desktop')).toBe('desktop');
     expect(resolveHost('?host=<script>', undefined)).toBe('browser');
     expect(resolveHost('', 'harness-panel')).toBe('harness-panel');
+    expect(resolveHost('', 'harness-page')).toBe('harness-page');
     expect(resolveHost('', 'unknown')).toBe('browser');
     expect(resolveHost(undefined, undefined)).toBe('browser');
   });
@@ -123,7 +125,19 @@ describe('REQ-009 useHost 宿主解析、桌面桥接检测与 useBootstrap data
     });
     expect(latest!.host).toBe('harness-panel');
     expect(latest!.isHarnessPanel).toBe(true);
+    expect(latest!.isHarnessPage).toBe(false);
     expect(latest!.isCompact).toBe(true);
+
+    // 4. REQ-013: ?host=harness-page 区分宽屏工作台（isHarnessPage=true, isHarnessPanel=false, isCompact=false）
+    await act(async () => {
+      window.history.replaceState({}, '', '/branch-lens/?host=harness-page');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(latest!.host).toBe('harness-page');
+    expect(latest!.label).toBe('Harness 全屏工作台');
+    expect(latest!.isHarnessPage).toBe(true);
+    expect(latest!.isHarnessPanel).toBe(false);
+    expect(latest!.isCompact).toBe(false);
   });
 
   it('useBootstrap 通过 useLayoutEffect 将 host 同步到 document.documentElement.dataset.host', async () => {

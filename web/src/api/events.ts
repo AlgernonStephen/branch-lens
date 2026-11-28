@@ -1,4 +1,5 @@
 import type { SseEventPayload } from '../types';
+import { resolveApiUrl } from './client';
 
 export function subscribeEvents(onEvent: (event: SseEventPayload) => void): () => void {
   let es: EventSource | null = null;
@@ -7,7 +8,7 @@ export function subscribeEvents(onEvent: (event: SseEventPayload) => void): () =
 
   const connect = () => {
     if (closed) return;
-    es = new EventSource('/api/events');
+    es = new EventSource(resolveApiUrl('/api/events'));
     const types: SseEventPayload['type'][] = [
       'instance:update',
       'instance:log',

@@ -11,7 +11,7 @@ import {
   HardDrive,
   RefreshCw,
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, resolveApiUrl } from '../../api';
 import { useTaskStore, useUiStore } from '../../stores';
 import type {
   FileCategory,
@@ -456,6 +456,7 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {result.assets.map((asset) => {
                     const safeUrl = isSafeAssetUrl(asset.url);
+                    const resolvedUrl = safeUrl ? resolveApiUrl(asset.url) : '';
                     return (
                       <div
                         key={`${asset.kind}-${asset.url}`}
@@ -468,7 +469,7 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
                       >
                         {safeUrl ? (
                           <a
-                            href={asset.url}
+                            href={resolvedUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="block relative aspect-[16/10] overflow-hidden group"
@@ -476,7 +477,7 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
                             title="在新标签页查看大图"
                           >
                             <img
-                              src={asset.url}
+                              src={resolvedUrl}
                               alt={asset.label}
                               className="w-full h-full object-cover object-top block"
                             />

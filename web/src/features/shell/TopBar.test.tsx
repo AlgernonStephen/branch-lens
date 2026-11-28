@@ -315,6 +315,26 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     expect(container.querySelector('[role="menu"]')).toBeNull();
   });
 
+  it('REQ-013 harness-page 宿主保留完整宽屏顶栏（含品牌、日志与外观菜单，不触发紧凑折叠）并标记 data-host="harness-page"', async () => {
+    window.history.replaceState({}, '', '/branch-lens/?host=harness-page');
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const header = container.querySelector('header');
+    expect(header?.getAttribute('data-host')).toBe('harness-page');
+    expect(header?.getAttribute('data-compact')).toBeNull();
+    expect(container.querySelector('[data-testid="topbar-brand"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="appearance-trigger"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="compact-more-trigger"]')).toBeNull();
+    expect(container.textContent).toContain('日志');
+
+    const tabs = Array.from(container.querySelectorAll('[role="tab"]')).map((t) =>
+      t.textContent?.trim(),
+    );
+    expect(tabs).toEqual(['分支树', '实时对比', '红框批注', '开发历程']);
+  });
+
   it('REQ-009 & REQ-011 desktop 宿主标记 macOS 红绿灯避让状态并在 RepoSwitcher 展示原生选择文件夹按钮', async () => {
     const pickFolder = vi
       .fn()

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { resolveApiUrl } from '../../api';
 import { useCompareStore, useTaskStore, useUiStore } from '../../stores';
 import type { ChronicleNode, ChroniclePhase } from '../../types';
 import { SafeMarkdown } from '../tasks/SafeMarkdown';
@@ -497,22 +498,25 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
           <section className="bl-ch-drawer-section">
             <div className="caps mb-1.5">04 · 视觉验收与页面快照</div>
             <div className="grid grid-cols-2 gap-2">
-              {node.evidence.previewThumbnails.slice(0, 4).map((url, idx) => (
-                <a
-                  key={url}
-                  href={url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="bl-ch-thumb-link"
-                >
-                  <img
-                    src={url}
-                    alt={`${node.title} 快照 ${idx + 1}`}
-                    loading="lazy"
-                    className="w-full h-24 object-cover"
-                  />
-                </a>
-              ))}
+              {node.evidence.previewThumbnails.slice(0, 4).map((url, idx) => {
+                const resolvedUrl = resolveApiUrl(url);
+                return (
+                  <a
+                    key={url}
+                    href={resolvedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="bl-ch-thumb-link"
+                  >
+                    <img
+                      src={resolvedUrl}
+                      alt={`${node.title} 快照 ${idx + 1}`}
+                      loading="lazy"
+                      className="w-full h-24 object-cover"
+                    />
+                  </a>
+                );
+              })}
             </div>
           </section>
         )}

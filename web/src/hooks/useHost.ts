@@ -55,6 +55,7 @@ export const HOST_LABELS: Record<BranchLensHost, string> = {
   browser: '浏览器',
   desktop: '桌面客户端',
   'harness-panel': 'Harness 嵌入面板',
+  'harness-page': 'Harness 全屏工作台',
 };
 
 export function isBranchLensHost(value: unknown): value is BranchLensHost {
@@ -63,7 +64,7 @@ export function isBranchLensHost(value: unknown): value is BranchLensHost {
 
 /**
  * 宿主解析优先级：
- * 1) URL 查询参数 ?host=browser|desktop|harness-panel（严格白名单）
+ * 1) URL 查询参数 ?host=browser|desktop|harness-panel|harness-page（严格白名单）
  * 2) 服务端配置 config.host（同样校验白名单）
  * 3) 默认 'browser'
  */
@@ -103,6 +104,7 @@ export interface HostState {
   isMacDesktop: boolean;
   desktopPlatform: string | null;
   isHarnessPanel: boolean;
+  isHarnessPage: boolean;
   isCompact: boolean;
   isDesktopBridgeAvailable: boolean;
   desktopBridge: BranchLensDesktopBridge | null;
@@ -137,6 +139,7 @@ export function useHost(): HostState {
     isMacDesktop: isDesktop && Boolean(desktopBridge?.isMac),
     desktopPlatform,
     isHarnessPanel: host === 'harness-panel',
+    isHarnessPage: host === 'harness-page',
     isCompact: host === 'harness-panel',
     isDesktopBridgeAvailable: Boolean(desktopBridge),
     desktopBridge,

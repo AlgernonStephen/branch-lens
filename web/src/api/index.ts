@@ -8,7 +8,7 @@ import { repoApi } from './repo';
 import { snapshotsApi } from './snapshots';
 import { tasksApi } from './tasks';
 
-export { ApiError, request } from './client';
+export { ApiError, getAppBasePrefix, request, resolveApiUrl } from './client';
 export { subscribeEvents } from './events';
 export {
   analysisApi,

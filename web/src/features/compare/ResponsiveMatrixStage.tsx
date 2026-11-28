@@ -7,7 +7,7 @@ import {
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, resolveApiUrl } from '../../api';
 import {
   VIEWPORT_PRESETS,
   useAnnotationStore,
@@ -72,13 +72,13 @@ function normalizeRoute(raw: string): string {
 function getLayerImageUrl(ann: AnnotationResult, layer: MatrixLayer): string {
   switch (layer) {
     case 'diff':
-      return ann.diffImageUrl;
+      return resolveApiUrl(ann.diffImageUrl);
     case 'target':
-      return ann.targetImageUrl;
+      return resolveApiUrl(ann.targetImageUrl);
     case 'base':
-      return ann.baseImageUrl;
+      return resolveApiUrl(ann.baseImageUrl);
     default:
-      return ann.annotatedImageUrl;
+      return resolveApiUrl(ann.annotatedImageUrl);
   }
 }
 
