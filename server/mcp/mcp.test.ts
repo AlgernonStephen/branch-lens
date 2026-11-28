@@ -36,6 +36,7 @@ import {
 } from './runtime.js';
 import { MCP_TOOL_DESCRIPTIONS, createBranchLensMcpServer } from './server.js';
 import { getStoredAgentChronicle } from '../store/chronicleStore.js';
+import { APP_VERSION } from '../version.js';
 
 const TEST_TIMEOUT_MS = 30000;
 const FAKE_CODEX_SCRIPT = path.resolve(process.cwd(), 'test/fixtures/fake-codex.mjs');
@@ -341,6 +342,15 @@ async function connectInMemoryMcp(options: Parameters<typeof createBranchLensMcp
     };
     return { server, client, close };
 }
+
+test('MCP 握手默认使用应用版本并保留显式版本覆盖', async t => {
+    const defaults = await connectInMemoryMcp({});
+    t.after(defaults.close);
+    const overridden = await connectInMemoryMcp({ version: '1.2.3' });
+    t.after(overridden.close);
+    assert.equal(defaults.client.getServerVersion()?.version, APP_VERSION);
+    assert.equal(overridden.client.getServerVersion()?.version, '1.2.3');
+});
 
 test('MCP runtime.json 权限 0600、PID 存活校验、优雅退出清理与常量时间 token 校验', { timeout: TEST_TIMEOUT_MS }, async () => {
     const fx = await setupMcpFixture();

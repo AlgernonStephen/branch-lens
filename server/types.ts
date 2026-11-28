@@ -534,13 +534,15 @@ export interface AgentChronicleInput {
   markdown?: string;
 }
 
+export type AgentChronicleSource = 'mcp' | 'cli' | 'http' | 'repo-file';
+
 export interface StoredAgentChronicle extends AgentChronicleInput {
   id: string;
   repoHash: string;
   headSha: string;
   createdAt: string;
   updatedAt?: string;
-  source: 'mcp' | 'cli' | 'http' | 'repo-file';
+  source: AgentChronicleSource;
 }
 
 export interface ProjectChronicle {
@@ -552,6 +554,7 @@ export interface ProjectChronicle {
   cached: boolean;
   sourceMode: ExplainSourceMode;
   primaryOrigin: ChronicleOriginKind;
+  agentChronicleSource?: AgentChronicleSource;
   aiPowered: boolean;
   aiProvider?: string;
   aiFallbackReason?: string;
@@ -999,6 +1002,7 @@ export interface CreateTaskRequest {
   title?: string;
   instruction: string;
   sourceRef: string;
+  sourceSha?: string;
   mode?: 'plan-first' | 'direct';
   context?: Partial<TaskContext>;
   annotationCacheKey?: string;

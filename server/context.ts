@@ -10,6 +10,7 @@ import { resolveBranchReport } from './store/branchReportStore.js';
 import { agentOnlyReason, reportBranchAnalysis } from './ai/reportAnalysis.js';
 import { createEventBus, type BusEvent, type EventBus } from './events/bus.js';
 import { TaskStore } from './agent/taskStore.js';
+import { TERMINAL_TASK_STATUSES } from './agent/stateMachine.js';
 import { CodexAdapter, type AgentAdapter } from './agent/adapters/codex.js';
 import { TaskRunner, type TaskCommitHooks, type TaskRunnerOptions } from './agent/taskRunner.js';
 import type { SquashAcceptOptions } from './agent/taskWorkspace.js';
@@ -18,7 +19,7 @@ import type { HygieneTestHooks } from './git/hygiene.js';
 import { generateMcpToken } from './mcp/runtime.js';
 import type { TerminateProcessTreeOptions } from './core/processTree.js';
 import type { capturePage } from './ai/capture.js';
-import type { BranchAnalysis, BranchLensHost, RepoTreeResponse } from './types.js';
+import type { AgentTask, BranchAnalysis, BranchLensHost, RepoTreeResponse } from './types.js';
 
 export { snapshotFolder };
 
@@ -80,6 +81,7 @@ export interface AppContextOptions {
     taskCommitHooks?: TaskCommitHooks;
     taskSquashAcceptOptions?: SquashAcceptOptions;
     taskHygieneHooks?: HygieneTestHooks;
+    chronicleDebounceMs?: number;
     /** `/api/mcp/*` 鉴权令牌，未传入时自动使用 crypto.randomBytes(32) 生成 */
     mcpToken?: string;
     /** 测试注入钩子：替代真实 Playwright 截图 */
@@ -117,6 +119,7 @@ export interface AppContext {
         gen: number
     ) => Promise<BranchAnalysis[]>;
     invalidateRepoCache: (repoPath?: string) => void;
+    onRepoMutated: (repoPath: string) => Promise<void>;
     publishReportUpdate: (repoPath: string, ref?: string) => Promise<void>;
     publishChronicleUpdate: (repoPath: string) => Promise<void>;
     getRepoGeneration: () => number;
@@ -145,19 +148,37 @@ export function createAppContext(options: AppContextOptions): AppContext {
         options.poolAllocatePortFn,
         async hash => Object.entries((await store.read()).repoConfigs).find(([root]) => repoHash(root) === hash)?.[1]
     );
-    const bus = createEventBus();
+    const bus = createEventBus(event => {
+        if (event.type !== 'task:update') return;
+        const task = event.data as AgentTask;
+        if (TERMINAL_TASK_STATUSES.has(task.status)) scheduleChronicleUpdate(task.repoHash);
+    });
     const taskStore = new TaskStore();
     const codexAdapter = options.codexAdapter ?? new CodexAdapter();
     const mcpToken = options.mcpToken || generateMcpToken();
     let repoGeneration = 0;
     let treeGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
-    const treeCache = new Map<string, { data: RepoTreeResponse; ts: number }>();
+    const treeCache = new Map<string, { data: RepoTreeResponse; ts: number; heads: string; detachedHead?: string }>();
     const treeInFlight = new Map<string, Promise<RepoTreeResponse>>();
+    const chronicleTimers = new Map<string, NodeJS.Timeout>();
 
     const emit = (type: BusEvent['type'], data: unknown) => {
         bus.emit({ type, data });
     };
+
+    // 任务事件已携带仓库哈希，与报告和 Git 变化共用同一个防抖键。
+    function scheduleChronicleUpdate(hash: string) {
+        clearTimeout(chronicleTimers.get(hash));
+        const timer = setTimeout(() => emitChronicleUpdate(hash), options.chronicleDebounceMs ?? 800);
+        chronicleTimers.set(hash, timer.unref());
+    }
+
+    function emitChronicleUpdate(hash: string) {
+        clearTimeout(chronicleTimers.get(hash));
+        chronicleTimers.delete(hash);
+        emit('chronicle:update', { repoHash: hash, updatedAt: new Date().toISOString() });
+    }
 
     const poolEvents = [
         'instance:update',
@@ -325,8 +346,16 @@ export function createAppContext(options: AppContextOptions): AppContext {
             const recent = c.recentRepos.find(item => item.path === t.repoPath);
             if (recent?.name) t.repoName = recent.name;
             await hydrateTreeMeta(r, t);
+            // 与 tree() 的 Git 引用快照使用相同的字段及顺序。
+            const heads = t.branches.filter(b => !b.isWorkingTree)
+                .map(b => `${b.ref}\0${b.sha}\0${b.isCurrent ? '*' : ' '}\0`).sort().join('\n');
+            const detachedHead = t.currentBranch ? undefined : await git(r, 'rev-parse', 'HEAD');
             if (gen === repoGeneration && version === treeGeneration) {
-                treeCache.set(r, { data: t, ts: Date.now() });
+                const cached = treeCache.get(r);
+                treeCache.set(r, { data: t, ts: Date.now(), heads, detachedHead });
+                if (cached && (cached.heads !== heads || cached.detachedHead !== detachedHead)) {
+                    scheduleChronicleUpdate(t.repoHash);
+                }
                 if (triggerAutoAnalyze) void scheduleAutoAnalyze(r, t, gen);
             }
             return t;
@@ -340,15 +369,11 @@ export function createAppContext(options: AppContextOptions): AppContext {
         const cached = treeCache.get(r);
         if (!forceRefresh && cached && Date.now() - cached.ts < 5 * 60 * 1000) {
             // 外部开发者可直接推进 Git 分支。使用当前引用核对树缓存里的 SHA，再计算报告鲜度。
-            const heads = await git(r, 'for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(HEAD)', 'refs/heads');
-            const nodes = cached.data.branches.filter(b => !b.isWorkingTree);
-            const known = new Map(nodes.map(b => [b.ref, b]));
-            const refs = heads.split('\n');
-            if (refs.length !== nodes.length || refs.some(row => {
-                const [ref, sha, head] = row.split('\0');
-                const node = known.get(ref);
-                return !node || node.sha !== sha || node.isCurrent !== (head === '*');
-            })) return buildTreeFresh(r, triggerAutoAnalyze);
+            const heads = await git(r, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(HEAD)%00', 'refs/heads');
+            if (heads.split('\n').sort().join('\n') !== cached.heads ||
+                (cached.detachedHead && await git(r, 'rev-parse', 'HEAD') !== cached.detachedHead)) {
+                return buildTreeFresh(r, triggerAutoAnalyze);
+            }
             await hydrateTreeMeta(r, cached.data);
             if (Date.now() - cached.ts > 60000) {
                 // 超过 60s 时后台静默更新 Git 拓扑，前台 0 阻塞毫秒秒出
@@ -375,6 +400,15 @@ export function createAppContext(options: AppContextOptions): AppContext {
         }
     }
 
+    const onRepoMutated = async (root: string) => {
+        scheduleChronicleUpdate(repoHash(root));
+        invalidateRepoCache(root);
+        const gen = repoGeneration;
+        if (await repo() !== root) return;
+        const fresh = await buildTreeFresh(root, false);
+        if (gen === repoGeneration) emit('repo:update', fresh);
+    };
+
     const taskRunner = new TaskRunner({
         store,
         taskStore,
@@ -394,11 +428,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         commitHooks: options.taskCommitHooks,
         squashAcceptOptions: options.taskSquashAcceptOptions,
         hygieneHooks: options.taskHygieneHooks,
-        onRepoMutated: async () => {
-            invalidateRepoCache();
-            const fresh = await tree(false, true);
-            emit('repo:update', fresh);
-        }
+        onRepoMutated
     });
     // 服务启动时恢复遗留的 running/planning 任务为 interrupted（由 TaskRunner 单次去重，且在新任务创建前保证完成）
     void taskRunner.ensureRecovered();
@@ -424,10 +454,12 @@ export function createAppContext(options: AppContextOptions): AppContext {
         tree,
         runAnalysisBatch,
         invalidateRepoCache,
+        onRepoMutated,
         publishChronicleUpdate: async root => {
-            emit('chronicle:update', { repoHash: repoHash(root), updatedAt: new Date().toISOString() });
+            emitChronicleUpdate(repoHash(root));
         },
         publishReportUpdate: async (root, ref) => {
+            scheduleChronicleUpdate(repoHash(root));
             invalidateRepoCache(root);
             const version = treeGeneration, gen = repoGeneration;
             const fresh = await tree(false, true);

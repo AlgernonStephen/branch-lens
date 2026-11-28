@@ -138,6 +138,50 @@ test('真实 Git 历程融合项目与分支报告、任务、缓存和静态证
     assertGraph(removed);
 });
 
+test('项目历程返回选中的 Agent 来源，包含仓内记录和私有提交', async t => {
+    const f = await reportFixture(t), store = new ConfigStore(), taskStore = new TaskStore();
+    await store.update({ ai: { provider: 'none' } });
+    const read = () => buildProjectChronicle(f.repo, store, taskStore);
+    assert.equal((await read()).agentChronicleSource, undefined);
+    for (const source of ['http', 'mcp', 'cli'] as const) {
+        await saveAgentChronicle(f.repo, { source, overview: '私有开发记录' });
+        assert.equal((await read()).agentChronicleSource, source);
+    }
+    await deleteStoredAgentChronicle(f.repo);
+    await f.write('.branch-lens/chronicle.json', JSON.stringify({ overview: '仓内开发记录' }));
+    await f.commit('保存仓内历程');
+    assert.equal((await read()).agentChronicleSource, 'repo-file');
+    const cached = await read();
+    assert.deepEqual([cached.cached, cached.agentChronicleSource], [true, 'repo-file']);
+});
+
+test('任务历程缓存忽略日志字段，仅按任务投影判断变化', async t => {
+    const f = await reportFixture(t), store = new ConfigStore(), taskStore = new TaskStore();
+    await store.update({ ai: { provider: 'none' } });
+    const task = await taskStore.create({
+        id: 'history', repoHash: repoHash(f.repo), kind: 'code-change', title: '开发任务', instruction: '补充实现',
+        sourceRef: 'main', taskBranch: 'bl/task-history', worktreePath: null, context: {}, mode: 'direct',
+        agent: 'codex', status: 'done', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:01Z'
+    });
+    // 隔离投影字段，避免 TaskStore.update 同时修改 updatedAt。
+    let snapshot = task;
+    t.mock.method(taskStore, 'list', async () => [snapshot]);
+    const read = () => buildProjectChronicle(f.repo, store, taskStore);
+    const first = await read();
+    snapshot = { ...snapshot, notes: '执行日志', timeline: [{ ts: task.updatedAt, status: 'done', message: '补充日志' }] };
+    const hit = await read();
+    assert.deepEqual([hit.cached, hit.fingerprint], [true, first.fingerprint]);
+
+    let previous = hit;
+    for (const patch of [{ status: 'accepted' }, { sourceSha: f.base }, { updatedAt: '2026-01-01T00:00:02Z' }] as const) {
+        snapshot = { ...snapshot, ...patch };
+        const next = await read();
+        assert.equal(next.cached, false);
+        assert.notEqual(next.fingerprint, previous.fingerprint);
+        previous = next;
+    }
+});
+
 test('没有密钥时仅使用 Git 与已缓存差异，AI 输出失败或包含未知节点时确定性降级', async t => {
     const f = await reportFixture(t), store = new ConfigStore(), taskStore = new TaskStore();
     await f.run('switch', '-qc', 'feature/fullstack');
@@ -181,13 +225,62 @@ test('没有密钥时仅使用 Git 与已缓存差异，AI 输出失败或包含
     assertGraph(built);
 });
 
+test('AI 历程允许省略字段和重复归属，但整篇拒绝编造的节点', async t => {
+    const f = await reportFixture(t), store = new ConfigStore(), taskStore = new TaskStore();
+    const firstId = 'trunk:' + f.base;
+    await f.write('src/index.ts', 'export const count = 2;\n');
+    const nextId = 'trunk:' + await f.commit('更新计数');
+    await store.update({ ai: { provider: 'openai', apiKey: 'test-key', explainSourceMode: 'builtin' } });
+    let narrative: object;
+    t.mock.method(globalThis, 'fetch', async () => Response.json({
+        choices: [{ message: { content: JSON.stringify(narrative) } }]
+    }));
+    const read = () => buildProjectChronicle(f.repo, store, taskStore, true);
+    const phases = [{ title: '初始阶段', nodeIds: [firstId] }, { title: '后续阶段', nodeIds: [firstId, nextId] }];
+    const nodes = [
+        { id: firstId, summary: '初始版本说明' },
+        { id: nextId, summary: '更新版本说明', improvements: ['', '  更新计数  ', ' \t '] }
+    ];
+    const overview = '开发概述';
+    for (const input of [{ overview, phases, nodes }, { overview, phases }, { overview, nodes }]) {
+        narrative = input;
+        const result = await read();
+        assert.equal(result.aiPowered, true);
+        assert.equal(result.aiFallbackReason, undefined);
+        if ('phases' in input) {
+            assert.deepEqual(result.phases.map(({ title, goal, summary, nodeIds }) => [title, goal, summary, nodeIds]), [
+                ['初始阶段', '', '', [firstId]], ['后续阶段', '', '', [nextId]]
+            ]);
+        }
+        if ('nodes' in input) {
+            assert.equal(result.nodes.find(node => node.id === firstId)?.summary, '初始版本说明');
+            assert.deepEqual(result.nodes.find(node => node.id === nextId)?.improvements, ['更新计数']);
+        }
+        assertGraph(result);
+    }
+
+    for (const input of [
+        { overview, phases: [...phases, { title: '未知阶段', nodeIds: ['fake'] }], nodes },
+        { overview, phases, nodes: [...nodes, { id: 'fake', summary: '编造说明' }] },
+        { overview }
+    ]) {
+        narrative = input;
+        const result = await read();
+        assert.equal(result.aiPowered, false);
+        assert.match(result.aiFallbackReason!, /格式无效/);
+        assert.ok(result.nodes.every(node => node.origin.kind === 'git-static'));
+        assert.ok(result.phases.every(phase => !phase.id.startsWith('ai:')));
+        assertGraph(result);
+    }
+});
+
 test('本机 Codex 历程编排复用只读通道且无需密钥', async t => {
     const f = await reportFixture(t), store = new ConfigStore(), taskStore = new TaskStore();
     const log = path.join(f.dir, 'codex.log');
     testEnv(t, 'BRANCH_LENS_CODEX_BIN', path.resolve('test/fixtures/fake-codex.mjs'));
     testEnv(t, 'FAKE_CODEX_LOG_FILE', log);
     testEnv(t, 'FAKE_CODEX_RESULT_JSON', JSON.stringify({
-        overview: '首个里程碑', phases: [], nodes: [{ id: 'trunk:' + f.base, summary: '初始化项目', improvements: [] }]
+        overview: '首个里程碑', nodes: [{ id: 'trunk:' + f.base, summary: '初始化项目' }]
     }));
     await store.update({ ai: { provider: 'codex-agent' } });
     const output = await buildProjectChronicle(f.repo, store, taskStore);

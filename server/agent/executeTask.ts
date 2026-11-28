@@ -232,7 +232,8 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 repoPath,
                 taskId,
                 task.sourceRef,
-                pubConfig.repoConfig.copyFiles
+                pubConfig.repoConfig.copyFiles,
+                { sourceSha: task.sourceSha }
             );
             worktreePath = workspace.worktreePath;
             untrackedCopiedFiles = workspace.untrackedCopiedFiles;
@@ -531,7 +532,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         await options.commitHooks?.beforeRepoMutated?.(taskId);
 
         try {
-            await options.onRepoMutated?.();
+            await options.onRepoMutated?.(repoPath);
         }
         catch (error) {
             console.error('任务完成后广播 repo:update 失败：', error);
