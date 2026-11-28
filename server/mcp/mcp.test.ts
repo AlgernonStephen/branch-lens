@@ -314,10 +314,12 @@ test('MCP submit_branch_report 经内存传输校验令牌和 Origin，持久化
     const { report } = JSON.parse((result.content as { text: string }[])[0].text) as { report: BranchChangeReport };
     assert.deepEqual([report.source, report.agentName, report.headSha], ['mcp', input.agentName, gitSync(fx.repoDir, ['rev-parse', 'HEAD'])]);
     assert.deepEqual(report.attentionPoints, ['复核关键词']);
-    assert.deepEqual(events.map(e => e.type), ['analysis:update', 'repo:update']);
-    const analysis = (events[0].data as { analysis: BranchAnalysis }).analysis;
+    const reportEvents = events.filter(e => e.type !== 'chronicle:update');
+    assert.deepEqual(reportEvents.map(e => e.type), ['analysis:update', 'repo:update']);
+    const { ref, status, analysis } = reportEvents[0].data as { ref: string; status: string; analysis: BranchAnalysis };
+    assert.deepEqual([ref, status], [input.ref, 'ok']);
     assert.deepEqual([analysis.sourceKind, analysis.reportMarkdown, analysis.reportStale], ['external-agent', input.markdown, false]);
-    assert.equal((events[1].data as RepoTreeResponse).branches.find(b => b.ref === input.ref)?.agentReport?.agentName, input.agentName);
+    assert.equal((reportEvents[1].data as RepoTreeResponse).branches.find(b => b.ref === input.ref)?.agentReport?.agentName, input.agentName);
     assert.equal(gitSync(fx.repoDir, ['status', '--porcelain']), '');
 });
 

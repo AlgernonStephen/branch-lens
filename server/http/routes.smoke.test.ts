@@ -221,7 +221,11 @@ test('分支说明 HTTP 增删查、配置迁移、树节点鲜度和本机 Code
     events.length = 0;
     const deleted = await app.request(route + '?ref=main', { method: 'DELETE' });
     assert.equal(deleted.status, 200);
-    assert.deepEqual(events.map(e => e.type), ['repo:update']);
+    const reportEvents = events.filter(e => e.type !== 'chronicle:update');
+    assert.deepEqual(reportEvents.map(e => e.type), ['repo:update']);
+    const updatedTree = reportEvents[0].data as RepoTreeResponse;
+    assert.equal(updatedTree.repoPath, f.repo);
+    assert.equal(updatedTree.branches.find(branch => branch.ref === 'main')?.agentReport, null);
     assert.equal(await byRef(), null);
     assert.equal((await treeNode()).agentReport, null);
     assert.equal((await treeNode()).aiAnalysis?.reportSha, undefined);

@@ -86,17 +86,17 @@ async function fileVersion(file: string) {
     return s && `${s.ino}/${s.size}/${s.mtimeNs}/${s.ctimeNs}`;
 }
 
-async function readIndex(dbPath: string): Promise<Index> {
+export class CodexSnapshotUnavailable extends Error {}
+
+function requireReadonlySqlite() {
     // 早期实验版 node:sqlite 会忽略 readOnly；只能使用 JSONL。
     const [major, minor] = process.versions.node.split('.').map(Number);
     if (major < 22 || (major === 22 && minor < 12) || (major === 23 && minor < 2))
-        throw new Error('当前 Node.js 不支持只读 SQLite 连接');
-    const file = await open(dbPath, 'r');
-    const header = Buffer.alloc(20);
-    try { await file.read(header, 0, header.length, 0); }
-    finally { await file.close(); }
-    if (header[18] !== 2 && header[19] !== 2) return readDatabase(dbPath);
+        throw new CodexSnapshotUnavailable('当前 Node.js 不支持只读 SQLite 连接');
+}
 
+export async function withCodexSnapshot<T>(dbPath: string, read: (snapshot: string) => T): Promise<T> {
+    requireReadonlySqlite();
     // WAL 模式即便只读打开也可能在原目录创建 -wal/-shm。仅读取源文件，
     // 在临时副本中重建共享索引，并保留尚未 checkpoint 的已提交会话。
     const dir = await mkdtemp(path.join(tmpdir(), 'branch-lens-codex-index-'));
@@ -108,12 +108,30 @@ async function readIndex(dbPath: string): Promise<Index> {
         await copyFile(dbPath, snapshot, constants.COPYFILE_FICLONE);
         if (walBefore) await copyFile(wal, snapshot + '-wal', constants.COPYFILE_FICLONE);
         if (dbBefore !== await fileVersion(dbPath) || walBefore !== await fileVersion(wal))
-            throw new Error('Codex 索引在读取期间发生变化');
-        return readDatabase(snapshot);
+            throw new CodexSnapshotUnavailable('Codex 索引在读取期间发生变化');
+        return read(snapshot);
     }
     finally {
         await rm(dir, { recursive: true, force: true });
     }
+}
+
+async function readIndex(dbPath: string) {
+    requireReadonlySqlite();
+    const file = await open(dbPath, 'r');
+    const header = Buffer.alloc(20);
+    try { await file.read(header, 0, header.length, 0); }
+    finally { await file.close(); }
+    // 会话选择接口保留对非 WAL 索引的读取行为，数据库独占时继续回退到 rollout。
+    if (header[18] !== 2 && header[19] !== 2) return readDatabase(dbPath);
+    return withCodexSnapshot(dbPath, readDatabase);
+}
+
+export async function codexStatePath(home: string) {
+    const files = await readdir(home);
+    const numbered = files.filter(name => /^state_\d+\.sqlite$/.test(name))
+        .sort((a, b) => Number(b.slice(6, -7)) - Number(a.slice(6, -7)));
+    return path.join(home, numbered[0] ?? 'state.sqlite');
 }
 
 async function readRollout(file: string): Promise<Session | undefined> {
@@ -168,10 +186,7 @@ export async function listCodexSessions(repoPath: string, opts: ListCodexSession
 
     let index: Index;
     try {
-        const files = await readdir(codexHome);
-        const numbered = files.filter(name => /^state_\d+\.sqlite$/.test(name))
-            .sort((a, b) => Number(b.slice(6, -7)) - Number(a.slice(6, -7)));
-        index = await readIndex(path.join(codexHome, numbered[0] ?? 'state.sqlite'));
+        index = await readIndex(await codexStatePath(codexHome));
     }
     catch {
         index = { projects: [], sessions: [] };

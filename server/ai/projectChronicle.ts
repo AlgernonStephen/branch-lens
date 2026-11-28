@@ -1,21 +1,26 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { discoverCodexConversations } from '../agent/codexSessionTurns.js';
+import { repoConversationMatcher } from '../agent/conversationFiles.js';
+import { discoverDshConversations } from '../agent/dshSessions.js';
 import type { TaskStore } from '../agent/taskStore.js';
 import { buildChronicleGraph } from '../git/chronicleGraph.js';
 import { git, inspectRepo, repoHash, resolveRefToSha } from '../git/tree.js';
-import { listResolvedBranchReports } from '../store/branchReportStore.js';
-import { chronicleCacheFile, resolveAgentChronicle } from '../store/chronicleStore.js';
+import { listResolvedBranchReports, listStoredBranchReports } from '../store/branchReportStore.js';
+import { chronicleCacheFile, resolveAgentChronicles } from '../store/chronicleStore.js';
+import { parseBranchReportMarkdown } from '../store/branchReportMarkdown.js';
 import { writePrivateJson, type ConfigStore } from '../store/configStore.js';
 import { normalizeVerification } from '../types.js';
 import type {
     AgentChronicleEntryInput, AgentChroniclePhaseInput, AgentTask, BranchAnalysis, BranchChangeReport, ChronicleNode,
-    ChronicleOriginKind, ChroniclePhase, DiffExplanationResult, ProjectChronicle, StoredAgentChronicle
+    ChronicleGranularity, ChronicleOriginKind, ChroniclePhase, DiffExplanationResult, ProjectChronicle, StoredAgentChronicle
 } from '../types.js';
 import { branchAnalysisSettings, loadCachedBranchAnalyses } from './branchAnalysis.js';
 import { synthesizeProjectChronicleWithCodex } from './codexExplain.js';
 import { loadCachedDiffExplanations } from './diffExplain.js';
 import { callJsonLlm } from './providers.js';
+import { buildRequirementChronicle } from './requirementChronicle.js';
 
 const labels: Record<ChronicleOriginKind, string> = {
     'agent-chronicle': '开发 Agent 历程', 'agent-report': '开发 Agent 分支说明', 'branch-lens-task': 'BranchLens 任务',
@@ -97,8 +102,7 @@ function enrichNode(node: ChronicleNode, entries: AgentChronicleEntryInput[], ch
         if (improvements?.length) node.improvements = improvements;
     }
     if (report) {
-        const requirement = /^ {0,3}#{2,3}[ \t]+(?:需求由来|需求背景)[ \t]*\r?\n([\s\S]*?)(?=^ {0,3}#{1,3}[ \t]+|(?![\s\S]))/m
-            .exec(report.markdown)?.[1].trim();
+        const requirement = report.requirementOrigin ?? parseBranchReportMarkdown(report.markdown).requirementOrigin;
         if (requirement) node.requirementOrigin = requirement;
         node.summary = report.overview || report.headline || node.summary;
         const improvements = report.plainChanges.map(item => item.whatChanged || item.title);
@@ -233,6 +237,14 @@ function markdown(result: Omit<ProjectChronicle, 'fullMarkdown'>, chronicle: Sto
                     '- Git 坐标：历史分支与提交已不可用',
                 `- 改动文件：${node.evidence.changedFilesCount} 个`);
             if (node.mergedIntoRef) lines.push(`- 合入去向：${node.mergedIntoRef}`);
+            if (node.branchMeta) {
+                lines.push(`- 提交数：${node.branchMeta.commitCount}`);
+                if (node.branchMeta.absorbedTrunkCommits) lines.push(`- 吸收主干提交：${node.branchMeta.absorbedTrunkCommits}`);
+            }
+            if (node.requirementMeta) {
+                lines.push(`- 关联提交：${node.requirementMeta.linkedCommitCount} 个`);
+                if (node.requirementMeta.linkedRefs.length) lines.push(`- 关联分支：${node.requirementMeta.linkedRefs.join('、')}`);
+            }
             if (node.improvements.length) lines.push('- 改进点', ...node.improvements.map(item => '  - ' + item));
         }
     }
@@ -259,13 +271,17 @@ async function readCache(file: string, fingerprint: string): Promise<ProjectChro
 }
 
 export async function buildProjectChronicle(repoPath: string, store: ConfigStore, taskStore: TaskStore,
-    forceRefresh = false): Promise<ProjectChronicle> {
+    forceRefresh = false, granularity: ChronicleGranularity = 'commit'): Promise<ProjectChronicle> {
     const root = await git(repoPath, 'rev-parse', '--show-toplevel');
     const hash = repoHash(root);
-    const [config, settings, tasks, resolved, tags] = await Promise.all([
-        store.read(), branchAnalysisSettings(store), taskStore.list(hash), resolveAgentChronicle(root),
-        git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)', 'refs/tags')
+    const [config, settings, tasks, agentChronicles, tags, conversations, storedReports] = await Promise.all([
+        store.read(), branchAnalysisSettings(store), taskStore.list(hash), resolveAgentChronicles(root),
+        git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)', 'refs/tags'),
+        granularity === 'requirement' ? repoConversationMatcher(root)
+            .then(matches => Promise.all([discoverDshConversations(matches), discoverCodexConversations(matches)])) : undefined,
+        granularity === 'requirement' ? listStoredBranchReports(root) : []
     ]);
+    const resolved = agentChronicles[0];
     const { ai, sourceMode, codex, profile } = settings;
     const [tree, workingSha] = await Promise.all([
         inspectRepo(root, config.repoConfigs[root]?.baseBranch), resolveRefToSha(root, '__working__')
@@ -281,22 +297,26 @@ export async function buildProjectChronicle(repoPath: string, store: ConfigStore
     ]);
     const chronicle = resolved?.chronicle;
     const fingerprint = createHash('sha256').update(JSON.stringify([
-        'v2', root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl,
+        granularity === 'commit' ? 'v2' : granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl,
         chronicle && [chronicle.id, chronicle.createdAt, chronicle.updatedAt, chronicle.headSha, resolved.stale],
         reports.map(report => [report.id, report.headSha, report.stale]),
-        tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt]),
-        [...analyses].filter(([, analysis]) => targetShas.has(analysis.sha)).sort(([a], [b]) => a.localeCompare(b)), diffs
+        tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
+            ...(granularity === 'commit' ? [] : [task.version])]),
+        [...analyses].filter(([, analysis]) => targetShas.has(analysis.sha)).sort(([a], [b]) => a.localeCompare(b)), diffs,
+        ...(conversations ? [conversations.map(source => source.signature),
+            agentChronicles.map(({ chronicle }) => [chronicle.id, chronicle.createdAt, chronicle.updatedAt]),
+            storedReports.map(report => report.id).sort()] : [])
     ])).digest('hex');
-    const cacheFile = chronicleCacheFile(root);
+    const cacheFile = chronicleCacheFile(root, granularity);
     if (!forceRefresh) {
         const hit = await readCache(cacheFile, fingerprint);
-        if (hit) return hit;
+        if (hit) return { ...hit, granularity };
     }
 
     const generatedAt = new Date().toISOString();
-    const { nodes, edges, taskByNode } = await buildChronicleGraph(tree, tasks, headSha, workingSha, tags, generatedAt);
+    let { nodes, edges, taskByNode } = await buildChronicleGraph(tree, tasks, headSha, workingSha, tags, generatedAt, granularity !== 'commit');
     const matches = matchEntries(nodes, chronicle?.entries ?? [], tree.baseBranch, !!resolved?.stale);
-    const phases = buildAgentPhases(chronicle, nodes, matches);
+    let phases = buildAgentPhases(chronicle, nodes, matches);
     const reportsByRef = new Map(reports.map(report => [report.ref, report]));
     const refShas = new Map(refs.map(branch => [branch.ref, branch.sha]));
     for (const node of nodes) {
@@ -313,7 +333,7 @@ export async function buildProjectChronicle(repoPath: string, store: ConfigStore
     let aiPowered = false;
     let aiFallbackReason: string | undefined;
     const complete = !resolved?.stale && !!(chronicle?.phases?.length || chronicle?.entries?.length);
-    if (sourceMode !== 'agent-only' && (codex || (ai.provider !== 'none' && ai.apiKey?.trim())) &&
+    if (granularity === 'commit' && sourceMode !== 'agent-only' && (codex || (ai.provider !== 'none' && ai.apiKey?.trim())) &&
         (sourceMode === 'builtin' || !complete)) {
         try {
             const evidence = nodes.map(({ id, ref, title, summary, timestamp, impactCategory, origin, evidence }) =>
@@ -338,16 +358,36 @@ export async function buildProjectChronicle(repoPath: string, store: ConfigStore
                 : `${codex ? '本地 Codex' : 'AI 服务'}整理失败，已使用本地资料梳理。`;
         }
     }
+    if (conversations) {
+        const [dsh, codex] = await Promise.all(conversations.map(source => source.read()));
+        ({ nodes, edges, phases } = await buildRequirementChronicle({
+            repo: root, baseRef: tree.baseBranch, baseSha: tree.branches.find(branch => branch.isBase)!.sha, headSha, graphNodes: nodes, tasks,
+            dsh, codex, chronicles: agentChronicles.map(item => item.chronicle),
+            reports: [...new Map([...storedReports, ...reports].map(report => [report.id, report])).values()]
+        }));
+    }
     finishPhases(phases, nodes);
+    if (granularity !== 'commit') {
+        phases = phases.filter(phase => phase.nodeIds.length);
+        phases.forEach((phase, index) => { phase.order = index + 1; });
+    }
     const agentNativeCount = nodes.filter(node => node.origin.kind === 'agent-chronicle' || node.origin.kind === 'agent-report').length;
     const branchLensTaskCount = nodes.filter(node => node.origin.kind === 'branch-lens-task').length;
     const mergedCount = nodes.filter(node => node.status === 'merged' || node.status === 'accepted').length;
     const activeCount = nodes.filter(node => node.status === 'active' || node.status === 'working').length;
-    const primaryOrigin = chronicle ? 'agent-chronicle' : agentNativeCount ? 'agent-report' : branchLensTaskCount ?
+    const primaryOrigin = (chronicle && granularity === 'commit') || nodes.some(node => node.origin.kind === 'agent-chronicle') ?
+        'agent-chronicle' : agentNativeCount ? 'agent-report' : branchLensTaskCount ?
         'branch-lens-task' : aiPowered ? 'ai-synthesis' : 'git-static';
+    if (granularity === 'branch') {
+        const milestones = nodes.filter(node => node.branchMeta?.isMilestone).length;
+        overview = `按分支梳理「${tree.baseBranch}」的 ${milestones} 个主干里程碑与 ${nodes.length - milestones} 个分支、任务或工作区节点。`;
+    } else if (granularity === 'requirement') {
+        const inferred = nodes.filter(node => node.origin.conversationSource === 'git-inferred').length;
+        overview = `按对话需求梳理 ${nodes.length} 轮，其中 ${nodes.length - inferred} 轮来自对话、任务或开发 Agent 上报，${inferred} 轮由 Git 历史归纳。`;
+    }
     overview ||= `${tree.repoName} 以「${tree.baseBranch}」为主干，共梳理 ${nodes.length} 个节点，${mergedCount} 个分支或任务已合入或采纳。`;
     const result = {
-        repoPath: root, repoName: tree.repoName, baseBranch: tree.baseBranch, fingerprint, generatedAt, cached: false,
+        repoPath: root, repoName: tree.repoName, baseBranch: tree.baseBranch, granularity, fingerprint, generatedAt, cached: false,
         sourceMode, primaryOrigin, aiPowered, aiProvider: aiPowered ? ai.provider : undefined, aiFallbackReason, overview,
         ...(chronicle ? { agentChronicleSource: chronicle.source } : {}),
         stats: { totalPhases: phases.length, totalNodes: nodes.length, mergedCount, activeCount, agentNativeCount, branchLensTaskCount,
@@ -355,7 +395,8 @@ export async function buildProjectChronicle(repoPath: string, store: ConfigStore
         phases, nodes, edges
     } satisfies Omit<ProjectChronicle, 'fullMarkdown'>;
     const matchedEntries = new Set([...matches.values()].flat());
-    const full = { ...result, fullMarkdown: markdown(result, chronicle, (chronicle?.entries ?? []).filter(entry => !matchedEntries.has(entry))) };
+    const full = { ...result, fullMarkdown: granularity === 'commit' ?
+        markdown(result, chronicle, (chronicle?.entries ?? []).filter(entry => !matchedEntries.has(entry))) : markdown(result, undefined, []) };
     await writePrivateJson(cacheFile, full);
     return full;
 }

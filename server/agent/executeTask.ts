@@ -497,12 +497,20 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         }
 
         // 提交完成后释放仓库锁，再执行自动视觉验收。
+        const followUps = stage === 'follow-up' && task.followUps?.length ? [...task.followUps] : undefined;
+        if (followUps) {
+            followUps[followUps.length - 1] = {
+                ...followUps[followUps.length - 1], outcomeSummary: merged.summary ?? undefined,
+                commitSha: commitRes.hasChanges ? commitRes.commitSha : undefined
+            };
+        }
         const verifyingTask = await save({
             status: 'verifying',
             taskBranch: commitRes.taskBranch || task.taskBranch,
             taskBranchSha: commitRes.commitSha || task.taskBranchSha || null,
             changedFiles: commitRes.changedFiles,
             ...processInfo,
+            ...(followUps ? { followUps } : {}),
             cleanupError: null,
             resultSummary: merged.summary || `已完成修改并更新任务分支 ${commitRes.taskBranch || task.taskBranch}`,
             notes: merged.notes,

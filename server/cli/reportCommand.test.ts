@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { createApp } from '../app.js';
 import type { BusEvent } from '../events/bus.js';
+import type { BranchAnalysis, RepoTreeResponse } from '../types.js';
 import { getStoredBranchReport } from '../store/branchReportStore.js';
 import { reportFixture } from '../test/reportFixture.js';
 import { runReportSubmitCli } from './reportCommand.js';
@@ -54,7 +55,13 @@ test('report submit 以令牌和短超时通知实时服务，保留 CLI 写入�
         runReportSubmitCli(['--repo', f.repo, '--stdin'], { stdin: Readable.from(['# 联动提交\n']), readRuntime: async () => runtime, fetchFn: fetchImpl });
     const report = await submit();
     assert.equal(fetchFn.mock.callCount(), 1);
-    assert.deepEqual(events.map(e => e.type), ['analysis:update', 'repo:update']);
+    const reportEvents = events.filter(e => e.type !== 'chronicle:update');
+    assert.deepEqual(reportEvents.map(e => e.type), ['analysis:update', 'repo:update']);
+    const { ref, status, analysis } = reportEvents[0].data as { ref: string; status: string; analysis: BranchAnalysis };
+    assert.deepEqual([ref, status, analysis.reportMarkdown], ['main', 'ok', '# 联动提交\n']);
+    const tree = reportEvents[1].data as RepoTreeResponse;
+    assert.equal(tree.repoPath, f.repo);
+    assert.equal(tree.branches.find(branch => branch.ref === ref)?.agentReport?.headSha, report?.headSha);
     assert.deepEqual(await getStoredBranchReport(f.repo, 'main'), report);
     const mismatch = await app.request('/api/mcp/branch-reports', { method: 'POST', headers: { 'x-branch-lens-token': runtime.token },
         body: JSON.stringify({ repoHash: '另一个仓库', storedReportId: report!.id, ref: 'main' }) });

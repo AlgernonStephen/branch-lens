@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { git, repoHash, resolveRefToSha } from '../git/tree.js';
 import { HttpError } from '../http/errors.js';
-import type { AgentChronicleInput, StoredAgentChronicle } from '../types.js';
+import type { AgentChronicleInput, ChronicleGranularity, StoredAgentChronicle } from '../types.js';
 import { isReportFresh } from './branchReportStore.js';
 import { dataHome, writePrivateJson } from './configStore.js';
 
@@ -123,13 +123,15 @@ function normalizeContent(input: AgentChronicleInput) {
 
 const directory = (root: string) => path.join(dataHome(), 'chronicles', repoHash(root));
 const chronicleFile = (root: string) => path.join(directory(root), 'agent-chronicle.json');
-export const chronicleCacheFile = (root: string) => path.join(directory(root), 'chronicle-cache.json');
+export const chronicleCacheFile = (root: string, granularity: ChronicleGranularity = 'commit') =>
+    path.join(directory(root), granularity === 'commit' ? 'chronicle-cache.json' : `project-chronicle-${granularity}.json`);
 
 const repoRoot = (repo: string) => git(repo, 'rev-parse', '--show-toplevel');
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 export async function invalidateChronicleCache(root: string) {
-    await fs.rm(chronicleCacheFile(root), { force: true });
+    await Promise.all((['commit', 'branch', 'requirement'] as const)
+        .map(granularity => fs.rm(chronicleCacheFile(root, granularity), { force: true })));
 }
 
 export async function saveAgentChronicle(repo: string, input: AgentChronicleInput & { source: StoredAgentChronicle['source'] }) {
@@ -192,7 +194,7 @@ async function readRepoChronicle(root: string, realRoot: string, relPath: string
     const { content, headSha, createdAt } = normalizeContent(parsed.data);
     const metadata = metadataSchema.safeParse(input).data;
     const trackedPath = path.relative(realRoot, file);
-    const dirty = await git(root, '--literal-pathspecs', 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', trackedPath);
+    const dirty = await git(root, '--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain', '--ignored', '--untracked-files=all', '--', trackedPath);
     const lastCommit = dirty ? '' : await git(root, '--literal-pathspecs', 'log', '-1', '--format=%H%x00%cI', head, '--', trackedPath);
     const [trackedSha, trackedAt] = lastCommit.split('\0');
     return {
@@ -204,7 +206,7 @@ async function readRepoChronicle(root: string, realRoot: string, relPath: string
     };
 }
 
-export async function resolveAgentChronicle(repo: string) {
+export async function resolveAgentChronicles(repo: string) {
     const root = await repoRoot(repo);
     const [currentHeadSha, realRoot, stored] = await Promise.all([
         resolveRefToSha(root, 'HEAD'), fs.realpath(root), readStored(root)
@@ -213,5 +215,9 @@ export async function resolveAgentChronicle(repo: string) {
         .map(file => readRepoChronicle(root, realRoot, file, currentHeadSha)));
     return [stored, ...docs].filter(record => record !== null)
         .map(chronicle => ({ chronicle, currentHeadSha, stale: !isReportFresh(chronicle.headSha, currentHeadSha) }))
-        .sort((a, b) => Number(a.stale) - Number(b.stale) || Date.parse(b.chronicle.createdAt) - Date.parse(a.chronicle.createdAt))[0] ?? null;
+        .sort((a, b) => Number(a.stale) - Number(b.stale) || Date.parse(b.chronicle.createdAt) - Date.parse(a.chronicle.createdAt));
+}
+
+export async function resolveAgentChronicle(repo: string) {
+    return (await resolveAgentChronicles(repo))[0] ?? null;
 }

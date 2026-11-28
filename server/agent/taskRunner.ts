@@ -537,6 +537,10 @@ export class TaskRunner {
                 {
                     status: 'running',
                     followUpCount: usedFollowUps + 1,
+                    ...(usedFollowUps === 0 ? { initialDelivery: {
+                        outcomeSummary: current.resultSummary, commitSha: expectedOldBranchSha
+                    } } : {}),
+                    followUps: [...current.followUps ?? [], { prompt: message, createdAt: new Date().toISOString() }],
                     completionIntent: null,
                     error: null
                 },

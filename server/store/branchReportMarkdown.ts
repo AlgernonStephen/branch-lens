@@ -1,7 +1,7 @@
 import type { BranchChangeReport, DiffPlainHighlight } from '../types.js';
 
 type ReportContent = Pick<BranchChangeReport, 'headline' | 'overview' | 'plainChanges' | 'contractChanges' | 'risks' | 'attentionPoints'>;
-type MarkdownMeta = Partial<ReportContent & Pick<BranchChangeReport, 'headSha' | 'baseSha' | 'baseRef' | 'agentName' | 'tags' | 'affectedRoutes'>>;
+type MarkdownMeta = Partial<ReportContent & Pick<BranchChangeReport, 'headSha' | 'baseSha' | 'baseRef' | 'agentName' | 'tags' | 'affectedRoutes' | 'requirementOrigin'>>;
 
 function unquote(value: string) {
     return value.trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
@@ -30,13 +30,14 @@ function frontmatter(header: string): MarkdownMeta {
                 }
                 break;
             case 'agent': case 'agentName': meta.agentName = unquote(value); break;
-            case 'headline': case 'headSha': case 'baseSha': case 'baseRef': meta[key] = unquote(value); break;
+            case 'headline': case 'headSha': case 'baseSha': case 'baseRef': case 'requirementOrigin': meta[key] = unquote(value); break;
         }
     }
     return meta;
 }
 
 function sectionName(heading: string) {
+    if (/^(需求由来|需求背景)$/.test(heading)) return 'requirement';
     if (/^(概述|总结|overview|summary)/i.test(heading)) return 'overview';
     if (/^(业务变化|核心变化|changes)/i.test(heading)) return 'changes';
     if (/^(接口|契约|contracts?)/i.test(heading)) return 'contracts';
@@ -74,8 +75,8 @@ export function parseBranchReportMarkdown(markdown: string, meta: MarkdownMeta =
     for (const line of body.split('\n')) {
         const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
         if (!fence && !marker) {
-            const heading = /^(#{1,2})\s+(.+?)\s*#*\s*$/.exec(line);
-            if (heading) {
+            const heading = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(line);
+            if (heading && (heading[1] !== '###' || section === 'requirement' || sectionName(heading[2]) === 'requirement')) {
                 if (heading[1] === '#') title ||= heading[2];
                 else section = sectionName(heading[2]);
                 continue;
@@ -91,8 +92,10 @@ export function parseBranchReportMarkdown(markdown: string, meta: MarkdownMeta =
     const firstParagraph = [...sections.values()].map(lines => lines.join('\n').trim()).find(Boolean)?.split(/\n\s*\n/, 1)[0];
     const headline = meta.headline || fields.headline || title || overview?.match(/^[^。！？.!?\n]+[。！？.!?]?/)?.[0]
         || plainChanges[0]?.title || firstParagraph?.split('\n', 1)[0] || '';
+    const requirementOrigin = meta.requirementOrigin || fields.requirementOrigin || sections.get('requirement')?.join('\n').trim();
     return {
         ...fields, ...meta, agentName: meta.agentName || fields.agentName || 'External Agent',
+        ...(requirementOrigin ? { requirementOrigin } : {}),
         headline, overview: overview || headline, plainChanges,
         contractChanges: meta.contractChanges ?? listItems(sections.get('contracts')),
         risks: meta.risks ?? listItems(sections.get('risks')),
@@ -102,6 +105,7 @@ export function parseBranchReportMarkdown(markdown: string, meta: MarkdownMeta =
 
 export function renderBranchReportMarkdown(report: ReportContent & MarkdownMeta) {
     const lines = [`# ${report.headline}`, '', '## 概述', '', report.overview];
+    if (report.requirementOrigin) lines.push('', '## 需求由来', '', report.requirementOrigin);
     const sections: [string, string[] | undefined][] = [
         ['业务变化', report.plainChanges.map(card => [
             `**${card.title}** ${card.whatChanged}`, card.userImpact,

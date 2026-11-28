@@ -418,6 +418,7 @@ export interface DiffPlainSummary {
 }
 
 export interface BranchChangeReport {
+  requirementOrigin?: string;
   id: string;
   repoHash: string;
   ref: string;
@@ -441,11 +442,33 @@ export interface BranchChangeReport {
 }
 
 export type ChronicleOriginKind = 'agent-chronicle' | 'agent-report' | 'branch-lens-task' | 'ai-synthesis' | 'git-static';
+export type ChronicleGranularity = 'branch' | 'requirement' | 'commit';
+export type ChronicleConversationSource = 'dsh' | 'codex' | 'branch-lens' | 'agent-report' | 'git-inferred';
+
+export interface ChronicleRequirementMeta {
+  turnIndex: number;
+  conversationSource: ChronicleConversationSource;
+  sessionId?: string;
+  sessionTitle?: string;
+  parentSessionId?: string;
+  userPrompt: string;
+  outcomeSummary?: string;
+  linkedRefs: string[];
+  linkedCommitCount: number;
+}
+
+export interface ChronicleBranchMeta {
+  commitCount: number;
+  absorbedTrunkCommits?: number;
+  isMilestone?: boolean;
+  tagNames?: string[];
+}
 export type ChronicleNodeStatus = 'merged' | 'active' | 'trunk' | 'working' | 'accepted' | 'archived';
 export type ChronicleImpactCategory = 'frontend' | 'backend' | 'fullstack' | 'config' | 'docs' | 'unknown';
 
 export interface ChronicleNodeOrigin {
   kind: ChronicleOriginKind;
+  conversationSource?: ChronicleConversationSource;
   label: string;
   agentName?: string;
   sourceChannel?: string;
@@ -485,6 +508,8 @@ export interface ChronicleNode {
   impactCategory: ChronicleImpactCategory;
   origin: ChronicleNodeOrigin;
   evidence: ChronicleEvidence;
+  requirementMeta?: ChronicleRequirementMeta;
+  branchMeta?: ChronicleBranchMeta;
 }
 
 export interface ChroniclePhase {
@@ -546,6 +571,7 @@ export interface StoredAgentChronicle extends AgentChronicleInput {
 }
 
 export interface ProjectChronicle {
+  granularity?: ChronicleGranularity;
   repoPath: string;
   repoName: string;
   baseBranch: string;
@@ -941,6 +967,8 @@ export interface AgentTask {
   planRejectFeedback?: string | null;
   /** 已完成的追问轮数 */
   followUpCount?: number;
+  initialDelivery?: { outcomeSummary?: string; commitSha?: string };
+  followUps?: { prompt: string; createdAt: string; outcomeSummary?: string; commitSha?: string }[];
   resultSummary?: string;
   changedFiles?: ChangedFileStat[];
   /** 向后兼容：新任务写入 TaskVerification，旧磁盘数据可能保留为 AnnotationResult，读写均经由 normalizeVerification */

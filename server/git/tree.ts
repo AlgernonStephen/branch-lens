@@ -56,8 +56,8 @@ export async function resolveRefToSha(repo: string, ref: string) {
     if (ref === '__working__') {
         const [head, status, raw, paths] = await Promise.all([
             git(repo, 'rev-parse', 'HEAD'),
-            git(repo, 'status', '--porcelain=v1', '-z'),
-            git(repo, 'diff', '--raw', '--no-abbrev', '-z', 'HEAD'),
+            git(repo, '--no-optional-locks', 'status', '--porcelain=v1', '-z'),
+            git(repo, '--no-optional-locks', 'diff', '--raw', '--no-abbrev', '-z', 'HEAD'),
             git(repo, 'ls-files', '--modified', '--others', '--deduplicate', '--exclude-standard', '-z')
         ]);
         // 未暂存的工作区内容在 --raw 中只有零 OID，须把实际内容计入缓存标识。
@@ -371,7 +371,7 @@ export async function inspectRepo(
             relativeDate: relative(date)
         };
     });
-    const status = await git(root, 'status', '--porcelain=v1', '--untracked-files=all', '--no-renames', '-z');
+    const status = await git(root, '--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--no-renames', '-z');
     const dirty = status.split('\0').filter(Boolean).map(row => {
         const flag = row.slice(0, 2).trim();
         return fileStat(row.slice(3), flag === '??' ? 'A' : flag);

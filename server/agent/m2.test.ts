@@ -733,6 +733,9 @@ test('M2 自动视觉验收（不通过 → 追问附带验收图 → update-ref
         assert.equal(fuVer?.sideEffects.length, 0);
 
         const shaAfterFollowUp = gitSync(fx.repoDir, ['rev-parse', `refs/heads/${afterFollowUp.taskBranch}`]);
+        assert.deepEqual(afterFollowUp.initialDelivery, { outcomeSummary: afterFirst.resultSummary, commitSha: shaAfterFirst });
+        assert.deepEqual(afterFollowUp.followUps?.map(({ prompt, outcomeSummary, commitSha }) => [prompt, outcomeSummary, commitSha]),
+            [['请消除底部偏移副作用', '追问后已消除副作用', shaAfterFollowUp]]);
         const followUpReport = await resolveBranchReport(fx.repoDir, afterFollowUp.taskBranch);
         assert.deepEqual([followUpReport?.headSha, followUpReport?.source, followUpReport?.overview, followUpReport?.stale],
             [shaAfterFollowUp, 'task', '追问后已消除副作用', false]);
