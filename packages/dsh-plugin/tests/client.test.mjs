@@ -6,8 +6,9 @@ import { JSDOM } from 'jsdom';
 import { tsImport } from 'tsx/esm/api';
 
 const {
-    SWITCH_POSITION_KEY, clampSwitchPosition, clearSwitchPosition, computeAvoidancePosition,
-    extractActiveWorkspacePath, readSwitchPosition, writeSwitchPosition
+    DEFAULT_SWITCH_STYLE, SWITCH_POSITION_KEY, SWITCH_STYLE_KEY, clampSwitchPosition, clearSwitchPosition,
+    computeAvoidancePosition, extractActiveWorkspacePath, isSwitchStyle, readSwitchPosition, readSwitchStyle,
+    writeSwitchPosition, writeSwitchStyle
 } = await tsImport('../src/client/switchLayout.ts', import.meta.url);
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const script = new Script(await readFile(new URL('../dist/client.js', import.meta.url), 'utf8'));
@@ -15,6 +16,27 @@ const script = new Script(await readFile(new URL('../dist/client.js', import.met
 function rect(left, top, width, height) {
     return { left, top, width, height, right: left + width, bottom: top + height };
 }
+
+test('切换入口默认使用极简单键，持久化合法样式并回落脏数据', () => {
+    const { window } = new JSDOM('', { url: 'http://127.0.0.1:3080/' });
+    const { localStorage } = window;
+    assert.equal(SWITCH_STYLE_KEY, 'branch-lens:dsh-switch-style');
+    assert.equal(DEFAULT_SWITCH_STYLE, 'compact-badge');
+    assert.equal(readSwitchStyle(localStorage), 'compact-badge');
+    for (const style of ['recessed-segmented', 'compact-badge']) {
+        assert.equal(isSwitchStyle(style), true);
+        writeSwitchStyle(localStorage, style);
+        assert.equal(localStorage.getItem('branch-lens:dsh-switch-style'), style);
+        assert.equal(readSwitchStyle(localStorage), style);
+    }
+    for (const dirty of ['自动', '"compact-badge"', '', null, 0]) {
+        assert.equal(isSwitchStyle(dirty), false);
+        localStorage.setItem(SWITCH_STYLE_KEY, dirty);
+        assert.equal(readSwitchStyle(localStorage), 'compact-badge');
+    }
+    assert.equal(readSwitchStyle({ getItem() { throw new Error('浏览器禁用存储'); } }), 'compact-badge');
+    window.close();
+});
 
 test('切换胶囊夹紧边界并持久化和清除位置', () => {
     const { window } = new JSDOM('', { url: 'http://127.0.0.1:3080/' });
@@ -74,11 +96,13 @@ function snapshotList(initial) {
     };
 }
 
-function browser(t) {
+function browser(t, style = DEFAULT_SWITCH_STYLE) {
     const dom = new JSDOM('<!doctype html><input>', {
         url: 'http://127.0.0.1:3080/', pretendToBeVisual: true, runScripts: 'outside-only'
     });
     const { window } = dom;
+    window.fetch = async () => ({ ok: false });
+    if (style !== DEFAULT_SWITCH_STYLE) writeSwitchStyle(window.localStorage, style);
     let entry;
     window.__ModuleLoader__ = { load(value) { entry = value; } };
     script.runInContext(dom.getInternalVMContext());
@@ -142,9 +166,12 @@ function synapseFixture(window) {
 }
 
 function branchView(document) {
+    const pill = document.querySelector('.bl-dsh-switch');
+    const compact = pill.querySelector('.bl-dsh-compact-btn');
     return {
-        dialog: document.querySelector('.bl-dsh-switch [data-view="dialog"]'),
-        workbench: document.querySelector('.bl-dsh-switch [data-view="branch-lens"]'),
+        pill,
+        dialog: compact.hidden ? pill.querySelector('[data-view="dialog"]') : compact,
+        workbench: compact.hidden ? pill.querySelector('[data-view="branch-lens"]') : compact,
         overlay: document.querySelector('.bl-dsh-overlay')
     };
 }
@@ -153,9 +180,12 @@ function assertActiveView(branch, synapse, expected) {
     const branchOpen = expected === '枝镜';
     const mapOpen = expected === '会话地图';
     assert.equal(branch.overlay.hidden, !branchOpen, '枝镜覆盖层显隐');
+    assert.equal(branch.pill.dataset.active, branchOpen ? 'branch-lens' : 'chat');
     assert.equal(synapse.overlay.hidden, !mapOpen, '会话地图覆盖层显隐');
     assert.equal(branch.workbench.getAttribute('aria-pressed'), String(branchOpen), '枝镜按下状态');
-    assert.equal(branch.dialog.getAttribute('aria-pressed'), String(!branchOpen), '枝镜对话按下状态');
+    if (branch.dialog !== branch.workbench) {
+        assert.equal(branch.dialog.getAttribute('aria-pressed'), String(!branchOpen), '枝镜对话按下状态');
+    }
     assert.equal(synapse.map.getAttribute('aria-pressed'), String(mapOpen), '会话地图按下状态');
     assert.equal(synapse.dialog.getAttribute('aria-pressed'), String(!mapOpen), 'Synapse 对话按下状态');
     assert.equal(synapse.map.classList.contains('active'), mapOpen, '会话地图高亮');
@@ -170,6 +200,27 @@ function shortcut(target, options) {
     target.dispatchEvent(event);
     return event.defaultPrevented;
 }
+
+function pointer(window, target, type, clientX, clientY) {
+    target.dispatchEvent(Object.assign(new window.MouseEvent(type, { clientX, clientY, bubbles: true }), { pointerId: 1 }));
+}
+
+function contextMenu(window, target) {
+    const event = new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    target.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    return window.document.querySelector('.bl-dsh-menu[role="menu"]');
+}
+
+function webMessage(window, type, data, overrides) {
+    window.dispatchEvent(new window.MessageEvent('message', {
+        origin: window.location.origin, source: window,
+        data: { source: 'branch-lens-web', type, ...data }, ...overrides
+    }));
+}
+
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+const nextLayout = window => new Promise(resolve => window.requestAnimationFrame(resolve));
 
 test('浏览器脚本和包清单符合 DSH 客户端加载协议', t => {
     assert.deepEqual(pkg.dsh.client, {
@@ -187,7 +238,13 @@ test('浏览器脚本和包清单符合 DSH 客户端加载协议', t => {
     module.apply(context);
     const pill = window.document.querySelector('.bl-dsh-switch');
     assert.ok(pill.dataset.mountedAt);
-    assert.deepEqual([...pill.querySelectorAll('[data-view]')].map(button => button.textContent), ['对话', '枝镜']);
+    assert.equal(pill.dataset.style, 'compact-badge');
+    assert.equal(pill.dataset.active, 'chat');
+    assert.equal(pill.querySelector('.bl-dsh-compact-btn').hidden, false);
+    assert.equal(pill.querySelector('.bl-dsh-segmented').hidden, true);
+    assert.equal(pill.querySelector('.bl-dsh-compact-label').textContent, '打开枝镜');
+    assert.equal(pill.querySelector('.bl-dsh-compact-kbd').textContent, '⌥⇧B');
+    assert.equal(window.getComputedStyle(pill.querySelector('.bl-dsh-segmented')).display, 'none');
     assert.ok(window.document.querySelector('.bl-dsh-overlay').hidden);
 });
 
@@ -219,10 +276,11 @@ test('Client 只在有侧栏时注册动作并打开本机面板', t => {
 });
 
 test('胶囊热重载、避让、复位与卸载清理', async t => {
-    const { entry, window, context, sessions, workspaces, disposers } = browser(t);
+    const { entry, window, context, sessions, workspaces, disposers } = browser(t, 'recessed-segmented');
     const { document } = window;
     const { apply } = entry.factory();
     apply(context);
+    contextMenu(window, document.querySelector('.bl-dsh-switch'));
     const stale = document.querySelector('.bl-dsh-switch');
     apply(context);
     const pill = document.querySelector('.bl-dsh-switch');
@@ -230,12 +288,13 @@ test('胶囊热重载、避让、复位与卸载清理', async t => {
     assert.equal(sessions.listeners.size, 1);
     assert.equal(workspaces.listeners.size, 1);
     assert.equal(document.querySelectorAll('style[data-bl-dsh-style]').length, 1);
+    assert.equal(document.querySelector('.bl-dsh-menu'), null);
     pill.getBoundingClientRect = () => rect(parseFloat(pill.style.left) || 190, parseFloat(pill.style.top) || 24, 120, 36);
     const other = document.createElement('div');
     other.className = 'dsh-synapse-switch';
     other.getBoundingClientRect = () => rect(260, 24, 100, 36);
     document.body.append(other);
-    await new Promise(resolve => window.requestAnimationFrame(resolve));
+    await nextLayout(window);
     assert.equal(pill.style.left, '372px');
 
     const grip = pill.querySelector('.bl-dsh-grip');
@@ -244,25 +303,35 @@ test('胶囊热重载、避让、复位与卸载清理', async t => {
     assert.equal(readSwitchPosition(window.localStorage).left, 380);
     let captured;
     grip.setPointerCapture = id => { captured = id; };
-    const pointer = (type, clientX, clientY) => grip.dispatchEvent(Object.assign(
-        new window.MouseEvent(type, { clientX, clientY }), { pointerId: 1 }
-    ));
-    pointer('pointerdown', 386, 28);
-    pointer('pointermove', 416, 48);
-    pointer('pointerup', 416, 48);
+    pointer(window, grip, 'pointerdown', 386, 28);
+    pointer(window, grip, 'pointermove', 416, 48);
+    pointer(window, grip, 'pointerup', 416, 48);
     assert.equal(captured, 1);
     assert.deepEqual(readSwitchPosition(window.localStorage), { left: 410, top: 44 });
     grip.dispatchEvent(new window.MouseEvent('dblclick'));
     assert.equal(pill.style.left, '372px');
     assert.equal(readSwitchPosition(window.localStorage), null);
 
+    const track = pill.querySelector('.bl-dsh-segmented');
+    track.setPointerCapture = id => { captured = id; };
+    pointer(window, track, 'pointerdown', 373, 25);
+    pointer(window, track, 'pointermove', 373, 28);
+    pointer(window, track, 'lostpointercapture', 373, 28);
+    assert.equal(captured, 1);
+    assert.deepEqual(readSwitchPosition(window.localStorage), { left: 372, top: 27 });
+    assert.equal(document.querySelector('.bl-dsh-overlay').hidden, true);
+
     const extra = document.createElement('div');
     extra.className = 'bl-dsh-switch';
-    document.body.append(extra);
+    const extraMenu = document.createElement('div');
+    extraMenu.className = 'bl-dsh-menu';
+    document.body.append(extra, extraMenu);
+    const menu = contextMenu(window, track);
     await new Promise(resolve => window.setTimeout(resolve, 520));
     assert.equal(document.querySelectorAll('.bl-dsh-switch').length, 1);
+    assert.deepEqual([...document.querySelectorAll('.bl-dsh-menu')], [menu]);
     disposers.at(-1)();
-    assert.equal(document.querySelector('.bl-dsh-host, style[data-bl-dsh-style]'), null);
+    assert.equal(document.querySelector('.bl-dsh-host, .bl-dsh-menu, style[data-bl-dsh-style]'), null);
     assert.equal(sessions.listeners.size, 0);
     assert.equal(workspaces.listeners.size, 0);
 });
@@ -279,18 +348,18 @@ test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最
         if (requested.length === 1) return new Promise(resolve => { firstDone = resolve; });
         return Promise.resolve();
     };
-    const nextTurn = () => new Promise(resolve => setImmediate(resolve));
     entry.factory().apply(context);
     const overlay = document.querySelector('.bl-dsh-overlay');
     const pill = document.querySelector('.bl-dsh-switch');
-    const show = pill.querySelector('[data-view="branch-lens"]');
-    const hide = pill.querySelector('[data-view="dialog"]');
+    const toggle = pill.querySelector('.bl-dsh-compact-btn');
     workspaces.set({ items: [{ path: '/first', sessionIds: [] }] });
     assert.equal(overlay.querySelector('iframe'), null);
-    show.click();
+    toggle.click();
     const frame = overlay.querySelector('iframe');
     assert.equal(frame.getAttribute('src'), 'branch-lens/?host=harness-page');
     assert.equal(overlay.hidden, false);
+    assert.equal(toggle.querySelector('.bl-dsh-compact-label').textContent, '← 返回对话');
+    assert.equal(toggle.getAttribute('aria-pressed'), 'true');
     await nextTurn();
     assert.deepEqual(requested, ['/first']);
     const active = cwd => ({ byId: { session: { id: 'session', cwd, retainedBy: { mainView: 1 } } } });
@@ -300,8 +369,10 @@ test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最
     await nextTurn();
     assert.deepEqual(requested, ['/first', '/latest']);
 
-    hide.click();
+    toggle.click();
     assert.equal(overlay.hidden, true);
+    assert.equal(toggle.querySelector('.bl-dsh-compact-label').textContent, '打开枝镜');
+    assert.equal(overlay.querySelector('iframe'), frame);
     sessions.set(active('/while-hidden'));
     await nextTurn();
     assert.equal(requested.at(-1), '/latest');
@@ -319,9 +390,224 @@ test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最
     assert.equal(overlay.querySelector('iframe'), frame);
 });
 
+test('极简单键区分轻触与拖动，位置支持方向键和双击复位', async t => {
+    const { entry, window, context } = browser(t);
+    entry.factory().apply(context);
+    const { pill, workbench: compact, overlay } = branchView(window.document);
+    const label = compact.querySelector('.bl-dsh-compact-label');
+    const { localStorage } = window;
+    pill.getBoundingClientRect = () => rect(parseFloat(pill.style.left) || 190, parseFloat(pill.style.top) || 24, 120, 32);
+    const capture = t.mock.fn();
+    compact.setPointerCapture = capture;
+
+    pointer(window, label, 'pointerdown', 200, 30);
+    pointer(window, compact, 'pointermove', 202, 32);
+    assert.equal(pill.hasAttribute('data-dragging'), false);
+    pointer(window, compact, 'pointerup', 202, 32);
+    compact.click();
+    assert.equal(overlay.hidden, false);
+    assert.equal(readSwitchPosition(localStorage), null);
+
+    pointer(window, label, 'pointerdown', 200, 30);
+    pointer(window, compact, 'pointermove', 200, 33);
+    assert.equal(pill.hasAttribute('data-dragging'), true);
+    pointer(window, compact, 'pointerup', 200, 33);
+    compact.click();
+    assert.equal(overlay.hidden, false, '打开时拖动不会关闭工作台');
+    assert.equal(pill.hasAttribute('data-dragging'), false);
+    assert.deepEqual(readSwitchPosition(localStorage), { left: 190, top: 27 });
+    assert.deepEqual(capture.mock.calls.map(call => call.arguments[0]), [1, 1]);
+    const frame = overlay.querySelector('iframe');
+    compact.click();
+    assert.equal(overlay.hidden, true, '拖动只拦截紧接着的一次 click');
+
+    pointer(window, label, 'pointerdown', 200, 30);
+    pointer(window, compact, 'pointermove', 210, 30);
+    pointer(window, compact, 'pointercancel', 210, 30);
+    compact.click();
+    assert.equal(overlay.hidden, true, '关闭时拖动不会打开工作台');
+    assert.deepEqual(readSwitchPosition(localStorage), { left: 200, top: 27 });
+
+    pointer(window, label, 'pointerdown', 210, 30);
+    pointer(window, compact, 'pointermove', 213, 30);
+    pointer(window, compact, 'pointerup', 213, 30);
+    await Promise.resolve();
+    compact.click();
+    assert.equal(overlay.hidden, false, '没有后续指针点击时，微任务会清除临时拦截');
+    assert.equal(overlay.querySelector('iframe'), frame);
+
+    compact.focus();
+    for (const [key, left, top] of [
+        ['ArrowLeft', 195, 27], ['ArrowUp', 195, 19], ['ArrowRight', 203, 19], ['ArrowDown', 203, 27]
+    ]) {
+        const event = new window.KeyboardEvent('keydown', { key, cancelable: true });
+        compact.dispatchEvent(event);
+        assert.equal(event.defaultPrevented, true);
+        assert.deepEqual(readSwitchPosition(localStorage), { left, top });
+    }
+    compact.dispatchEvent(new window.MouseEvent('dblclick'));
+    assert.equal(readSwitchPosition(localStorage), null);
+    assert.equal(pill.style.left, '');
+    assert.equal(overlay.querySelector('iframe'), frame);
+});
+
+test('右键菜单选样式后同步 iframe、重算避让，支持复位及多种退场方式', async t => {
+    const { entry, window, context } = browser(t);
+    const { document, localStorage } = window;
+    window.innerWidth = 700;
+    window.innerHeight = 500;
+    entry.factory().apply(context);
+    const { pill, workbench: compact, overlay } = branchView(document);
+    const track = pill.querySelector('.bl-dsh-segmented');
+    compact.click();
+    const frame = overlay.querySelector('iframe');
+    const broadcast = t.mock.method(frame.contentWindow, 'postMessage', () => {});
+    const synapse = synapseFixture(window);
+    synapse.map.parentElement.getBoundingClientRect = () => rect(330, 24, 70, 32);
+    pill.getBoundingClientRect = () => rect(parseFloat(pill.style.left) || 190, parseFloat(pill.style.top) || 24,
+        compact.hidden ? 165 : 120, 32);
+    await nextLayout(window);
+    assert.equal(pill.style.left, '');
+    const menu = contextMenu(window, compact);
+    menu.getBoundingClientRect = () => rect(0, 0, 180, 112);
+    contextMenu(window, compact);
+    assert.equal(menu.style.left, '190px');
+    assert.equal(menu.style.top, '62px');
+    const current = menu.querySelector('[aria-checked="true"]');
+    assert.equal(current.dataset.styleOption, 'compact-badge');
+    assert.equal(document.activeElement, current);
+    const recessed = menu.querySelector('[data-style-option="recessed-segmented"]');
+    current.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    assert.equal(document.activeElement, recessed);
+    recessed.click();
+    assert.equal(pill.dataset.style, 'recessed-segmented');
+    assert.equal(localStorage.getItem('branch-lens:dsh-switch-style'), 'recessed-segmented');
+    assert.equal(window.getComputedStyle(compact).display, 'none');
+    assert.equal(track.hidden, false);
+    assert.equal(document.activeElement, track.querySelector('[data-view="branch-lens"]'));
+    assert.equal(pill.style.left, '412px');
+    assert.equal(document.querySelector('.bl-dsh-menu'), null);
+    assert.equal(overlay.querySelector('iframe'), frame);
+    assert.equal(broadcast.mock.callCount(), 1);
+    const [data, origin] = broadcast.mock.calls[0].arguments;
+    assert.deepEqual({ ...data }, { source: 'branch-lens-dsh', type: 'bl:switch-style', style: 'recessed-segmented' });
+    assert.equal(origin, window.location.origin);
+
+    const grip = track.querySelector('.bl-dsh-grip');
+    grip.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    assert.equal(readSwitchPosition(localStorage).left, 420);
+    contextMenu(window, grip).querySelector('[data-action="reset-position"]').click();
+    assert.equal(document.querySelector('.bl-dsh-menu'), null);
+    assert.equal(readSwitchPosition(localStorage), null);
+    assert.equal(pill.style.left, '412px');
+
+    for (const dismiss of [
+        () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })),
+        () => pointer(window, document.body, 'pointerdown', 0, 0),
+        () => document.querySelector('input').click(),
+        () => window.dispatchEvent(new window.Event('blur'))
+    ]) {
+        assert.equal(contextMenu(window, grip).querySelector('[aria-checked="true"]').dataset.styleOption, 'recessed-segmented');
+        dismiss();
+        assert.equal(document.querySelector('.bl-dsh-menu'), null);
+    }
+
+    pill.getBoundingClientRect = () => rect(640, 460, 165, 32);
+    contextMenu(window, grip);
+    assert.equal(menu.style.left, '512px', '菜单夹在右侧 8px 边距内');
+    assert.equal(menu.style.top, '342px', '菜单底部空间不足时向上翻转');
+});
+
+for (const [name, response, expected] of [
+    ['有真实分支', { branches: [{ name: 'main' }, { name: 'dev' }] }, '2'],
+    ['空仓库', { branches: [] }, '0'],
+    ['请求失败', null, '']
+]) {
+    test(`内凹白键按需读取真实分支数（${name}）`, async t => {
+        const { entry, window, context } = browser(t, 'recessed-segmented');
+        const request = t.mock.fn(async () => {
+            if (!response) throw new Error('网络错误');
+            return { ok: true, json: async () => response };
+        });
+        window.fetch = request;
+        entry.factory().apply(context);
+        const badge = window.document.querySelector('.bl-dsh-count');
+        assert.equal(badge.hidden, true);
+        assert.equal(window.getComputedStyle(badge).display, 'none');
+        assert.equal(request.mock.callCount(), 1);
+        const [url, options] = request.mock.calls[0].arguments;
+        assert.equal(url, 'branch-lens/api/repo/tree');
+        assert.equal(options.signal.aborted, false);
+        await nextTurn();
+        assert.equal(badge.textContent, expected);
+        assert.equal(badge.hidden, expected !== '2');
+    });
+}
+
+test('同源工作台消息反向驱动样式与角标，忽略非法来源和值', async t => {
+    const { entry, window, context } = browser(t);
+    const { document, localStorage } = window;
+    window.innerWidth = 500;
+    const request = t.mock.fn(async () => ({ ok: true, json: async () => ({ branches: [{}] }) }));
+    window.fetch = request;
+    writeSwitchPosition(localStorage, { left: 390, top: 24 });
+    entry.factory().apply(context);
+    const { pill, workbench: compact, overlay } = branchView(document);
+    const badge = pill.querySelector('.bl-dsh-count');
+    pill.getBoundingClientRect = () => rect(parseFloat(pill.style.left), 24,
+        compact.hidden ? (badge.hidden ? 150 : 180) : 100, 32);
+    assert.equal(request.mock.callCount(), 0);
+    compact.click();
+    const frame = overlay.querySelector('iframe');
+    const otherFrame = document.body.appendChild(document.createElement('iframe'));
+    const response = t.mock.method(frame.contentWindow, 'postMessage', () => {});
+    contextMenu(window, compact);
+
+    for (const overrides of [{ origin: 'https://other.example' }, { source: otherFrame.contentWindow }]) {
+        webMessage(window, 'bl:switch-style', { style: 'recessed-segmented' }, overrides);
+        webMessage(window, 'bl:branch-count', { count: 99 }, overrides);
+    }
+    webMessage(window, 'bl:switch-style', { style: '未知样式' });
+    assert.equal(pill.dataset.style, 'compact-badge');
+    assert.equal(badge.hidden, true);
+    assert.ok(document.querySelector('.bl-dsh-menu'));
+    assert.equal(localStorage.getItem('branch-lens:dsh-switch-style'), null);
+    assert.equal(request.mock.callCount(), 0);
+
+    webMessage(window, 'bl:switch-style', { style: 'recessed-segmented' }, { source: frame.contentWindow });
+    assert.equal(pill.dataset.style, 'recessed-segmented');
+    assert.equal(localStorage.getItem('branch-lens:dsh-switch-style'), 'recessed-segmented');
+    assert.equal(document.querySelector('.bl-dsh-menu'), null);
+    assert.equal(pill.style.left, '342px', '切换样式后用新的宽度立即夹紧位置');
+    assert.equal(request.mock.callCount(), 1);
+    assert.equal(response.mock.callCount(), 0, '反向同步无需向 iframe 回送');
+    assert.equal(overlay.querySelector('iframe'), frame);
+
+    webMessage(window, 'bl:branch-count', { count: 12.9 }, { source: frame.contentWindow });
+    assert.equal(badge.textContent, '12');
+    assert.equal(badge.hidden, false);
+    await nextTurn();
+    assert.equal(badge.textContent, '12', '较早的拉取结果不覆盖工作台推送');
+    await nextLayout(window);
+    assert.equal(pill.style.left, '312px', '角标出现后按新的宽度夹紧');
+    for (const count of [-1, NaN, Infinity, '3']) webMessage(window, 'bl:branch-count', { count });
+    assert.equal(badge.textContent, '12');
+    webMessage(window, 'bl:branch-count', { count: 0 }, { source: null });
+    assert.equal(badge.hidden, true);
+    assert.equal(window.getComputedStyle(badge).display, 'none');
+    await nextLayout(window);
+    assert.equal(pill.style.left, '342px');
+});
+
+function testSwitchStyles(name, run) {
+    for (const style of ['compact-badge', 'recessed-segmented']) {
+        test(`${name}（${style}）`, t => run(t, style));
+    }
+}
+
 for (const method of ['胶囊点击', '宿主 Alt+Shift+B', '会话地图 iframe 内 Alt+Shift+B']) {
-    test(`对话 → 会话地图 → 枝镜 → 对话（${method}）`, t => {
-        const { entry, window, context } = browser(t);
+    testSwitchStyles(`对话 → 会话地图 → 枝镜 → 对话（${method}）`, (t, style) => {
+        const { entry, window, context } = browser(t, style);
         const synapse = synapseFixture(window);
         entry.factory().apply(context);
         const branch = branchView(window.document);
@@ -362,8 +648,8 @@ for (const method of ['胶囊点击', '宿主 Alt+Shift+B', '会话地图 iframe
     });
 }
 
-test('对话 → 枝镜 → 会话地图 → 对话，再用两枚对话按钮跨插件退场', t => {
-    const { entry, window, context } = browser(t);
+testSwitchStyles('对话 → 枝镜 → 会话地图 → 对话，再从两套入口跨插件退场', (t, style) => {
+    const { entry, window, context } = browser(t, style);
     entry.factory().apply(context);
     const synapse = synapseFixture(window);
     const branch = branchView(window.document);
@@ -381,14 +667,18 @@ test('对话 → 枝镜 → 会话地图 → 对话，再用两枚对话按钮�
     synapse.dialog.click();
     assertActiveView(branch, synapse, '对话');
     synapse.map.click();
+    if (style === 'compact-badge') {
+        branch.workbench.click();
+        assertActiveView(branch, synapse, '枝镜');
+    }
     branch.dialog.click();
     assertActiveView(branch, synapse, '对话');
     assert.equal(branch.overlay.querySelector('iframe'), branchFrame);
     assert.equal(synapse.overlay.querySelector('iframe'), synapse.frame);
 });
 
-test('快速交替切换后保留最后一次选择，迟到的地图就绪回执不会重新展开', async t => {
-    const { entry, window, context } = browser(t);
+testSwitchStyles('快速交替切换后保留最后一次选择，迟到的地图就绪回执不会重新展开', async (t, style) => {
+    const { entry, window, context } = browser(t, style);
     const synapse = synapseFixture(window);
     entry.factory().apply(context);
     const branch = branchView(window.document);
@@ -407,8 +697,8 @@ test('快速交替切换后保留最后一次选择，迟到的地图就绪回�
     assertActiveView(branch, synapse, '对话');
 });
 
-test('Synapse 在没有点击的情况下去掉 hidden，枝镜在下一帧前自动退场', async t => {
-    const { entry, window, context } = browser(t);
+testSwitchStyles('Synapse 在没有点击的情况下去掉 hidden，枝镜在下一帧前自动退场', async (t, style) => {
+    const { entry, window, context } = browser(t, style);
     entry.factory().apply(context);
     const synapse = synapseFixture(window);
     const branch = branchView(window.document);

@@ -1,10 +1,29 @@
 export const SWITCH_POSITION_KEY = 'branch-lens-dsh:switch-position:v1';
+export const SWITCH_STYLE_KEY = 'branch-lens:dsh-switch-style';
+export type SwitchStyle = 'compact-badge' | 'recessed-segmented';
+export const DEFAULT_SWITCH_STYLE: SwitchStyle = 'compact-badge';
 const margin = 8;
 
 export interface Position { left: number; top: number }
 interface Size { width: number; height: number }
 type Rect = Position & Size & { right: number; bottom: number };
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+export function isSwitchStyle(value: unknown): value is SwitchStyle {
+    return value === 'compact-badge' || value === 'recessed-segmented';
+}
+
+export function readSwitchStyle(storage: Pick<Storage, 'getItem'>): SwitchStyle {
+    try {
+        const value = storage.getItem(SWITCH_STYLE_KEY);
+        if (isSwitchStyle(value)) return value;
+    } catch { /* 存储不可用 */ }
+    return DEFAULT_SWITCH_STYLE;
+}
+
+export function writeSwitchStyle(storage: Pick<Storage, 'setItem'>, style: SwitchStyle): void {
+    try { storage.setItem(SWITCH_STYLE_KEY, style); } catch { /* 存储不可用 */ }
+}
 
 export function clampSwitchPosition(position: Position, viewport: Size, size: Size): Position {
     return {
