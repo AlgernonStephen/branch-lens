@@ -74,6 +74,44 @@
   border-color: rgba(255, 255, 255, 0.12);
 }
 
+/* REQ-017：后台 AI 润色轻量非阻塞进度胶囊（纯 opacity 呼吸动画，零重排） */
+@keyframes bl-ch-enriching-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.bl-ch-enriching-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  white-space: nowrap;
+}
+
+[data-style="glass"] .bl-ch-enriching-pill {
+  border-radius: 999px;
+}
+
+.bl-ch-enriching-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: bl-ch-enriching-pulse 1.5s ease-in-out infinite;
+}
+
 /* 统计条 */
 .bl-ch-stats-strip {
   display: flex;
@@ -845,14 +883,76 @@
   vertical-align: 0.5px;
 }
 
+.bl-ch-origin-prefix[data-tone="summary"] {
+  color: var(--muted);
+  border-color: var(--hair);
+}
+
+.bl-ch-origin-prefix[data-tone="ai"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--accent-soft);
+}
+
+/* REQ-015：对话轮次序号与分支/需求聚合提交数微标 */
+.bl-ch-turn-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+.bl-ch-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  font-size: 10px;
+  line-height: 1.5;
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-style="glass"] .bl-ch-turn-badge,
+[data-style="glass"] .bl-ch-meta-chip {
+  border-radius: 999px;
+}
+
+[data-style="glass"] .bl-ch-meta-chip {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-meta-chip {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
 [data-style="glass"] .bl-ch-origin-prefix {
   border-radius: 4px;
   background: rgba(15, 23, 42, 0.06);
   border-color: transparent;
 }
 
+[data-style="glass"] .bl-ch-origin-prefix[data-tone="ai"] {
+  background: var(--accent-soft);
+}
+
 [data-style="glass"][data-theme="dark"] .bl-ch-origin-prefix {
   background: rgba(255, 255, 255, 0.12);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-origin-prefix[data-tone="ai"] {
+  background: var(--accent-soft);
 }
 
 /* 通用徽标 */
@@ -1287,8 +1387,22 @@
   color: var(--ink);
 }
 
+.bl-ch-callout[data-tone="muted"] {
+  border-left-color: var(--hair-strong);
+  background: var(--surface);
+  color: var(--muted);
+}
+
 [data-style="glass"] .bl-ch-callout {
   border-radius: 10px;
+}
+
+[data-style="glass"] .bl-ch-callout[data-tone="muted"] {
+  background: rgba(15, 23, 42, 0.038);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-callout[data-tone="muted"] {
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .bl-ch-doc-box {

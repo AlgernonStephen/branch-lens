@@ -3,12 +3,13 @@ import { connectorPath } from './canvas/edges';
 import type { Point } from './canvas/regionIndex';
 import {
   IMPACT_META,
-  ORIGIN_META,
   STATUS_META,
   SWIMLANE_NODE_H,
   SWIMLANE_NODE_W,
   formatOriginBadgeText,
   formatShortDate,
+  hasRecordedNodeRequirement,
+  resolveOriginTone,
   type LayoutCollapsedSegment,
   type LayoutEdge,
   type LayoutNode,
@@ -57,9 +58,12 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
     onFocusNode,
   }) => {
     const { node } = item;
-    const originMeta = ORIGIN_META[node.origin.kind];
+    const originTone = resolveOriginTone(node.origin);
     const statusMeta = STATUS_META[node.status];
     const impactMeta = IMPACT_META[node.impactCategory];
+    const recordedReq = hasRecordedNodeRequirement(node);
+    const branchMeta = node.branchMeta;
+    const reqMeta = node.requirementMeta;
 
     const handleCardClick = () => {
       if (suppressClickRef.current) return;
@@ -87,7 +91,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
           data-selected={selected ? 'true' : 'false'}
           data-dimmed={dimmed ? 'true' : 'false'}
           data-status={node.status}
-          data-origin-tone={originMeta.tone}
+          data-origin-tone={originTone}
           data-dragging="false"
           aria-pressed={selected}
           onPointerDown={handlePointerDown}
@@ -104,6 +108,11 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
           <div className="bl-ch-node-card-inner bl-ch-node-card-inner-overview">
             <div className="flex items-center gap-2 w-full min-w-0">
               <span className="bl-ch-overview-dot" data-tone={statusMeta.tone} />
+              {reqMeta && (
+                <span className="bl-ch-turn-badge mono shrink-0" data-testid="chronicle-turn-badge">
+                  #{reqMeta.turnIndex}
+                </span>
+              )}
               <span className="bl-ch-node-title truncate flex-1 text-left" title={node.title}>
                 {node.title}
               </span>
@@ -122,6 +131,14 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
     }
 
     const originText = formatOriginBadgeText(node.origin);
+    const primaryDescText = recordedReq
+      ? reqMeta?.userPrompt?.trim() || node.requirementOrigin
+      : node.summary?.trim() || node.title;
+    const isAiSummary = !recordedReq && node.origin.kind === 'ai-synthesis';
+    const absorbedCount = branchMeta?.absorbedTrunkCommits ?? 0;
+    const reqPrimaryRef = reqMeta?.linkedRefs?.[0] || node.ref;
+    const reqExtraRefsCount =
+      reqMeta && reqMeta.linkedRefs.length > 1 ? reqMeta.linkedRefs.length - 1 : 0;
 
     return (
       <div
@@ -132,7 +149,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
         data-selected={selected ? 'true' : 'false'}
         data-dimmed={dimmed ? 'true' : 'false'}
         data-status={node.status}
-        data-origin-tone={originMeta.tone}
+        data-origin-tone={originTone}
         data-dragging="false"
         data-locked={item.positionLocked ? 'true' : 'false'}
         aria-pressed={selected}
@@ -148,12 +165,21 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
         }}
       >
         <div className="bl-ch-node-card-inner">
-          {/* 行 1：来源徽标 + 旧提交提示 + 状态 */}
+          {/* 行 1：轮次号（需求模式）+ 来源徽标 + 旧提交提示 + 状态 */}
           <div className="flex items-center justify-between gap-1.5 w-full min-w-0 shrink-0">
             <div className="flex items-center gap-1 min-w-0 flex-1">
+              {reqMeta && (
+                <span
+                  className="bl-ch-turn-badge mono shrink-0"
+                  data-testid="chronicle-turn-badge"
+                  title={reqMeta.sessionTitle ? `会话：${reqMeta.sessionTitle}` : `第 ${reqMeta.turnIndex} 轮需求`}
+                >
+                  #{reqMeta.turnIndex}
+                </span>
+              )}
               <span
                 className="bl-ch-badge bl-ch-badge-clip"
-                data-tone={originMeta.tone}
+                data-tone={originTone}
                 title={originText}
               >
                 <span className="truncate block">{originText}</span>
@@ -174,33 +200,76 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
             </span>
           </div>
 
-          {/* 行 2：标题与 Git 引用 */}
+          {/* 行 2：人话标题 + Git 技术坐标（附分支聚合提交数 / 需求关联提交数） */}
           <div className="w-full min-w-0 text-left">
             <div className="bl-ch-node-title truncate" title={node.title}>
               {node.title}
             </div>
-            <div className="bl-ch-node-ref mono truncate">
-              <span>{node.ref}</span>
-              <span className="mx-1 opacity-45">·</span>
-              <span>{node.shortSha || '无提交'}</span>
+            <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+              <div className="bl-ch-node-ref mono truncate min-w-0">
+                <span>
+                  {reqMeta ? reqPrimaryRef : node.ref}
+                  {reqExtraRefsCount > 0 ? ` +${reqExtraRefsCount}` : ''}
+                </span>
+                <span className="mx-1 opacity-45">·</span>
+                <span>{node.shortSha || '无提交'}</span>
+              </div>
+              {branchMeta && branchMeta.commitCount > 0 && (
+                <span
+                  className="bl-ch-meta-chip mono shrink-0"
+                  data-testid="chronicle-branch-commits"
+                  title={
+                    absorbedCount > 0
+                      ? `本分支/里程碑共 ${branchMeta.commitCount} 次提交（含 ${absorbedCount} 次历史主干提交）`
+                      : `共聚合 ${branchMeta.commitCount} 次提交`
+                  }
+                >
+                  {branchMeta.commitCount} 次提交
+                </span>
+              )}
+              {!branchMeta && reqMeta && reqMeta.linkedCommitCount > 0 && (
+                <span
+                  className="bl-ch-meta-chip mono shrink-0"
+                  data-testid="chronicle-req-commits"
+                  title={`本轮需求关联 ${reqMeta.linkedCommitCount} 次代码提交`}
+                >
+                  关联 {reqMeta.linkedCommitCount} 提交
+                </span>
+              )}
             </div>
           </div>
 
-          {/* 行 3：需求由来摘要 */}
-          <p className="bl-ch-node-origin" title={node.requirementOrigin}>
-            <span className="bl-ch-origin-prefix">由来</span>
-            <span>{node.requirementOrigin}</span>
+          {/* 行 3：有真实需求时展示「由来」；纯 Git 节点直接展示 2 行大白话 summary（彻底告别满屏「原始需求尚未记录」） */}
+          <p className="bl-ch-node-origin" title={primaryDescText}>
+            <span
+              className="bl-ch-origin-prefix"
+              data-tone={recordedReq ? 'origin' : isAiSummary ? 'ai' : 'summary'}
+            >
+              {recordedReq ? '由来' : isAiSummary ? 'AI 解读' : '改动'}
+            </span>
+            <span>{primaryDescText}</span>
           </p>
 
-          {/* 行 4：前后端分类 + 文件数 + 子树聚焦/折叠快捷按钮 + 日期 */}
+          {/* 行 4：前后端分类 + 文件数/吸收主干提交 + 子树聚焦/折叠快捷按钮 + 日期 */}
           <div className="flex items-center justify-between gap-1.5 w-full mt-auto pt-1 text-[11px]">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="bl-ch-impact" data-impact={impactMeta.tone}>
                 {impactMeta.label}
               </span>
-              <span className="mono truncate" style={{ color: 'var(--faint)' }}>
-                {node.evidence.changedFilesCount} 文件
-              </span>
+              {absorbedCount > 0 ? (
+                <span
+                  className="mono truncate"
+                  style={{ color: 'var(--faint)' }}
+                  data-testid="chronicle-absorbed-commits"
+                  title={`此里程碑节点吸收了 ${absorbedCount} 个前置裸主干提交`}
+                >
+                  含 {absorbedCount} 历史提交
+                </span>
+              ) : (
+                <span className="mono truncate" style={{ color: 'var(--faint)' }}>
+                  {node.evidence.changedFilesCount} 文件
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1 shrink-0">

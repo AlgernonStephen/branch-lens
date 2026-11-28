@@ -5,10 +5,11 @@ import type { ChronicleNode, ChroniclePhase } from '../../types';
 import { SafeMarkdown } from '../tasks/SafeMarkdown';
 import {
   IMPACT_META,
-  ORIGIN_META,
   STATUS_META,
   formatChronicleDate,
   formatOriginBadgeText,
+  hasRecordedNodeRequirement,
+  resolveOriginTone,
 } from './chronicleMeta';
 import { useChronicleViewStore } from './chronicleViewStore';
 
@@ -46,12 +47,18 @@ function buildNodeTaskInstruction(
     mode === 'fork'
       ? `请基于节点「${node.title}」（基准分支 ${sourceRef}，提交 ${shortSha}）派生新分支进行探索与实现：`
       : `请基于节点「${node.title}」（分支 ${sourceRef}，提交 ${shortSha}）继续推进迭代：`;
-  const parts = [header, `\n【需求由来】\n${node.requirementOrigin}`];
+  const parts = [header];
+  if (hasRecordedNodeRequirement(node)) {
+    const reqText = node.requirementMeta?.userPrompt?.trim() || node.requirementOrigin;
+    parts.push(`\n【需求由来】\n${reqText}`);
+  } else if (node.summary) {
+    parts.push(`\n【改动说明】\n${node.summary}`);
+  }
   if (node.improvements.length > 0) {
     parts.push(
       `\n【已有改进点】\n${node.improvements.map((item, idx) => `${idx + 1}. ${item}`).join('\n')}`,
     );
-  } else if (node.summary) {
+  } else if (hasRecordedNodeRequirement(node) && node.summary) {
     parts.push(`\n【阶段摘要】\n${node.summary}`);
   }
   return parts.join('\n');
@@ -68,6 +75,7 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
 }) => {
   const [markdownExpanded, setMarkdownExpanded] = useState(true);
   const [showAllFiles, setShowAllFiles] = useState(false);
+  const [showAllCommits, setShowAllCommits] = useState(false);
   const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
   const [phraseEditorOpen, setPhraseEditorOpen] = useState(false);
   const [newPhrase, setNewPhrase] = useState('');
@@ -78,9 +86,13 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
   const removeQuickPhrase = useChronicleViewStore((s) => s.removeQuickPhrase);
   const resetQuickPhrases = useChronicleViewStore((s) => s.resetQuickPhrases);
 
-  const originMeta = ORIGIN_META[node.origin.kind];
+  const originTone = resolveOriginTone(node.origin);
   const statusMeta = STATUS_META[node.status];
   const impactMeta = IMPACT_META[node.impactCategory];
+  const recordedReq = hasRecordedNodeRequirement(node);
+  const branchMeta = node.branchMeta;
+  const reqMeta = node.requirementMeta;
+  const showRawTitle = Boolean(node.rawTitle && node.rawTitle.trim() && node.rawTitle.trim() !== node.title.trim());
 
   const changedFiles = node.evidence.changedFiles ?? [];
   const visibleFiles = showAllFiles ? changedFiles : changedFiles.slice(0, 10);
@@ -88,6 +100,7 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
     sha,
     message: node.evidence.commitMessages?.[idx] || '',
   }));
+  const visibleCommits = showAllCommits ? commitPairs : commitPairs.slice(0, 8);
 
   const readSelectionQuote = useCallback(() => {
     const container = bodyRef.current;
@@ -209,7 +222,12 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
       <div className="bl-ch-drawer-head">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-            <span className="bl-ch-badge" data-tone={originMeta.tone}>
+            {reqMeta && (
+              <span className="bl-ch-turn-badge mono" data-testid="chronicle-drawer-turn-badge">
+                #{reqMeta.turnIndex}
+              </span>
+            )}
+            <span className="bl-ch-badge" data-tone={originTone}>
               {formatOriginBadgeText(node.origin)}
             </span>
             {node.origin.stale && (
@@ -227,6 +245,9 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
           <h2 className="text-[15px] font-semibold leading-snug break-words">{node.title}</h2>
           <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] mono" style={{ color: 'var(--faint)' }}>
             {phase && <span>阶段 {phase.order} · {phase.title}</span>}
+            {reqMeta?.sessionTitle && (
+              <span data-testid="chronicle-drawer-session-title">会话：{reqMeta.sessionTitle}</span>
+            )}
             {node.origin.sourceChannel && <span>渠道：{node.origin.sourceChannel}</span>}
             <span>{formatChronicleDate(node.timestamp)}</span>
           </div>
@@ -350,20 +371,40 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
         onMouseUp={readSelectionQuote}
         onKeyUp={readSelectionQuote}
       >
-        {/* ① 需求由来 */}
+        {/* ① 需求由来（区分一手记录需求 vs 纯 Git 自动整理的诚实说明） */}
         <section className="bl-ch-drawer-section">
-          <div className="caps mb-1.5">01 · 需求由来</div>
-          <div
-            className="bl-ch-callout text-[12.5px] leading-relaxed"
-            data-chronicle-selectable="true"
-          >
-            {node.requirementOrigin}
+          <div className="caps mb-1.5">
+            {reqMeta && recordedReq ? '01 · 本轮用户需求原文' : '01 · 需求由来'}
           </div>
+          {recordedReq ? (
+            <div
+              className="bl-ch-callout text-[12.5px] leading-relaxed whitespace-pre-wrap"
+              data-chronicle-selectable="true"
+              data-testid="chronicle-drawer-requirement-text"
+            >
+              {reqMeta?.userPrompt?.trim() || node.requirementOrigin}
+            </div>
+          ) : (
+            <div
+              className="bl-ch-callout text-[12px] leading-relaxed"
+              data-tone="muted"
+              data-testid="chronicle-unrecorded-requirement-hint"
+            >
+              原始需求未记录；上方标题与说明由系统结合提交记录与改动文件自动整理
+            </div>
+          )}
         </section>
 
         {/* ② 改善内容与原 Agent 文档 */}
         <section className="bl-ch-drawer-section" data-chronicle-selectable="true">
-          <div className="caps mb-1.5">02 · 改善内容与说明</div>
+          <div className="caps mb-1.5">
+            {reqMeta ? '02 · AI 改进结论与说明' : '02 · 改善内容与说明'}
+          </div>
+          {reqMeta?.outcomeSummary && reqMeta.outcomeSummary.trim() !== node.summary.trim() && (
+            <p className="text-[12.5px] leading-relaxed mb-1.5 font-medium" style={{ color: 'var(--ink)' }}>
+              {reqMeta.outcomeSummary}
+            </p>
+          )}
           <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--ink)' }}>
             {node.summary}
           </p>
@@ -405,6 +446,14 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
           <div className="caps mb-1.5">03 · 精确 Git 溯源坐标</div>
           {node.sha ? (
             <div className="bl-ch-coord-card">
+              {showRawTitle && (
+                <div className="bl-ch-coord-row" data-testid="chronicle-raw-title">
+                  <span className="bl-ch-coord-label">原始标题</span>
+                  <span className="mono text-[11px] break-all text-right" style={{ color: 'var(--muted)' }}>
+                    {node.rawTitle}
+                  </span>
+                </div>
+              )}
               <div className="bl-ch-coord-row">
                 <span className="bl-ch-coord-label">分叉基线</span>
                 <span className="mono text-[11.5px] break-all">
@@ -423,6 +472,31 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                   <span className="mono text-[11.5px]">{node.mergedIntoRef}</span>
                 </div>
               )}
+              {reqMeta && reqMeta.linkedRefs.length > 0 && (
+                <div className="bl-ch-coord-row" data-testid="chronicle-drawer-linked-refs">
+                  <span className="bl-ch-coord-label">关联分支</span>
+                  <span className="mono text-[11.5px] break-all text-right">
+                    {reqMeta.linkedRefs.join(' · ')}
+                  </span>
+                </div>
+              )}
+              {branchMeta && (
+                <div className="bl-ch-coord-row" data-testid="chronicle-drawer-branch-meta">
+                  <span className="bl-ch-coord-label">聚合规模</span>
+                  <span className="mono text-[11.5px] text-right">
+                    {branchMeta.commitCount} 次提交
+                    {branchMeta.absorbedTrunkCommits && branchMeta.absorbedTrunkCommits > 0
+                      ? `（含 ${branchMeta.absorbedTrunkCommits} 历史提交）`
+                      : ''}
+                  </span>
+                </div>
+              )}
+              {branchMeta?.tagNames && branchMeta.tagNames.length > 0 && (
+                <div className="bl-ch-coord-row">
+                  <span className="bl-ch-coord-label">版本标签</span>
+                  <span className="mono text-[11.5px]">{branchMeta.tagNames.join(', ')}</span>
+                </div>
+              )}
               {node.evidence.route && (
                 <div className="bl-ch-coord-row">
                   <span className="bl-ch-coord-label">关联页面</span>
@@ -433,28 +507,57 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                 <span className="bl-ch-coord-label">改动规模</span>
                 <span className="mono text-[11.5px]">
                   {node.evidence.changedFilesCount} 个文件
-                  {commitPairs.length > 0 ? ` · ${commitPairs.length} 次提交` : ''}
+                  {commitPairs.length > 0
+                    ? ` · ${commitPairs.length} 次提交`
+                    : reqMeta && reqMeta.linkedCommitCount > 0
+                      ? ` · 关联 ${reqMeta.linkedCommitCount} 次提交`
+                      : ''}
                 </span>
               </div>
             </div>
           ) : (
             <div className="bl-ch-coord-card text-[12px]" style={{ color: 'var(--muted)' }}>
+              {showRawTitle && (
+                <div className="bl-ch-coord-row mb-1" data-testid="chronicle-raw-title">
+                  <span className="bl-ch-coord-label">原始标题</span>
+                  <span className="mono text-[11px] break-all text-right" style={{ color: 'var(--muted)' }}>
+                    {node.rawTitle}
+                  </span>
+                </div>
+              )}
               <div className="font-medium" style={{ color: 'var(--ink)' }}>
                 历史分支与提交已不可用
               </div>
               <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
                 原分支：{node.ref} · 基准：{node.parentRef}
               </div>
+              {reqMeta && reqMeta.linkedRefs.length > 0 && (
+                <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
+                  关联分支：{reqMeta.linkedRefs.join(' · ')}
+                  {reqMeta.linkedCommitCount > 0 ? ` · 关联 ${reqMeta.linkedCommitCount} 提交` : ''}
+                </div>
+              )}
             </div>
           )}
 
           {commitPairs.length > 0 && (
             <div className="mt-2.5">
-              <div className="text-[11px] font-medium mb-1" style={{ color: 'var(--muted)' }}>
-                提交记录（{commitPairs.length}）
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                  提交记录（{commitPairs.length}）
+                </span>
+                {commitPairs.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCommits((v) => !v)}
+                    className="text-[11px] sheet-link"
+                  >
+                    {showAllCommits ? '收起' : `展开全部 ${commitPairs.length} 条`}
+                  </button>
+                )}
               </div>
               <ul className="bl-ch-commit-list">
-                {commitPairs.slice(0, 8).map((c) => (
+                {visibleCommits.map((c) => (
                   <li key={c.sha} className="bl-ch-commit-item">
                     <code className="mono shrink-0">{c.sha.slice(0, 7)}</code>
                     <span className="truncate" title={c.message || c.sha}>

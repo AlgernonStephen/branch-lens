@@ -22,7 +22,7 @@ import {
 } from './chronicleMeta';
 import { ChronicleStage } from './ChronicleStage';
 import { ChronicleSwimlaneGraph } from './ChronicleSwimlaneGraph';
-import { useChronicleViewStore } from './chronicleViewStore';
+import { chronicleCanvasKey, useChronicleViewStore } from './chronicleViewStore';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -251,9 +251,10 @@ describe('REQ-014 / REQ-015 / REQ-016 开发历程画布 60fps 架构、切仓�
 
     vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(chronicle);
 
-    // Pre-initialize camera at (-30, 0, 1) so viewport [30, 1030] has 98px headroom inside bucket (0, 8)
-    useChronicleViewStore.getState().ensureRepo('hash-a', 'swimlane');
-    useChronicleViewStore.getState().setCamera('hash-a', { x: -30, y: 0, zoom: 1 }, true);
+    // Pre-initialize camera under `${repoKey}::branch` so viewport [30, 1030] has 98px headroom inside bucket (0, 8)
+    const branchCanvasKey = chronicleCanvasKey('hash-a', 'branch');
+    useChronicleViewStore.getState().ensureRepo(branchCanvasKey, 'swimlane');
+    useChronicleViewStore.getState().setCamera(branchCanvasKey, { x: -30, y: 0, zoom: 1 }, true);
 
     let stageCommits = 0;
     const planSpy = vi.spyOn(regionPlanModule, 'planCanvasRegion');

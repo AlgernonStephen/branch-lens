@@ -272,7 +272,7 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     });
     await flushRender();
 
-    expect(getSpy).toHaveBeenCalledWith(false);
+    expect(getSpy).toHaveBeenCalledWith(false, 'branch');
     expect(container.querySelector('[data-testid="chronicle-swimlane-view"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="chronicle-swimlane-svg"]')).not.toBeNull();
     expect(container.querySelectorAll('[data-edge-kind="trunk"]')).toHaveLength(1);
@@ -304,7 +304,7 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     await act(async () => {
       refreshBtn.click();
     });
-    expect(getSpy).toHaveBeenCalledWith(true);
+    expect(getSpy).toHaveBeenCalledWith(true, 'branch');
   });
 
   it('多维筛选（阶段 / 来源 / 状态 / 前后端类型）准确收敛节点，空结果时可一键重置', async () => {

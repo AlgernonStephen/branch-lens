@@ -18,6 +18,7 @@ import { CHRONICLE_MARKDOWN_PLACEHOLDER } from './ChronicleSubmitForm';
 import { ChronicleSwimlaneGraph } from './ChronicleSwimlaneGraph';
 import { computeSwimlaneLayout, type ChronicleFilters } from './chronicleMeta';
 import {
+  chronicleCanvasKey,
   chroniclePositionsStorageKey,
   useChronicleViewStore,
 } from './chronicleViewStore';
@@ -642,6 +643,10 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     const origLeft = Number.parseFloat(authCard.style.left);
     const origTop = Number.parseFloat(authCard.style.top);
 
+    const branchStorageKey = chroniclePositionsStorageKey(
+      chronicleCanvasKey('repo-hash-rich', 'branch'),
+    );
+
     // Start drag then press Escape -> must NOT save to localStorage and must keep original coords
     await act(async () => {
       authCard.dispatchEvent(
@@ -654,7 +659,7 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(window.localStorage.getItem(chroniclePositionsStorageKey('repo-hash-rich'))).toBeNull();
+    expect(window.localStorage.getItem(branchStorageKey)).toBeNull();
     expect(Number.parseFloat(authCard.style.left)).toBe(origLeft);
 
     // Drag >= 5px and release -> persists locked position in localStorage
@@ -671,7 +676,7 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     });
     await flush();
 
-    const storedRaw = window.localStorage.getItem(chroniclePositionsStorageKey('repo-hash-rich'));
+    const storedRaw = window.localStorage.getItem(branchStorageKey);
     expect(storedRaw).not.toBeNull();
     const stored = JSON.parse(storedRaw!) as Record<string, { x: number; y: number }>;
     expect(stored['branch:feat/auth']).toBeDefined();
@@ -691,7 +696,7 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     });
     await flush();
     const storedAfterBlur = JSON.parse(
-      window.localStorage.getItem(chroniclePositionsStorageKey('repo-hash-rich'))!,
+      window.localStorage.getItem(branchStorageKey)!,
     ) as Record<string, { x: number; y: number }>;
     expect(storedAfterBlur['branch:feat/auth-sub']?.x).toBeGreaterThan(subOrigLeft);
 
@@ -700,7 +705,7 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
       (container.querySelector('[data-testid="chronicle-auto-arrange-btn"]') as HTMLButtonElement).click();
     });
     await flush();
-    expect(window.localStorage.getItem(chroniclePositionsStorageKey('repo-hash-rich'))).toBeNull();
+    expect(window.localStorage.getItem(branchStorageKey)).toBeNull();
     const afterArrangeCard = container.querySelector(
       '[data-chronicle-node-id="branch:feat/auth"]',
     ) as HTMLElement;
@@ -717,7 +722,13 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     });
     await flush();
 
-    // Default trunk folding ON: trunk:101 & trunk:102 collapsed into 1 segment pill ("2 个提交")
+    // Switch to 「完整提交」 granularity where trunk milestone folding ("主干精简") applies
+    await act(async () => {
+      (container.querySelector('[data-testid="chronicle-granularity-commit"]') as HTMLButtonElement).click();
+    });
+    await flush();
+
+    // Default trunk folding ON in commit granularity: trunk:101 & trunk:102 collapsed into 1 segment pill ("2 个提交")
     const segPill = container.querySelector('[data-testid="chronicle-trunk-segment"]') as HTMLButtonElement;
     expect(segPill).not.toBeNull();
     expect(segPill.textContent).toContain('2 个提交');

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { ChronicleGranularity } from '../../types';
 import type { CameraState } from './canvas/camera';
 import type { Point } from './canvas/regionIndex';
 import {
@@ -9,6 +10,13 @@ import {
 
 const POSITIONS_KEY_PREFIX = 'branch-lens:chronicle-positions:v1:';
 const QUICK_PHRASES_KEY = 'branch-lens:chronicle-quick-phrases:v1';
+
+export function chronicleCanvasKey(
+  repoKey: string,
+  granularity: ChronicleGranularity,
+): string {
+  return `${repoKey}::${granularity}`;
+}
 export const DEFAULT_QUICK_PHRASES = Object.freeze([
   '展开说明',
   '举例',

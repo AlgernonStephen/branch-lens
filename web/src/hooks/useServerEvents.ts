@@ -15,6 +15,7 @@ import type {
   AgentEventBrief,
   AgentTask,
   BranchAnalysis,
+  ChronicleGranularity,
   PreviewInstance,
   RepoTreeResponse,
   SseEventPayload,
@@ -75,9 +76,14 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
       void useRepoStore.getState().loadRepoTree();
     }
   } else if (ev.type === 'chronicle:update') {
-    const payload = ev.data && typeof ev.data === 'object' ? (ev.data as { repoHash?: string }) : null;
+    const payload =
+      ev.data && typeof ev.data === 'object'
+        ? (ev.data as { repoHash?: string; granularity?: ChronicleGranularity })
+        : null;
     const activeHash = useRepoStore.getState().repo?.repoHash;
     if (payload?.repoHash && activeHash && payload.repoHash !== activeHash) return;
+    const activeGranularity = useChronicleStore.getState().granularity;
+    if (payload?.granularity && payload.granularity !== activeGranularity) return;
     if (useUiStore.getState().mode === 'chronicle') {
       void useChronicleStore.getState().loadChronicle(false);
     } else {

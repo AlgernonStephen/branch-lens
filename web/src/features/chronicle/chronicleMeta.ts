@@ -1,4 +1,5 @@
 import type {
+  ChronicleConversationSource,
   ChronicleEdge,
   ChronicleImpactCategory,
   ChronicleNode,
@@ -77,7 +78,38 @@ export const IMPACT_META: Record<ChronicleImpactCategory, { label: string; tone:
   unknown: { label: '其他', tone: 'unknown' },
 };
 
+export const CONVERSATION_SOURCE_META: Record<
+  ChronicleConversationSource,
+  { shortLabel: string; tone: OriginMeta['tone'] }
+> = {
+  dsh: { shortLabel: '✦ DSH 对话', tone: 'agent' },
+  codex: { shortLabel: '✦ Codex 对话', tone: 'agent' },
+  'branch-lens': { shortLabel: 'BranchLens 任务', tone: 'task' },
+  'agent-report': { shortLabel: '✦ 外部 Agent 说明', tone: 'agent' },
+  'git-inferred': { shortLabel: 'Git 归纳', tone: 'git' },
+};
+
+export const UNRECORDED_REQUIREMENT_PLACEHOLDER = '原始需求尚未记录';
+
+export function hasRecordedNodeRequirement(node: ChronicleNode): boolean {
+  if (typeof node.hasRecordedRequirement === 'boolean') {
+    return node.hasRecordedRequirement;
+  }
+  const trimmed = node.requirementOrigin?.trim() ?? '';
+  return Boolean(trimmed && trimmed !== UNRECORDED_REQUIREMENT_PLACEHOLDER);
+}
+
+export function resolveOriginTone(origin: ChronicleNodeOrigin): OriginMeta['tone'] {
+  if (origin.conversationSource && CONVERSATION_SOURCE_META[origin.conversationSource]) {
+    return CONVERSATION_SOURCE_META[origin.conversationSource].tone;
+  }
+  return ORIGIN_META[origin.kind]?.tone ?? 'git';
+}
+
 export function formatOriginBadgeText(origin: ChronicleNodeOrigin): string {
+  if (origin.conversationSource && CONVERSATION_SOURCE_META[origin.conversationSource]) {
+    return CONVERSATION_SOURCE_META[origin.conversationSource].shortLabel;
+  }
   const base = origin.label || ORIGIN_META[origin.kind]?.shortLabel || origin.kind;
   const prefix = origin.kind === 'agent-chronicle' || origin.kind === 'agent-report' ? '✦ ' : '';
   const suffix = origin.agentName ? ` · ${origin.agentName}` : '';
