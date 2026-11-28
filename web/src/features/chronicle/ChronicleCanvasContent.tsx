@@ -200,6 +200,7 @@ export interface ChronicleCanvasContentProps {
   selectedNodeId: string | null;
   focusedNodeId: string | null;
   collapsedBranchIds: ReadonlySet<string>;
+  searchMatchIds?: ReadonlySet<string>;
   lineageNodeIds: ReadonlySet<string>;
   lineageEdgeIds: ReadonlySet<string>;
   wrapRef: RefObject<HTMLDivElement | null>;
@@ -242,6 +243,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
     selectedNodeId,
     focusedNodeId,
     collapsedBranchIds,
+    searchMatchIds,
     lineageNodeIds,
     lineageEdgeIds,
     wrapRef,
@@ -703,6 +705,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
                 overview={plan.overview}
                 selected={selected}
                 dimmed={dimmed}
+                searchMatch={searchMatchIds ? searchMatchIds.has(id) : false}
                 childCount={layout.childCounts.get(id) ?? 0}
                 descendantCount={layout.descendantCounts.get(id) ?? 0}
                 isCollapsed={collapsedBranchIds.has(id)}

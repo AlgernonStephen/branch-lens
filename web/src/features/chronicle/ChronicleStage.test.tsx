@@ -299,7 +299,11 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     expect(container.textContent).toContain('基础架构与免登闭环');
     expect(container.textContent).toContain('本地 Mock 免登与会话同步');
 
-    // 重新梳理历程调用 refresh=1
+    // 重新梳理历程（已收纳入「⋯ 更多」菜单）调用 refresh=1
+    const moreBtn = container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      moreBtn.click();
+    });
     const refreshBtn = container.querySelector('[data-testid="chronicle-refresh-btn"]') as HTMLButtonElement;
     await act(async () => {
       refreshBtn.click();
@@ -490,7 +494,17 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
       '仅外部 Agent / 本地静态',
     );
 
-    // 复制 Markdown
+    // 复制 Markdown（在「⋯ 更多」菜单内）
+    const openMoreMenu = async () => {
+      const menu = container.querySelector('[data-testid="chronicle-more-menu"]');
+      if (menu) return;
+      const btn = container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        btn.click();
+      });
+    };
+
+    await openMoreMenu();
     const copyBtn = container.querySelector('[data-testid="chronicle-copy-md-btn"]') as HTMLButtonElement;
     await act(async () => {
       copyBtn.click();
@@ -499,6 +513,7 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     expect(copyBtn.textContent).toContain('已复制');
 
     // 打开录入表单并提交
+    await openMoreMenu();
     const toggleBtn = container.querySelector(
       '[data-testid="chronicle-toggle-submit-btn"]',
     ) as HTMLButtonElement;
@@ -524,7 +539,8 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     );
     expect(getSpy).toHaveBeenCalledTimes(2);
 
-    // 清除私有提交
+    // 清除私有提交（在「⋯ 更多」菜单内）
+    await openMoreMenu();
     const clearBtn = container.querySelector(
       '[data-testid="chronicle-toolbar-clear-btn"]',
     ) as HTMLButtonElement;

@@ -22,6 +22,7 @@ export interface ChronicleCardProps {
   overview: boolean;
   selected: boolean;
   dimmed: boolean;
+  searchMatch?: boolean;
   childCount: number;
   descendantCount: number;
   isCollapsed: boolean;
@@ -45,6 +46,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
     overview,
     selected,
     dimmed,
+    searchMatch = false,
     childCount,
     descendantCount,
     isCollapsed,
@@ -90,6 +92,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
           data-overview-card="true"
           data-selected={selected ? 'true' : 'false'}
           data-dimmed={dimmed ? 'true' : 'false'}
+          data-search-match={searchMatch ? 'true' : 'false'}
           data-status={node.status}
           data-origin-tone={originTone}
           data-dragging="false"
@@ -120,11 +123,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
                 <span className="bl-ch-fold-count mono shrink-0">+{descendantCount}</span>
               )}
             </div>
-            <div className="bl-ch-node-ref mono truncate w-full text-left">
-              <span>{node.ref}</span>
-              <span className="mx-1 opacity-45">·</span>
-              <span>{node.shortSha || '无提交'}</span>
-            </div>
+            <div className="bl-ch-node-ref mono truncate w-full text-left">{node.ref}</div>
           </div>
         </div>
       );
@@ -148,6 +147,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
         data-overview-card="false"
         data-selected={selected ? 'true' : 'false'}
         data-dimmed={dimmed ? 'true' : 'false'}
+        data-search-match={searchMatch ? 'true' : 'false'}
         data-status={node.status}
         data-origin-tone={originTone}
         data-dragging="false"

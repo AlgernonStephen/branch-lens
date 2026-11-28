@@ -461,10 +461,14 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     });
     await flush();
 
-    expect(container.querySelector('[data-testid="chronicle-toolbar-clear-btn"]')).toBeNull();
     expect(container.querySelector('[data-testid="chronicle-repo-file-badge"]')).not.toBeNull();
 
-    // Open submit form: verify clear button hidden & read-only hint shown, then submit exact placeholder
+    // Open "⋯ 更多" menu: verify clear button hidden for read-only repo-file source, then open submit form
+    await act(async () => {
+      (container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.querySelector('[data-testid="chronicle-toolbar-clear-btn"]')).toBeNull();
+
     await act(async () => {
       (container.querySelector('[data-testid="chronicle-toggle-submit-btn"]') as HTMLButtonElement).click();
     });
@@ -487,7 +491,10 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
       expect.objectContaining({ markdown: CHRONICLE_MARKDOWN_PLACEHOLDER }),
     );
     expect(getSpy).toHaveBeenCalledTimes(2);
-    // Now source is 'http' -> clear button appears!
+    // Now source is 'http' -> clear button appears inside "⋯ 更多" menu!
+    await act(async () => {
+      (container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement).click();
+    });
     expect(container.querySelector('[data-testid="chronicle-toolbar-clear-btn"]')).not.toBeNull();
 
     // 3. PRE #3: switch away from chronicle tab, receive SSE chronicle:update (markStale), switch back -> auto refetch!
@@ -700,7 +707,10 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     ) as Record<string, { x: number; y: number }>;
     expect(storedAfterBlur['branch:feat/auth-sub']?.x).toBeGreaterThan(subOrigLeft);
 
-    // Click "自动整理" -> clears stored positions!
+    // Click "自动整理" inside "⋯ 更多" menu -> clears stored positions!
+    await act(async () => {
+      (container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement).click();
+    });
     await act(async () => {
       (container.querySelector('[data-testid="chronicle-auto-arrange-btn"]') as HTMLButtonElement).click();
     });

@@ -106,6 +106,8 @@ export interface UseCanvasCameraReturn {
   fitSelected: () => void;
   centerCurrent: () => void;
   setZoomAtCenter: (nextZoom: number) => void;
+  focusNodeInView: (nodeId: string) => void;
+  restoreCamera: (cam: CameraState) => void;
   beginCardPointerDown: (
     ev: React.PointerEvent<HTMLElement>,
     nodeId: string,
@@ -169,6 +171,12 @@ export function useCanvasCamera({
   const lastWheelPanTsRef = useRef<number>(0);
   const wheelFlushTimerRef = useRef<number>(0);
   const activeGestureStopRef = useRef<((cancelled?: boolean) => void) | null>(null);
+
+  // P0-2: drawer-aware minimum auto-pan & graceful restore state
+  const preDrawerCameraRef = useRef<CameraState | null>(null);
+  const userMovedDuringDrawerRef = useRef(false);
+  const prevSelectedIdRef = useRef<string | null>(selectedNodeId);
+  const pendingFocusNodeIdRef = useRef<string | null>(null);
 
   // Active interaction flags (mutated directly on viewport DOM classes — zero React renders)
   const interactionFlagsRef = useRef({
@@ -333,6 +341,123 @@ export function useCanvasCamera({
     [applyCameraToDom, flushCameraToStore, schedulerRef],
   );
 
+  const markUserMovedIfDrawerOpen = useCallback(() => {
+    if (selectedIdRef.current !== null) {
+      userMovedDuringDrawerRef.current = true;
+    }
+  }, []);
+
+  // Compute safe visible canvas area accounting for flex-split or absolute-overlay right drawer
+  const computeSafeViewportBounds = useCallback(() => {
+    const viewport = viewportRef.current;
+    const fallback = viewportSizeRef.current;
+    let vpW = fallback.width;
+    let vpH = fallback.height;
+    let safeRight = vpW - 24;
+
+    if (viewport) {
+      const vpRect = viewport.getBoundingClientRect();
+      if (vpRect.width > 0 && vpRect.height > 0) {
+        vpW = vpRect.width;
+        vpH = vpRect.height;
+        safeRight = vpW - 24;
+        if (
+          Math.abs(viewportSizeRef.current.width - vpW) >= 1 ||
+          Math.abs(viewportSizeRef.current.height - vpH) >= 1
+        ) {
+          const nextSize = { width: Math.round(vpW), height: Math.round(vpH) };
+          viewportSizeRef.current = nextSize;
+          schedulerRef.current?.notifyViewportSize(nextSize);
+        }
+      }
+      const drawerEl = viewport
+        .closest('.bl-ch-workspace')
+        ?.querySelector<HTMLElement>('.bl-ch-drawer');
+      if (drawerEl) {
+        const dRect = drawerEl.getBoundingClientRect();
+        if (dRect.width > 0) {
+          const vpLeft = vpRect.width > 0 ? vpRect.left : 0;
+          const vpRight = vpLeft + vpW;
+          // Overlay drawer overlapping the right side of the canvas viewport
+          if (dRect.left < vpRight && dRect.left > vpLeft + 80) {
+            safeRight = Math.min(safeRight, dRect.left - vpLeft - 24);
+          }
+        }
+      }
+    }
+
+    const safeLeft = 24;
+    const safeTop = 24;
+    const safeBottom = Math.max(safeTop + 80, vpH - 64);
+    return {
+      vpW,
+      vpH,
+      safeLeft,
+      safeRight: Math.max(safeLeft + 120, safeRight),
+      safeTop,
+      safeBottom,
+    };
+  }, [schedulerRef, viewportRef]);
+
+  // P0-2 / P1-6: reveal node cleanly inside drawer-aware safe area while preserving zoom
+  const ensureNodeVisibleInSafeArea = useCallback(
+    (nodeId: string, centerInSafeArea = false): boolean => {
+      const target = allRectsRef.current.find((item) => item.id === nodeId);
+      if (!target) return false;
+      const { safeLeft, safeRight, safeTop, safeBottom } = computeSafeViewportBounds();
+      const cam = cameraRef.current;
+      const z = clampZoom(cam.zoom);
+      const r = target.rect;
+
+      if (centerInSafeArea) {
+        const targetCx = (safeLeft + safeRight) / 2;
+        const targetCy = (safeTop + safeBottom) / 2;
+        setCameraDirect(
+          {
+            x: targetCx - (r.x + r.width / 2) * z,
+            y: targetCy - (r.y + r.height / 2) * z,
+            zoom: z,
+          },
+          { persist: true, immediateRegion: true },
+        );
+        return true;
+      }
+
+      const screenLeft = cam.x + r.x * z;
+      const screenRight = cam.x + (r.x + r.width) * z;
+      const screenTop = cam.y + r.y * z;
+      const screenBottom = cam.y + (r.y + r.height) * z;
+
+      let dx = 0;
+      if (screenRight > safeRight) {
+        dx = safeRight - screenRight;
+        if (screenLeft + dx < safeLeft) {
+          dx = safeLeft - screenLeft;
+        }
+      } else if (screenLeft < safeLeft) {
+        dx = safeLeft - screenLeft;
+      }
+
+      let dy = 0;
+      if (screenBottom > safeBottom) {
+        dy = safeBottom - screenBottom;
+        if (screenTop + dy < safeTop) {
+          dy = safeTop - screenTop;
+        }
+      } else if (screenTop < safeTop) {
+        dy = safeTop - screenTop;
+      }
+
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return true;
+      setCameraDirect(
+        { x: cam.x + dx, y: cam.y + dy, zoom: z },
+        { persist: true, immediateRegion: true },
+      );
+      return true;
+    },
+    [computeSafeViewportBounds, setCameraDirect],
+  );
+
   // Measure viewport via ResizeObserver (skip identical sizes, invalidate cached origin on change)
   useLayoutEffect(() => {
     const el = viewportRef.current;
@@ -371,9 +496,47 @@ export function useCanvasCamera({
   }, [schedulerRef, viewportRef]);
 
   // Invalidate cached viewport origin when drawer opens/closes (selectedNodeId changes)
-  useEffect(() => {
+  // AND perform P0-2 minimum drawer-aware auto-pan / graceful restore on close
+  useLayoutEffect(() => {
     viewportOriginRef.current = null;
-  }, [selectedNodeId]);
+
+    const prev = prevSelectedIdRef.current;
+    const selectionChanged = prev !== selectedNodeId;
+    if (selectionChanged) {
+      prevSelectedIdRef.current = selectedNodeId;
+      if (prev === null && selectedNodeId !== null) {
+        // Opening drawer: snapshot original camera ONCE before any pan/centering
+        preDrawerCameraRef.current = {
+          x: cameraRef.current.x,
+          y: cameraRef.current.y,
+          zoom: cameraRef.current.zoom,
+        };
+        userMovedDuringDrawerRef.current = false;
+      } else if (prev !== null && selectedNodeId === null) {
+        // Closing drawer: restore original camera if user did not manually move canvas while open
+        pendingFocusNodeIdRef.current = null;
+        const saved = preDrawerCameraRef.current;
+        const moved = userMovedDuringDrawerRef.current;
+        preDrawerCameraRef.current = null;
+        userMovedDuringDrawerRef.current = false;
+        if (saved && !moved) {
+          setCameraDirect(saved, { persist: true, immediateRegion: true });
+        }
+        return;
+      }
+    }
+
+    if (pendingFocusNodeIdRef.current) {
+      if (ensureNodeVisibleInSafeArea(pendingFocusNodeIdRef.current, true)) {
+        pendingFocusNodeIdRef.current = null;
+        return;
+      }
+    }
+
+    if (selectionChanged && selectedNodeId !== null) {
+      ensureNodeVisibleInSafeArea(selectedNodeId, false);
+    }
+  }, [allCardRects, ensureNodeVisibleInSafeArea, selectedNodeId, setCameraDirect]);
 
   // Handle repo switch, autoArrange, initial cold fit, or explicit external camera override
   useLayoutEffect(() => {
@@ -385,6 +548,9 @@ export function useCanvasCamera({
       clearWheelFlushTimer();
       cancelAnimations();
       dirtyCameraRef.current = false;
+      preDrawerCameraRef.current = null;
+      userMovedDuringDrawerRef.current = false;
+      prevSelectedIdRef.current = selectedNodeId;
       epochRef.current = `${repoKey}:${arrangeSeq}`;
       lastRepoKeyRef.current = repoKey;
       lastArrangeSeqRef.current = arrangeSeq;
@@ -481,6 +647,7 @@ export function useCanvasCamera({
   const setZoomAtCenter = useCallback(
     (nextZoom: number) => {
       cancelAnimations();
+      markUserMovedIfDrawerOpen();
       const vp = viewportSizeRef.current;
       const anchor = createZoomAnchor(cameraRef.current, vp.width / 2, vp.height / 2);
       setCameraDirect(zoomAt(cameraRef.current, nextZoom, anchor), {
@@ -488,7 +655,7 @@ export function useCanvasCamera({
         immediateRegion: true,
       });
     },
-    [cancelAnimations, setCameraDirect],
+    [cancelAnimations, markUserMovedIfDrawerOpen, setCameraDirect],
   );
 
   const zoomIn = useCallback(() => {
@@ -505,26 +672,29 @@ export function useCanvasCamera({
 
   const fitAll = useCallback(() => {
     cancelAnimations();
+    markUserMovedIfDrawerOpen();
     const rects = [
       ...allRectsRef.current.map((item) => item.rect),
       ...fitExtraRectsRef.current,
     ];
     const fitted = fitBounds(rects, viewportSizeRef.current, DEFAULT_FIT_PADDING);
     if (fitted) setCameraDirect(fitted, { persist: true, immediateRegion: true });
-  }, [cancelAnimations, setCameraDirect]);
+  }, [cancelAnimations, markUserMovedIfDrawerOpen, setCameraDirect]);
 
   const fitSelected = useCallback(() => {
     cancelAnimations();
+    markUserMovedIfDrawerOpen();
     const sel = selectedIdRef.current;
     if (!sel) return;
     const target = allRectsRef.current.find((item) => item.id === sel);
     if (!target) return;
     const fitted = fitBounds([target.rect], viewportSizeRef.current, DEFAULT_FIT_PADDING);
     if (fitted) setCameraDirect(fitted, { persist: true, immediateRegion: true });
-  }, [cancelAnimations, setCameraDirect]);
+  }, [cancelAnimations, markUserMovedIfDrawerOpen, setCameraDirect]);
 
   const centerCurrent = useCallback(() => {
     cancelAnimations();
+    markUserMovedIfDrawerOpen();
     const rects = allRectsRef.current;
     if (rects.length === 0) return;
     const sel = selectedIdRef.current;
@@ -535,7 +705,36 @@ export function useCanvasCamera({
       persist: true,
       immediateRegion: true,
     });
-  }, [cancelAnimations, setCameraDirect]);
+  }, [cancelAnimations, markUserMovedIfDrawerOpen, setCameraDirect]);
+
+  const focusNodeInView = useCallback(
+    (nodeId: string) => {
+      cancelAnimations();
+      // If selection is about to change (drawer opening/switching) or card is not yet in layout
+      // (expanding folded trunk/branch), defer centering to useLayoutEffect post-commit.
+      const cardPresent = allRectsRef.current.some((item) => item.id === nodeId);
+      if (selectedIdRef.current !== nodeId || !cardPresent) {
+        pendingFocusNodeIdRef.current = nodeId;
+        return;
+      }
+      if (!ensureNodeVisibleInSafeArea(nodeId, true)) {
+        pendingFocusNodeIdRef.current = nodeId;
+      }
+    },
+    [cancelAnimations, ensureNodeVisibleInSafeArea],
+  );
+
+  const restoreCamera = useCallback(
+    (cam: CameraState) => {
+      cancelAnimations();
+      pendingFocusNodeIdRef.current = null;
+      preDrawerCameraRef.current =
+        selectedIdRef.current !== null ? { x: cam.x, y: cam.y, zoom: cam.zoom } : null;
+      userMovedDuringDrawerRef.current = false;
+      setCameraDirect(cam, { persist: true, immediateRegion: true });
+    },
+    [cancelAnimations, setCameraDirect],
+  );
 
   // Wheel listener (native passive: false): default = pan (150ms trailing store flush), Ctrl/Meta = cursor-anchored smooth zoom
   useEffect(() => {
@@ -570,6 +769,7 @@ export function useCanvasCamera({
 
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
+        markUserMovedIfDrawerOpen();
         const delta = wheelZoomDelta(event, viewportSizeRef.current.height);
         if (delta === 0) return;
         if (pendingWheelPanRef.current !== null) cancelAnimations();
@@ -628,6 +828,7 @@ export function useCanvasCamera({
       // Plain pixel wheel uses cached viewportSizeRef — zero sync layout reads!
       const delta = wheelPanDelta(event, viewportSizeRef.current);
       if (delta.x === 0 && delta.y === 0) return;
+      markUserMovedIfDrawerOpen();
       if (zoomAnimRef.current !== null) cancelAnimations();
       if (!pendingWheelPanRef.current) {
         pendingWheelPanRef.current = { x: 0, y: 0 };
@@ -751,6 +952,7 @@ export function useCanvasCamera({
         if (!moved) {
           moved = true;
           suppressClickRef.current = true;
+          markUserMovedIfDrawerOpen();
           try {
             if (next.type !== 'pointerup' && typeof owner.setPointerCapture === 'function') {
               owner.setPointerCapture(ev.pointerId);
@@ -831,6 +1033,9 @@ export function useCanvasCamera({
             }
             schedulerRef.current?.setPinnedCardId(null);
           } else {
+            if (!cancelled) {
+              markUserMovedIfDrawerOpen();
+            }
             setCameraDirect(
               { x: finalPos.x, y: finalPos.y, zoom: cameraRef.current.zoom },
               { persist: true, immediateRegion: false },
@@ -871,6 +1076,7 @@ export function useCanvasCamera({
       clearPendingDragTransform,
       clearWheelFlushTimer,
       edgeDragUpdaterRef,
+      markUserMovedIfDrawerOpen,
       schedulerRef,
       setCameraDirect,
       syncInteractionClasses,
@@ -1081,6 +1287,8 @@ export function useCanvasCamera({
     fitSelected,
     centerCurrent,
     setZoomAtCenter,
+    focusNodeInView,
+    restoreCamera,
     beginCardPointerDown,
   };
 }

@@ -73,7 +73,11 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
   onFocusNode,
   onClose,
 }) => {
+  const hasReadableContent = Boolean(
+    node.summary?.trim() || node.improvements.length > 0 || node.evidence.reportMarkdown,
+  );
   const [markdownExpanded, setMarkdownExpanded] = useState(true);
+  const [techDetailsOpen, setTechDetailsOpen] = useState(!hasReadableContent || !node.sha);
   const [showAllFiles, setShowAllFiles] = useState(false);
   const [showAllCommits, setShowAllCommits] = useState(false);
   const [selectedQuote, setSelectedQuote] = useState<string | null>(null);
@@ -243,10 +247,21 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
             </span>
           </div>
           <h2 className="text-[15px] font-semibold leading-snug break-words">{node.title}</h2>
+          {showRawTitle && (
+            <div className="bl-ch-raw-title-bar mono" data-testid="chronicle-raw-title" title={node.rawTitle}>
+              <span className="bl-ch-raw-title-lbl">原始标题</span>
+              <span className="truncate">{node.rawTitle}</span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] mono" style={{ color: 'var(--faint)' }}>
             {phase && <span>阶段 {phase.order} · {phase.title}</span>}
             {reqMeta?.sessionTitle && (
               <span data-testid="chronicle-drawer-session-title">会话：{reqMeta.sessionTitle}</span>
+            )}
+            {reqMeta && reqMeta.linkedRefs.length > 0 && (
+              <span data-testid="chronicle-drawer-linked-refs">
+                关联分支：{reqMeta.linkedRefs.join(' · ')}
+              </span>
             )}
             {node.origin.sourceChannel && <span>渠道：{node.origin.sourceChannel}</span>}
             <span>{formatChronicleDate(node.timestamp)}</span>
@@ -364,242 +379,298 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
         </div>
       )}
 
-      {/* 滚动正文 */}
+      {/* 滚动正文（P1-4 阅读优先：有记录需求时先展示需求原文再展示结论；纯 Git 节点先展示核心结论与要点，温和注脚置后） */}
       <div
         ref={bodyRef}
         className="bl-ch-drawer-body"
         onMouseUp={readSelectionQuote}
         onKeyUp={readSelectionQuote}
       >
-        {/* ① 需求由来（区分一手记录需求 vs 纯 Git 自动整理的诚实说明） */}
-        <section className="bl-ch-drawer-section">
-          <div className="caps mb-1.5">
-            {reqMeta && recordedReq ? '01 · 本轮用户需求原文' : '01 · 需求由来'}
-          </div>
-          {recordedReq ? (
-            <div
-              className="bl-ch-callout text-[12.5px] leading-relaxed whitespace-pre-wrap"
+        {recordedReq ? (
+          <>
+            <section className="bl-ch-drawer-section">
+              <div className="caps mb-1.5">
+                {reqMeta ? '01 · 本轮用户需求原文' : '01 · 需求由来'}
+              </div>
+              <div
+                className="bl-ch-callout text-[12.5px] leading-relaxed whitespace-pre-wrap"
+                data-chronicle-selectable="true"
+                data-testid="chronicle-drawer-requirement-text"
+              >
+                {reqMeta?.userPrompt?.trim() || node.requirementOrigin}
+              </div>
+            </section>
+
+            <section
+              className="bl-ch-drawer-section"
               data-chronicle-selectable="true"
-              data-testid="chronicle-drawer-requirement-text"
+              data-testid="chronicle-drawer-core-summary"
             >
-              {reqMeta?.userPrompt?.trim() || node.requirementOrigin}
-            </div>
-          ) : (
-            <div
-              className="bl-ch-callout text-[12px] leading-relaxed"
-              data-tone="muted"
-              data-testid="chronicle-unrecorded-requirement-hint"
-            >
-              原始需求未记录；上方标题与说明由系统结合提交记录与改动文件自动整理
-            </div>
-          )}
-        </section>
+              <div className="caps mb-1.5">
+                {reqMeta ? '02 · AI 改进结论与说明' : '02 · 核心结论与改善要点'}
+              </div>
+              {reqMeta?.outcomeSummary && reqMeta.outcomeSummary.trim() !== node.summary.trim() && (
+                <p className="text-[12.5px] leading-relaxed mb-1.5 font-medium" style={{ color: 'var(--ink)' }}>
+                  {reqMeta.outcomeSummary}
+                </p>
+              )}
+              <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--ink)' }}>
+                {node.summary}
+              </p>
 
-        {/* ② 改善内容与原 Agent 文档 */}
-        <section className="bl-ch-drawer-section" data-chronicle-selectable="true">
-          <div className="caps mb-1.5">
-            {reqMeta ? '02 · AI 改进结论与说明' : '02 · 改善内容与说明'}
-          </div>
-          {reqMeta?.outcomeSummary && reqMeta.outcomeSummary.trim() !== node.summary.trim() && (
-            <p className="text-[12.5px] leading-relaxed mb-1.5 font-medium" style={{ color: 'var(--ink)' }}>
-              {reqMeta.outcomeSummary}
-            </p>
-          )}
-          <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--ink)' }}>
-            {node.summary}
-          </p>
+              {node.improvements.length > 0 && (
+                <ul className="bl-ch-tl-bullets mt-2.5">
+                  {node.improvements.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              )}
 
-          {node.improvements.length > 0 && (
-            <ul className="bl-ch-tl-bullets mt-2.5">
-              {node.improvements.map((item, idx) => (
-                <li key={idx}>{item}</li>
-              ))}
-            </ul>
-          )}
-
-          {node.evidence.reportMarkdown && (
-            <div className="bl-ch-doc-box mt-3">
-              <div className="flex items-center justify-between gap-2 pb-2 mb-2" style={{ borderBottom: '1px solid var(--hair)' }}>
-                <span className="text-[11.5px] font-semibold">
-                  原开发 Agent 详尽文档
-                  {node.evidence.reportSource ? `（${node.evidence.reportSource}）` : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setMarkdownExpanded((v) => !v)}
-                  className="text-[11px] sheet-link"
-                >
-                  {markdownExpanded ? '收起' : '展开'}
-                </button>
-              </div>
-              {markdownExpanded && (
-                <div data-testid="chronicle-report-markdown">
-                  <SafeMarkdown content={node.evidence.reportMarkdown} />
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* ③ 精确 Git 溯源坐标 */}
-        <section className="bl-ch-drawer-section">
-          <div className="caps mb-1.5">03 · 精确 Git 溯源坐标</div>
-          {node.sha ? (
-            <div className="bl-ch-coord-card">
-              {showRawTitle && (
-                <div className="bl-ch-coord-row" data-testid="chronicle-raw-title">
-                  <span className="bl-ch-coord-label">原始标题</span>
-                  <span className="mono text-[11px] break-all text-right" style={{ color: 'var(--muted)' }}>
-                    {node.rawTitle}
-                  </span>
-                </div>
-              )}
-              <div className="bl-ch-coord-row">
-                <span className="bl-ch-coord-label">分叉基线</span>
-                <span className="mono text-[11.5px] break-all">
-                  {node.parentRef} · <code>{node.mergeBaseSha.slice(0, 7) || '—'}</code>
-                </span>
-              </div>
-              <div className="bl-ch-coord-row">
-                <span className="bl-ch-coord-label">当前目标</span>
-                <span className="mono text-[11.5px] break-all">
-                  {node.ref} · <code>{node.shortSha || node.sha.slice(0, 7)}</code>
-                </span>
-              </div>
-              {node.mergedIntoRef && (
-                <div className="bl-ch-coord-row">
-                  <span className="bl-ch-coord-label">合入去向</span>
-                  <span className="mono text-[11.5px]">{node.mergedIntoRef}</span>
-                </div>
-              )}
-              {reqMeta && reqMeta.linkedRefs.length > 0 && (
-                <div className="bl-ch-coord-row" data-testid="chronicle-drawer-linked-refs">
-                  <span className="bl-ch-coord-label">关联分支</span>
-                  <span className="mono text-[11.5px] break-all text-right">
-                    {reqMeta.linkedRefs.join(' · ')}
-                  </span>
-                </div>
-              )}
-              {branchMeta && (
-                <div className="bl-ch-coord-row" data-testid="chronicle-drawer-branch-meta">
-                  <span className="bl-ch-coord-label">聚合规模</span>
-                  <span className="mono text-[11.5px] text-right">
-                    {branchMeta.commitCount} 次提交
-                    {branchMeta.absorbedTrunkCommits && branchMeta.absorbedTrunkCommits > 0
-                      ? `（含 ${branchMeta.absorbedTrunkCommits} 历史提交）`
-                      : ''}
-                  </span>
-                </div>
-              )}
-              {branchMeta?.tagNames && branchMeta.tagNames.length > 0 && (
-                <div className="bl-ch-coord-row">
-                  <span className="bl-ch-coord-label">版本标签</span>
-                  <span className="mono text-[11.5px]">{branchMeta.tagNames.join(', ')}</span>
-                </div>
-              )}
-              {node.evidence.route && (
-                <div className="bl-ch-coord-row">
-                  <span className="bl-ch-coord-label">关联页面</span>
-                  <span className="mono text-[11.5px]">{node.evidence.route}</span>
-                </div>
-              )}
-              <div className="bl-ch-coord-row">
-                <span className="bl-ch-coord-label">改动规模</span>
-                <span className="mono text-[11.5px]">
-                  {node.evidence.changedFilesCount} 个文件
-                  {commitPairs.length > 0
-                    ? ` · ${commitPairs.length} 次提交`
-                    : reqMeta && reqMeta.linkedCommitCount > 0
-                      ? ` · 关联 ${reqMeta.linkedCommitCount} 次提交`
-                      : ''}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="bl-ch-coord-card text-[12px]" style={{ color: 'var(--muted)' }}>
-              {showRawTitle && (
-                <div className="bl-ch-coord-row mb-1" data-testid="chronicle-raw-title">
-                  <span className="bl-ch-coord-label">原始标题</span>
-                  <span className="mono text-[11px] break-all text-right" style={{ color: 'var(--muted)' }}>
-                    {node.rawTitle}
-                  </span>
-                </div>
-              )}
-              <div className="font-medium" style={{ color: 'var(--ink)' }}>
-                历史分支与提交已不可用
-              </div>
-              <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
-                原分支：{node.ref} · 基准：{node.parentRef}
-              </div>
-              {reqMeta && reqMeta.linkedRefs.length > 0 && (
-                <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
-                  关联分支：{reqMeta.linkedRefs.join(' · ')}
-                  {reqMeta.linkedCommitCount > 0 ? ` · 关联 ${reqMeta.linkedCommitCount} 提交` : ''}
-                </div>
-              )}
-            </div>
-          )}
-
-          {commitPairs.length > 0 && (
-            <div className="mt-2.5">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-                  提交记录（{commitPairs.length}）
-                </span>
-                {commitPairs.length > 8 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllCommits((v) => !v)}
-                    className="text-[11px] sheet-link"
-                  >
-                    {showAllCommits ? '收起' : `展开全部 ${commitPairs.length} 条`}
-                  </button>
-                )}
-              </div>
-              <ul className="bl-ch-commit-list">
-                {visibleCommits.map((c) => (
-                  <li key={c.sha} className="bl-ch-commit-item">
-                    <code className="mono shrink-0">{c.sha.slice(0, 7)}</code>
-                    <span className="truncate" title={c.message || c.sha}>
-                      {c.message || '（无提交说明）'}
+              {node.evidence.reportMarkdown && (
+                <div className="bl-ch-doc-box mt-3">
+                  <div className="flex items-center justify-between gap-2 pb-2 mb-2" style={{ borderBottom: '1px solid var(--hair)' }}>
+                    <span className="text-[11.5px] font-semibold">
+                      原开发 Agent 详尽文档
+                      {node.evidence.reportSource ? `（${node.evidence.reportSource}）` : ''}
                     </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+                    <button
+                      type="button"
+                      onClick={() => setMarkdownExpanded((v) => !v)}
+                      className="text-[11px] sheet-link"
+                    >
+                      {markdownExpanded ? '收起' : '展开'}
+                    </button>
+                  </div>
+                  {markdownExpanded && (
+                    <div data-testid="chronicle-report-markdown">
+                      <SafeMarkdown content={node.evidence.reportMarkdown} />
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          </>
+        ) : (
+          <>
+            <section
+              className="bl-ch-drawer-section"
+              data-chronicle-selectable="true"
+              data-testid="chronicle-drawer-core-summary"
+            >
+              <div className="caps mb-1.5">01 · 核心结论与改善要点</div>
+              <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--ink)' }}>
+                {node.summary}
+              </p>
 
-          {changedFiles.length > 0 && (
-            <div className="mt-2.5">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
-                  变动文件清单（{changedFiles.length}）
-                </span>
-                {changedFiles.length > 10 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllFiles((v) => !v)}
-                    className="text-[11px] sheet-link"
-                  >
-                    {showAllFiles ? '收起' : `展开全部 ${changedFiles.length} 个`}
-                  </button>
-                )}
+              {node.improvements.length > 0 && (
+                <ul className="bl-ch-tl-bullets mt-2.5">
+                  {node.improvements.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+              )}
+
+              {node.evidence.reportMarkdown && (
+                <div className="bl-ch-doc-box mt-3">
+                  <div className="flex items-center justify-between gap-2 pb-2 mb-2" style={{ borderBottom: '1px solid var(--hair)' }}>
+                    <span className="text-[11.5px] font-semibold">
+                      原开发 Agent 详尽文档
+                      {node.evidence.reportSource ? `（${node.evidence.reportSource}）` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMarkdownExpanded((v) => !v)}
+                      className="text-[11px] sheet-link"
+                    >
+                      {markdownExpanded ? '收起' : '展开'}
+                    </button>
+                  </div>
+                  {markdownExpanded && (
+                    <div data-testid="chronicle-report-markdown">
+                      <SafeMarkdown content={node.evidence.reportMarkdown} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <p
+                className="bl-ch-unrecorded-footnote"
+                data-testid="chronicle-unrecorded-requirement-hint"
+              >
+                原始需求未记录；上方标题与说明由系统结合提交记录与改动文件自动整理
+              </p>
+            </section>
+          </>
+        )}
+
+        {/* 技术溯源与提交明细（默认单行摘要折叠，按需展开；无可读摘要或无 SHA 历史任务默认展开） */}
+        <section className="bl-ch-drawer-section bl-ch-tech-section">
+          <button
+            type="button"
+            className="bl-ch-tech-toggle"
+            data-testid="chronicle-tech-details-toggle"
+            aria-expanded={techDetailsOpen}
+            onClick={() => setTechDetailsOpen((v) => !v)}
+          >
+            <div className="min-w-0 flex-1 text-left">
+              <div className="caps">技术溯源与提交明细</div>
+              <div className="bl-ch-tech-summary mono truncate">
+                {node.ref}
+                {node.mergeBaseSha ? ` · ${node.mergeBaseSha.slice(0, 7)} → ` : ' · '}
+                {node.shortSha || (node.sha ? node.sha.slice(0, 7) : '无提交')}
+                {` · ${node.evidence.changedFilesCount} 文件`}
+                {commitPairs.length > 0 ? ` · ${commitPairs.length} 提交` : ''}
               </div>
-              <ul className="bl-ch-file-list mono">
-                {visibleFiles.map((file) => (
-                  <li key={file} className="truncate" title={file}>
-                    {file}
-                  </li>
-                ))}
-              </ul>
+            </div>
+            <span className="bl-ch-tech-chevron mono shrink-0" aria-hidden="true">
+              {techDetailsOpen ? '▾' : '▸'}
+            </span>
+          </button>
+
+          {techDetailsOpen && (
+            <div className="mt-2" data-testid="chronicle-tech-details-panel">
+              {node.sha ? (
+                <div className="bl-ch-coord-card">
+                  <div className="bl-ch-coord-row">
+                    <span className="bl-ch-coord-label">分叉基线</span>
+                    <span className="mono text-[11.5px] break-all">
+                      {node.parentRef} · <code>{node.mergeBaseSha.slice(0, 7) || '—'}</code>
+                    </span>
+                  </div>
+                  <div className="bl-ch-coord-row">
+                    <span className="bl-ch-coord-label">当前目标</span>
+                    <span className="mono text-[11.5px] break-all">
+                      {node.ref} · <code>{node.shortSha || node.sha.slice(0, 7)}</code>
+                    </span>
+                  </div>
+                  {node.mergedIntoRef && (
+                    <div className="bl-ch-coord-row">
+                      <span className="bl-ch-coord-label">合入去向</span>
+                      <span className="mono text-[11.5px]">{node.mergedIntoRef}</span>
+                    </div>
+                  )}
+                  {reqMeta && reqMeta.linkedRefs.length > 0 && (
+                    <div className="bl-ch-coord-row">
+                      <span className="bl-ch-coord-label">关联分支</span>
+                      <span className="mono text-[11.5px] break-all text-right">
+                        {reqMeta.linkedRefs.join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                  {branchMeta && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-drawer-branch-meta">
+                      <span className="bl-ch-coord-label">聚合规模</span>
+                      <span className="mono text-[11.5px] text-right">
+                        {branchMeta.commitCount} 次提交
+                        {branchMeta.absorbedTrunkCommits && branchMeta.absorbedTrunkCommits > 0
+                          ? `（含 ${branchMeta.absorbedTrunkCommits} 历史提交）`
+                          : ''}
+                      </span>
+                    </div>
+                  )}
+                  {branchMeta?.tagNames && branchMeta.tagNames.length > 0 && (
+                    <div className="bl-ch-coord-row">
+                      <span className="bl-ch-coord-label">版本标签</span>
+                      <span className="mono text-[11.5px]">{branchMeta.tagNames.join(', ')}</span>
+                    </div>
+                  )}
+                  {node.evidence.route && (
+                    <div className="bl-ch-coord-row">
+                      <span className="bl-ch-coord-label">关联页面</span>
+                      <span className="mono text-[11.5px]">{node.evidence.route}</span>
+                    </div>
+                  )}
+                  <div className="bl-ch-coord-row">
+                    <span className="bl-ch-coord-label">改动规模</span>
+                    <span className="mono text-[11.5px]">
+                      {node.evidence.changedFilesCount} 个文件
+                      {commitPairs.length > 0
+                        ? ` · ${commitPairs.length} 次提交`
+                        : reqMeta && reqMeta.linkedCommitCount > 0
+                          ? ` · 关联 ${reqMeta.linkedCommitCount} 次提交`
+                          : ''}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="bl-ch-coord-card text-[12px]" style={{ color: 'var(--muted)' }}>
+                  <div className="font-medium" style={{ color: 'var(--ink)' }}>
+                    历史分支与提交已不可用
+                  </div>
+                  <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
+                    原分支：{node.ref} · 基准：{node.parentRef}
+                  </div>
+                  {reqMeta && reqMeta.linkedRefs.length > 0 && (
+                    <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
+                      关联分支：{reqMeta.linkedRefs.join(' · ')}
+                      {reqMeta.linkedCommitCount > 0 ? ` · 关联 ${reqMeta.linkedCommitCount} 提交` : ''}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {commitPairs.length > 0 && (
+                <div className="mt-2.5">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                      提交记录（{commitPairs.length}）
+                    </span>
+                    {commitPairs.length > 8 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllCommits((v) => !v)}
+                        className="text-[11px] sheet-link"
+                      >
+                        {showAllCommits ? '收起' : `展开全部 ${commitPairs.length} 条`}
+                      </button>
+                    )}
+                  </div>
+                  <ul className="bl-ch-commit-list">
+                    {visibleCommits.map((c) => (
+                      <li key={c.sha} className="bl-ch-commit-item">
+                        <code className="mono shrink-0">{c.sha.slice(0, 7)}</code>
+                        <span className="truncate" title={c.message || c.sha}>
+                          {c.message || '（无提交说明）'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {changedFiles.length > 0 && (
+                <div className="mt-2.5">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-[11px] font-medium" style={{ color: 'var(--muted)' }}>
+                      变动文件清单（{changedFiles.length}）
+                    </span>
+                    {changedFiles.length > 10 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllFiles((v) => !v)}
+                        className="text-[11px] sheet-link"
+                      >
+                        {showAllFiles ? '收起' : `展开全部 ${changedFiles.length} 个`}
+                      </button>
+                    )}
+                  </div>
+                  <ul className="bl-ch-file-list mono">
+                    {visibleFiles.map((file) => (
+                      <li key={file} className="truncate" title={file}>
+                        {file}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </section>
 
-        {/* ④ 视觉缩略图 */}
+        {/* 视觉缩略图 */}
         {node.evidence.previewThumbnails && node.evidence.previewThumbnails.length > 0 && (
           <section className="bl-ch-drawer-section">
-            <div className="caps mb-1.5">04 · 视觉验收与页面快照</div>
+            <div className="caps mb-1.5">视觉验收与页面快照</div>
             <div className="grid grid-cols-2 gap-2">
               {node.evidence.previewThumbnails.slice(0, 4).map((url, idx) => {
                 const resolvedUrl = resolveApiUrl(url);
@@ -625,69 +696,76 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
         )}
       </div>
 
-      {/* 固定底栏：从节点继续迭代 / 派生新分支 + 一键直达原始证据 */}
-      <div className="bl-ch-drawer-foot">
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            data-testid="chronicle-launch-task-btn"
-            onClick={() => launchNodeTask('continue')}
-            className="sheet-btn sheet-btn-accent w-full justify-center text-[12px]"
-          >
-            基于此节点发起任务
-          </button>
+      {/* 固定紧凑单行底栏（<= 64px）：左侧轻量次级操作，右侧唯一主 CTA */}
+      <div className="bl-ch-drawer-foot" data-testid="chronicle-drawer-foot">
+        <div className="bl-ch-drawer-foot-secondary">
+          {node.evidence.comparePair && (
+            <button
+              type="button"
+              data-testid="chronicle-launch-task-btn"
+              onClick={() => launchNodeTask('continue')}
+              className="bl-pill-action bl-ch-foot-btn"
+              title="基于此节点发起任务"
+            >
+              发起任务
+            </button>
+          )}
           <button
             type="button"
             data-testid="chronicle-fork-task-btn"
             onClick={() => launchNodeTask('fork')}
-            className="sheet-btn w-full justify-center text-[12px]"
+            className="bl-pill-action bl-ch-foot-btn"
+            title="从此节点 fork 新分支"
           >
-            从此节点 fork 新分支
+            Fork
           </button>
+          {node.evidence.comparePair && (
+            <button
+              type="button"
+              data-testid="chronicle-goto-code-diff"
+              onClick={() => jumpToCompare('code')}
+              className="bl-pill-action bl-ch-foot-btn"
+              title="查看代码差异"
+            >
+              代码差异
+            </button>
+          )}
+          {node.evidence.taskId && (
+            <button
+              type="button"
+              data-testid="chronicle-goto-task"
+              onClick={jumpToTask}
+              className="bl-pill-action bl-ch-foot-btn"
+              title={`查看关联任务${node.evidence.taskStatus ? `（${node.evidence.taskStatus}）` : ''}`}
+            >
+              关联任务
+            </button>
+          )}
         </div>
 
-        {node.evidence.comparePair && (
-          <>
+        <div className="bl-ch-drawer-foot-primary">
+          {node.evidence.comparePair ? (
             <button
               type="button"
               data-testid="chronicle-goto-plain-diff"
               onClick={() => jumpToCompare('plain')}
-              className="sheet-btn sheet-btn-primary w-full justify-center text-[12.5px]"
+              className="sheet-btn sheet-btn-primary bl-ch-foot-cta"
+              title="查看此次对比（AI 通俗总结）"
             >
-              查看此次对比（AI 通俗总结）
+              AI 对比
             </button>
-            <div className={node.evidence.taskId ? 'grid grid-cols-2 gap-2' : 'flex'}>
-              <button
-                type="button"
-                data-testid="chronicle-goto-code-diff"
-                onClick={() => jumpToCompare('code')}
-                className="sheet-btn w-full justify-center text-[12.5px]"
-              >
-                查看代码差异
-              </button>
-              {node.evidence.taskId && (
-                <button
-                  type="button"
-                  data-testid="chronicle-goto-task"
-                  onClick={jumpToTask}
-                  className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
-                >
-                  查看关联任务
-                </button>
-              )}
-            </div>
-          </>
-        )}
-        {!node.evidence.comparePair && node.evidence.taskId && (
-          <button
-            type="button"
-            data-testid="chronicle-goto-task"
-            onClick={jumpToTask}
-            className="sheet-btn sheet-btn-accent w-full justify-center text-[12.5px]"
-          >
-            查看关联任务{node.evidence.taskStatus ? `（${node.evidence.taskStatus}）` : ''}
-          </button>
-        )}
+          ) : (
+            <button
+              type="button"
+              data-testid="chronicle-launch-task-btn"
+              onClick={() => launchNodeTask('continue')}
+              className="sheet-btn sheet-btn-primary bl-ch-foot-cta"
+              title="基于此节点发起任务"
+            >
+              发起任务
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );

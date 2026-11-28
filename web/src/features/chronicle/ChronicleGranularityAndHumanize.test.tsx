@@ -522,15 +522,16 @@ describe('REQ-015-WEB + REQ-017-WEB 三粒度切换、卡片人话展示、抽�
       (container.querySelector('[data-testid="chronicle-zoom-in"]') as HTMLButtonElement).click();
     });
     expect(container.querySelector('[data-testid="chronicle-zoom-pct"]')?.textContent).toBe('120%');
-    const transformBefore = (
-      container.querySelector('[data-testid="chronicle-canvas-transform"]') as HTMLDivElement
-    ).style.transform;
-
     await act(async () => {
       (container.querySelector('[data-chronicle-node-id="trunk:ms-1"]') as HTMLElement).click();
     });
     await flush();
     expect(container.querySelector('[data-testid="chronicle-detail-drawer"]')).not.toBeNull();
+    // P0-2 drawer auto-pan preserves zoom (120%); snapshot post-open transform to verify SSE preserves camera
+    expect(container.querySelector('[data-testid="chronicle-zoom-pct"]')?.textContent).toBe('120%');
+    const transformBefore = (
+      container.querySelector('[data-testid="chronicle-canvas-transform"]') as HTMLDivElement
+    ).style.transform;
 
     // 3. Receive SSE chronicle:update for DIFFERENT granularity ('requirement') -> MUST be ignored!
     await act(async () => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { ChronicleEdge, ChronicleNode, ChroniclePhase } from '../../types';
 import type { CameraState } from './canvas/camera';
 import type { TrunkCollapseResult } from './canvas/graphView';
@@ -20,6 +20,12 @@ import {
 import { useChronicleViewStore } from './chronicleViewStore';
 import { useCanvasCamera } from './useCanvasCamera';
 
+export interface ChronicleCanvasHandle {
+  getCamera: () => CameraState;
+  restoreCamera: (camera: CameraState) => void;
+  focusNodeInView: (nodeId: string) => void;
+}
+
 export interface ChronicleSwimlaneGraphProps {
   repoKey?: string;
   baseBranch: string;
@@ -39,6 +45,10 @@ export interface ChronicleSwimlaneGraphProps {
   savedCamera?: CameraState | null;
   cameraInitialized?: boolean;
   arrangeSeq?: number;
+  /** Optional imperative handle ref for search-to-focus & camera snapshot/restore (P1-6). */
+  canvasHandleRef?: React.RefObject<ChronicleCanvasHandle | null>;
+  /** Optional active search match node IDs for card highlighting (P1-6). */
+  searchMatchIds?: ReadonlySet<string>;
   onSelectNode: (nodeId: string) => void;
   onFocusNode?: (nodeId: string | null) => void;
   onToggleCollapseBranch?: (nodeId: string) => void;
@@ -47,6 +57,14 @@ export interface ChronicleSwimlaneGraphProps {
   onCommitCardDrag?: (nodeId: string, position: Point) => void;
 }
 
+const SHORTCUT_ITEMS: ReadonlyArray<{ label: string; keys: string }> = [
+  { label: '平移画布', keys: '滚轮 / 拖空白区 / Space+拖' },
+  { label: '缩放画布', keys: '⌘/Ctrl+滚轮 · + / − · 0(100%)' },
+  { label: '适配视角', keys: 'Shift+1 全部 · Shift+2 选中 · F 居中' },
+  { label: '快速搜索定位', keys: '/ 搜索 · Enter 定位 · Esc 复原' },
+  { label: '关闭与取消', keys: 'Esc 关抽屉 / 取消拖卡' },
+];
+
 const EMPTY_SET = new Set<string>();
 const EMPTY_POSITIONS: Record<string, Point> = {};
 const NOOP_PERSIST_CAMERA = (_camera: CameraState, _initialized?: boolean): void => {};
@@ -54,6 +72,70 @@ const NOOP_COMMIT_DRAG = (_nodeId: string, _position: Point): void => {};
 const NOOP_FOCUS_NODE = (_nodeId: string | null): void => {};
 const NOOP_TOGGLE_BRANCH = (_nodeId: string): void => {};
 const NOOP_EXPAND_SEGMENT = (_segmentId: string): void => {};
+
+const ShortcutsHelpButton: React.FC = React.memo(() => {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (anchorRef.current && e.target instanceof Node && !anchorRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={anchorRef} className="relative inline-flex items-center">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label="画布快捷键帮助"
+        title="画布快捷键帮助"
+        data-testid="chronicle-shortcuts-btn"
+        data-active={open ? 'true' : 'false'}
+        className="bl-ch-zoom-btn bl-ch-shortcuts-btn mono"
+      >
+        ?
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="画布快捷键列表"
+          data-testid="chronicle-shortcuts-popover"
+          className="bl-ch-shortcuts-popover"
+        >
+          <div className="bl-ch-shortcuts-title">画布快捷键</div>
+          <dl className="bl-ch-shortcuts-list">
+            {SHORTCUT_ITEMS.map((item) => (
+              <div key={item.label} className="bl-ch-shortcuts-row">
+                <dt>{item.label}</dt>
+                <dd className="mono">{item.keys}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </div>
+  );
+});
+
+ShortcutsHelpButton.displayName = 'ShortcutsHelpButton';
 
 export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = React.memo(
   ({
@@ -73,6 +155,8 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
     savedCamera,
     cameraInitialized,
     arrangeSeq = 0,
+    canvasHandleRef,
+    searchMatchIds,
     onSelectNode,
     onFocusNode,
     onToggleCollapseBranch,
@@ -169,6 +253,8 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
       fitAll,
       fitSelected,
       centerCurrent,
+      focusNodeInView,
+      restoreCamera,
       beginCardPointerDown,
     } = useCanvasCamera({
       viewportRef,
@@ -207,6 +293,20 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
     const handleRegionBadgeChange = useCallback((badge: RegionBadgeSnapshot) => {
       badgeUpdaterRef.current?.(badge);
     }, []);
+
+    useImperativeHandle(
+      canvasHandleRef,
+      () => ({
+        getCamera: () => ({
+          x: cameraRef.current.x,
+          y: cameraRef.current.y,
+          zoom: cameraRef.current.zoom,
+        }),
+        restoreCamera,
+        focusNodeInView,
+      }),
+      [cameraRef, focusNodeInView, restoreCamera],
+    );
 
     if (layout.nodes.length === 0) {
       return (
@@ -250,6 +350,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
             selectedNodeId={selectedNodeId}
             focusedNodeId={focusedNodeId}
             collapsedBranchIds={collapsedBranchIds}
+            searchMatchIds={searchMatchIds}
             lineageNodeIds={lineage.nodeIds}
             lineageEdgeIds={lineage.edgeIds}
             wrapRef={wrapRef}
@@ -356,6 +457,8 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
               >
                 定位当前
               </button>
+              <span className="bl-ch-zoom-sep" aria-hidden="true" />
+              <ShortcutsHelpButton />
             </div>
           </div>
         </div>
