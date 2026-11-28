@@ -507,3 +507,124 @@
   background: color-mix(in srgb, var(--accent-soft) 65%, var(--glass-bg-strong));
   border-bottom-color: color-mix(in srgb, var(--accent) 28%, var(--glass-border));
 }
+
+/* ==========================================================================
+   REQ-010：harness-panel 与 360–720px 窄屏对比工作台紧凑布局
+   ========================================================================== */
+[data-host="harness-panel"] .bl-split-grid {
+  grid-template-columns: 1fr;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+[data-host="harness-panel"] .bl-split-slot {
+  min-height: 260px;
+}
+
+[data-host="harness-panel"] .bl-compare-toolbar,
+[data-host="harness-panel"] .bl-live-diff-bar,
+[data-host="harness-panel"] .bl-codediff-topbar {
+  padding-left: 12px;
+  padding-right: 12px;
+  gap: 8px;
+}
+
+[data-host="harness-panel"] .bl-compare-stage-body {
+  padding: 10px 12px;
+}
+
+[data-host="harness-panel"] .bl-compare-ref-select {
+  max-width: 132px;
+}
+
+[data-host="harness-panel"] .bl-surface-tab {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .bl-split-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    overflow-y: auto;
+  }
+
+  .bl-split-slot {
+    min-height: 240px;
+  }
+
+  .bl-compare-toolbar,
+  .bl-live-diff-bar,
+  .bl-codediff-topbar {
+    padding: 6px 10px;
+    gap: 6px;
+    min-height: 0;
+  }
+
+  .bl-compare-stage-body {
+    padding: 8px 10px;
+  }
+
+  .bl-compare-refs,
+  .bl-compare-viewmodes,
+  .bl-compare-actions {
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  .bl-compare-ref-select,
+  [data-style="glass"] .bl-compare-ref-select {
+    max-width: 98px;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .bl-compare-toolbar .sheet-btn,
+  [data-style="glass"] .bl-compare-toolbar .sheet-btn {
+    height: 28px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+
+  .bl-surface-tabs,
+  [data-style="glass"] .bl-surface-tabs {
+    border-radius: 12px;
+    padding: 2px;
+    gap: 2px;
+  }
+
+  .bl-surface-tab {
+    padding: 3px 7px;
+    font-size: 11.5px;
+  }
+
+  .bl-frame-head,
+  [data-style="glass"] .bl-frame-head {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .bl-route-input {
+    width: 128px;
+  }
+
+  .bl-viewport-ruler {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+
+  .bl-plain-summary-inner {
+    padding: 12px 12px 24px;
+  }
+
+  .bl-plain-card {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .bl-codediff-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -160,7 +160,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
   return (
     <main className="bl-stage-enter flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
       <div className="flex-1 overflow-y-auto relative z-0">
-        <div className="max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-32">
+        <div className="bl-tree-container max-w-[1020px] mx-auto px-6 sm:px-10 pt-8 pb-32">
           <TreeToolbar
             repoName={repoName}
             branchCount={branches.length}

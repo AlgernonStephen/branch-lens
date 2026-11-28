@@ -62,14 +62,14 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
 }) => {
   return (
     <div
-      className="px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-20"
+      className="bl-live-diff-bar px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-20"
       style={{
         borderBottom: '1px solid var(--hair)',
         background: 'var(--surface)',
       }}
     >
       {/* 左：手动路由输入 + 自动检测的改动页面直达胶囊 + 全仓页面目录 */}
-      <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+      <div className="flex items-center gap-2.5 flex-wrap min-w-0 max-w-full">
         <RouteBar route={route} onRouteApply={onRouteChange} />
 
         {(compareTargets.length > 0 || allRoutes.length > 0) && (
@@ -120,7 +120,7 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
       </div>
 
       {/* 右：实时页面差异跳转器 + 同步操作 + Mock 免登 + 登录态 */}
-      <div className="flex items-center gap-3 shrink-0 flex-wrap">
+      <div className="flex items-center gap-3 min-w-0 max-w-full flex-wrap">
         {baseUrl && targetUrl && (
           <div className="flex items-center gap-1.5">
             {liveDiffs.length > 0 ? (

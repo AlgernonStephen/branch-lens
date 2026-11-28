@@ -20,7 +20,11 @@ export interface AnnotationState {
     forceRefresh?: boolean,
     routeOverride?: string,
   ) => Promise<void>;
-  enterAnnotate: (baseOverride?: string, targetOverride?: string) => Promise<void>;
+  enterAnnotate: (
+    baseOverride?: string,
+    targetOverride?: string,
+    routeOverride?: string,
+  ) => Promise<void>;
   selectAnnotateBase: (newBase: string) => void;
   selectAnnotateTarget: (newTarget: string) => void;
 }
@@ -61,15 +65,18 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     }
   },
 
-  enterAnnotate: async (baseOverride, targetOverride) => {
+  enterAnnotate: async (baseOverride, targetOverride, routeOverride) => {
     const compare = useCompareStore.getState();
     const base = baseOverride ?? compare.compareBaseRef;
     const target = targetOverride ?? compare.compareTargetRef;
     if (!base || !target) return;
     compare.setCompareBaseRef(base);
     compare.setCompareTargetRef(target);
-    const bestRoute = await compare.resolveTargetsForPair(base, target, true);
-    await get().runAnnotationPair(base, target, false, bestRoute);
+    if (routeOverride) {
+      compare.setRoute(routeOverride);
+    }
+    const bestRoute = await compare.resolveTargetsForPair(base, target, !routeOverride);
+    await get().runAnnotationPair(base, target, false, routeOverride ?? bestRoute);
   },
 
   selectAnnotateBase: (newBase) => {
@@ -99,6 +106,6 @@ registerStoreBridge({
   clearAnnotation: () => useAnnotationStore.getState().setAnnotation(null),
   runAnnotationPair: (baseRef, targetRef, forceRefresh, routeOverride) =>
     useAnnotationStore.getState().runAnnotationPair(baseRef, targetRef, forceRefresh, routeOverride),
-  enterAnnotate: (baseOverride, targetOverride) =>
-    useAnnotationStore.getState().enterAnnotate(baseOverride, targetOverride),
+  enterAnnotate: (baseOverride, targetOverride, routeOverride) =>
+    useAnnotationStore.getState().enterAnnotate(baseOverride, targetOverride, routeOverride),
 });

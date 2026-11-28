@@ -13,13 +13,13 @@ export const ViewportRuler: React.FC<ViewportRulerProps> = ({
   onViewportChange,
 }) => (
   <div
-    className="pt-3 mt-4 flex items-center justify-between text-xs shrink-0"
+    className="bl-viewport-ruler pt-3 mt-4 flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap text-xs shrink-0"
     style={{ borderTop: '1px solid var(--hair)', color: 'var(--faint)' }}
   >
-    <span className="mono">
+    <span className="mono min-w-0 truncate max-w-full">
       路由 {route} · {viewport.id === 'auto' ? '自适应宽度' : `${viewport.width}×${viewport.height}`}
     </span>
-    <div className="flex items-center gap-3.5">
+    <div className="flex items-center gap-3 flex-wrap">
       <span className="caps">视口</span>
       {VIEWPORT_PRESETS.map((p) => (
         <button

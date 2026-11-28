@@ -1045,3 +1045,90 @@
 [data-style="glass"] .bl-ch-thumb-link {
   border-radius: 10px;
 }
+
+/* ==========================================================================
+   REQ-010：harness-panel 与 360–720px 窄面板开发历程自适应
+   ========================================================================== */
+[data-host="harness-panel"] .bl-ch-header {
+  padding: 12px 14px 10px;
+  gap: 8px;
+}
+
+[data-host="harness-panel"] .bl-ch-timeline-wrap {
+  padding: 14px 14px 28px;
+}
+
+@media (max-width: 760px) {
+  .bl-ch-header {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .bl-ch-header-main {
+    gap: 10px;
+  }
+
+  .bl-ch-overview {
+    font-size: 12.5px;
+  }
+
+  .bl-ch-stats-strip {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .bl-ch-stat-cell {
+    padding: 6px 10px;
+  }
+
+  .bl-ch-stat-sources {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .bl-ch-toolbar {
+    gap: 8px;
+  }
+
+  .bl-ch-filters {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .bl-ch-filter-select {
+    flex: 1 1 130px;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .bl-ch-actions {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .bl-ch-timeline-wrap {
+    padding: 12px 12px 24px;
+  }
+
+  .bl-ch-tl-list {
+    padding-left: 16px;
+  }
+
+  .bl-ch-tl-dot {
+    left: -14px;
+  }
+
+  .bl-ch-tl-card {
+    padding: 12px;
+  }
+
+  .bl-ch-drawer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: 100%;
+    border-left: 0;
+    z-index: 20;
+  }
+}

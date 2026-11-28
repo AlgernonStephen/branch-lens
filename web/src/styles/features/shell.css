@@ -609,3 +609,96 @@
   height: 30px;
   padding: 0;
 }
+
+/* REQ-010: 360–720px 窄屏 / harness-panel 紧凑自适应（零横向溢出） */
+.bl-topbar-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .bl-topbar,
+  .bl-topbar[data-host="harness-panel"],
+  [data-host="harness-panel"] .bl-topbar,
+  [data-style="glass"] .bl-topbar,
+  [data-style="glass"] .bl-topbar[data-host="harness-panel"],
+  [data-style="glass"][data-host="harness-panel"] .bl-topbar {
+    height: auto;
+    min-height: 46px;
+    padding: 6px 10px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: 8px;
+  }
+
+  .bl-topbar-left {
+    order: 1;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .bl-topbar-right {
+    order: 2;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .bl-topbar-tabs {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .bl-topbar .bl-nav-tabs {
+    width: 100%;
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  .bl-topbar .bl-nav-tabs .sheet-tab {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 4px 4px;
+    font-size: 12px;
+  }
+
+  [data-style="glass"] .bl-topbar .bl-nav-tabs .sheet-tab {
+    padding: 5px 6px;
+    font-size: 12px;
+  }
+
+  [data-style="glass"] .bl-topbar .bl-count-badge {
+    height: 16px;
+    min-width: 16px;
+    padding: 0 4px;
+    margin-left: 4px;
+    font-size: 10.5px;
+  }
+
+  .bl-topbar .bl-pill-action {
+    padding: 3px 7px;
+    font-size: 12px;
+  }
+
+  [data-style="glass"] .bl-topbar .bl-pill-action {
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+
+  .bl-topbar .bl-icon-pill,
+  [data-style="glass"] .bl-topbar .bl-icon-pill {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+}
+
+@media (max-width: 420px) {
+  .bl-topbar-left .bl-pill-action {
+    max-width: 104px;
+  }
+}

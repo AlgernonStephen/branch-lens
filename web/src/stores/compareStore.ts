@@ -71,7 +71,12 @@ export interface CompareState {
   selectBase: (ref: string) => Promise<void>;
   selectTarget: (ref: string) => Promise<void>;
   togglePick: (ref: string) => void;
-  enterCompare: (baseOverride?: string, targetOverride?: string) => Promise<void>;
+  enterCompare: (
+    baseOverride?: string,
+    targetOverride?: string,
+    preserveRoute?: boolean,
+    forceVisual?: boolean,
+  ) => Promise<void>;
   quickCompareWithBase: (branch: BranchNode, openAnnotate?: boolean) => Promise<void>;
   changeMode: (next: WorkspaceMode) => void;
   applyRoute: (nextRoute: string) => void;
@@ -229,14 +234,19 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       return { compareTargetRef: ref };
     }),
 
-  enterCompare: async (baseOverride, targetOverride) => {
+  enterCompare: async (
+    baseOverride,
+    targetOverride,
+    preserveRoute = false,
+    forceVisual = false,
+  ) => {
     const base = baseOverride ?? get().compareBaseRef;
     const target = targetOverride ?? get().compareTargetRef;
     if (!base || !target) return;
     set({ compareBaseRef: base, compareTargetRef: target, changeSummary: null });
     useUiStore.getState().setMode('compare');
-    await get().resolveTargetsForPair(base, target, true);
-    if (get().changeSummary?.mode === 'code') {
+    await get().resolveTargetsForPair(base, target, !preserveRoute);
+    if (!forceVisual && get().changeSummary?.mode === 'code') {
       set({ compareSurface: 'code' });
       return;
     }

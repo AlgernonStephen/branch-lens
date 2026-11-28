@@ -473,4 +473,46 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
       rogueIframe.remove();
     }
   });
+
+  it('REQ-010: ?host=harness-panel 默认采用独览（single）视图，browser 宿主保持并排（split），且仍可手动切换', async () => {
+    const instances: Record<string, PreviewInstance> = {
+      main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+
+    try {
+      // 1. browser 宿主保持默认 split
+      window.history.replaceState({}, '', '/?host=browser');
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} instances={instances} />);
+      });
+      expect(
+        container.querySelector('[data-compare-view-mode]')?.getAttribute('data-compare-view-mode'),
+      ).toBe('split');
+
+      // 2. 重新挂载在 harness-panel 宿主下，默认进入 single（独览）
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      window.history.replaceState({}, '', '/?host=harness-panel');
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} instances={instances} />);
+      });
+      expect(
+        container.querySelector('[data-compare-view-mode]')?.getAttribute('data-compare-view-mode'),
+      ).toBe('single');
+
+      // 3. 用户仍可手动切换至并排（split）
+      await act(async () => {
+        findButton(container, '并排').click();
+      });
+      expect(
+        container.querySelector('[data-compare-view-mode]')?.getAttribute('data-compare-view-mode'),
+      ).toBe('split');
+      expect(container.querySelector('.bl-split-grid')).not.toBeNull();
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

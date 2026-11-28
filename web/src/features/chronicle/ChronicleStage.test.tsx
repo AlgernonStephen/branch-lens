@@ -529,4 +529,30 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     expect(deleteSpy).toHaveBeenCalledTimes(1);
     expect(getSpy).toHaveBeenCalledTimes(3);
   });
+
+  it('REQ-010: ?host=harness-panel 默认采用纵向编年汇报（timeline）视图，browser 保持泳道图（swimlane）', async () => {
+    vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(makeChronicleFixture());
+
+    try {
+      window.history.replaceState({}, '', '/?host=harness-panel');
+      await act(async () => {
+        root.render(<ChronicleStage />);
+      });
+      await flushRender();
+
+      expect(container.querySelector('[data-testid="chronicle-timeline-view"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="chronicle-swimlane-view"]')).toBeNull();
+
+      // 用户仍可手动切回演进泳道图
+      const swimlaneTab = container.querySelector(
+        '[data-testid="chronicle-tab-swimlane"]',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        swimlaneTab.click();
+      });
+      expect(container.querySelector('[data-testid="chronicle-swimlane-view"]')).not.toBeNull();
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

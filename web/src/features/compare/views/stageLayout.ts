@@ -124,7 +124,7 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
             ? `bl-frame bl-frame-primary relative overflow-hidden bg-white select-none ${
                 isAutoViewport ? '' : 'mx-auto'
               }`
-            : 'w-full h-full grid grid-cols-2 gap-6',
+            : 'bl-split-grid w-full h-full grid grid-cols-1 lg:grid-cols-2 gap-6',
     canvasInnerStyle: showHoldingOriginal
       ? { ...frameBoxStyle, border: '2px solid var(--accent)' }
       : isOverlayReady

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect } from 'react';
+import { useDeepLink } from '../hooks/useDeepLink';
 import { useHost } from '../hooks/useHost';
 import {
   STYLE_STORAGE_KEY,
@@ -11,6 +12,7 @@ export function useBootstrap(): void {
   const theme = useUiStore((s) => s.theme);
   const visualStyle = useUiStore((s) => s.visualStyle);
   const { host } = useHost();
+  useDeepLink();
 
   useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);

@@ -172,7 +172,7 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
       data-plain-summary-view="true"
       style={{ background: 'var(--bg)' }}
     >
-      <div className="max-w-3xl mx-auto px-6 py-6 space-y-5 text-xs">
+      <div className="bl-plain-summary-inner max-w-3xl mx-auto px-6 py-6 space-y-5 text-xs">
         {explainLoading && !explanation ? (
           <div className="bl-plain-card py-12 flex flex-col items-center justify-center gap-2.5">
             <div className="bl-spinner" />

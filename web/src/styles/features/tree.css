@@ -524,3 +524,108 @@
   background: rgba(255, 255, 255, 0.09);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
+
+/* 默认双栏对称分叉网格 */
+.bl-spine-row {
+  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1fr);
+}
+
+/* ==========================================================================
+   REQ-010：harness-panel 与 360–720px 窄屏分支拓扑紧凑单列布局
+   ========================================================================== */
+@media (max-width: 720px) {
+  .bl-tree-container {
+    padding: 14px 12px 148px;
+  }
+
+  .bl-tree-header {
+    padding-bottom: 12px;
+    margin-bottom: 18px;
+    gap: 12px;
+  }
+
+  .bl-tree-title,
+  [data-style="glass"] .bl-tree-title {
+    font-size: 21px;
+  }
+
+  .bl-tree-subtitle,
+  [data-style="glass"] .bl-tree-subtitle {
+    font-size: 12.5px;
+  }
+
+  .bl-tree-search {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .bl-trunk-node,
+  [data-style="glass"] .bl-trunk-node {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    padding: 10px 14px;
+  }
+
+  .bl-spine-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+
+  .bl-spine-center-arm,
+  .bl-spine-cell-empty {
+    display: none;
+  }
+
+  .bl-spine-cell {
+    padding-bottom: 0;
+  }
+
+  .bl-branch-node,
+  [data-style="glass"] .bl-branch-node {
+    padding: 12px 14px;
+    border-radius: 16px;
+  }
+
+  .bl-dock-wrap,
+  [data-style="glass"] .bl-dock-wrap {
+    padding: 0 10px 10px;
+  }
+
+  .bl-dock,
+  [data-style="glass"] .bl-dock {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 18px;
+    padding: 10px 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .bl-dock-selection {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .bl-dock-chip,
+  [data-style="glass"] .bl-dock-chip {
+    max-width: 100%;
+    font-size: 11.5px;
+    padding: 3px 9px;
+  }
+
+  .bl-dock-actions {
+    width: 100%;
+    gap: 8px;
+  }
+
+  .bl-dock-actions .sheet-btn,
+  [data-style="glass"] .bl-dock-actions .sheet-btn {
+    flex: 1 1 0;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+}

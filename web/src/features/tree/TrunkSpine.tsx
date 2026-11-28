@@ -249,17 +249,17 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
               const hasBelowPair = !isLastPairInSeg || hasAnythingAfterSeg;
 
               return (
-                <div
-                  key={`${seg.id}-${pairIdx}`}
-                  className="relative grid items-stretch"
-                  style={{ gridTemplateColumns: 'minmax(0, 1fr) 92px minmax(0, 1fr)' }}
-                >
-                  <div className={`min-w-0 ${hasBelowPair ? 'pb-8' : ''}`}>
+                <div key={`${seg.id}-${pairIdx}`} className="bl-spine-row relative grid items-stretch">
+                  <div
+                    className={`bl-spine-cell min-w-0 ${hasBelowPair ? 'pb-8' : ''} ${
+                      !pair.left ? 'bl-spine-cell-empty' : ''
+                    }`}
+                  >
                     {pair.left ? renderBranchSubtree(pair.left) : <div />}
                   </div>
 
                   {/* 中央主线分段 + 交点珠 + 向左/向右水平直线 */}
-                  <div className="relative">
+                  <div className="bl-spine-center-arm relative">
                     <div
                       className="bl-spine-line pointer-events-none absolute left-1/2 -translate-x-1/2 top-0"
                       style={hasBelowPair ? { bottom: 0 } : { height: '32px' }}
@@ -284,7 +284,11 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
                     />
                   </div>
 
-                  <div className={`min-w-0 ${hasBelowPair ? 'pb-8' : ''}`}>
+                  <div
+                    className={`bl-spine-cell min-w-0 ${hasBelowPair ? 'pb-8' : ''} ${
+                      !pair.right ? 'bl-spine-cell-empty' : ''
+                    }`}
+                  >
                     {pair.right ? renderBranchSubtree(pair.right) : <div />}
                   </div>
                 </div>

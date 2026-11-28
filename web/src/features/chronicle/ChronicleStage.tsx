@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useHost } from '../../hooks/useHost';
 import { useChronicleStore, useRepoStore } from '../../stores';
 import type { AgentChronicleInput } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
@@ -30,7 +31,21 @@ export const ChronicleStage: React.FC = () => {
   const submitChronicle = useChronicleStore((s) => s.submitChronicle);
   const clearChronicle = useChronicleStore((s) => s.clearChronicle);
 
-  const [viewMode, setViewMode] = useState<ChronicleViewMode>('swimlane');
+  const { isHarnessPanel } = useHost();
+  const userPickedViewRef = useRef(false);
+  const [viewMode, setViewModeState] = useState<ChronicleViewMode>(() =>
+    isHarnessPanel ? 'timeline' : 'swimlane',
+  );
+  const setViewMode = (next: ChronicleViewMode) => {
+    userPickedViewRef.current = true;
+    setViewModeState(next);
+  };
+
+  useEffect(() => {
+    if (isHarnessPanel && !userPickedViewRef.current) {
+      setViewModeState('timeline');
+    }
+  }, [isHarnessPanel]);
   const [filters, setFilters] = useState<ChronicleFilters>(DEFAULT_CHRONICLE_FILTERS);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [submitOpen, setSubmitOpen] = useState(false);
