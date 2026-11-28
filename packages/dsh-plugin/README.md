@@ -1,6 +1,6 @@
 # BranchLens for DeepSeek Harness
 
-在 DeepSeek Harness（DSH）里使用枝镜的任务、视觉预览、分支报告与开发历程工具，并从对话生成本机面板链接。
+在 DeepSeek Harness（DSH）里打开全窗口枝镜工作台，使用分支对比、视觉预览和开发历程，并从对话生成本机面板链接。
 
 ## 安装
 
@@ -22,6 +22,12 @@ dsh --profile web
 dsh web --patch ./packages/dsh-plugin/cordis.patch.yml
 ```
 
+## 全窗口工作台
+
+启用插件并打开 DSH 后，窗口顶部会出现「对话 | 枝镜」。点击「枝镜」打开工作台，点击「对话」返回会话。切回枝镜时会保留原页面和画布位置，也可按 `Alt+Shift+B` 切换。
+
+拖动「⋮⋮」可移动入口并记住位置，双击复位，聚焦后可用方向键微调。默认位置会自动避让 `dsh-synapse` 的入口。打开枝镜时，以及工作台展开后切换会话或工作区时，枝镜会尝试同步到 DSH 当前目录。当前目录不是 Git 仓库时保留枝镜已打开的仓库。
+
 ## 配置
 
 在 DSH 的配置补丁中通过 `id: branch-lens-dsh` 设置 `config`。例如，将 `defaultRepo` 指向当前项目。
@@ -32,6 +38,8 @@ dsh web --patch ./packages/dsh-plugin/cordis.patch.yml
     defaultRepo: /path/to/project
     extraOrigins:
       - http://localhost:4080
+    trustedHosts:
+      - dsh.example.local:8443
 ```
 
 | 配置项 | 默认值 | 用途 |
@@ -43,6 +51,7 @@ dsh web --patch ./packages/dsh-plugin/cordis.patch.yml
 | `panelCompact` | `true` | 链接携带 `host=harness-panel`。关闭后携带 `host=browser`。 |
 | `dshUiOrigin` | `http://127.0.0.1:3080` | 本机 DSH 界面来源。默认另外允许 `http://localhost:3080`。 |
 | `extraOrigins` | `[]` | 附加本机嵌入来源，每项填一个 `http://127.0.0.1:<端口>` 或 `http://localhost:<端口>`。 |
+| `trustedHosts` | `[]` | 反向代理使用的额外 Host 白名单。带端口的条目只匹配完整 Host，不带端口的条目只匹配无端口或显式 80、443 的请求。 |
 | `mcpToolLoading` | `eager` | 启动时提供 MCP 工具。可设 `on-demand`，由 DSH 在需要时加载。 |
 
 ## 对话快捷命令
@@ -58,7 +67,7 @@ dsh web --patch ./packages/dsh-plugin/cordis.patch.yml
 
 Agent 可调用 `branch_lens_panel`。传入 `action: open | compare | backend_diff | chronicle`，以及可选的 `base`、`target`、`route`、`repo`。工具返回 `url` 和可展示的链接文本。指定不同仓库时会切换共享实例的活动仓库。
 
-有 `sidebarRight` 服务的 DSH 客户端可加载 `branch-lens-dsh/client`。入口会提供 `branchLensPanel.open(url)`，可把工具返回的 URL 直接打开为侧栏浏览器标签。
+DSH 自动加载客户端入口。有 `sidebarRight` 服务时，入口仍提供 `branchLensPanel.open(url)`，可把工具返回的 URL 直接打开为侧栏浏览器标签。
 
 ## MCP 工具
 
@@ -80,9 +89,9 @@ Agent 可调用 `branch_lens_panel`。传入 `action: open | compare | backend_d
 
 DSH、浏览器版与 CLI 使用同一 `BRANCH_LENS_HOME` 时复用健康的枝镜实例。首次由 DSH 启动时，枝镜以独立守护进程运行。插件卸载只撤回 DSH 的注册，已启动的枝镜、任务与预览可以继续运行。
 
-枝镜仅监听 `127.0.0.1`。HTML 通过 `frame-ancestors` 使用服务的 `allowedParentOrigins`，包含本机服务端口、开发模式的 5179 端口和经过校验的额外来源。复用先由 CLI 或浏览器启动的实例时，嵌入沿用该实例在启动时设置的白名单。需要先由 CLI 启动且支持默认 DSH Web 来源时，可在启动前设置 `BRANCH_LENS_EXTRA_ORIGINS=http://127.0.0.1:3080,http://localhost:3080`。
+枝镜仅监听 `127.0.0.1`。全窗口工作台使用 DSH 同源地址 `/branch-lens/?host=harness-page`。代理实时转发资源、API 和 SSE，并将 HTML 的嵌入策略设为 `frame-ancestors 'self'`。复用已启动的枝镜实例时，同源工作台也使用这条代理路径。冷启动时，插件会将已绑定的合法本机 DSH HTTP 来源加入枝镜预览的嵌入来源。
 
-`/api/mcp/*` 继续经过 `verifyMcpToken`。本机 stdio 客户端从对应的数据目录读取令牌，面板链接中没有令牌。
+同源代理拦截 MCP 路径与路径穿越。MCP stdio 使用数据目录中的令牌连接枝镜原有鉴权端点。部署时，`host=harness-page` 的前端构建需支持相对静态资源、`/branch-lens` 下的 API 和 SSE 前缀，以及 DSH 顶部入口的留白。
 
 ## 验证
 

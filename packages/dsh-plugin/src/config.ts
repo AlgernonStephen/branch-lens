@@ -11,10 +11,20 @@ export const Config = Schema.object({
     panelCompact: Schema.boolean().default(true),
     dshUiOrigin: Schema.string().default('http://127.0.0.1:3080'),
     extraOrigins: Schema.array(Schema.string()).default([]),
+    trustedHosts: Schema.array(Schema.string()).default([]),
     mcpToolLoading: Schema.union(['eager', 'on-demand'] as const).default('eager')
 });
 
 export type Config = ReturnType<typeof Config>;
+
+export function getLocalDshOrigin(webServer?: { getOrigin?(): string }) {
+    try {
+        const origin = webServer?.getOrigin?.();
+        if (origin && parseExtraParentOrigins(origin)[0] === origin) return origin;
+    } catch {
+        // 跳过尚未绑定的动态端口以及枝镜预览不支持的 DSH 来源。
+    }
+}
 
 export function resolveConfig(config: Config) {
     const origins = [config.dshUiOrigin, 'http://localhost:3080', ...config.extraOrigins];

@@ -43,7 +43,7 @@ function currentTarget(tree: RepoTreeResponse): string {
     return dirty?.ref ?? current?.ref ?? '__working__';
 }
 
-export function createRuntime(config: ResolvedConfig) {
+export function createRuntime(config: ResolvedConfig, getExtraOrigin: () => string | undefined) {
     const host: BranchLensHost = config.panelCompact ? 'harness-panel' : 'browser';
     let starting: Promise<HealthResponse> | undefined;
 
@@ -52,9 +52,13 @@ export function createRuntime(config: ResolvedConfig) {
         const running = await probeHealthyRuntime({ dataHome });
         if (running && (!onLoad || !autoStart)) return running;
         if (!autoStart) throw new Error(offline);
-        starting ??= connectOrStartDetached({ dataHome, port, extraOrigins, host, repo: running ? undefined : defaultRepo })
-            .then(result => result.health)
-            .finally(() => { starting = undefined; });
+        if (!starting) {
+            const origin = getExtraOrigin();
+            starting = connectOrStartDetached({
+                dataHome, port, extraOrigins: origin ? [...new Set([...extraOrigins, origin])] : extraOrigins,
+                host, repo: running ? undefined : defaultRepo
+            }).then(result => result.health).finally(() => { starting = undefined; });
+        }
         return starting;
     }
 

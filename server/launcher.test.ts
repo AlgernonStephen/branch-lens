@@ -112,6 +112,10 @@ test('兼容实例复用，按约定切仓并返回目标宿主 URL', async t =>
     assert.equal(result.stop, undefined);
     assert.equal(fetchSpy.mock.callCount(), 2);
     assert.equal((await readLiveRuntimeInfo())?.pid, process.pid);
+    const harnessPage = await connectOrStart({ host: 'harness-page' });
+    assert.equal(harnessPage.url, `http://127.0.0.1:${info.port}/?host=harness-page`);
+    assert.equal(buildBranchLensUrl(harnessPage.url, { host: 'harness-page', mode: 'chronicle' }),
+        `${harnessPage.url}&mode=chronicle`);
 });
 
 test('并发调用回收死进程留下的启动锁后仍串行进入探活', async t => {

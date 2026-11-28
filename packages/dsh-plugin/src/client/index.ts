@@ -1,17 +1,18 @@
-export const name = 'branch-lens-panel';
+import { mountWorkbench, type WorkbenchContext } from './workbench.js';
 
 interface SidebarRight {
     openTab(kind: 'browser', options: { params: { url: string } }): void;
 }
 
-interface ClientContext {
+interface ClientContext extends WorkbenchContext {
     sidebarRight?: SidebarRight;
     get?(name: string): unknown;
+    inject?(names: string[], apply: (ctx: ClientContext) => void): unknown;
+    effect(setup: () => () => void, label?: string): unknown;
     provide(name: string, value: { open(url: string): void }): unknown;
 }
 
-/** 在提供侧栏浏览器的客户端环境注册可复用的面板动作。 */
-export function apply(ctx: ClientContext): void {
+function provideSidebarPanel(ctx: ClientContext) {
     const sidebar = ctx.get ? ctx.get('sidebarRight') as SidebarRight | undefined : ctx.sidebarRight;
     if (!sidebar?.openTab) return;
     ctx.provide('branchLensPanel', {
@@ -24,3 +25,21 @@ export function apply(ctx: ClientContext): void {
         }
     });
 }
+
+function apply(ctx: ClientContext) {
+    ctx.effect(() => mountWorkbench(ctx), '挂载枝镜视图切换');
+    if (ctx.inject) ctx.inject(['sidebarRight'], provideSidebarPanel);
+    else provideSidebarPanel(ctx);
+}
+
+type ClientModule = { inject: string[]; apply: typeof apply };
+declare global {
+    interface Window {
+        __ModuleLoader__: { load(entry: { id: string; factory: () => ClientModule }): void };
+    }
+}
+
+window.__ModuleLoader__.load({
+    id: 'branch-lens-dsh',
+    factory: () => ({ inject: ['sessions', 'workspaces', 'layout'], apply })
+});

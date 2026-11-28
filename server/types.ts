@@ -330,7 +330,7 @@ export interface AgentConfig {
   verify?: AgentVerifyConfig;
 }
 
-export const BRANCH_LENS_HOSTS = ['browser', 'desktop', 'harness-panel'] as const;
+export const BRANCH_LENS_HOSTS = ['browser', 'desktop', 'harness-panel', 'harness-page'] as const;
 export type BranchLensHost = typeof BRANCH_LENS_HOSTS[number];
 
 export interface HealthResponse {

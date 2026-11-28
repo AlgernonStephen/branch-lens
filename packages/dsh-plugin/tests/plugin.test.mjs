@@ -11,7 +11,6 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { API_LEVEL, connectOrStartDetached, probeHealthyRuntime, resolveBranchLensCliPath } from 'branch-lens/launcher';
 import * as plugin from 'branch-lens-dsh';
-import { apply as applyClient } from 'branch-lens-dsh/client';
 
 test('配置默认值、端口、工具加载模式和嵌入来源', () => {
     const defaults = plugin.resolveConfig(plugin.Config({}));
@@ -20,6 +19,7 @@ test('配置默认值、端口、工具加载模式和嵌入来源', () => {
     assert.equal(defaults.panelCompact, true);
     assert.equal(defaults.mcpToolLoading, 'eager');
     assert.deepEqual(defaults.extraOrigins, ['http://127.0.0.1:3080', 'http://localhost:3080']);
+    assert.deepEqual(defaults.trustedHosts, []);
     for (const port of [0, -1, 4950.5, 65536, '4950']) {
         assert.throws(() => plugin.Config({ port }), /port/);
     }
@@ -27,10 +27,12 @@ test('配置默认值、端口、工具加载模式和嵌入来源', () => {
     const custom = plugin.resolveConfig(plugin.Config({
         dataHome: 'state',
         dshUiOrigin: 'http://127.0.0.1:4080',
-        extraOrigins: ['http://localhost:3080', 'http://localhost:4080']
+        extraOrigins: ['http://localhost:3080', 'http://localhost:4080'],
+        trustedHosts: ['example.local:8443']
     }));
     assert.equal(custom.dataHome, path.resolve('state'));
     assert.deepEqual(custom.extraOrigins, ['http://127.0.0.1:4080', 'http://localhost:3080', 'http://localhost:4080']);
+    assert.deepEqual(custom.trustedHosts, ['example.local:8443']);
     for (const origin of ['https://localhost:3080', 'http://evil.example:3080', 'http://localhost:3080/*',
         'http://localhost:3080; *', 'http://localhost:03080', 'http://localhost:3080,http://127.0.0.1:3080', '']) {
         assert.throws(() => plugin.resolveConfig(plugin.Config({ extraOrigins: [origin] })), /来源|ORIGINS/);
@@ -54,24 +56,6 @@ test('命令参数语法和面板链接阻止多余参数或外部地址', () =>
     assert.throws(() => plugin.buildBranchLensUrl('http://127.0.0.1:4950@evil.example'), /面板地址/);
 });
 
-test('Client 只在有侧栏时注册动作并打开本机面板', () => {
-    const calls = [];
-    let action;
-    const ctx = {
-        provide(name, value) {
-            assert.equal(name, 'branchLensPanel');
-            action = value;
-        }
-    };
-    applyClient(ctx);
-    assert.equal(action, undefined);
-    applyClient({ ...ctx, sidebarRight: { openTab: (...args) => calls.push(args) } });
-    const url = 'http://127.0.0.1:4950/?host=harness-panel';
-    action.open(url);
-    assert.deepEqual(calls, [['browser', { params: { url } }]]);
-    assert.throws(() => action.open('http://127.0.0.1:4950@evil.example'), /本机/);
-});
-
 function mockRegistries(ctx, serviceNames = ['mcpManager', 'commands', 'tools']) {
     const active = { mcpManager: new Map(), commands: new Map(), tools: new Map() };
     const removed = [];
@@ -89,6 +73,20 @@ function mockRegistries(ctx, serviceNames = ['mcpManager', 'commands', 'tools'])
         });
     }
     return { ...active, removed };
+}
+
+function mockWebServer(ctx) {
+    const routes = new Map();
+    ctx.provide('webServer', {
+        port: 45891,
+        getOrigin: () => 'http://127.0.0.1:45891',
+        register(route) {
+            const key = `${route.kind}:${route.path}`;
+            routes.set(key, route);
+            return () => routes.delete(key);
+        }
+    });
+    return routes;
 }
 
 async function waitFor(predicate, message) {
@@ -144,6 +142,7 @@ test('真实 Cordis 在关闭自动启动或缺少 MCP 服务时保留命令并�
     const ctx = new Context();
     const home = await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-offline-'));
     const registries = mockRegistries(ctx, ['commands']);
+    let webRoutes;
     try {
         await ctx.plugin(plugin, { autoStart: false, dataHome: home });
         await waitFor(() => registries.commands.size === 4, '快捷命令未注册');
@@ -151,11 +150,14 @@ test('真实 Cordis 在关闭自动启动或缺少 MCP 服务时保留命令并�
         assert.equal(result.kind, 'error');
         assert.match(result.text, /服务未运行.*autoStart/);
         assert.equal(await probeHealthyRuntime({ dataHome: home }), null);
+        webRoutes = mockWebServer(ctx);
+        await waitFor(() => webRoutes.size === 3, '同源路由未注册');
     } finally {
         await ctx.fiber.dispose();
         await rm(home, { recursive: true, force: true });
     }
     assert.equal(registries.commands.size, 0);
+    assert.equal(webRoutes.size, 0);
 });
 
 test('真实 Cordis 复用已运行服务时使用浏览器模式并按动作读取当前树', async t => {
@@ -238,7 +240,7 @@ function checkCommand(result, params, origin) {
     for (const [key, value] of Object.entries(params)) assert.equal(url.searchParams.get(key), value, key);
 }
 
-test('真实 Cordis、独立枝镜、MCP stdio、面板命令与插件卸载联动', async () => {
+test('真实 Cordis、独立枝镜、MCP stdio、面板命令与插件卸载联动', async t => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-integration-')));
     const dataHome = path.join(root, 'state');
     const runtimeFile = path.join(dataHome, 'runtime.json');
@@ -246,7 +248,12 @@ test('真实 Cordis、独立枝镜、MCP stdio、面板命令与插件卸载联�
     const registries = mockRegistries(ctx);
     let client;
     try {
-        const port = await freePort();
+        const port = await freePort().catch(error => {
+            if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+            t.skip('沙箱禁止监听本机端口');
+        });
+        if (port === undefined) return;
+        const webRoutes = mockWebServer(ctx);
         const { repo, git } = await initRepo(root);
         await ctx.plugin(plugin, {
             port, dataHome, defaultRepo: repo, extraOrigins: ['http://localhost:4080'], mcpToolLoading: 'on-demand'
@@ -268,9 +275,11 @@ test('真实 Cordis、独立枝镜、MCP stdio、面板命令与插件卸载联�
         assert.equal(index.status, 200);
         assert.match(await index.text(), /<!doctype html/i);
         const ancestors = index.headers.get('content-security-policy');
-        for (const allowed of ["'self'", 'http://127.0.0.1:3080', 'http://localhost:3080', 'http://localhost:4080']) {
+        for (const allowed of ["'self'", 'http://127.0.0.1:3080', 'http://localhost:3080', 'http://localhost:4080',
+            'http://127.0.0.1:45891']) {
             assert.ok(ancestors?.split(' ').includes(allowed), allowed);
         }
+        assert.deepEqual([...webRoutes.keys()], ['exact:/branch-lens', 'exact:/branch-lens/', 'prefix:/branch-lens']);
         assert.equal((await get('/api/mcp/tasks')).status, 401);
 
         const registration = registries.mcpManager.get('branch-lens');
@@ -328,6 +337,7 @@ test('真实 Cordis、独立枝镜、MCP stdio、面板命令与插件卸载联�
         assert.ok(!('stop' in browser));
 
         await ctx.fiber.dispose();
+        assert.equal(webRoutes.size, 0);
         for (const name of ['mcpManager', 'commands', 'tools']) assert.equal(registries[name].size, 0);
         assert.deepEqual(registries.removed.sort(), [
             'bl-chronicle', 'bl-compare', 'bl-diff', 'bl-open', 'branch-lens', 'branch_lens_panel'

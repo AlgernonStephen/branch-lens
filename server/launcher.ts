@@ -102,7 +102,7 @@ export function resolveBranchLensCliPath(): string {
 }
 
 function hostUrl(port: number, host?: BranchLensHost) {
-    return serviceUrl(port) + (host === 'desktop' || host === 'harness-panel' ? `/?host=${host}` : '');
+    return serviceUrl(port) + (host === 'desktop' || host === 'harness-panel' || host === 'harness-page' ? `/?host=${host}` : '');
 }
 
 export function openBrowserUrl(url: string): void {

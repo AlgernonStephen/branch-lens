@@ -1,8 +1,9 @@
 import { resolveBranchLensCliPath } from 'branch-lens/launcher';
 import { commandDefinitions, type CommandDefinition } from './commands.js';
-import { Config, resolveConfig } from './config.js';
+import { Config, getLocalDshOrigin, resolveConfig } from './config.js';
 import { panelTool, type PanelTool } from './panelTool.js';
 import { createRuntime } from './runtime.js';
+import { registerWebProxy, type WebServer } from './webProxy.js';
 
 export { Config, resolveConfig } from './config.js';
 export { parseCommandInput } from './commands.js';
@@ -10,7 +11,7 @@ export { buildBranchLensUrl } from 'branch-lens/launcher';
 export type { PanelInput, PanelResult } from './runtime.js';
 
 export const name = 'branch-lens';
-// Cordis 4.1 的 inject 只声明必需服务。分别挂子插件，让三个集成可以独立出现或消失。
+// Cordis 4.1 的 inject 只声明必需服务。各项集成通过子插件独立挂载。
 export const inject: string[] = [];
 
 type Disposer = () => void | Promise<void>;
@@ -36,7 +37,11 @@ interface Tools { register(definition: PanelTool): Disposer }
 
 export async function apply(ctx: HostContext, config: Config) {
     const settings = resolveConfig(config);
-    const runtime = createRuntime(settings);
+    const runtime = createRuntime(settings, () => getLocalDshOrigin(ctx.get('webServer') as WebServer | undefined));
+    ctx.inject(['webServer'], owner => {
+        const webServer = owner.get('webServer') as WebServer;
+        owner.effect(() => registerWebProxy(webServer, runtime, settings.trustedHosts), '注册枝镜同源工作台');
+    });
     try {
         await runtime.connect(true);
     } catch (error) {
