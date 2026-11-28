@@ -174,3 +174,312 @@
   border-top-color: var(--accent);
   animation: bl-spin 0.75s linear infinite;
 }
+
+/* ==========================================================================
+   REQ-020：DeepSeek Harness 顶栏入口双样式预览卡片（glass/sheet × light/dark）
+   ========================================================================== */
+.bl-dsh-style-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.2s var(--spring),
+    border-color 0.18s ease,
+    box-shadow 0.22s var(--spring),
+    background 0.18s ease;
+}
+
+.bl-dsh-style-card:hover {
+  border-color: var(--rule);
+}
+
+.bl-dsh-style-card:active {
+  transform: scale(0.985);
+}
+
+.bl-dsh-style-card[data-active="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-dsh-style-card {
+  border-radius: 16px;
+  padding: 11px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(244, 248, 255, 0.52) 100%);
+  border: 1px solid rgba(145, 164, 188, 0.34);
+  box-shadow:
+    0 2px 8px -3px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+[data-style="glass"] .bl-dsh-style-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(0, 113, 227, 0.34);
+  box-shadow:
+    0 8px 20px -8px rgba(20, 42, 86, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+[data-style="glass"] .bl-dsh-style-card[data-active="true"] {
+  border-color: var(--accent);
+  background: linear-gradient(155deg, rgba(240, 248, 255, 0.92) 0%, rgba(226, 240, 255, 0.70) 100%);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 10px 24px -10px rgba(0, 113, 227, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-dsh-style-card {
+  background: linear-gradient(155deg, rgba(50, 56, 72, 0.56) 0%, rgba(26, 30, 42, 0.48) 100%);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 4px 12px -4px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-dsh-style-card:hover {
+  border-color: rgba(41, 151, 255, 0.42);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-dsh-style-card[data-active="true"] {
+  border-color: var(--accent);
+  background: linear-gradient(155deg, rgba(41, 151, 255, 0.20) 0%, rgba(28, 36, 54, 0.72) 100%);
+  box-shadow:
+    0 0 0 2px rgba(41, 151, 255, 0.26),
+    0 10px 26px -10px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* 微缩 DSH 顶栏实景预览舞台 */
+.bl-dsh-preview-stage {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+[data-style="glass"] .bl-dsh-preview-stage {
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.035) 0%, rgba(15, 23, 42, 0.065) 100%);
+  border-color: rgba(15, 23, 42, 0.07);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-dsh-preview-stage {
+  background: linear-gradient(180deg, rgba(8, 10, 16, 0.48) 0%, rgba(14, 18, 28, 0.64) 100%);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.48);
+}
+
+/* 方案 02 微缩预览：极简单键 [蓝底分支图标] 打开枝镜 ⌥⇧B */
+.bl-dsh-mini-compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 9px 0 5px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  color: #18181b;
+  font-size: 11.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  box-shadow:
+    0 2px 6px -1px rgba(15, 23, 42, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+[data-theme="dark"] .bl-dsh-mini-compact {
+  background: rgba(46, 52, 66, 0.92);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f4f4f6;
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.bl-dsh-mini-icon-badge {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 113, 227, 0.13);
+  color: #0071e3;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .bl-dsh-mini-icon-badge {
+  background: rgba(41, 151, 255, 0.24);
+  color: #66b6ff;
+}
+
+.bl-dsh-mini-label {
+  line-height: 1;
+}
+
+.bl-dsh-mini-kbd {
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: #6e6e77;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+[data-theme="dark"] .bl-dsh-mini-kbd {
+  color: #a8abb8;
+  background: rgba(255, 255, 255, 0.10);
+}
+
+/* 方案 04 微缩预览：浅灰内凹轨道 + 抬升白色立体键帽 对话 | [分支] 枝镜 [N] */
+.bl-dsh-mini-recessed {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.075);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: inset 0 1.5px 3px rgba(15, 23, 42, 0.09);
+  white-space: nowrap;
+}
+
+[data-theme="dark"] .bl-dsh-mini-recessed {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.55);
+}
+
+.bl-dsh-mini-seg-idle {
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #6b6e78;
+}
+
+[data-theme="dark"] .bl-dsh-mini-seg-idle {
+  color: #9da2b2;
+}
+
+.bl-dsh-mini-seg-cap {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: linear-gradient(180deg, #ffffff 0%, #f6f8fc 100%);
+  color: #18181b;
+  font-size: 11.5px;
+  font-weight: 600;
+  box-shadow:
+    0 1.5px 4px rgba(15, 23, 42, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+[data-theme="dark"] .bl-dsh-mini-seg-cap {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.15) 100%);
+  color: #ffffff;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30);
+}
+
+.bl-dsh-mini-count {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 650;
+  background: rgba(0, 113, 227, 0.13);
+  color: #0071e3;
+}
+
+[data-theme="dark"] .bl-dsh-mini-count {
+  background: rgba(41, 151, 255, 0.26);
+  color: #7cc0ff;
+}
+
+.bl-dsh-style-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bl-dsh-style-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.bl-dsh-style-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--hair);
+  white-space: nowrap;
+}
+
+[data-style="glass"] .bl-dsh-style-tag {
+  border-radius: 999px;
+}
+
+.bl-dsh-style-card[data-active="true"] .bl-dsh-style-tag {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.bl-dsh-style-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--hair-strong);
+  color: transparent;
+  flex-shrink: 0;
+  transition: all 0.18s var(--spring);
+}
+
+.bl-dsh-style-check[data-active="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.bl-dsh-style-desc {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}

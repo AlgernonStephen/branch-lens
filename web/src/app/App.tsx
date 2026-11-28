@@ -8,6 +8,7 @@ import { TaskPanel } from '../features/tasks/TaskPanel';
 import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
 import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
 import { useDesktopBridge } from '../hooks/useDesktopBridge';
+import { useHarnessPageBridge } from '../hooks/useDshSwitchStyle';
 import { useServerEvents } from '../hooks/useServerEvents';
 import { useRepoStore, useTaskStore, useUiStore } from '../stores';
 import { useBootstrap } from './useBootstrap';
@@ -36,6 +37,7 @@ export default function App() {
   useBootstrap();
   useServerEvents();
   const { dropActive } = useDesktopBridge();
+  useHarnessPageBridge();
 
   const visualStyle = useUiStore((s) => s.visualStyle);
   const mode = useUiStore((s) => s.mode);

@@ -1,12 +1,53 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Moon, Palette, Sun } from 'lucide-react';
+import { useDshSwitchStyle } from '../../hooks/useDshSwitchStyle';
+import { useHost } from '../../hooks/useHost';
 import { useUiStore } from '../../stores';
+
+const DshSwitchStyleQuickRow: React.FC = () => {
+  const { switchStyle, setSwitchStyle } = useDshSwitchStyle();
+
+  return (
+    <div data-testid="appearance-dsh-switch-section">
+      <div className="caps mb-1.5">DSH 顶栏入口</div>
+      <div
+        className="bl-appearance-segment"
+        role="radiogroup"
+        aria-label="DSH 顶栏入口样式"
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={switchStyle === 'compact-badge'}
+          onClick={() => setSwitchStyle('compact-badge')}
+          className="bl-appearance-option"
+          data-active={switchStyle === 'compact-badge' ? 'true' : 'false'}
+          data-testid="appearance-dsh-switch-compact-badge"
+        >
+          极简单键
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={switchStyle === 'recessed-segmented'}
+          onClick={() => setSwitchStyle('recessed-segmented')}
+          className="bl-appearance-option"
+          data-active={switchStyle === 'recessed-segmented' ? 'true' : 'false'}
+          data-testid="appearance-dsh-switch-recessed-segmented"
+        >
+          内凹白键
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const AppearanceControls: React.FC = () => {
   const theme = useUiStore((s) => s.theme);
   const visualStyle = useUiStore((s) => s.visualStyle);
   const setTheme = useUiStore((s) => s.setTheme);
   const setVisualStyle = useUiStore((s) => s.setVisualStyle);
+  const { isHarnessPage } = useHost();
 
   return (
     <div className="space-y-3">
@@ -59,6 +100,8 @@ export const AppearanceControls: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {isHarnessPage && <DshSwitchStyleQuickRow />}
     </div>
   );
 };

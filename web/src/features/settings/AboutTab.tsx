@@ -122,7 +122,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
       });
   }, [hidden, useDesktopApi, desktopBridge]);
 
-  const coreVersion = desktopVersions?.coreVersion || health?.version || config?.version || '0.2.0';
+  const coreVersion = desktopVersions?.coreVersion || health?.version || config?.version || '0.3.0';
   const appVersion = desktopVersions?.appVersion || coreVersion;
   const dataHome = health?.dataHome || config?.dataHome || '~/.branch-lens';
   const port = health?.port ?? config?.port ?? null;

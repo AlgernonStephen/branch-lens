@@ -1,5 +1,8 @@
 import React from 'react';
-import { useUiStore, type SettingsTabId } from '../../stores';
+import { Check, GitBranch } from 'lucide-react';
+import { useDshSwitchStyle } from '../../hooks/useDshSwitchStyle';
+import { useHost } from '../../hooks/useHost';
+import { useRepoStore, useUiStore, type SettingsTabId } from '../../stores';
 import type { AppConfigResponse } from '../../types';
 import { DoctorChecklist } from '../doctor/DoctorChecklist';
 
@@ -9,8 +12,123 @@ interface EnvTabProps {
   onCleanWorktrees: () => Promise<void>;
 }
 
+const DshSwitchStyleSection: React.FC = () => {
+  const { switchStyle, setSwitchStyle } = useDshSwitchStyle();
+  const branchCount = useRepoStore((s) => s.repo?.branches.length ?? 0);
+
+  return (
+    <div
+      className="pb-4"
+      style={{ borderBottom: '1px solid var(--hair)' }}
+      data-testid="dsh-switch-style-section"
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
+        <div className="font-semibold text-[12.5px]" style={{ color: 'var(--ink)' }}>
+          DeepSeek Harness 顶栏入口样式
+        </div>
+        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>
+          即时生效 · 也可直接右键点击 DSH 顶栏胶囊切换
+        </span>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label="DeepSeek Harness 顶栏入口样式"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+      >
+        {/* 方案 02：极简单键（默认） */}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={switchStyle === 'compact-badge'}
+          data-testid="dsh-switch-style-compact-badge"
+          data-active={switchStyle === 'compact-badge' ? 'true' : 'false'}
+          onClick={() => setSwitchStyle('compact-badge')}
+          className="bl-dsh-style-card"
+        >
+          <div className="bl-dsh-preview-stage" aria-hidden="true">
+            <span className="bl-dsh-mini-compact">
+              <span className="bl-dsh-mini-icon-badge">
+                <GitBranch size={11} strokeWidth={2.3} />
+              </span>
+              <span className="bl-dsh-mini-label">打开枝镜</span>
+              <span className="bl-dsh-mini-kbd mono">⌥⇧B</span>
+            </span>
+          </div>
+
+          <div className="bl-dsh-style-meta">
+            <div className="flex items-center justify-between gap-2 w-full">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="bl-dsh-style-title">极简单键</span>
+                <span className="bl-dsh-style-tag">默认</span>
+              </div>
+              <span
+                className="bl-dsh-style-check"
+                data-active={switchStyle === 'compact-badge' ? 'true' : 'false'}
+                aria-hidden="true"
+              >
+                {switchStyle === 'compact-badge' && <Check size={11} strokeWidth={2.8} />}
+              </span>
+            </div>
+            <p className="bl-dsh-style-desc">
+              宽度精简，与 Synapse 并排不再重复出现两个「对话」
+            </p>
+          </div>
+        </button>
+
+        {/* 方案 04：内凹白键（含分支角标） */}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={switchStyle === 'recessed-segmented'}
+          data-testid="dsh-switch-style-recessed-segmented"
+          data-active={switchStyle === 'recessed-segmented' ? 'true' : 'false'}
+          onClick={() => setSwitchStyle('recessed-segmented')}
+          className="bl-dsh-style-card"
+        >
+          <div className="bl-dsh-preview-stage" aria-hidden="true">
+            <span className="bl-dsh-mini-recessed">
+              <span className="bl-dsh-mini-seg-idle">对话</span>
+              <span className="bl-dsh-mini-seg-cap">
+                <GitBranch size={11} strokeWidth={2.2} className="shrink-0" />
+                <span>枝镜</span>
+                {branchCount > 0 && (
+                  <span
+                    className="bl-dsh-mini-count mono"
+                    data-testid="dsh-preview-branch-count"
+                  >
+                    {branchCount}
+                  </span>
+                )}
+              </span>
+            </span>
+          </div>
+
+          <div className="bl-dsh-style-meta">
+            <div className="flex items-center justify-between gap-2 w-full">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="bl-dsh-style-title">内凹白键</span>
+                <span className="bl-dsh-style-tag">含分支角标</span>
+              </div>
+              <span
+                className="bl-dsh-style-check"
+                data-active={switchStyle === 'recessed-segmented' ? 'true' : 'false'}
+                aria-hidden="true"
+              >
+                {switchStyle === 'recessed-segmented' && <Check size={11} strokeWidth={2.8} />}
+              </span>
+            </div>
+            <p className="bl-dsh-style-desc">轻盈去黑块，实时显示当前仓库分支数量</p>
+          </div>
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const EnvTab: React.FC<EnvTabProps> = ({ hidden, config, onCleanWorktrees }) => {
   const setSettingsTab = useUiStore((s) => s.setSettingsTab);
+  const { isHarnessPage } = useHost();
 
   return (
     <div
@@ -18,6 +136,8 @@ export const EnvTab: React.FC<EnvTabProps> = ({ hidden, config, onCleanWorktrees
       className={hidden ? 'hidden' : 'space-y-4 text-xs'}
       aria-hidden={hidden || undefined}
     >
+      {isHarnessPage && <DshSwitchStyleSection />}
+
       <div className="pb-3" style={{ borderBottom: '1px solid var(--hair)' }}>
         <div className="caps mb-1">当前工作仓库</div>
         <div className="mono break-all">{config?.activeRepoPath || '尚未选择'}</div>
