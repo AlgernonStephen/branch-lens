@@ -6,6 +6,7 @@
 import type { PositionedItem, RegionIndex, WorldBounds } from './regionIndex';
 
 export const OVERVIEW_ZOOM = 0.55;
+export const REGION_BUCKET_PX = 128;
 export const REGION_MARGIN = 360;
 export const REGION_PREFETCH_MARGIN = 720;
 export const MAP_DETAIL_CARDS = 80;
@@ -36,6 +37,14 @@ export interface RegionPlanOptions<
   detailLimit?: number;
   overviewLimit?: number;
   edgeLimit?: number;
+  /** Optional explicit expanded query bounds (e.g. asymmetric velocity lookahead). */
+  queryBounds?: WorldBounds;
+  /** Skip the secondary 720px prefetch spatial query when there is no prefetch consumer. */
+  includePrefetch?: boolean;
+  /** IDs that must remain mounted even when dragged or outside the priority slice. */
+  pinnedIds?: ReadonlySet<string>;
+  /** Optional index lookup to stabilize DOM mounting order independent of distance sort. */
+  stableOrderById?: ReadonlyMap<string, number>;
 }
 
 export interface RegionPlanResult<
@@ -50,6 +59,30 @@ export interface RegionPlanResult<
   totalNearby: number;
   limited: boolean;
   planKey: string;
+}
+
+/**
+ * Computes the cheap 128-world-px bucket key BEFORE any spatial query or sorting.
+ * Includes layout revision, LOD boolean (zoom < overviewZoom), selectedId, and
+ * the 4 quantized viewport edges.
+ */
+export function computeRegionBucketKey(
+  viewportBounds: WorldBounds,
+  zoom: number,
+  selectedId: string | null | undefined,
+  revision: string | number = 0,
+  overviewZoom: number = OVERVIEW_ZOOM,
+): string {
+  const overview = zoom < overviewZoom;
+  return [
+    revision,
+    overview,
+    selectedId ?? '',
+    Math.floor(viewportBounds.left / REGION_BUCKET_PX),
+    Math.floor(viewportBounds.right / REGION_BUCKET_PX),
+    Math.floor(viewportBounds.top / REGION_BUCKET_PX),
+    Math.floor(viewportBounds.bottom / REGION_BUCKET_PX),
+  ].join('|');
 }
 
 export function cardIntersectsBounds(
@@ -89,20 +122,22 @@ export function planCanvasRegion<
     detailLimit = MAP_DETAIL_CARDS,
     overviewLimit = MAP_OVERVIEW_CARDS,
     edgeLimit = MAP_MAX_EDGES,
+    queryBounds,
+    includePrefetch = true,
+    pinnedIds,
+    stableOrderById,
   } = options;
 
   const overview = zoom < overviewZoom;
-  const planKey = [
+  const planKey = computeRegionBucketKey(
+    viewportBounds,
+    zoom,
+    selectedId,
     revision,
-    overview,
-    selectedId ?? '',
-    Math.floor(viewportBounds.left / 128),
-    Math.floor(viewportBounds.right / 128),
-    Math.floor(viewportBounds.top / 128),
-    Math.floor(viewportBounds.bottom / 128),
-  ].join('|');
+    overviewZoom,
+  );
 
-  const expanded: WorldBounds = {
+  const expanded: WorldBounds = queryBounds ?? {
     left: viewportBounds.left - margin,
     right: viewportBounds.right + margin,
     top: viewportBounds.top - margin,
@@ -138,8 +173,51 @@ export function planCanvasRegion<
     }
   }
 
+  // Ensure pinned cards (e.g. actively dragged card) never unmount mid-gesture.
+  if (pinnedIds && pinnedIds.size > 0) {
+    for (const pinnedId of pinnedIds) {
+      if (mountIds.has(pinnedId)) continue;
+      const pinnedCard = index.get(pinnedId);
+      if (pinnedCard) {
+        if (mountedCards.length >= limit && limit > 0) {
+          // Evict the farthest non-pinned, non-selected card.
+          for (let idx = mountedCards.length - 1; idx >= 0; idx -= 1) {
+            const candidate = mountedCards[idx];
+            if (candidate.id !== selectedId && !pinnedIds.has(candidate.id)) {
+              mountedCards.splice(idx, 1);
+              mountIds.delete(candidate.id);
+              break;
+            }
+          }
+        }
+        mountedCards.push(pinnedCard);
+        mountIds.add(pinnedCard.id);
+      }
+    }
+  }
+
+  // Stabilize DOM rendering order so minor camera distance shifts never reorder existing DOM nodes,
+  // while keeping fully-visible in-viewport cards ahead of edge/overscan cards for keyboard Tab order
+  // and predictable visible-first targeting.
+  if (stableOrderById) {
+    const tierOf = (card: T): number => {
+      const fullyInside =
+        card.position.x >= viewportBounds.left &&
+        card.position.x + cardWidth <= viewportBounds.right &&
+        card.position.y >= viewportBounds.top &&
+        card.position.y + cardHeight <= viewportBounds.bottom;
+      if (fullyInside) return 0;
+      return cardIntersectsBounds(card, viewportBounds, cardWidth, cardHeight) ? 1 : 2;
+    };
+    mountedCards.sort(
+      (a, b) =>
+        tierOf(a) - tierOf(b) ||
+        (stableOrderById.get(a.id) ?? 0) - (stableOrderById.get(b.id) ?? 0),
+    );
+  }
+
   let prefetchIds: string[] = [];
-  if (!overview) {
+  if (includePrefetch && !overview) {
     const prefetchBounds: WorldBounds = {
       left: viewportBounds.left - prefetchMargin,
       right: viewportBounds.right + prefetchMargin,

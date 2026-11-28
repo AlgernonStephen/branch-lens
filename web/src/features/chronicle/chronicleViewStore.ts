@@ -255,13 +255,24 @@ export const useChronicleViewStore = create<ChronicleViewStoreState>((set) => ({
     ),
 
   setCamera: (repoHash, camera, initialized = true) =>
-    set((state) =>
-      updateRepoSlice(state, repoHash, (prev) => ({
-        ...prev,
+    set((state) => {
+      const prev = state.byRepo[repoHash];
+      if (
+        prev &&
+        prev.camera &&
+        prev.cameraInitialized === initialized &&
+        Math.abs(prev.camera.x - camera.x) < 1e-6 &&
+        Math.abs(prev.camera.y - camera.y) < 1e-6 &&
+        Math.abs(prev.camera.zoom - camera.zoom) < 1e-6
+      ) {
+        return state;
+      }
+      return updateRepoSlice(state, repoHash, (slice) => ({
+        ...slice,
         camera: { x: camera.x, y: camera.y, zoom: camera.zoom },
         cameraInitialized: initialized,
-      })),
-    ),
+      }));
+    }),
 
   setLockedPosition: (repoHash, nodeId, pos) =>
     set((state) => {

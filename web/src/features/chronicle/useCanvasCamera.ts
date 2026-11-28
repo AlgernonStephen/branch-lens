@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import {
   DEFAULT_FIT_PADDING,
   centerOn,
@@ -16,8 +16,11 @@ import {
   type ZoomAnimationState,
 } from './canvas/camera';
 import type { Point } from './canvas/regionIndex';
+import type { RegionSchedulerHandle } from './ChronicleCanvasContent';
+import type { EdgeDragUpdater } from './ChronicleCanvasItems';
 
 const DRAG_THRESHOLD_PX = 5;
+const WHEEL_FLUSH_DELAY_MS = 150;
 const FALLBACK_VIEWPORT: ViewportSize = { width: 1000, height: 640 };
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -36,26 +39,66 @@ function prefersReducedMotion(): boolean {
   }
 }
 
+function sameCamera(a: CameraState | null, b: CameraState | null): boolean {
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.x - b.x) < 1e-6 &&
+    Math.abs(a.y - b.y) < 1e-6 &&
+    Math.abs(a.zoom - b.zoom) < 1e-6
+  );
+}
+
+function computeInitialFit(
+  allCardRects: ReadonlyArray<{ id: string; rect: WorldRect }>,
+  fitExtraRects: ReadonlyArray<WorldRect>,
+  vp: ViewportSize,
+  arranged: boolean,
+): CameraState | null {
+  if (allCardRects.length === 0) return null;
+  const rects = [...allCardRects.map((item) => item.rect), ...fitExtraRects];
+  const fitted = fitBounds(rects, vp, DEFAULT_FIT_PADDING);
+  if (!fitted) return null;
+  if (!arranged && fitted.zoom > 1) {
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const r of rects) {
+      minX = Math.min(minX, r.x);
+      minY = Math.min(minY, r.y);
+    }
+    return { x: Math.round(48 - minX), y: Math.round(32 - minY), zoom: 1 };
+  }
+  return fitted;
+}
+
 export interface UseCanvasCameraOptions {
   viewportRef: RefObject<HTMLDivElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
-  savedCamera: CameraState | null;
-  cameraInitialized: boolean;
+  svgWorldGroupRef: RefObject<SVGGElement | null>;
+  zoomPctTextRef: RefObject<HTMLSpanElement | null>;
+  zoomPctBtnRef: RefObject<HTMLButtonElement | null>;
+  schedulerRef: RefObject<RegionSchedulerHandle | null>;
+  edgeDragUpdaterRef: RefObject<EdgeDragUpdater | null>;
+  repoKey?: string;
+  initialCamera: CameraState | null;
+  initialCameraInitialized: boolean;
+  /** Optional controlled camera prop for standalone usages (e.g. unit tests). */
+  externalCamera?: CameraState | null;
   arrangeSeq: number;
   allCardRects: ReadonlyArray<{ id: string; rect: WorldRect }>;
+  /** Extra world rects (e.g. leading/trailing collapsed trunk pills) framed by initial fit and fitAll. */
+  fitExtraRects?: ReadonlyArray<WorldRect>;
   selectedNodeId: string | null;
   onPersistCamera: (camera: CameraState, initialized?: boolean) => void;
   onCommitCardDrag: (nodeId: string, position: Point) => void;
 }
 
 export interface UseCanvasCameraReturn {
-  camera: CameraState;
-  viewportSize: ViewportSize;
-  isPanning: boolean;
-  spacePan: boolean;
-  draggingNodeId: string | null;
-  dragPosition: Point | null;
+  cameraRef: RefObject<CameraState>;
+  viewportSizeRef: RefObject<ViewportSize>;
   suppressClickRef: RefObject<boolean>;
+  initialZoomPct: number;
+  syncCameraToDom: () => void;
+  clearPendingDragTransform: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
   resetZoom100: () => void;
@@ -70,55 +113,179 @@ export interface UseCanvasCameraReturn {
   ) => void;
 }
 
+/**
+ * Single-writer ref-driven camera & card-drag hot-path controller:
+ * - Zero React state updates or Zustand writes during continuous pan, zoom, or single-card drag.
+ * - Writes identical floating-point transforms to DOM world layer and fixed-viewport SVG <g>
+ *   within the same animation frame.
+ * - Flushes camera snapshots to chronicleViewStore strictly at gesture boundaries, tagged with
+ *   `repoKey:arrangeSeq` epoch to prevent stale writes from clobbering new fits or repos.
+ */
 export function useCanvasCamera({
   viewportRef,
   stageRef,
-  savedCamera,
-  cameraInitialized,
+  svgWorldGroupRef,
+  zoomPctTextRef,
+  zoomPctBtnRef,
+  schedulerRef,
+  edgeDragUpdaterRef,
+  repoKey = '__standalone__',
+  initialCamera,
+  initialCameraInitialized,
+  externalCamera,
   arrangeSeq,
   allCardRects,
+  fitExtraRects = [],
   selectedNodeId,
   onPersistCamera,
   onCommitCardDrag,
 }: UseCanvasCameraOptions): UseCanvasCameraReturn {
-  const [viewportSize, setViewportSize] = useState<ViewportSize>(FALLBACK_VIEWPORT);
-  const [camera, setCameraState] = useState<CameraState>(() => savedCamera ?? { x: 24, y: 20, zoom: 1 });
-  const [isPanning, setIsPanning] = useState(false);
-  const [spacePan, setSpacePan] = useState(false);
-  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
-  const [dragPosition, setDragPosition] = useState<Point | null>(null);
-
-  const cameraRef = useRef<CameraState>(camera);
-  const viewportSizeRef = useRef<ViewportSize>(viewportSize);
+  const initialCam = initialCamera ?? { x: 24, y: 20, zoom: 1 };
+  const cameraRef = useRef<CameraState>(initialCam);
+  const viewportSizeRef = useRef<ViewportSize>(FALLBACK_VIEWPORT);
+  const viewportOriginRef = useRef<{ left: number; top: number } | null>(null);
   const allRectsRef = useRef(allCardRects);
+  const fitExtraRectsRef = useRef(fitExtraRects);
   const selectedIdRef = useRef(selectedNodeId);
+  const onPersistCameraRef = useRef(onPersistCamera);
+  const onCommitCardDragRef = useRef(onCommitCardDrag);
   const spacePanRef = useRef(false);
   const composingRef = useRef(false);
   const suppressClickRef = useRef(false);
+
+  const epochKey = `${repoKey}:${arrangeSeq}`;
+  const epochRef = useRef(epochKey);
+  const lastRepoKeyRef = useRef(repoKey);
   const lastArrangeSeqRef = useRef(arrangeSeq);
+  const cameraInitializedRef = useRef(initialCameraInitialized);
+  const dirtyCameraRef = useRef(false);
+  const lastPersistedCameraRef = useRef<CameraState | null>(initialCamera);
+  const lastZoomPctRef = useRef<number>(-1);
 
   const zoomFrameRef = useRef(0);
   const zoomAnimRef = useRef<{ anim: ZoomAnimationState; lastTime: number } | null>(null);
   const panFrameRef = useRef(0);
   const pendingWheelPanRef = useRef<Point | null>(null);
+  const lastWheelPanTsRef = useRef<number>(0);
+  const wheelFlushTimerRef = useRef<number>(0);
   const activeGestureStopRef = useRef<((cancelled?: boolean) => void) | null>(null);
 
-  allRectsRef.current = allCardRects;
-  selectedIdRef.current = selectedNodeId;
+  // Active interaction flags (mutated directly on viewport DOM classes — zero React renders)
+  const interactionFlagsRef = useRef({
+    panning: false,
+    wheelPanning: false,
+    zooming: false,
+    cardDragging: false,
+  });
 
-  const applyCameraImmediate = useCallback(
-    (next: CameraState, persist = true) => {
-      cameraRef.current = next;
+  // Pending card drag DOM transform cleanup (cleared synchronously in useLayoutEffect when new layout commits)
+  const pendingDragCleanupRef: MutableRefObject<{
+    el: HTMLElement;
+    fallbackTimer: number;
+  } | null> = useRef(null);
+
+  allRectsRef.current = allCardRects;
+  fitExtraRectsRef.current = fitExtraRects;
+  selectedIdRef.current = selectedNodeId;
+  onPersistCameraRef.current = onPersistCamera;
+  onCommitCardDragRef.current = onCommitCardDrag;
+
+  const syncInteractionClasses = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const f = interactionFlagsRef.current;
+    const interacting = f.panning || f.wheelPanning || f.zooming || f.cardDragging;
+    vp.classList.toggle('is-interacting', interacting);
+    vp.classList.toggle('is-panning', f.panning);
+    vp.classList.toggle('is-wheel-panning', f.wheelPanning);
+    vp.classList.toggle('is-zooming', f.zooming);
+    vp.classList.toggle('is-card-dragging', f.cardDragging);
+    vp.setAttribute('data-panning', f.panning ? 'true' : 'false');
+    vp.setAttribute('data-dragging-card', f.cardDragging ? 'true' : 'false');
+    vp.setAttribute('data-space-pan', spacePanRef.current ? 'true' : 'false');
+  }, [viewportRef]);
+
+  const applyCameraToDom = useCallback(
+    (cam: CameraState, forceZoomAttr = false) => {
       const stage = stageRef.current;
       if (stage) {
-        stage.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.zoom})`;
+        stage.style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})`;
       }
-      setCameraState(next);
-      if (persist) {
-        onPersistCamera(next, true);
+      const svgGroup = svgWorldGroupRef.current;
+      if (svgGroup) {
+        svgGroup.setAttribute(
+          'transform',
+          `matrix(${cam.zoom} 0 0 ${cam.zoom} ${cam.x} ${cam.y})`,
+        );
+      }
+
+      const pct = Math.round(cam.zoom * 100);
+      if (pct !== lastZoomPctRef.current) {
+        lastZoomPctRef.current = pct;
+        const pctLabel = `${pct}%`;
+        const span = zoomPctTextRef.current;
+        if (span) {
+          if (span.childNodes.length === 1 && span.firstChild?.nodeType === 3) {
+            span.firstChild.nodeValue = pctLabel;
+          } else {
+            span.textContent = pctLabel;
+          }
+        }
+        if (zoomPctBtnRef.current) {
+          zoomPctBtnRef.current.setAttribute('aria-label', `当前缩放 ${pct}%，点击恢复 100%`);
+        }
+      }
+      if (forceZoomAttr && viewportRef.current) {
+        viewportRef.current.setAttribute('data-zoom', cam.zoom.toFixed(3));
       }
     },
-    [onPersistCamera, stageRef],
+    [stageRef, svgWorldGroupRef, viewportRef, zoomPctBtnRef, zoomPctTextRef],
+  );
+
+  const syncCameraToDom = useCallback(() => {
+    applyCameraToDom(cameraRef.current, true);
+  }, [applyCameraToDom]);
+
+  const clearPendingDragTransform = useCallback(() => {
+    const pending = pendingDragCleanupRef.current;
+    if (!pending) return;
+    if (pending.fallbackTimer !== 0) {
+      window.clearTimeout(pending.fallbackTimer);
+    }
+    pending.el.style.transform = '';
+    pending.el.setAttribute('data-dragging', 'false');
+    pendingDragCleanupRef.current = null;
+  }, []);
+
+  const clearWheelFlushTimer = useCallback(() => {
+    if (wheelFlushTimerRef.current !== 0) {
+      window.clearTimeout(wheelFlushTimerRef.current);
+      wheelFlushTimerRef.current = 0;
+    }
+    if (interactionFlagsRef.current.wheelPanning) {
+      interactionFlagsRef.current.wheelPanning = false;
+      syncInteractionClasses();
+    }
+  }, [syncInteractionClasses]);
+
+  const flushCameraToStore = useCallback(
+    (expectedEpoch?: string) => {
+      clearWheelFlushTimer();
+      if (expectedEpoch && expectedEpoch !== epochRef.current) {
+        dirtyCameraRef.current = false;
+        return;
+      }
+      const cam = cameraRef.current;
+      dirtyCameraRef.current = false;
+      if (sameCamera(cam, lastPersistedCameraRef.current) && cameraInitializedRef.current) {
+        return;
+      }
+      lastPersistedCameraRef.current = { x: cam.x, y: cam.y, zoom: cam.zoom };
+      cameraInitializedRef.current = true;
+      viewportRef.current?.setAttribute('data-zoom', cam.zoom.toFixed(3));
+      onPersistCameraRef.current(cam, true);
+    },
+    [clearWheelFlushTimer, viewportRef],
   );
 
   const cancelAnimations = useCallback(() => {
@@ -132,71 +299,196 @@ export function useCanvasCamera({
       panFrameRef.current = 0;
     }
     pendingWheelPanRef.current = null;
-  }, []);
+    if (interactionFlagsRef.current.zooming) {
+      interactionFlagsRef.current.zooming = false;
+      syncInteractionClasses();
+    }
+  }, [syncInteractionClasses]);
 
-  // Measure viewport via ResizeObserver (with jsdom-safe fallback)
-  useEffect(() => {
+  const setCameraDirect = useCallback(
+    (
+      next: CameraState,
+      opts: {
+        persist?: boolean;
+        immediateRegion?: boolean;
+        zooming?: boolean;
+        vx?: number;
+        vy?: number;
+      } = {},
+    ) => {
+      cameraRef.current = next;
+      applyCameraToDom(next, Boolean(opts.persist));
+      schedulerRef.current?.notifyCamera(next, {
+        immediate: opts.immediateRegion,
+        zooming: opts.zooming,
+        vx: opts.vx,
+        vy: opts.vy,
+      });
+      if (opts.persist) {
+        flushCameraToStore(epochRef.current);
+      } else {
+        dirtyCameraRef.current = true;
+      }
+    },
+    [applyCameraToDom, flushCameraToStore, schedulerRef],
+  );
+
+  // Measure viewport via ResizeObserver (skip identical sizes, invalidate cached origin on change)
+  useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-    const update = () => {
+    const updateSize = () => {
+      viewportOriginRef.current = null;
       const w = el.clientWidth;
       const h = el.clientHeight;
       if (w > 0 && h > 0) {
-        const next = { width: w, height: h };
-        viewportSizeRef.current = next;
-        setViewportSize(next);
+        const prev = viewportSizeRef.current;
+        if (prev.width !== w || prev.height !== h) {
+          const next = { width: w, height: h };
+          viewportSizeRef.current = next;
+          schedulerRef.current?.notifyViewportSize(next);
+        }
       }
     };
-    update();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [viewportRef]);
+    updateSize();
 
-  // Restore saved camera when switching tabs/repos
-  useEffect(() => {
-    if (savedCamera) {
-      cameraRef.current = savedCamera;
-      setCameraState(savedCamera);
+    const invalidateOrigin = () => {
+      viewportOriginRef.current = null;
+    };
+    window.addEventListener('resize', invalidateOrigin, { passive: true });
+    window.addEventListener('scroll', invalidateOrigin, { passive: true, capture: true });
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateSize);
+      ro.observe(el);
     }
-  }, [savedCamera]);
+    return () => {
+      window.removeEventListener('resize', invalidateOrigin);
+      window.removeEventListener('scroll', invalidateOrigin, true);
+      ro?.disconnect();
+    };
+  }, [schedulerRef, viewportRef]);
 
-  // Initial camera fit (or re-fit on autoArrange)
+  // Invalidate cached viewport origin when drawer opens/closes (selectedNodeId changes)
   useEffect(() => {
+    viewportOriginRef.current = null;
+  }, [selectedNodeId]);
+
+  // Handle repo switch, autoArrange, initial cold fit, or explicit external camera override
+  useLayoutEffect(() => {
+    const repoChanged = repoKey !== lastRepoKeyRef.current;
     const arranged = arrangeSeq !== lastArrangeSeqRef.current;
-    lastArrangeSeqRef.current = arrangeSeq;
-    if (cameraInitialized && !arranged) return;
-    if (allCardRects.length === 0) return;
 
-    const rects = allCardRects.map((item) => item.rect);
-    const vp = viewportSizeRef.current;
-    const fitted = fitBounds(rects, vp, DEFAULT_FIT_PADDING);
-    if (!fitted) return;
-
-    // On initial mount, avoid over-zooming small graphs past 100%.
-    if (!arranged && fitted.zoom > 1) {
-      let minX = Infinity;
-      let minY = Infinity;
-      for (const r of rects) {
-        minX = Math.min(minX, r.x);
-        minY = Math.min(minY, r.y);
+    if (repoChanged || arranged) {
+      // Cancel pending timers/animations from previous epoch so stale flushes never clobber new repo/fit
+      clearWheelFlushTimer();
+      cancelAnimations();
+      dirtyCameraRef.current = false;
+      epochRef.current = `${repoKey}:${arrangeSeq}`;
+      lastRepoKeyRef.current = repoKey;
+      lastArrangeSeqRef.current = arrangeSeq;
+      if (repoChanged) {
+        cameraInitializedRef.current = initialCameraInitialized;
+        lastPersistedCameraRef.current = initialCamera;
+        if (initialCamera) {
+          cameraRef.current = initialCamera;
+          applyCameraToDom(initialCamera, true);
+          schedulerRef.current?.notifyCamera(initialCamera, { immediate: true });
+        }
       }
-      applyCameraImmediate({ x: Math.round(48 - minX), y: Math.round(32 - minY), zoom: 1 }, true);
+      if (arranged) {
+        cameraInitializedRef.current = false;
+        lastPersistedCameraRef.current = null;
+      }
+    }
+
+    // Standalone controlled externalCamera (only when truly different from our own cameraRef)
+    if (externalCamera && !sameCamera(externalCamera, cameraRef.current)) {
+      cameraRef.current = externalCamera;
+      lastPersistedCameraRef.current = externalCamera;
+      cameraInitializedRef.current = true;
+      applyCameraToDom(externalCamera, true);
+      schedulerRef.current?.notifyCamera(externalCamera, { immediate: true });
       return;
     }
 
-    applyCameraImmediate(fitted, true);
-  }, [allCardRects, applyCameraImmediate, arrangeSeq, cameraInitialized]);
+    if (cameraInitializedRef.current && !arranged) {
+      applyCameraToDom(cameraRef.current, true);
+      return;
+    }
+
+    if (allCardRects.length === 0) return;
+
+    // Ensure viewport size is freshly measured before first fit
+    const el = viewportRef.current;
+    if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+      const measured = { width: el.clientWidth, height: el.clientHeight };
+      if (
+        measured.width !== viewportSizeRef.current.width ||
+        measured.height !== viewportSizeRef.current.height
+      ) {
+        viewportSizeRef.current = measured;
+        schedulerRef.current?.notifyViewportSize(measured);
+      }
+    }
+
+    const fitted = computeInitialFit(
+      allCardRects,
+      fitExtraRectsRef.current,
+      viewportSizeRef.current,
+      arranged,
+    );
+    if (!fitted) return;
+    setCameraDirect(fitted, { persist: true, immediateRegion: true });
+  }, [
+    allCardRects,
+    applyCameraToDom,
+    arrangeSeq,
+    cancelAnimations,
+    clearWheelFlushTimer,
+    externalCamera,
+    initialCamera,
+    initialCameraInitialized,
+    repoKey,
+    schedulerRef,
+    setCameraDirect,
+    viewportRef,
+  ]);
+
+  // On unmount (e.g. switching workspace tab), flush any dirty camera from the current epoch once
+  useEffect(
+    () => () => {
+      const epoch = epochRef.current;
+      if (wheelFlushTimerRef.current !== 0) {
+        window.clearTimeout(wheelFlushTimerRef.current);
+        wheelFlushTimerRef.current = 0;
+      }
+      if (dirtyCameraRef.current && epoch === epochRef.current) {
+        const cam = cameraRef.current;
+        if (!sameCamera(cam, lastPersistedCameraRef.current)) {
+          lastPersistedCameraRef.current = { x: cam.x, y: cam.y, zoom: cam.zoom };
+          onPersistCameraRef.current(cam, true);
+        }
+        dirtyCameraRef.current = false;
+      }
+      clearPendingDragTransform();
+      cancelAnimations();
+    },
+    [cancelAnimations, clearPendingDragTransform],
+  );
 
   const setZoomAtCenter = useCallback(
     (nextZoom: number) => {
       cancelAnimations();
       const vp = viewportSizeRef.current;
       const anchor = createZoomAnchor(cameraRef.current, vp.width / 2, vp.height / 2);
-      applyCameraImmediate(zoomAt(cameraRef.current, nextZoom, anchor), true);
+      setCameraDirect(zoomAt(cameraRef.current, nextZoom, anchor), {
+        persist: true,
+        immediateRegion: true,
+      });
     },
-    [applyCameraImmediate, cancelAnimations],
+    [cancelAnimations, setCameraDirect],
   );
 
   const zoomIn = useCallback(() => {
@@ -213,10 +505,13 @@ export function useCanvasCamera({
 
   const fitAll = useCallback(() => {
     cancelAnimations();
-    const rects = allRectsRef.current.map((item) => item.rect);
+    const rects = [
+      ...allRectsRef.current.map((item) => item.rect),
+      ...fitExtraRectsRef.current,
+    ];
     const fitted = fitBounds(rects, viewportSizeRef.current, DEFAULT_FIT_PADDING);
-    if (fitted) applyCameraImmediate(fitted, true);
-  }, [applyCameraImmediate, cancelAnimations]);
+    if (fitted) setCameraDirect(fitted, { persist: true, immediateRegion: true });
+  }, [cancelAnimations, setCameraDirect]);
 
   const fitSelected = useCallback(() => {
     cancelAnimations();
@@ -225,20 +520,24 @@ export function useCanvasCamera({
     const target = allRectsRef.current.find((item) => item.id === sel);
     if (!target) return;
     const fitted = fitBounds([target.rect], viewportSizeRef.current, DEFAULT_FIT_PADDING);
-    if (fitted) applyCameraImmediate(fitted, true);
-  }, [applyCameraImmediate, cancelAnimations]);
+    if (fitted) setCameraDirect(fitted, { persist: true, immediateRegion: true });
+  }, [cancelAnimations, setCameraDirect]);
 
   const centerCurrent = useCallback(() => {
     cancelAnimations();
     const rects = allRectsRef.current;
     if (rects.length === 0) return;
     const sel = selectedIdRef.current;
-    const target = (sel ? rects.find((item) => item.id === sel) : undefined) ?? rects[rects.length - 1];
+    const target =
+      (sel ? rects.find((item) => item.id === sel) : undefined) ?? rects[rects.length - 1];
     if (!target) return;
-    applyCameraImmediate(centerOn(target.rect, viewportSizeRef.current, cameraRef.current.zoom), true);
-  }, [applyCameraImmediate, cancelAnimations]);
+    setCameraDirect(centerOn(target.rect, viewportSizeRef.current, cameraRef.current.zoom), {
+      persist: true,
+      immediateRegion: true,
+    });
+  }, [cancelAnimations, setCameraDirect]);
 
-  // Wheel listener (native passive: false): default = pan, Ctrl/Meta = cursor-anchored smooth zoom, card scroller preserved
+  // Wheel listener (native passive: false): default = pan (150ms trailing store flush), Ctrl/Meta = cursor-anchored smooth zoom
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -253,9 +552,14 @@ export function useCanvasCamera({
       const dt = Math.max(0, now - active.lastTime);
       active.lastTime = now;
       const res = stepZoom(cameraRef.current, active.anim, dt);
-      applyCameraImmediate(res.camera, res.done);
+      setCameraDirect(res.camera, { persist: false, immediateRegion: false, zooming: true });
       if (res.done) {
         zoomAnimRef.current = null;
+        if (interactionFlagsRef.current.zooming) {
+          interactionFlagsRef.current.zooming = false;
+          syncInteractionClasses();
+        }
+        flushCameraToStore(epochRef.current);
       } else {
         zoomFrameRef.current = window.requestAnimationFrame(advanceZoom);
       }
@@ -266,24 +570,41 @@ export function useCanvasCamera({
 
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
-        const delta = wheelZoomDelta(event, viewport.clientHeight || viewportSizeRef.current.height);
+        const delta = wheelZoomDelta(event, viewportSizeRef.current.height);
         if (delta === 0) return;
         if (pendingWheelPanRef.current !== null) cancelAnimations();
+        clearWheelFlushTimer();
+
         const base = zoomAnimRef.current?.anim.targetZoom ?? cameraRef.current.zoom;
         const targetZoom = multiplicativeZoomTarget(base, delta, 'standard');
         if (targetZoom === cameraRef.current.zoom) {
           cancelAnimations();
           return;
         }
-        const bounds = viewport.getBoundingClientRect();
-        const localX = event.clientX - bounds.left;
-        const localY = event.clientY - bounds.top;
+
+        // Cached viewport origin (refreshed lazily only after resize/scroll/drawer change)
+        let origin = viewportOriginRef.current;
+        if (!origin) {
+          const rect = viewport.getBoundingClientRect();
+          origin = { left: rect.left, top: rect.top };
+          viewportOriginRef.current = origin;
+        }
+        const localX = event.clientX - origin.left;
+        const localY = event.clientY - origin.top;
         const anchor = createZoomAnchor(cameraRef.current, localX, localY);
 
         if (prefersReducedMotion()) {
           cancelAnimations();
-          applyCameraImmediate(zoomAt(cameraRef.current, targetZoom, anchor), true);
+          setCameraDirect(zoomAt(cameraRef.current, targetZoom, anchor), {
+            persist: true,
+            immediateRegion: false,
+          });
           return;
+        }
+
+        if (!interactionFlagsRef.current.zooming) {
+          interactionFlagsRef.current.zooming = true;
+          syncInteractionClasses();
         }
         zoomAnimRef.current = {
           anim: { targetZoom, anchor },
@@ -304,10 +625,8 @@ export function useCanvasCamera({
       }
 
       event.preventDefault();
-      const delta = wheelPanDelta(event, {
-        width: viewport.clientWidth || viewportSizeRef.current.width,
-        height: viewport.clientHeight || viewportSizeRef.current.height,
-      });
+      // Plain pixel wheel uses cached viewportSizeRef — zero sync layout reads!
+      const delta = wheelPanDelta(event, viewportSizeRef.current);
       if (delta.x === 0 && delta.y === 0) return;
       if (zoomAnimRef.current !== null) cancelAnimations();
       if (!pendingWheelPanRef.current) {
@@ -316,14 +635,47 @@ export function useCanvasCamera({
       pendingWheelPanRef.current.x += delta.x;
       pendingWheelPanRef.current.y += delta.y;
 
+      if (!interactionFlagsRef.current.wheelPanning) {
+        interactionFlagsRef.current.wheelPanning = true;
+        syncInteractionClasses();
+      }
+
       if (panFrameRef.current === 0) {
-        panFrameRef.current = window.requestAnimationFrame(() => {
+        panFrameRef.current = window.requestAnimationFrame((now) => {
           panFrameRef.current = 0;
           const pending = pendingWheelPanRef.current;
           pendingWheelPanRef.current = null;
           if (!pending || document.hidden || activeGestureStopRef.current !== null) return;
+          const dt = Math.max(8, Math.min(64, now - (lastWheelPanTsRef.current || now - 16)));
+          lastWheelPanTsRef.current = now;
           const cur = cameraRef.current;
-          applyCameraImmediate({ x: cur.x - pending.x, y: cur.y - pending.y, zoom: cur.zoom }, true);
+          const nextCam: CameraState = {
+            x: cur.x - pending.x,
+            y: cur.y - pending.y,
+            zoom: cur.zoom,
+          };
+          setCameraDirect(nextCam, {
+            persist: false,
+            immediateRegion: false,
+            vx: -pending.x / dt,
+            vy: -pending.y / dt,
+          });
+
+          // 150ms trailing flush to chronicleViewStore (tagged with epoch)
+          const epoch = epochRef.current;
+          if (wheelFlushTimerRef.current !== 0) {
+            window.clearTimeout(wheelFlushTimerRef.current);
+          }
+          wheelFlushTimerRef.current = window.setTimeout(() => {
+            wheelFlushTimerRef.current = 0;
+            if (interactionFlagsRef.current.wheelPanning) {
+              interactionFlagsRef.current.wheelPanning = false;
+              syncInteractionClasses();
+            }
+            if (epoch === epochRef.current && dirtyCameraRef.current) {
+              flushCameraToStore(epoch);
+            }
+          }, WHEEL_FLUSH_DELAY_MS);
         });
       }
     };
@@ -333,9 +685,18 @@ export function useCanvasCamera({
       viewport.removeEventListener('wheel', onWheel);
       cancelAnimations();
     };
-  }, [applyCameraImmediate, cancelAnimations, viewportRef]);
+  }, [
+    cancelAnimations,
+    clearWheelFlushTimer,
+    flushCameraToStore,
+    setCameraDirect,
+    syncInteractionClasses,
+    viewportRef,
+  ]);
 
-  // Unified pointer gesture engine (background/middle/Space pan OR card drag >= 5px)
+  // Unified pointer gesture engine:
+  // - Background/middle/Space pan: direct DOM world transform, flush store once on release
+  // - Card drag >= 5px: direct DOM translate on active card + O(degree) incident SVG edge/circle updates
   const startGesture = useCallback(
     (
       ev: { pointerId: number; clientX: number; clientY: number },
@@ -344,6 +705,8 @@ export function useCanvasCamera({
     ) => {
       if (activeGestureStopRef.current !== null) return;
       cancelAnimations();
+      clearWheelFlushTimer();
+      clearPendingDragTransform();
 
       const startClient = { x: ev.clientX, y: ev.clientY };
       const startZoom = cameraRef.current.zoom;
@@ -352,18 +715,30 @@ export function useCanvasCamera({
         : { x: cameraRef.current.x, y: cameraRef.current.y };
 
       let currentPos = { ...original };
+      let lastPos = { ...original };
+      let lastTs = performance.now();
       let moved = false;
       let frame = 0;
       let stopped = false;
 
       const applyFrame = () => {
         frame = 0;
+        const now = performance.now();
+        const dt = Math.max(8, Math.min(64, now - lastTs));
+        const vx = (currentPos.x - lastPos.x) / dt;
+        const vy = (currentPos.y - lastPos.y) / dt;
+        lastPos = { ...currentPos };
+        lastTs = now;
+
         if (dragCard) {
-          setDragPosition({ ...currentPos });
+          const dxWorld = currentPos.x - original.x;
+          const dyWorld = currentPos.y - original.y;
+          owner.style.transform = `translate(${dxWorld}px, ${dyWorld}px)`;
+          edgeDragUpdaterRef.current?.(dragCard.nodeId, currentPos);
         } else {
-          applyCameraImmediate(
+          setCameraDirect(
             { x: currentPos.x, y: currentPos.y, zoom: cameraRef.current.zoom },
-            false,
+            { persist: false, immediateRegion: false, vx, vy },
           );
         }
       };
@@ -384,10 +759,13 @@ export function useCanvasCamera({
             // Synthetic events in tests may not have an active browser pointerId.
           }
           if (dragCard) {
-            setDraggingNodeId(dragCard.nodeId);
-            setDragPosition({ ...original });
+            interactionFlagsRef.current.cardDragging = true;
+            owner.setAttribute('data-dragging', 'true');
+            schedulerRef.current?.setPinnedCardId(dragCard.nodeId);
+            syncInteractionClasses();
           } else {
-            setIsPanning(true);
+            interactionFlagsRef.current.panning = true;
+            syncInteractionClasses();
           }
         }
         const scale = dragCard ? startZoom : 1;
@@ -426,13 +804,36 @@ export function useCanvasCamera({
         if (moved) {
           const finalPos = cancelled ? original : currentPos;
           if (dragCard) {
-            if (!cancelled) {
-              onCommitCardDrag(dragCard.nodeId, finalPos);
+            if (cancelled) {
+              owner.style.transform = '';
+              owner.setAttribute('data-dragging', 'false');
+              edgeDragUpdaterRef.current?.(dragCard.nodeId, original);
+            } else {
+              // Apply final pointer sample immediately and defer transform clear until the React
+              // commit with updated layout left/top runs (preventing any 1-frame double offset).
+              const dxWorld = finalPos.x - original.x;
+              const dyWorld = finalPos.y - original.y;
+              owner.style.transform = `translate(${dxWorld}px, ${dyWorld}px)`;
+              edgeDragUpdaterRef.current?.(dragCard.nodeId, finalPos);
+              const unchangedRounded =
+                Math.round(finalPos.x) === Math.round(original.x) &&
+                Math.round(finalPos.y) === Math.round(original.y);
+              if (unchangedRounded) {
+                owner.style.transform = '';
+                owner.setAttribute('data-dragging', 'false');
+              } else {
+                const fallbackTimer = window.setTimeout(() => {
+                  clearPendingDragTransform();
+                }, 60);
+                pendingDragCleanupRef.current = { el: owner, fallbackTimer };
+              }
+              onCommitCardDragRef.current(dragCard.nodeId, finalPos);
             }
+            schedulerRef.current?.setPinnedCardId(null);
           } else {
-            applyCameraImmediate(
+            setCameraDirect(
               { x: finalPos.x, y: finalPos.y, zoom: cameraRef.current.zoom },
-              true,
+              { persist: true, immediateRegion: false },
             );
           }
           // Reset click suppression on next tick so pointerup's paired click is ignored once.
@@ -442,9 +843,9 @@ export function useCanvasCamera({
         }
 
         activeGestureStopRef.current = null;
-        setIsPanning(false);
-        setDraggingNodeId(null);
-        setDragPosition(null);
+        interactionFlagsRef.current.panning = false;
+        interactionFlagsRef.current.cardDragging = false;
+        syncInteractionClasses();
       };
 
       const onUp = (next: PointerEvent) => {
@@ -465,7 +866,15 @@ export function useCanvasCamera({
       document.addEventListener('pointercancel', onCancel);
       owner.addEventListener('lostpointercapture', onLost);
     },
-    [applyCameraImmediate, cancelAnimations, onCommitCardDrag],
+    [
+      cancelAnimations,
+      clearPendingDragTransform,
+      clearWheelFlushTimer,
+      edgeDragUpdaterRef,
+      schedulerRef,
+      setCameraDirect,
+      syncInteractionClasses,
+    ],
   );
 
   // Canvas background / middle-click / Space+drag pan initiation
@@ -522,7 +931,6 @@ export function useCanvasCamera({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229 || composingRef.current) return;
 
-      // Escape cancels an active drag/pan first (restoring original position)
       if (event.key === 'Escape') {
         if (activeGestureStopRef.current) {
           event.preventDefault();
@@ -537,7 +945,7 @@ export function useCanvasCamera({
         }
         if (spacePanRef.current) {
           spacePanRef.current = false;
-          setSpacePan(false);
+          syncInteractionClasses();
           return;
         }
         return;
@@ -556,7 +964,6 @@ export function useCanvasCamera({
       if (!canvasFocused) return;
 
       if (event.key === ' ') {
-        // Keep native button activation on Space when a button is focused.
         if (active instanceof Element && active.closest('button, [role="button"]')) {
           if (!active.hasAttribute('data-chronicle-node-id')) return;
         }
@@ -564,7 +971,7 @@ export function useCanvasCamera({
           event.preventDefault();
           if (!spacePanRef.current) {
             spacePanRef.current = true;
-            setSpacePan(true);
+            syncInteractionClasses();
           }
         }
         return;
@@ -606,7 +1013,7 @@ export function useCanvasCamera({
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === ' ' && spacePanRef.current) {
         spacePanRef.current = false;
-        setSpacePan(false);
+        syncInteractionClasses();
       }
     };
 
@@ -614,7 +1021,7 @@ export function useCanvasCamera({
     const onWindowBlur = () => {
       if (spacePanRef.current) {
         spacePanRef.current = false;
-        setSpacePan(false);
+        syncInteractionClasses();
       }
       activeGestureStopRef.current?.(false);
       cancelAnimations();
@@ -624,7 +1031,7 @@ export function useCanvasCamera({
       if (document.hidden) {
         if (spacePanRef.current) {
           spacePanRef.current = false;
-          setSpacePan(false);
+          syncInteractionClasses();
         }
         activeGestureStopRef.current?.(true);
         cancelAnimations();
@@ -654,19 +1061,19 @@ export function useCanvasCamera({
     fitAll,
     fitSelected,
     resetZoom100,
+    syncInteractionClasses,
     viewportRef,
     zoomIn,
     zoomOut,
   ]);
 
   return {
-    camera,
-    viewportSize,
-    isPanning,
-    spacePan,
-    draggingNodeId,
-    dragPosition,
+    cameraRef,
+    viewportSizeRef,
     suppressClickRef,
+    initialZoomPct: Math.round(initialCam.zoom * 100),
+    syncCameraToDom,
+    clearPendingDragTransform,
     zoomIn,
     zoomOut,
     resetZoom100,

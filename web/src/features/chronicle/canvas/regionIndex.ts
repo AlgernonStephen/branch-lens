@@ -44,6 +44,10 @@ export class RegionIndex<T extends PositionedItem = PositionedItem> {
     return this.items.size;
   }
 
+  get(id: string): T | undefined {
+    return this.items.get(id);
+  }
+
   cellKeys(bounds: WorldBounds): string[] {
     const keys: string[] = [];
     const left = Math.floor(bounds.left / this.cellSize);

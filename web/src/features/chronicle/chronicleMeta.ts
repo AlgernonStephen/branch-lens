@@ -18,6 +18,7 @@ import {
   type CollapsedTrunkSegment,
   type GraphAdjacency,
   type SpanningEdge,
+  type TrunkCollapseResult,
 } from './canvas/graphView';
 import { placeCards } from './canvas/placement';
 import { RegionIndex, type Point } from './canvas/regionIndex';
@@ -143,7 +144,8 @@ export const SWIMLANE_PHASE_HEADER_H = 70;
 export const SWIMLANE_PHASE_PAD_X = 20;
 export const SWIMLANE_PHASE_GAP = 18;
 export const SWIMLANE_PAD_BOTTOM = 28;
-const COLLAPSED_SEGMENT_EXTRA_GAP = 96;
+export const COLLAPSED_LEAD_TRAIL_SLOT_W = 156;
+export const COLLAPSED_MIDDLE_MIN_GAP = 156;
 
 export interface LayoutNode {
   id: string;
@@ -180,8 +182,11 @@ export interface LayoutEdge {
 
 export interface LayoutCollapsedSegment {
   segment: CollapsedTrunkSegment;
+  kind: 'leading' | 'middle' | 'trailing';
   x: number;
   y: number;
+  lineStartX?: number;
+  lineEndX?: number;
 }
 
 export interface SwimlaneLayoutOptions {
@@ -191,6 +196,8 @@ export interface SwimlaneLayoutOptions {
   expandedTrunkSegmentIds?: ReadonlySet<string>;
   collapsedBranchIds?: ReadonlySet<string>;
   lockedPositions?: Readonly<Record<string, Point>>;
+  /** Optional precomputed trunk collapse result shared with toolbar summary to avoid duplicate computation. */
+  trunkFold?: TrunkCollapseResult;
 }
 
 export interface SwimlaneLayout {
@@ -253,23 +260,21 @@ export function computeSwimlaneLayout(
     };
   }
 
-  // 1. Structural trunk milestone folding
-  const trunkFold = collapseTrunkMilestones(allNodes, allEdges, {
-    enabled: Boolean(options.trunkCollapseEnabled),
-    expandedSegmentIds: options.expandedTrunkSegmentIds,
-  });
+  // 1. Structural trunk milestone folding (reuse precomputed result when supplied)
+  const trunkFold =
+    options.trunkFold ??
+    collapseTrunkMilestones(allNodes, allEdges, {
+      enabled: Boolean(options.trunkCollapseEnabled),
+      expandedSegmentIds: options.expandedTrunkSegmentIds,
+    });
   const structuralNodes = trunkFold.nodes;
   const structuralEdges = trunkFold.edges;
 
   const incomingById = new Map<string, ChronicleEdge[]>();
-  const collapsedToNodeIds = new Set<string>();
   for (const edge of structuralEdges) {
     const list = incomingById.get(edge.toId) ?? [];
     list.push(edge);
     incomingById.set(edge.toId, list);
-    if (edge.collapsedSegmentId) {
-      collapsedToNodeIds.add(edge.toId);
-    }
   }
 
   // 2. Group ALL structural nodes by phase (never filtered before layout!)
@@ -304,7 +309,6 @@ export function computeSwimlaneLayout(
   const nodeLane = new Map<string, number>();
   const occupied = new Map<number, Set<number>>();
   const refPreferredLane = new Map<string, number>();
-  const colNeedsExtraGapBefore = new Set<number>();
 
   const markOccupied = (col: number, lane: number) => {
     let set = occupied.get(col);
@@ -344,9 +348,6 @@ export function computeSwimlaneLayout(
         if (lastTrunkCol >= col) col = lastTrunkCol + 1;
         lane = 0;
         lastTrunkCol = col;
-        if (collapsedToNodeIds.has(node.id)) {
-          colNeedsExtraGapBefore.add(col);
-        }
       } else {
         const preferred = refPreferredLane.get(node.ref);
         if (preferred !== undefined && !occupied.get(col)?.has(preferred)) {
@@ -378,24 +379,77 @@ export function computeSwimlaneLayout(
     cursorCol = endCol + 1;
   }
 
-  // Compute column X positions with extra breathing room where a collapsed trunk segment pill sits.
+  // Directly inspect trunkFold.segments to reserve zero-overlap slots for leading, middle (intra & cross-phase), and trailing pills.
+  const leadingSlotBeforeCol = new Set<number>();
+  const middleFromColByToCol = new Map<number, number>();
+  const trailingSlotAfterCol = new Set<number>();
+
+  for (const seg of trunkFold.segments) {
+    const fromCol = seg.fromNodeId ? nodeCol.get(seg.fromNodeId) : undefined;
+    const toCol = seg.toNodeId ? nodeCol.get(seg.toNodeId) : undefined;
+    if (fromCol === undefined && toCol !== undefined) {
+      leadingSlotBeforeCol.add(toCol);
+    } else if (fromCol !== undefined && toCol !== undefined) {
+      const prev = middleFromColByToCol.get(toCol);
+      middleFromColByToCol.set(toCol, prev === undefined ? fromCol : Math.max(prev, fromCol));
+    } else if (fromCol !== undefined && toCol === undefined) {
+      trailingSlotAfterCol.add(fromCol);
+    }
+  }
+
+  // Compute column X positions with dedicated slots for all collapsed trunk segment pills.
   const colX = new Map<number, number>();
   const phaseBands: LayoutPhaseBand[] = [];
   let currentX = SWIMLANE_LEFT_RAIL;
 
   for (const span of phaseSpans) {
+    // Cross-phase middle collapsed segment: guarantee net gap >= COLLAPSED_MIDDLE_MIN_GAP before span.startCol.
+    const crossFromCol = middleFromColByToCol.get(span.startCol);
+    if (crossFromCol !== undefined && crossFromCol < span.startCol) {
+      const fromColX = colX.get(crossFromCol);
+      if (fromColX !== undefined) {
+        const projectedToX = currentX + SWIMLANE_PHASE_PAD_X;
+        const projectedGap = projectedToX - (fromColX + SWIMLANE_NODE_W);
+        if (projectedGap < COLLAPSED_MIDDLE_MIN_GAP) {
+          currentX += COLLAPSED_MIDDLE_MIN_GAP - projectedGap;
+        }
+      }
+    }
+
     const bandX = currentX;
     let cursorX = bandX + SWIMLANE_PHASE_PAD_X;
     for (let c = span.startCol; c <= span.endCol; c += 1) {
-      if (c > span.startCol) {
-        cursorX += SWIMLANE_COL_GAP + (colNeedsExtraGapBefore.has(c) ? COLLAPSED_SEGMENT_EXTRA_GAP : 0);
-      } else if (colNeedsExtraGapBefore.has(c) && span.startCol > 0) {
-        // Collapsed segment bridges across phase boundary; widen inter-band spacing slightly.
-        cursorX += COLLAPSED_SEGMENT_EXTRA_GAP / 2;
+      if (c === span.startCol) {
+        if (leadingSlotBeforeCol.has(c)) {
+          cursorX += COLLAPSED_LEAD_TRAIL_SLOT_W;
+        }
+      } else {
+        let gap = SWIMLANE_COL_GAP;
+        if (leadingSlotBeforeCol.has(c)) {
+          gap = Math.max(gap, COLLAPSED_LEAD_TRAIL_SLOT_W);
+        }
+        const intraFromCol = middleFromColByToCol.get(c);
+        if (intraFromCol !== undefined) {
+          const fromColX = colX.get(intraFromCol);
+          if (fromColX !== undefined) {
+            const projectedToX = cursorX + gap;
+            const projectedGap = projectedToX - (fromColX + SWIMLANE_NODE_W);
+            if (projectedGap < COLLAPSED_MIDDLE_MIN_GAP) {
+              gap += COLLAPSED_MIDDLE_MIN_GAP - projectedGap;
+            }
+          }
+        }
+        cursorX += gap;
       }
       colX.set(c, cursorX);
       cursorX += SWIMLANE_NODE_W;
     }
+
+    // Trailing collapsed segment at the right end of this phase band: reserve full slot inside bandWidth.
+    if (trailingSlotAfterCol.has(span.endCol)) {
+      cursorX += COLLAPSED_LEAD_TRAIL_SLOT_W;
+    }
+
     const bandWidth = cursorX - bandX + SWIMLANE_PHASE_PAD_X;
     phaseBands.push({
       phase: span.phase,
@@ -510,7 +564,7 @@ export function computeSwimlaneLayout(
     });
   }
 
-  // Compute screen positions of visible collapsed trunk segment pills
+  // Compute world positions of visible collapsed trunk segment pills (and leading/trailing trunk guide extents)
   const collapsedSegments: LayoutCollapsedSegment[] = [];
   for (const seg of trunkFold.segments) {
     const fromNode = seg.fromNodeId ? structuralLayoutById.get(seg.fromNodeId) : undefined;
@@ -518,21 +572,34 @@ export function computeSwimlaneLayout(
     if (fromNode && toNode && visibleIdSet.has(fromNode.id) && visibleIdSet.has(toNode.id)) {
       collapsedSegments.push({
         segment: seg,
+        kind: 'middle',
         x: (fromNode.x + SWIMLANE_NODE_W + toNode.x) / 2,
         y: (fromNode.cy + toNode.cy) / 2,
       });
     } else if (!fromNode && toNode && visibleIdSet.has(toNode.id)) {
+      const slotLeft = toNode.x - COLLAPSED_LEAD_TRAIL_SLOT_W;
+      const pillX = slotLeft + COLLAPSED_LEAD_TRAIL_SLOT_W / 2;
       collapsedSegments.push({
         segment: seg,
-        x: Math.max(SWIMLANE_LEFT_RAIL + 36, toNode.x - 54),
+        kind: 'leading',
+        x: pillX,
         y: toNode.cy,
+        lineStartX: Math.max(SWIMLANE_LEFT_RAIL + 8, slotLeft + 10),
+        lineEndX: toNode.x,
       });
     } else if (fromNode && !toNode && visibleIdSet.has(fromNode.id)) {
+      const slotLeft = fromNode.x + SWIMLANE_NODE_W;
+      const pillX = slotLeft + COLLAPSED_LEAD_TRAIL_SLOT_W / 2;
+      const slotRight = slotLeft + COLLAPSED_LEAD_TRAIL_SLOT_W;
       collapsedSegments.push({
         segment: seg,
-        x: fromNode.x + SWIMLANE_NODE_W + 64,
+        kind: 'trailing',
+        x: pillX,
         y: fromNode.cy,
+        lineStartX: slotLeft,
+        lineEndX: slotRight - 10,
       });
+      maxRight = Math.max(maxRight, slotRight + SWIMLANE_PHASE_PAD_X + 12);
     }
   }
 

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { api } from '../api';
 import type { AgentChronicleInput, ProjectChronicle, StoredAgentChronicle } from '../types';
-import { registerStoreBridge } from './shared';
+import { registerStoreBridge, storeBridge } from './shared';
 
 export interface ChronicleState {
   chronicle: ProjectChronicle | null;
@@ -14,6 +14,7 @@ export interface ChronicleState {
   submitChronicle: (body: AgentChronicleInput) => Promise<StoredAgentChronicle | null>;
   clearChronicle: () => Promise<boolean>;
   markStale: () => void;
+  invalidateRequest: () => void;
   resetChronicle: () => void;
 }
 
@@ -32,6 +33,11 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
     try {
       const data = await api.getProjectChronicle(refresh);
       if (seq !== requestSeq) return null;
+      const activeRepoPath = storeBridge.getActiveRepoPath?.();
+      if (activeRepoPath && data.repoPath && data.repoPath !== activeRepoPath) {
+        set({ loading: false });
+        return null;
+      }
       set({
         chronicle: data,
         loading: false,
@@ -83,6 +89,10 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
 
   markStale: () => set((state) => ({ staleVersion: state.staleVersion + 1 })),
 
+  invalidateRequest: () => {
+    requestSeq += 1;
+  },
+
   resetChronicle: () => {
     requestSeq += 1;
     set({
@@ -96,6 +106,7 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
 }));
 
 registerStoreBridge({
+  invalidateChronicleRequest: () => useChronicleStore.getState().invalidateRequest(),
   resetChronicleState: () => useChronicleStore.getState().resetChronicle(),
   markChronicleStale: () => useChronicleStore.getState().markStale(),
 });

@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RegionIndex } from './regionIndex';
 import {
   MAP_DETAIL_CARDS,
   MAP_MAX_EDGES,
   MAP_OVERVIEW_CARDS,
+  OVERVIEW_ZOOM,
+  computeRegionBucketKey,
   planCanvasRegion,
 } from './regionPlan';
 
@@ -77,5 +79,52 @@ describe('regionPlan (ported from dsh-synapse planCanvasRegion)', () => {
     expect(plan.mountedCards.map((c) => c.id)).toEqual(['inside', 'margin']);
     expect(plan.mountIds.has('outside')).toBe(false);
     expect(plan.mountedEdges.map((e) => e.id)).toEqual(['e-in']);
+  });
+
+  it('REQ-014: computeRegionBucketKey quantizes to 128px buckets, flips at 0.550/0.549, and supports includePrefetch=false + pinnedIds + stableOrderById', () => {
+    const k1 = computeRegionBucketKey({ left: 10, right: 1010, top: 0, bottom: 630 }, 0.55, null, 'rev-1');
+    const kSame = computeRegionBucketKey({ left: 120, right: 1020, top: 20, bottom: 639 }, 0.9, null, 'rev-1');
+    const kBucket = computeRegionBucketKey({ left: 130, right: 1130, top: 0, bottom: 630 }, 0.55, null, 'rev-1');
+    const kOverview = computeRegionBucketKey(
+      { left: 10, right: 1010, top: 0, bottom: 630 },
+      OVERVIEW_ZOOM - 0.001,
+      null,
+      'rev-1',
+    );
+    const kRev = computeRegionBucketKey({ left: 10, right: 1010, top: 0, bottom: 630 }, 0.55, null, 'rev-2');
+
+    expect(k1).toBe(kSame);
+    expect(kBucket).not.toBe(k1);
+    expect(kOverview).not.toBe(k1);
+    expect(kRev).not.toBe(k1);
+
+    const index = new RegionIndex(1024, 268, 152);
+    index.set({ id: 'c-0', position: { x: 200, y: 100 } });
+    index.set({ id: 'c-1', position: { x: 520, y: 100 } });
+    index.set({ id: 'c-pinned', position: { x: 5000, y: 100 } });
+    const querySpy = vi.spyOn(index, 'query');
+
+    const stableOrder = new Map<string, number>([
+      ['c-0', 0],
+      ['c-1', 1],
+      ['c-pinned', 2],
+    ]);
+    const plan = planCanvasRegion({
+      index,
+      viewportBounds: { left: 400, right: 1000, top: 0, bottom: 640 },
+      zoom: 1,
+      cardWidth: 268,
+      cardHeight: 152,
+      edges: [],
+      includePrefetch: false,
+      pinnedIds: new Set(['c-pinned']),
+      stableOrderById: stableOrder,
+    });
+
+    // Only 1 spatial query (no 720px secondary prefetch query)
+    expect(querySpy).toHaveBeenCalledTimes(1);
+    expect(plan.prefetchIds).toEqual([]);
+    // Fully visible card (c-1) comes first, then edge-intersecting (c-0), then pinned off-screen (c-pinned)
+    expect(plan.mountedCards.map((c) => c.id)).toEqual(['c-1', 'c-0', 'c-pinned']);
   });
 });

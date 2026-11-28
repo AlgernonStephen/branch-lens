@@ -39,8 +39,10 @@ export interface StoreBridge {
   ) => Promise<void>;
   resetSnapshotState?: () => void;
   resetAnalysisState?: () => void;
+  invalidateChronicleRequest?: () => void;
   resetChronicleState?: () => void;
   markChronicleStale?: () => void;
+  getActiveRepoPath?: () => string | null;
   loadTasks?: () => Promise<void>;
   refreshAgentStatus?: () => Promise<void>;
   resetTaskState?: () => void;

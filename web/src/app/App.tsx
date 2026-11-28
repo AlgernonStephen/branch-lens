@@ -62,8 +62,8 @@ export default function App() {
     : null;
 
   return (
-    <div className="bl-root h-screen w-screen flex flex-col overflow-hidden">
-      <AmbientBackdrop active={visualStyle === 'glass'} />
+    <div className="bl-root h-screen w-screen flex flex-col overflow-hidden" data-mode={mode}>
+      <AmbientBackdrop active={visualStyle === 'glass'} staticMode={mode === 'chronicle'} />
       <TopBar />
 
       {globalError && (

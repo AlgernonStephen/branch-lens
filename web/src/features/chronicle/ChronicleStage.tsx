@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import '../../styles/features/chronicle.css';
 import { useHost } from '../../hooks/useHost';
 import { useChronicleStore, useRepoStore } from '../../stores';
 import type { AgentChronicleInput } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
+import type { CameraState } from './canvas/camera';
 import { collapseTrunkMilestones } from './canvas/graphView';
 import { ChronicleDetailDrawer } from './ChronicleDetailDrawer';
 import {
@@ -19,12 +21,10 @@ import {
 import { ChronicleSubmitForm } from './ChronicleSubmitForm';
 import { ChronicleSwimlaneGraph } from './ChronicleSwimlaneGraph';
 import { ChronicleTimelineView } from './ChronicleTimelineView';
-import {
-  createDefaultRepoViewState,
-  useChronicleViewStore,
-} from './chronicleViewStore';
+import { useChronicleViewStore } from './chronicleViewStore';
 
 const EMPTY_POSITIONS = {};
+const EMPTY_STRING_ARRAY: string[] = [];
 
 export const ChronicleStage: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
@@ -41,8 +41,26 @@ export const ChronicleStage: React.FC = () => {
   const repoKey = repo?.repoHash || chronicle?.repoPath || '__default__';
   const defaultViewMode: ChronicleViewMode = isHarnessPanel ? 'timeline' : 'swimlane';
 
+  // 细粒度订阅非镜头字段，避免相机边界写回触发 ChronicleStage 重渲染
   const ensureRepo = useChronicleViewStore((s) => s.ensureRepo);
-  const repoView = useChronicleViewStore((s) => s.byRepo[repoKey]);
+  const hasRepoSlice = useChronicleViewStore((s) => Boolean(s.byRepo[repoKey]));
+  const viewMode = useChronicleViewStore((s) => s.byRepo[repoKey]?.viewMode ?? defaultViewMode);
+  const userPickedView = useChronicleViewStore((s) => s.byRepo[repoKey]?.userPickedView ?? false);
+  const filters = useChronicleViewStore(
+    (s) => s.byRepo[repoKey]?.filters ?? DEFAULT_CHRONICLE_FILTERS,
+  );
+  const selectedNodeId = useChronicleViewStore((s) => s.byRepo[repoKey]?.selectedNodeId ?? null);
+  const focusedNodeId = useChronicleViewStore((s) => s.byRepo[repoKey]?.focusedNodeId ?? null);
+  const trunkCollapseEnabled = useChronicleViewStore(
+    (s) => s.byRepo[repoKey]?.trunkCollapseEnabled ?? true,
+  );
+  const expandedTrunkSegmentIds = useChronicleViewStore(
+    (s) => s.byRepo[repoKey]?.expandedTrunkSegmentIds ?? EMPTY_STRING_ARRAY,
+  );
+  const collapsedBranchIds = useChronicleViewStore(
+    (s) => s.byRepo[repoKey]?.collapsedBranchIds ?? EMPTY_STRING_ARRAY,
+  );
+  const arrangeSeq = useChronicleViewStore((s) => s.byRepo[repoKey]?.arrangeSeq ?? 0);
   const lockedPositions = useChronicleViewStore(
     (s) => s.lockedPositionsByRepo[repoKey] ?? EMPTY_POSITIONS,
   );
@@ -65,24 +83,10 @@ export const ChronicleStage: React.FC = () => {
   }, [ensureRepo, repoKey, defaultViewMode]);
 
   useEffect(() => {
-    if (isHarnessPanel && repoView && !repoView.userPickedView && repoView.viewMode !== 'timeline') {
+    if (isHarnessPanel && hasRepoSlice && !userPickedView && viewMode !== 'timeline') {
       setRepoViewMode(repoKey, 'timeline', false);
     }
-  }, [isHarnessPanel, repoKey, repoView, setRepoViewMode]);
-
-  const activeView = repoView ?? createDefaultRepoViewState(defaultViewMode);
-  const {
-    viewMode,
-    filters,
-    selectedNodeId,
-    focusedNodeId,
-    trunkCollapseEnabled,
-    expandedTrunkSegmentIds,
-    collapsedBranchIds,
-    camera,
-    cameraInitialized,
-    arrangeSeq,
-  } = activeView;
+  }, [hasRepoSlice, isHarnessPanel, repoKey, setRepoViewMode, userPickedView, viewMode]);
 
   const expandedTrunkSet = useMemo(
     () => new Set(expandedTrunkSegmentIds),
@@ -90,24 +94,35 @@ export const ChronicleStage: React.FC = () => {
   );
   const collapsedBranchSet = useMemo(() => new Set(collapsedBranchIds), [collapsedBranchIds]);
 
-  // 初次进入或收到 SSE chronicle:update 标记过期时自动拉取
+  const chronicleMismatch = Boolean(repo && chronicle && chronicle.repoPath !== repo.repoPath);
+
+  // 初次进入、切换仓库后发现历程与当前仓库不匹配、或收到 SSE chronicle:update 标记过期时自动拉取；
+  // 首次报错后不再无限重试，由用户点击「重新加载」或切仓清除 error 后恢复。
   useEffect(() => {
     if (!repo) return;
-    if (!loading && (!chronicle || staleVersion > 0)) {
+    if (!loading && ((!chronicle && !error) || chronicleMismatch || staleVersion > 0)) {
       void loadChronicle(false);
     }
-  }, [repo, chronicle, staleVersion, loading, loadChronicle]);
+  }, [repo, chronicle, chronicleMismatch, error, staleVersion, loading, loadChronicle]);
 
   // 节点列表变化时，若当前选中/聚焦节点不存在则自动清理
   useEffect(() => {
-    if (!chronicle) return;
+    if (!chronicle || chronicleMismatch) return;
     if (selectedNodeId && !chronicle.nodes.some((n) => n.id === selectedNodeId)) {
       setRepoSelectedNodeId(repoKey, null);
     }
     if (focusedNodeId && !chronicle.nodes.some((n) => n.id === focusedNodeId)) {
       setRepoFocusedNodeId(repoKey, null);
     }
-  }, [chronicle, focusedNodeId, repoKey, selectedNodeId, setRepoFocusedNodeId, setRepoSelectedNodeId]);
+  }, [
+    chronicle,
+    chronicleMismatch,
+    focusedNodeId,
+    repoKey,
+    selectedNodeId,
+    setRepoFocusedNodeId,
+    setRepoSelectedNodeId,
+  ]);
 
   // Escape 关闭详情抽屉（仅在画布未消费 Escape 取消手势时生效）
   useEffect(() => {
@@ -126,17 +141,25 @@ export const ChronicleStage: React.FC = () => {
     [chronicle, filters],
   );
 
-  const trunkPreviewSummary = useMemo(() => {
-    if (!chronicle) return { hiddenCount: 0, segmentCount: 0 };
-    const fold = collapseTrunkMilestones(chronicle.nodes, chronicle.edges, {
-      enabled: trunkCollapseEnabled,
-      expandedSegmentIds: expandedTrunkSet,
-    });
-    return {
-      hiddenCount: fold.hiddenTrunkIds.size,
-      segmentCount: fold.segments.length,
-    };
-  }, [chronicle, expandedTrunkSet, trunkCollapseEnabled]);
+  // 与画布 computeSwimlaneLayout 共享同一次主干折叠计算，消除首屏重复计算
+  const sharedTrunkFold = useMemo(
+    () =>
+      chronicle
+        ? collapseTrunkMilestones(chronicle.nodes, chronicle.edges, {
+            enabled: trunkCollapseEnabled,
+            expandedSegmentIds: expandedTrunkSet,
+          })
+        : undefined,
+    [chronicle, expandedTrunkSet, trunkCollapseEnabled],
+  );
+
+  const trunkPreviewSummary = useMemo(
+    () => ({
+      hiddenCount: sharedTrunkFold?.hiddenTrunkIds.size ?? 0,
+      segmentCount: sharedTrunkFold?.segments.length ?? 0,
+    }),
+    [sharedTrunkFold],
+  );
 
   const hasStaleNodes = useMemo(
     () => Boolean(chronicle?.nodes.some((n) => n.origin.stale)),
@@ -167,7 +190,7 @@ export const ChronicleStage: React.FC = () => {
   );
 
   const handlePersistCamera = useCallback(
-    (cam: NonNullable<typeof camera>, initialized = true) => {
+    (cam: CameraState, initialized = true) => {
       setRepoCamera(repoKey, cam, initialized);
     },
     [repoKey, setRepoCamera],
@@ -178,6 +201,46 @@ export const ChronicleStage: React.FC = () => {
       setLockedPosition(repoKey, nodeId, pos);
     },
     [repoKey, setLockedPosition],
+  );
+
+  const handleSelectNode = useCallback(
+    (id: string) => {
+      const current = useChronicleViewStore.getState().byRepo[repoKey]?.selectedNodeId ?? null;
+      setRepoSelectedNodeId(repoKey, current === id ? null : id);
+    },
+    [repoKey, setRepoSelectedNodeId],
+  );
+
+  const handleFocusNode = useCallback(
+    (id: string | null) => {
+      setRepoFocusedNodeId(repoKey, id);
+    },
+    [repoKey, setRepoFocusedNodeId],
+  );
+
+  const handleToggleCollapseBranch = useCallback(
+    (id: string) => {
+      toggleCollapseBranch(repoKey, id);
+    },
+    [repoKey, toggleCollapseBranch],
+  );
+
+  const handleExpandTrunkSegment = useCallback(
+    (segId: string) => {
+      toggleExpandTrunkSegment(repoKey, segId);
+    },
+    [repoKey, toggleExpandTrunkSegment],
+  );
+
+  const handleCloseDrawer = useCallback(() => {
+    setRepoSelectedNodeId(repoKey, null);
+  }, [repoKey, setRepoSelectedNodeId]);
+
+  const handleSelectTimelineNode = useCallback(
+    (id: string) => {
+      setRepoSelectedNodeId(repoKey, id);
+    },
+    [repoKey, setRepoSelectedNodeId],
   );
 
   const handleCopyMarkdown = async () => {
@@ -210,7 +273,7 @@ export const ChronicleStage: React.FC = () => {
     setSubmitOpen(false);
   };
 
-  if (loading && !chronicle) {
+  if ((loading && !chronicle) || chronicleMismatch) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-3 p-8">
         <div className="bl-spinner" />
@@ -582,6 +645,7 @@ export const ChronicleStage: React.FC = () => {
             </div>
           ) : viewMode === 'swimlane' ? (
             <ChronicleSwimlaneGraph
+              repoKey={repoKey}
               baseBranch={chronicle.baseBranch}
               phases={chronicle.phases}
               nodes={chronicle.nodes}
@@ -593,15 +657,12 @@ export const ChronicleStage: React.FC = () => {
               expandedTrunkSegmentIds={expandedTrunkSet}
               collapsedBranchIds={collapsedBranchSet}
               lockedPositions={lockedPositions}
-              savedCamera={camera}
-              cameraInitialized={cameraInitialized}
+              trunkFold={sharedTrunkFold}
               arrangeSeq={arrangeSeq}
-              onSelectNode={(id) =>
-                setRepoSelectedNodeId(repoKey, selectedNodeId === id ? null : id)
-              }
-              onFocusNode={(id) => setRepoFocusedNodeId(repoKey, id)}
-              onToggleCollapseBranch={(id) => toggleCollapseBranch(repoKey, id)}
-              onExpandTrunkSegment={(segId) => toggleExpandTrunkSegment(repoKey, segId)}
+              onSelectNode={handleSelectNode}
+              onFocusNode={handleFocusNode}
+              onToggleCollapseBranch={handleToggleCollapseBranch}
+              onExpandTrunkSegment={handleExpandTrunkSegment}
               onPersistCamera={handlePersistCamera}
               onCommitCardDrag={handleCommitCardDrag}
             />
@@ -610,7 +671,7 @@ export const ChronicleStage: React.FC = () => {
               phases={chronicle.phases}
               nodes={filteredNodes}
               selectedNodeId={selectedNodeId}
-              onSelectNode={(id) => setRepoSelectedNodeId(repoKey, id)}
+              onSelectNode={handleSelectTimelineNode}
             />
           )}
         </div>
@@ -623,8 +684,8 @@ export const ChronicleStage: React.FC = () => {
             phase={selectedPhase}
             hasForkChildren={selectedNodeHasForkChildren}
             isFocused={focusedNodeId === selectedNode.id}
-            onFocusNode={(id) => setRepoFocusedNodeId(repoKey, id)}
-            onClose={() => setRepoSelectedNodeId(repoKey, null)}
+            onFocusNode={handleFocusNode}
+            onClose={handleCloseDrawer}
           />
         )}
       </div>

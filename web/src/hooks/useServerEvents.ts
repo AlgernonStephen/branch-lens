@@ -10,6 +10,7 @@ import {
   useTaskStore,
   useUiStore,
 } from '../stores';
+import { storeBridge } from '../stores/shared';
 import type {
   AgentEventBrief,
   AgentTask,
@@ -55,8 +56,21 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
     }
   } else if (ev.type === 'repo:update') {
     if (ev.data && typeof ev.data === 'object' && 'branches' in ev.data) {
+      const prevRepo = useRepoStore.getState().repo;
       const nextTree = ev.data as RepoTreeResponse;
+      const repoChanged = Boolean(
+        prevRepo &&
+          (prevRepo.repoHash !== nextTree.repoHash || prevRepo.repoPath !== nextTree.repoPath),
+      );
       useRepoStore.getState().applyRepoTreeSnapshot(nextTree);
+      if (repoChanged) {
+        useChronicleStore.getState().resetChronicle();
+        useSnapshotStore.getState().resetSnapshotState();
+        useAnalysisStore.getState().resetAnalysisState();
+        storeBridge.resetCompareSelection?.(nextTree.baseBranch);
+        storeBridge.clearAnnotation?.();
+        useTaskStore.getState().resetTaskState();
+      }
     } else {
       void useRepoStore.getState().loadRepoTree();
     }
