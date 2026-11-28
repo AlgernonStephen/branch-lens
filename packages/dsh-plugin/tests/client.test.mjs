@@ -97,6 +97,80 @@ function browser(t) {
     return { window, entry, sessions, workspaces, context, disposers };
 }
 
+function synapseFixture(window) {
+    const { document } = window;
+    const host = document.createElement('div');
+    host.className = 'dsh-synapse-host';
+    host.innerHTML = `
+        <div class="dsh-synapse-switch">
+            <button data-view="dialog" class="active" aria-pressed="true">对话</button>
+            <button data-view="map" aria-pressed="false">会话地图</button>
+        </div>
+        <section class="dsh-synapse-overlay" hidden><iframe title="会话地图"></iframe></section>
+    `;
+    document.body.append(host);
+    const dialog = host.querySelector('[data-view="dialog"]');
+    const map = host.querySelector('[data-view="map"]');
+    const overlay = host.querySelector('.dsh-synapse-overlay');
+    const frame = overlay.querySelector('iframe');
+    function setView(open) {
+        overlay.hidden = !open;
+        overlay.classList.toggle('is-opening', open);
+        dialog.classList.toggle('active', !open);
+        dialog.setAttribute('aria-pressed', String(!open));
+        map.classList.toggle('active', open);
+        map.setAttribute('aria-pressed', String(open));
+    }
+    dialog.addEventListener('click', () => {
+        setView(false);
+        frame.contentWindow.postMessage({ source: 'dsh-synapse', type: 'synapse:map-closed' }, window.location.origin);
+    });
+    map.addEventListener('click', () => setView(true));
+    // Synapse 0.5.11 会在收到 iframe 就绪回执时去掉 hidden，即使地图已经关闭。
+    window.addEventListener('message', event => {
+        if (event.origin === window.location.origin && event.data?.source === 'dsh-synapse' &&
+            event.data.type === 'synapse:map-ready') {
+            overlay.hidden = false;
+            overlay.classList.remove('is-opening');
+        }
+    });
+    const reportReady = () => window.dispatchEvent(new window.MessageEvent('message', {
+        data: { source: 'dsh-synapse', type: 'synapse:map-ready' },
+        origin: window.location.origin, source: frame.contentWindow
+    }));
+    return { dialog, map, overlay, frame, setView, reportReady };
+}
+
+function branchView(document) {
+    return {
+        dialog: document.querySelector('.bl-dsh-switch [data-view="dialog"]'),
+        workbench: document.querySelector('.bl-dsh-switch [data-view="branch-lens"]'),
+        overlay: document.querySelector('.bl-dsh-overlay')
+    };
+}
+
+function assertActiveView(branch, synapse, expected) {
+    const branchOpen = expected === '枝镜';
+    const mapOpen = expected === '会话地图';
+    assert.equal(branch.overlay.hidden, !branchOpen, '枝镜覆盖层显隐');
+    assert.equal(synapse.overlay.hidden, !mapOpen, '会话地图覆盖层显隐');
+    assert.equal(branch.workbench.getAttribute('aria-pressed'), String(branchOpen), '枝镜按下状态');
+    assert.equal(branch.dialog.getAttribute('aria-pressed'), String(!branchOpen), '枝镜对话按下状态');
+    assert.equal(synapse.map.getAttribute('aria-pressed'), String(mapOpen), '会话地图按下状态');
+    assert.equal(synapse.dialog.getAttribute('aria-pressed'), String(!mapOpen), 'Synapse 对话按下状态');
+    assert.equal(synapse.map.classList.contains('active'), mapOpen, '会话地图高亮');
+    assert.equal(synapse.dialog.classList.contains('active'), !mapOpen, 'Synapse 对话高亮');
+}
+
+function shortcut(target, options) {
+    const view = target.ownerDocument?.defaultView ?? target;
+    const event = new view.KeyboardEvent('keydown', {
+        code: 'KeyB', altKey: true, shiftKey: true, bubbles: true, cancelable: true, ...options
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+}
+
 test('浏览器脚本和包清单符合 DSH 客户端加载协议', t => {
     assert.deepEqual(pkg.dsh.client, {
         platform: 'web',
@@ -193,7 +267,7 @@ test('胶囊热重载、避让、复位与卸载清理', async t => {
     assert.equal(workspaces.listeners.size, 0);
 });
 
-test('视图首次展开加载 iframe，切换保留 iframe，展开时同步最新工作区', async t => {
+test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最新工作区', async t => {
     const { entry, window, context, sessions, workspaces } = browser(t);
     const { document } = window;
     const requested = [];
@@ -226,31 +300,131 @@ test('视图首次展开加载 iframe，切换保留 iframe，展开时同步最
     await nextTurn();
     assert.deepEqual(requested, ['/first', '/latest']);
 
-    const other = document.createElement('div');
-    other.innerHTML = '<div class="dsh-synapse-switch"><button data-view="dialog">对话</button></div><section class="dsh-synapse-overlay"></section>';
-    document.body.append(other);
-    const otherDialog = other.querySelector('button');
-    const otherOverlay = other.querySelector('section');
-    otherDialog.addEventListener('click', () => { otherOverlay.hidden = true; });
     hide.click();
-    assert.equal(otherOverlay.hidden, true);
     assert.equal(overlay.hidden, true);
     sessions.set(active('/while-hidden'));
     await nextTurn();
     assert.equal(requested.at(-1), '/latest');
 
-    const shortcut = options => new window.KeyboardEvent('keydown', {
-        code: 'KeyB', altKey: true, shiftKey: true, bubbles: true, ...options
-    });
-    document.querySelector('input').dispatchEvent(shortcut());
-    window.dispatchEvent(shortcut({ isComposing: true }));
+    assert.equal(shortcut(document.querySelector('input')), false);
+    assert.equal(shortcut(window, { isComposing: true }), false);
     assert.equal(overlay.hidden, true);
-    window.dispatchEvent(shortcut());
+    assert.equal(shortcut(window), true);
     assert.equal(overlay.hidden, false);
     assert.equal(overlay.querySelector('iframe'), frame);
     await nextTurn();
     assert.equal(requested.at(-1), '/while-hidden');
-    otherDialog.click();
+    assert.equal(shortcut(window), true);
     assert.equal(overlay.hidden, true);
     assert.equal(overlay.querySelector('iframe'), frame);
+});
+
+for (const method of ['胶囊点击', '宿主 Alt+Shift+B', '会话地图 iframe 内 Alt+Shift+B']) {
+    test(`对话 → 会话地图 → 枝镜 → 对话（${method}）`, t => {
+        const { entry, window, context } = browser(t);
+        const synapse = synapseFixture(window);
+        entry.factory().apply(context);
+        const branch = branchView(window.document);
+        const mapClosed = t.mock.method(synapse.frame.contentWindow, 'postMessage', (message, origin) => {
+            assert.equal(message.type, 'synapse:map-closed');
+            assert.equal(origin, window.location.origin);
+            assert.equal(branch.overlay.hidden, true, '先完成 Synapse 原生退场，再激活枝镜');
+        });
+        assertActiveView(branch, synapse, '对话');
+        synapse.map.click();
+        synapse.reportReady();
+        assertActiveView(branch, synapse, '会话地图');
+        assert.equal(synapse.overlay.classList.contains('is-opening'), false);
+
+        if (method === '胶囊点击') {
+            branch.workbench.click();
+        } else if (method === '宿主 Alt+Shift+B') {
+            synapse.map.focus();
+            assert.equal(shortcut(synapse.map), true);
+        } else {
+            const canvas = synapse.frame.contentDocument.createElement('button');
+            synapse.frame.contentDocument.body.append(canvas);
+            canvas.focus();
+            assert.equal(window.document.activeElement, synapse.frame);
+            assert.equal(shortcut(canvas), true);
+            assert.equal(window.document.activeElement, branch.workbench);
+        }
+        assertActiveView(branch, synapse, '枝镜');
+        assert.equal(mapClosed.mock.callCount(), 1);
+        assert.equal(synapse.overlay.querySelector('iframe'), synapse.frame);
+        const branchFrame = branch.overlay.querySelector('iframe');
+        assert.ok(branchFrame);
+
+        branch.dialog.click();
+        assertActiveView(branch, synapse, '对话');
+        assert.equal(branch.overlay.querySelector('iframe'), branchFrame);
+        assert.equal(mapClosed.mock.callCount(), 1);
+    });
+}
+
+test('对话 → 枝镜 → 会话地图 → 对话，再用两枚对话按钮跨插件退场', t => {
+    const { entry, window, context } = browser(t);
+    entry.factory().apply(context);
+    const synapse = synapseFixture(window);
+    const branch = branchView(window.document);
+    branch.workbench.click();
+    assertActiveView(branch, synapse, '枝镜');
+    const branchFrame = branch.overlay.querySelector('iframe');
+    synapse.map.focus();
+    synapse.map.click();
+    assertActiveView(branch, synapse, '会话地图');
+    assert.equal(window.document.activeElement, synapse.map);
+    synapse.dialog.click();
+    assertActiveView(branch, synapse, '对话');
+
+    branch.workbench.click();
+    synapse.dialog.click();
+    assertActiveView(branch, synapse, '对话');
+    synapse.map.click();
+    branch.dialog.click();
+    assertActiveView(branch, synapse, '对话');
+    assert.equal(branch.overlay.querySelector('iframe'), branchFrame);
+    assert.equal(synapse.overlay.querySelector('iframe'), synapse.frame);
+});
+
+test('快速交替切换后保留最后一次选择，迟到的地图就绪回执不会重新展开', async t => {
+    const { entry, window, context } = browser(t);
+    const synapse = synapseFixture(window);
+    entry.factory().apply(context);
+    const branch = branchView(window.document);
+    for (let i = 0; i < 3; i++) {
+        synapse.map.click();
+        assertActiveView(branch, synapse, '会话地图');
+        branch.workbench.click();
+        assertActiveView(branch, synapse, '枝镜');
+    }
+    synapse.reportReady();
+    await Promise.resolve();
+    assertActiveView(branch, synapse, '枝镜');
+    branch.dialog.click();
+    synapse.reportReady();
+    await Promise.resolve();
+    assertActiveView(branch, synapse, '对话');
+});
+
+test('Synapse 在没有点击的情况下去掉 hidden，枝镜在下一帧前自动退场', async t => {
+    const { entry, window, context } = browser(t);
+    entry.factory().apply(context);
+    const synapse = synapseFixture(window);
+    const branch = branchView(window.document);
+    branch.workbench.click();
+    const branchFrame = branch.overlay.querySelector('iframe');
+
+    synapse.overlay.removeAttribute('hidden');
+    await Promise.resolve();
+    assert.equal(branch.overlay.hidden, true);
+    assert.equal(branch.workbench.getAttribute('aria-pressed'), 'false');
+    assert.equal(synapse.overlay.hidden, false);
+    synapse.dialog.click();
+    branch.workbench.click();
+    synapse.setView(true);
+    await Promise.resolve();
+    assertActiveView(branch, synapse, '会话地图');
+    assert.equal(branch.overlay.querySelector('iframe'), branchFrame);
+    assert.equal(synapse.overlay.querySelector('iframe'), synapse.frame);
 });

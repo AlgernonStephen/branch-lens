@@ -14,6 +14,8 @@ export interface WorkbenchContext {
 }
 
 const synapseSwitch = '.dsh-synapse-switch';
+const synapseOverlay = '.dsh-synapse-overlay';
+const visibleSynapseOverlay = `${synapseOverlay}:not([hidden])`;
 const disposeEvent = 'bl-dsh-dispose';
 const styleText = `
     .bl-dsh-switch {
@@ -162,6 +164,7 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     }, { signal });
 
     let frame: HTMLIFrameElement | undefined;
+    let dismissingSynapse = false;
     let desiredPath: string | undefined;
     let revision = 0;
     let syncing = Promise.resolve();
@@ -192,18 +195,32 @@ export function mountWorkbench(ctx: WorkbenchContext) {
             frame = document.createElement('iframe');
             frame.title = '枝镜 · BranchLens';
             frame.src = 'branch-lens/?host=harness-page';
-            frame.addEventListener('load', () => {
-                frame?.contentDocument?.defaultView?.addEventListener('keydown', onShortcut, { signal });
-            }, { signal });
+            frame.addEventListener('load', () => bindFrameShortcut(frame), { signal });
             overlay.append(frame);
         }
         syncWorkspace(true);
     }
+    function dismissSynapse() {
+        dismissingSynapse = true;
+        try {
+            document.querySelector<HTMLButtonElement>(`${synapseSwitch} [data-view="dialog"]`)?.click();
+        } finally {
+            dismissingSynapse = false;
+        }
+    }
+    function openWorkbench() {
+        const synapse = document.querySelector(visibleSynapseOverlay);
+        const focusedInSynapse = synapse?.contains(document.activeElement);
+        if (synapse) dismissSynapse();
+        setView(true);
+        if (focusedInSynapse) workbench.focus({ preventScroll: true });
+    }
     function showDialog() {
         setView(false);
-        if (document.querySelector('.dsh-synapse-overlay:not([hidden])')) {
-            document.querySelector<HTMLButtonElement>(`${synapseSwitch} [data-view="dialog"]`)?.click();
-        }
+        if (document.querySelector(visibleSynapseOverlay)) dismissSynapse();
+    }
+    function bindFrameShortcut(iframe: HTMLIFrameElement | null | undefined) {
+        iframe?.contentDocument?.defaultView?.addEventListener('keydown', onShortcut, { signal });
     }
     function onShortcut(event: KeyboardEvent) {
         const target = event.target as Element | null;
@@ -211,21 +228,36 @@ export function mountWorkbench(ctx: WorkbenchContext) {
             !event.altKey || !event.shiftKey || event.code !== 'KeyB' ||
             target?.closest?.('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])')) return;
         event.preventDefault();
-        if (overlay.hidden) setView(true);
+        if (overlay.hidden) openWorkbench();
         else showDialog();
     }
 
     const unsubscribeSessions = ctx.sessions.list.subscribe(() => syncWorkspace());
     const unsubscribeWorkspaces = ctx.workspaces.list.subscribe(() => syncWorkspace());
     dialog.addEventListener('click', showDialog, { signal });
-    workbench.addEventListener('click', () => setView(true), { signal });
+    workbench.addEventListener('click', openWorkbench, { signal });
     window.addEventListener('keydown', onShortcut, { signal });
     window.addEventListener('resize', scheduleLayout, { signal });
     document.addEventListener('click', event => {
-        if ((event.target as Element).closest?.(synapseSwitch)) setView(false);
+        if (!dismissingSynapse && !overlay.hidden && (event.target as Element).closest?.(synapseSwitch)) setView(false);
+    }, { signal, capture: true });
+    // Synapse 打开地图后会把键盘焦点移进同源 iframe。
+    document.addEventListener('load', ({ target }) => {
+        if (target instanceof HTMLIFrameElement && target.closest(synapseOverlay)) bindFrameShortcut(target);
+    }, { signal, capture: true });
+    bindFrameShortcut(document.querySelector<HTMLIFrameElement>(`${synapseOverlay} iframe`));
+    window.addEventListener('message', event => {
+        if (event.origin !== window.location.origin || event.data?.source !== 'dsh-synapse' ||
+            event.data.type !== 'synapse:map-ready') return;
+        const closedFrame = document.querySelector<HTMLIFrameElement>(`${synapseOverlay}[hidden] iframe`);
+        if (!closedFrame || event.source !== closedFrame.contentWindow) return;
+        // 地图打开时会立即移除 hidden。关闭后迟到的就绪回执会被 0.5.11 当成重新展开。
+        event.stopImmediatePropagation();
+        dismissSynapse();
     }, { signal, capture: true });
 
     const observer = new MutationObserver(records => {
+        if (!overlay.hidden && document.querySelector(visibleSynapseOverlay)) setView(false);
         const isSynapse = (node: Node) => node instanceof Element &&
             (node.matches(synapseSwitch) || node.querySelector(synapseSwitch) !== null);
         if (records.some(record => record.type === 'childList'
