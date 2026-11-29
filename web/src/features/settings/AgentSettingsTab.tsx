@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { api } from '../../api';
 import { useTaskStore } from '../../stores';
@@ -61,12 +61,27 @@ export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettings
     const [sessionsError, setSessionsError] = useState<string | null>(null);
     const [refreshNonce, setRefreshNonce] = useState(0);
     const [copiedInstallCmd, setCopiedInstallCmd] = useState(false);
+    const copiedTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      return () => {
+        if (copiedTimerRef.current !== null) {
+          window.clearTimeout(copiedTimerRef.current);
+        }
+      };
+    }, []);
 
     const handleCopyInstallCmd = async () => {
       const ok = await copyText(CODEX_INSTALL_CMD);
       if (ok) {
         setCopiedInstallCmd(true);
-        window.setTimeout(() => setCopiedInstallCmd(false), 1800);
+        if (copiedTimerRef.current !== null) {
+          window.clearTimeout(copiedTimerRef.current);
+        }
+        copiedTimerRef.current = window.setTimeout(() => {
+          copiedTimerRef.current = null;
+          setCopiedInstallCmd(false);
+        }, 1800);
       }
     };
 

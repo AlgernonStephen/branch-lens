@@ -106,9 +106,9 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
     };
   }, [result, manualRegions]);
 
-  // 进入卷帘或验收只读态时自动退出手动拉框，避免与卷帘拖杆冲突
+  // 进入卷帘、热力图或验收只读态时自动退出手动拉框，避免拖杆冲突或无红框层不可见
   useEffect(() => {
-    if (subMode === 'slider' || verificationOverlay) {
+    if (subMode === 'slider' || subMode === 'heatmap' || verificationOverlay) {
       setDrawMode(false);
     }
   }, [subMode, verificationOverlay]);

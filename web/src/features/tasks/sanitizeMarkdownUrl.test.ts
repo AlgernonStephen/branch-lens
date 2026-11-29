@@ -16,6 +16,10 @@ describe('BL-P2-01 sanitizeMarkdownUrl 安全协议校验', () => {
     expect(sanitizeMarkdownUrl('//evil.example/phish')).toBe('');
     expect(sanitizeMarkdownUrl('///evil.example/phish')).toBe('');
     expect(sanitizeMarkdownUrl('/\\evil.example/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/\t/evil.example/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/\n/evil.example/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/\r/evil.example/phish')).toBe('');
+    expect(sanitizeMarkdownUrl('/\t\\evil.example/phish')).toBe('');
     expect(sanitizeMarkdownUrl('javascript:alert(1)')).toBe('');
     expect(sanitizeMarkdownUrl('java\tscript:alert(1)')).toBe('');
     expect(sanitizeMarkdownUrl('vbscript:msgbox(1)')).toBe('');

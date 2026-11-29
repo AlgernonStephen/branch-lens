@@ -1,4 +1,4 @@
-import React, { useEffect, useState, type RefObject } from 'react';
+import React, { useEffect, useRef, useState, type RefObject } from 'react';
 import { resolveApiUrl } from '../../api';
 import type { AnnotationResult, BoundingBox, BranchNode } from '../../types';
 import { RegionOverlay, type VerificationOverlayConfig } from './RegionOverlay';
@@ -75,58 +75,71 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
   onBackToTree,
 }) => {
   const [dragBox, setDragBox] = useState<DragBoxState | null>(null);
+  const dragBoxRef = useRef<DragBoxState | null>(null);
+  const isDragging = dragBox !== null;
   const canDraw = Boolean(
-    drawMode && result && effectiveMode !== 'slider' && !verificationOverlay && onCreateManualRegion,
+    drawMode &&
+      result &&
+      effectiveMode !== 'slider' &&
+      effectiveMode !== 'heatmap' &&
+      !verificationOverlay &&
+      onCreateManualRegion,
   );
 
   useEffect(() => {
     if (!canDraw) {
+      dragBoxRef.current = null;
       setDragBox(null);
     }
   }, [canDraw]);
 
   useEffect(() => {
-    if (!dragBox || !result || !onCreateManualRegion) return;
+    if (!isDragging || !result || !onCreateManualRegion) return;
 
     const handleMove = (e: MouseEvent) => {
+      const current = dragBoxRef.current;
       const rect = stageRef.current?.getBoundingClientRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      if (!current || !rect || rect.width <= 0 || rect.height <= 0) return;
       const curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
       const curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-      setDragBox((prev) =>
-        prev ? { ...prev, curX, curY, width: rect.width, height: rect.height } : null,
-      );
+      const next: DragBoxState = { ...current, curX, curY, width: rect.width, height: rect.height };
+      dragBoxRef.current = next;
+      setDragBox(next);
     };
 
     const handleUp = (e: MouseEvent) => {
+      const current = dragBoxRef.current;
+      dragBoxRef.current = null;
+      setDragBox(null);
+      if (!current) return;
       const rect = stageRef.current?.getBoundingClientRect();
-      const stageW = rect && rect.width > 0 ? rect.width : dragBox.width;
-      const stageH = rect && rect.height > 0 ? rect.height : dragBox.height;
+      const stageW = rect && rect.width > 0 ? rect.width : current.width;
+      const stageH = rect && rect.height > 0 ? rect.height : current.height;
       const endX =
         rect && rect.width > 0
           ? Math.max(0, Math.min(rect.width, e.clientX - rect.left))
-          : dragBox.curX;
+          : current.curX;
       const endY =
         rect && rect.height > 0
           ? Math.max(0, Math.min(rect.height, e.clientY - rect.top))
-          : dragBox.curY;
-      const dx = Math.abs(endX - dragBox.startX);
-      const dy = Math.abs(endY - dragBox.startY);
-      setDragBox(null);
+          : current.curY;
+      const dx = Math.abs(endX - current.startX);
+      const dy = Math.abs(endY - current.startY);
 
       // 过滤 < 8px 的误触微拖
       if (dx < 8 || dy < 8 || stageW <= 0 || stageH <= 0) return;
 
-      const minX = Math.min(dragBox.startX, endX);
-      const minY = Math.min(dragBox.startY, endY);
+      const minX = Math.min(current.startX, endX);
+      const minY = Math.min(current.startY, endY);
       const normBox: BoundingBox = {
         x: clamp01(minX / stageW),
         y: clamp01(minY / stageH),
         width: clamp01(dx / stageW),
         height: clamp01(dy / stageH),
       };
-      const baseW = result.viewport?.width || result.imageSize.width || 1280;
-      const baseH = result.viewport?.height || result.imageSize.height || 800;
+      // 与 PNG 截图实际像素坐标系（imageSize）对齐，确保后端 cropRegionPng 与视觉验收零偏移
+      const baseW = result.imageSize.width || result.viewport?.width || 1280;
+      const baseH = result.imageSize.height || result.viewport?.height || 800;
       const box: BoundingBox = {
         x: Math.round(normBox.x * baseW),
         y: Math.round(normBox.y * baseH),
@@ -142,7 +155,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
     };
-  }, [dragBox, result, stageRef, onCreateManualRegion]);
+  }, [isDragging, result, stageRef, onCreateManualRegion]);
 
   const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!canDraw || e.button !== 0) return;
@@ -151,14 +164,16 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
     e.preventDefault();
     const startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
     const startY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-    setDragBox({
+    const initial: DragBoxState = {
       startX,
       startY,
       curX: startX,
       curY: startY,
       width: rect.width,
       height: rect.height,
-    });
+    };
+    dragBoxRef.current = initial;
+    setDragBox(initial);
   };
 
   const previewStyle =

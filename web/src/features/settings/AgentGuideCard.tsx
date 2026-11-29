@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Check, Copy } from 'lucide-react';
 import { useUiStore } from '../../stores';
 import { copyText } from '../../ui/clipboard';
@@ -7,12 +7,27 @@ import { AGENT_INTEGRATION_GUIDE_MARKDOWN } from './presets';
 export const AgentGuideCard: React.FC = () => {
   const pushToast = useUiStore((s) => s.pushToast);
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyGuide = async () => {
     const ok = await copyText(AGENT_INTEGRATION_GUIDE_MARKDOWN);
     if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 2000);
       pushToast({
         tone: 'success',
         title: '已复制 Agent 联动规范',

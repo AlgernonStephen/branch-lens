@@ -27,12 +27,27 @@ export const CodexStatusPill: React.FC<CodexStatusPillProps> = ({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyInstallCmd = async () => {
     const ok = await copyText(CODEX_INSTALL_CMD);
     if (ok) {
       setCopiedCmd(true);
-      window.setTimeout(() => setCopiedCmd(false), 1800);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedCmd(false);
+      }, 1800);
     }
   };
 
