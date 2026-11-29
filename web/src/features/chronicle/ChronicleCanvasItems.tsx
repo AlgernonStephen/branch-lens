@@ -135,11 +135,33 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
     }
 
     const originText = formatOriginBadgeText(node.origin);
-    const primaryDescText = recordedReq
-      ? reqMeta?.userPrompt?.trim() || node.requirementOrigin
-      : node.summary?.trim() || node.title;
-    const previewDescText = sanitizeChroniclePreviewText(primaryDescText) || primaryDescText.trim();
-    const isAiSummary = !recordedReq && node.origin.kind === 'ai-synthesis';
+    const hasPromptTitle =
+      recordedReq && Boolean(reqMeta) && node.origin.conversationSource !== 'git-inferred';
+    const cleanSubtitle = node.subtitle?.trim() || '';
+    const fullPromptText = reqMeta?.userPrompt?.trim() || node.requirementOrigin?.trim() || node.title;
+    const displayTitle = hasPromptTitle
+      ? sanitizeChroniclePreviewText(node.title) || node.title
+      : node.title;
+    const primaryDescText = hasPromptTitle
+      ? node.summary?.trim() || reqMeta?.outcomeSummary?.trim() || ''
+      : recordedReq
+        ? reqMeta?.userPrompt?.trim() || node.requirementOrigin
+        : node.summary?.trim() || node.title;
+    const previewDescText = primaryDescText
+      ? sanitizeChroniclePreviewText(primaryDescText) || primaryDescText.trim()
+      : '';
+    const isAiSummary = node.origin.kind === 'ai-synthesis' && (!recordedReq || hasPromptTitle);
+    const descTone = hasPromptTitle
+      ? isAiSummary
+        ? 'ai'
+        : 'summary'
+      : recordedReq
+        ? 'origin'
+        : isAiSummary
+          ? 'ai'
+          : 'summary';
+    const descPrefix =
+      descTone === 'origin' ? '由来 · ' : descTone === 'ai' ? 'AI 解读 · ' : '改动 · ';
     const absorbedCount = branchMeta?.absorbedTrunkCommits ?? 0;
     const reqPrimaryRef = reqMeta?.linkedRefs?.[0] || node.ref;
     const reqExtraRefsCount =
@@ -173,7 +195,11 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
           height: `${SWIMLANE_NODE_H}px`,
         }}
       >
-        <div className="bl-ch-node-card-inner">
+        <div
+          className="bl-ch-node-card-inner"
+          data-has-prompt-title={hasPromptTitle ? 'true' : undefined}
+          data-has-subtitle={cleanSubtitle ? 'true' : undefined}
+        >
           {/* 行 1：轻元信息（轮次号 + 来源）+ 旧提交告警 + 极简色点状态 */}
           <div className="bl-ch-card-row1 flex items-center justify-between gap-1.5 w-full min-w-0 shrink-0">
             <div className="bl-ch-card-meta-line flex items-center min-w-0 flex-1">
@@ -226,11 +252,28 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
             </div>
           </div>
 
-          {/* 行 2：主标题 + 单行等宽 Git 坐标与提交数 */}
-          <div className="w-full min-w-0 text-left">
-            <div className="bl-ch-node-title truncate" title={node.title}>
-              {node.title}
+          {/* 行 2：主标题（对话节点 2 行用户原话 / 其他 1 行）+ 可选副标题（「做了 · 具体改动」）+ 单行等宽 Git 坐标 */}
+          <div className="w-full min-w-0 text-left shrink-0">
+            <div
+              className={
+                hasPromptTitle
+                  ? 'bl-ch-node-title bl-ch-node-title-prompt'
+                  : 'bl-ch-node-title truncate'
+              }
+              title={hasPromptTitle ? fullPromptText : node.title}
+            >
+              {displayTitle}
             </div>
+            {cleanSubtitle && (
+              <div
+                className="bl-ch-node-subtitle truncate"
+                data-testid="chronicle-node-subtitle"
+                title={cleanSubtitle}
+              >
+                <span className="bl-ch-subtitle-prefix">做了 · </span>
+                <span>{cleanSubtitle}</span>
+              </div>
+            )}
             <div className="bl-ch-node-ref mono flex items-center min-w-0">
               <span className="truncate">
                 {reqMeta ? reqPrimaryRef : node.ref}
@@ -286,19 +329,22 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
             </div>
           </div>
 
-          {/* 行 3：去 Markdown 噪声的两行清爽正文 + 极轻行内前缀 */}
-          <p className="bl-ch-node-origin" title={previewDescText}>
-            <span
-              className="bl-ch-origin-prefix-inline"
-              data-tone={recordedReq ? 'origin' : isAiSummary ? 'ai' : 'summary'}
+          {/* 行 3：去 Markdown 噪声的清爽正文 + 极轻行内前缀（对话节点展示 summary 绝不重复原话；含副标题时优雅单行防裁切底栏） */}
+          {previewDescText && (
+            <p
+              className="bl-ch-node-origin min-h-0"
+              data-single-line={hasPromptTitle && cleanSubtitle ? 'true' : undefined}
+              title={previewDescText}
             >
-              {recordedReq ? '由来 · ' : isAiSummary ? 'AI 解读 · ' : '改动 · '}
-            </span>
-            <span>{previewDescText}</span>
-          </p>
+              <span className="bl-ch-origin-prefix-inline" data-tone={descTone}>
+                {descPrefix}
+              </span>
+              <span>{previewDescText}</span>
+            </p>
+          )}
 
           {/* 行 4：极简底栏（无框影响分类 + 文件数/吸收主干提交）+ hover/focus-within 渐进清晰快捷按钮 + 日期 */}
-          <div className="flex items-center justify-between gap-1.5 w-full mt-auto pt-1 text-[11px]">
+          <div className="flex items-center justify-between gap-1.5 w-full mt-auto pt-1 text-[11px] shrink-0">
             <div className="bl-ch-card-foot-meta flex items-center min-w-0">
               <span className="bl-ch-impact bl-ch-impact-plain shrink-0" data-impact={impactMeta.tone}>
                 {impactMeta.label}

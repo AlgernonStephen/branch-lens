@@ -14,7 +14,6 @@ import {
   SWIMLANE_LEFT_RAIL,
   SWIMLANE_NODE_H,
   SWIMLANE_NODE_W,
-  SWIMLANE_PHASE_HEADER_H,
   computeConnectedLineage,
   computeSwimlaneLayout,
   type ChronicleFilters,
@@ -53,6 +52,8 @@ export interface ChronicleSwimlaneGraphProps {
   searchMatchIds?: ReadonlySet<string>;
   /** Optional active DSH conversation sessionId (REQ-027 Sub-item D focus priority). */
   activeDshSessionId?: string | null;
+  /** Whether to display human-readable phase/day summaries under each phase banner (REQ-036, default true). */
+  showPhaseSummary?: boolean;
   onSelectNode: (nodeId: string) => void;
   onFocusNode?: (nodeId: string | null) => void;
   onToggleCollapseBranch?: (nodeId: string) => void;
@@ -226,6 +227,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
     canvasHandleRef,
     searchMatchIds,
     activeDshSessionId = null,
+    showPhaseSummary = true,
     onSelectNode,
     onFocusNode,
     onToggleCollapseBranch,
@@ -274,6 +276,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
           collapsedBranchIds,
           lockedPositions,
           trunkFold,
+          showPhaseSummary,
         }),
       [
         phases,
@@ -287,6 +290,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
         collapsedBranchIds,
         lockedPositions,
         trunkFold,
+        showPhaseSummary,
       ],
     );
 
@@ -309,7 +313,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
       // BL-P2-17: Include the left swimlane rail (0..SWIMLANE_LEFT_RAIL) & phase header top
       // so fitAll never clips the leftmost `main` / `01` / `02` lane labels.
       if (layout.nodes.length > 0) {
-        let maxBottom = SWIMLANE_PHASE_HEADER_H + 20 + SWIMLANE_NODE_H;
+        let maxBottom = layout.phaseHeaderHeight + 20 + SWIMLANE_NODE_H;
         for (const ln of layout.nodes) {
           maxBottom = Math.max(maxBottom, ln.y + SWIMLANE_NODE_H);
         }
@@ -321,7 +325,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
         });
       }
       return rects;
-    }, [layout.collapsedSegments, layout.nodes]);
+    }, [layout.collapsedSegments, layout.nodes, layout.phaseHeaderHeight]);
 
     const recentFocusNodeId = useMemo(() => {
       if (layout.nodes.length === 0) return null;
@@ -394,6 +398,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
       fitExtraRects,
       recentFocusNodeId,
       selectedNodeId,
+      phaseHeaderHeight: layout.phaseHeaderHeight,
       onPersistCamera,
       onCommitCardDrag,
     });
@@ -469,6 +474,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
         >
           <ChronicleCanvasContent
             layout={layout}
+            showPhaseSummary={showPhaseSummary}
             selectedNodeId={selectedNodeId}
             latestNodeId={recentFocusNodeId}
             focusedNodeId={focusedNodeId}

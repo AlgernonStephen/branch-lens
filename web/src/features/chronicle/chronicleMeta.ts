@@ -234,6 +234,7 @@ export const SWIMLANE_COL_GAP = 52;
 export const SWIMLANE_ROW_GAP = 28;
 export const SWIMLANE_LEFT_RAIL = 114;
 export const SWIMLANE_PHASE_HEADER_H = 70;
+export const SWIMLANE_PHASE_HEADER_SUMMARY_H = 108;
 export const SWIMLANE_PHASE_PAD_X = 20;
 export const SWIMLANE_PHASE_GAP = 18;
 export const SWIMLANE_PAD_BOTTOM = 28;
@@ -291,11 +292,15 @@ export interface SwimlaneLayoutOptions {
   lockedPositions?: Readonly<Record<string, Point>>;
   /** Optional precomputed trunk collapse result shared with toolbar summary to avoid duplicate computation. */
   trunkFold?: TrunkCollapseResult;
+  /** Whether to expand phase headers to display human-readable phase/day summaries (REQ-036, default true). */
+  showPhaseSummary?: boolean;
 }
 
 export interface SwimlaneLayout {
   width: number;
   height: number;
+  /** Single source of truth for the vertical band header height (compact 70px or summary-expanded 108px). */
+  phaseHeaderHeight: number;
   laneCount: number;
   laneLabels: string[];
   /** True when Lane 0 (`主干 · baseBranch`) has visible nodes or collapsed trunk segments; false when compacted away. */
@@ -338,6 +343,7 @@ export function computeSwimlaneLayout(
     return {
       width: 640,
       height: 260,
+      phaseHeaderHeight: SWIMLANE_PHASE_HEADER_H,
       laneCount: 1,
       laneLabels: [`主干 · ${baseBranch}`],
       hasTrunkLane: true,
@@ -608,6 +614,13 @@ export function computeSwimlaneLayout(
   const laneShift = compactEmptyTrunk ? minVisibleLane : 0;
   const hasTrunkLane = !compactEmptyTrunk;
 
+  const showPhaseSummary = options.showPhaseSummary !== false;
+  const hasAnyPhaseSummary =
+    showPhaseSummary && phaseBands.some((band) => Boolean(band.phase.summary?.trim()));
+  const phaseHeaderHeight = hasAnyPhaseSummary
+    ? SWIMLANE_PHASE_HEADER_SUMMARY_H
+    : SWIMLANE_PHASE_HEADER_H;
+
   // 4. Place nodes with RegionIndex collision resolution + locked user positions.
   //    When empty Lane 0 is compacted away, place only visible items so hidden Lane 0 nodes
   //    never collide with the compacted top iteration row.
@@ -618,7 +631,7 @@ export function computeSwimlaneLayout(
       const effectiveLane = compactEmptyTrunk ? Math.max(0, rawLane - laneShift) : rawLane;
       const x = colX.get(col) ?? SWIMLANE_LEFT_RAIL;
       const y =
-        SWIMLANE_PHASE_HEADER_H + 20 + effectiveLane * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
+        phaseHeaderHeight + 20 + effectiveLane * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
       return {
         id: node.id,
         node,
@@ -638,7 +651,7 @@ export function computeSwimlaneLayout(
     width: SWIMLANE_NODE_W,
     height: SWIMLANE_NODE_H,
     gapY: SWIMLANE_ROW_GAP,
-    minY: SWIMLANE_PHASE_HEADER_H + 20,
+    minY: phaseHeaderHeight + 20,
   });
   const placedById = new Map(placed.map((item) => [item.id, item]));
 
@@ -653,7 +666,7 @@ export function computeSwimlaneLayout(
 
   let maxRight = currentX + 12;
   let maxBottom =
-    SWIMLANE_PHASE_HEADER_H +
+    phaseHeaderHeight +
     20 +
     (effectiveMaxLane + 1) * SWIMLANE_NODE_H +
     Math.max(0, effectiveMaxLane) * SWIMLANE_ROW_GAP +
@@ -769,6 +782,7 @@ export function computeSwimlaneLayout(
   return {
     width: Math.max(760, maxRight),
     height: maxBottom,
+    phaseHeaderHeight,
     laneCount,
     laneLabels,
     hasTrunkLane,

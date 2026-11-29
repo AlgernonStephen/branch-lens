@@ -233,6 +233,9 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
   const recordedReq = hasRecordedNodeRequirement(node);
   const branchMeta = node.branchMeta;
   const reqMeta = node.requirementMeta;
+  const hasPromptTitle =
+    recordedReq && Boolean(reqMeta) && node.origin.conversationSource !== 'git-inferred';
+  const cleanSubtitle = node.subtitle?.trim() || '';
   const showRawTitle = Boolean(node.rawTitle && node.rawTitle.trim() && node.rawTitle.trim() !== node.title.trim());
   const fullRequirementText = reqMeta?.userPrompt?.trim() || node.requirementOrigin || '';
   const requirementLineCount = fullRequirementText ? fullRequirementText.split(/\r?\n/).length : 0;
@@ -426,9 +429,22 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
               {impactMeta.label}
             </span>
           </div>
-          <h2 className="bl-ch-drawer-title" title={node.title}>
+          <h2
+            className="bl-ch-drawer-title"
+            title={hasPromptTitle ? fullRequirementText || node.title : node.title}
+          >
             {node.title}
           </h2>
+          {cleanSubtitle && (
+            <p
+              className="bl-ch-drawer-subtitle truncate"
+              data-testid="chronicle-drawer-subtitle"
+              title={cleanSubtitle}
+            >
+              <span className="bl-ch-subtitle-prefix">做了 · </span>
+              <span>{cleanSubtitle}</span>
+            </p>
+          )}
           <div className="bl-ch-drawer-submeta mono truncate">
             {phase && (
               <>

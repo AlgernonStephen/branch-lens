@@ -14,6 +14,7 @@ interface ChronicleTimelineViewProps {
   phases: ChroniclePhase[];
   nodes: ChronicleNode[];
   selectedNodeId: string | null;
+  showPhaseSummary?: boolean;
   onSelectNode: (nodeId: string) => void;
 }
 
@@ -21,6 +22,7 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
   phases,
   nodes,
   selectedNodeId,
+  showPhaseSummary = true,
   onSelectNode,
 }) => {
   const orderedPhases = [...phases].sort((a, b) => a.order - b.order);
@@ -82,9 +84,13 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
                     阶段目标：{phase.goal}
                   </p>
                 )}
-                {phase.summary && (
-                  <p className="text-[12px] leading-relaxed mt-1" style={{ color: 'var(--muted)' }}>
-                    {phase.summary}
+                {showPhaseSummary && phase.summary?.trim() && (
+                  <p
+                    className="bl-ch-tl-phase-summary mt-1.5"
+                    data-testid="chronicle-phase-summary"
+                  >
+                    <span className="bl-ch-phase-summary-spark" aria-hidden="true">✦</span>
+                    <span>{phase.summary.trim()}</span>
                   </p>
                 )}
               </header>
@@ -98,6 +104,13 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
                   const recordedReq = hasRecordedNodeRequirement(node);
                   const branchMeta = node.branchMeta;
                   const reqMeta = node.requirementMeta;
+                  const hasPromptTitle =
+                    recordedReq &&
+                    Boolean(reqMeta) &&
+                    node.origin.conversationSource !== 'git-inferred';
+                  const cleanSubtitle = node.subtitle?.trim() || '';
+                  const fullPromptText =
+                    reqMeta?.userPrompt?.trim() || node.requirementOrigin?.trim() || node.title;
                   const hasDistinctRawTitle = Boolean(
                     node.rawTitle && node.rawTitle.trim() && node.rawTitle.trim() !== node.title.trim(),
                   );
@@ -146,8 +159,14 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
 
                         <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
                           <h3
-                            className="text-[14.5px] font-semibold"
-                            title={hasDistinctRawTitle ? `原始标题：${node.rawTitle}` : node.title}
+                            className="text-[14.5px] font-semibold leading-snug"
+                            title={
+                              hasPromptTitle
+                                ? fullPromptText
+                                : hasDistinctRawTitle
+                                  ? `原始标题：${node.rawTitle}`
+                                  : node.title
+                            }
                           >
                             {node.title}
                           </h3>
@@ -165,7 +184,18 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
                           </span>
                         </div>
 
-                        {recordedReq && (
+                        {cleanSubtitle && (
+                          <p
+                            className="bl-ch-tl-subtitle mt-1"
+                            data-testid="chronicle-timeline-subtitle"
+                            title={cleanSubtitle}
+                          >
+                            <span className="bl-ch-subtitle-prefix">做了 · </span>
+                            <span>{cleanSubtitle}</span>
+                          </p>
+                        )}
+
+                        {recordedReq && !hasPromptTitle && (
                           <div className="bl-ch-tl-origin mt-2">
                             <span className="bl-ch-origin-prefix">需求由来</span>
                             <span>{reqMeta?.userPrompt?.trim() || node.requirementOrigin}</span>

@@ -80,6 +80,8 @@ export interface UseCanvasCameraOptions {
   /** Optional preferred recent active node (e.g. working tree / latest node) for large-graph initial landing & centerCurrent. */
   recentFocusNodeId?: string | null;
   selectedNodeId: string | null;
+  /** Single source of truth for dynamic phase header height (used to align sticky lane rail pills). */
+  phaseHeaderHeight?: number;
   onPersistCamera: (camera: CameraState, initialized?: boolean) => void;
   onCommitCardDrag: (nodeId: string, position: Point) => void;
 }
@@ -133,6 +135,7 @@ export function useCanvasCamera({
   fitExtraRects = [],
   recentFocusNodeId = null,
   selectedNodeId,
+  phaseHeaderHeight = SWIMLANE_PHASE_HEADER_H,
   onPersistCamera,
   onCommitCardDrag,
 }: UseCanvasCameraOptions): UseCanvasCameraReturn {
@@ -144,6 +147,7 @@ export function useCanvasCamera({
   const fitExtraRectsRef = useRef(fitExtraRects);
   const recentFocusNodeIdRef = useRef(recentFocusNodeId);
   const selectedIdRef = useRef(selectedNodeId);
+  const phaseHeaderHeightRef = useRef(phaseHeaderHeight);
   const onPersistCameraRef = useRef(onPersistCamera);
   const onCommitCardDragRef = useRef(onCommitCardDrag);
   const spacePanRef = useRef(false);
@@ -191,6 +195,7 @@ export function useCanvasCamera({
   fitExtraRectsRef.current = fitExtraRects;
   recentFocusNodeIdRef.current = recentFocusNodeId;
   selectedIdRef.current = selectedNodeId;
+  phaseHeaderHeightRef.current = phaseHeaderHeight;
   onPersistCameraRef.current = onPersistCamera;
   onCommitCardDragRef.current = onCommitCardDrag;
 
@@ -223,13 +228,14 @@ export function useCanvasCamera({
         );
       }
 
+      const vpSize = viewportSizeRef.current;
+      const showSticky =
+        cam.zoom >= OVERVIEW_ZOOM &&
+        vpSize.width >= 560 &&
+        cam.x < -(SWIMLANE_LEFT_RAIL - 36) * cam.zoom;
+
       const stickyRail = stickyRailRef?.current;
       if (stickyRail) {
-        const vpSize = viewportSizeRef.current;
-        const showSticky =
-          cam.zoom >= OVERVIEW_ZOOM &&
-          vpSize.width >= 560 &&
-          cam.x < -(SWIMLANE_LEFT_RAIL - 36) * cam.zoom;
         const visStr = showSticky ? 'true' : 'false';
         stickyRail.setAttribute('data-visible', visStr);
         viewportRef.current?.setAttribute('data-sticky-rail', visStr);
@@ -242,7 +248,7 @@ export function useCanvasCamera({
             const idxAttr = pill.getAttribute('data-lane-index');
             const idx = idxAttr !== null ? Number(idxAttr) : i;
             const worldCenterY =
-              SWIMLANE_PHASE_HEADER_H +
+              phaseHeaderHeightRef.current +
               20 +
               idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) +
               SWIMLANE_NODE_H / 2;
@@ -250,6 +256,35 @@ export function useCanvasCamera({
             const inBounds = screenY >= minY && screenY <= maxY;
             pill.setAttribute('data-in-bounds', inBounds ? 'true' : 'false');
             pill.style.transform = `translate3d(0, ${Math.round(screenY - 12)}px, 0)`;
+          }
+        }
+      }
+
+      // REQ-036：宽阶段/宽日期横幅内标题与「✦ AI 总结」水平 60fps GPU 跟随，零 React 重渲染
+      if (stage) {
+        const stickyHeaders = stage.getElementsByClassName('bl-ch-phase-head-inner');
+        if (stickyHeaders.length > 0) {
+          const PHASE_PAD_X = 14;
+          const MAX_PHASE_INNER_W = 720;
+          const safeZoom = Math.max(0.2, cam.zoom);
+          const safeScreenLeft = showSticky ? SWIMLANE_LEFT_RAIL + 16 : 16;
+          const safeScreenRight = Math.max(safeScreenLeft + 180, vpSize.width - 16);
+          const safeWorldW = (safeScreenRight - safeScreenLeft) / safeZoom;
+          const desiredWorldLeft = (safeScreenLeft - cam.x) / safeZoom;
+          for (let i = 0; i < stickyHeaders.length; i += 1) {
+            const inner = stickyHeaders[i] as HTMLElement;
+            const bandX = Number(inner.getAttribute('data-band-x'));
+            const bandW = Number(inner.getAttribute('data-band-w'));
+            if (!Number.isFinite(bandX) || !Number.isFinite(bandW)) continue;
+            const availableBandW = Math.max(0, bandW - PHASE_PAD_X * 2);
+            const innerW = Math.round(
+              Math.min(availableBandW, Math.max(220, Math.min(MAX_PHASE_INNER_W, safeWorldW))),
+            );
+            const maxDx = Math.max(0, availableBandW - innerW);
+            const rawDx = desiredWorldLeft - (bandX + PHASE_PAD_X);
+            const dx = Math.round(Math.max(0, Math.min(maxDx, rawDx)));
+            inner.style.width = `${innerW}px`;
+            inner.style.transform = `translate3d(${dx}px, 0, 0)`;
           }
         }
       }
@@ -280,6 +315,11 @@ export function useCanvasCamera({
   const syncCameraToDom = useCallback(() => {
     applyCameraToDom(cameraRef.current, true);
   }, [applyCameraToDom]);
+
+  // Keep sticky lane rail pills vertically aligned whenever dynamic phaseHeaderHeight changes
+  useLayoutEffect(() => {
+    applyCameraToDom(cameraRef.current, false);
+  }, [phaseHeaderHeight, applyCameraToDom]);
 
   const clearPendingDragTransform = useCallback(() => {
     const pending = pendingDragCleanupRef.current;

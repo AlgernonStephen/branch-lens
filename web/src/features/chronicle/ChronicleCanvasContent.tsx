@@ -27,7 +27,6 @@ import {
   SWIMLANE_LEFT_RAIL,
   SWIMLANE_NODE_H,
   SWIMLANE_NODE_W,
-  SWIMLANE_PHASE_HEADER_H,
   SWIMLANE_ROW_GAP,
   type LayoutCollapsedSegment,
   type LayoutEdge,
@@ -197,6 +196,7 @@ function buildSnapshot(
 
 export interface ChronicleCanvasContentProps {
   layout: SwimlaneLayout;
+  showPhaseSummary?: boolean;
   selectedNodeId: string | null;
   latestNodeId?: string | null;
   focusedNodeId: string | null;
@@ -242,6 +242,7 @@ export interface ChronicleCanvasContentProps {
 export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = React.memo(
   ({
     layout,
+    showPhaseSummary = true,
     selectedNodeId,
     latestNodeId = null,
     focusedNodeId,
@@ -475,6 +476,11 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
       onLayoutCommitted();
     }, [layout, onSyncCameraToDom, onLayoutCommitted]);
 
+    // Sync sticky phase-header horizontal offset immediately whenever newly visible bands mount or summary toggles
+    useLayoutEffect(() => {
+      onSyncCameraToDom();
+    }, [snapshot.visiblePhaseBands, showPhaseSummary, onSyncCameraToDom]);
+
     // Sync overview attributes and bottom status badge without re-rendering ChronicleSwimlaneGraph
     useLayoutEffect(() => {
       const ovStr = snapshot.plan.overview ? 'true' : 'false';
@@ -508,6 +514,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
     );
 
     const hasSelection = Boolean(selectedNodeId);
+    const phaseHeaderH = layout.phaseHeaderHeight;
     const {
       plan,
       visiblePhaseBands,
@@ -570,9 +577,9 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
                 <rect
                   key={`band-${band.phase.id}`}
                   x={band.x}
-                  y={SWIMLANE_PHASE_HEADER_H + 6}
+                  y={phaseHeaderH + 6}
                   width={band.width}
-                  height={layout.height - SWIMLANE_PHASE_HEADER_H - 18}
+                  height={Math.max(0, layout.height - phaseHeaderH - 18)}
                   rx={14}
                   className="bl-ch-svg-phase-band"
                   data-alt={bandIdx % 2 === 1 ? 'true' : 'false'}
@@ -584,7 +591,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
             {guideX2 > guideX1 &&
               Array.from({ length: layout.laneCount }, (_, idx) => {
                 const y =
-                  SWIMLANE_PHASE_HEADER_H +
+                  phaseHeaderH +
                   20 +
                   idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) +
                   SWIMLANE_NODE_H / 2;
@@ -641,7 +648,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
             >
               {layout.laneLabels.map((label, idx) => {
                 const top =
-                  SWIMLANE_PHASE_HEADER_H + 20 + idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
+                  phaseHeaderH + 20 + idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
                 return (
                   <div
                     key={label}
@@ -658,32 +665,58 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
             </div>
           )}
 
-          {/* 阶段头卡片（按视口 + 缓冲裁剪） */}
+          {/* 阶段头卡片（按视口 + 缓冲裁剪；开启阶段总结时统一使用动态 layout.phaseHeaderHeight） */}
           {visiblePhaseBands.map((band) => {
             const idx = layout.phaseBands.indexOf(band);
+            const summaryText = band.phase.summary?.trim() || '';
+            const showSummaryLine = showPhaseSummary && Boolean(summaryText);
+            const goalText = band.phase.goal?.trim() || '';
+            const showGoalLine = Boolean(goalText && (!showSummaryLine || goalText !== summaryText));
             return (
               <div
                 key={band.phase.id}
                 className="bl-ch-phase-head"
-                style={{ left: `${band.x}px`, width: `${band.width}px` }}
+                style={{
+                  left: `${band.x}px`,
+                  width: `${band.width}px`,
+                  height: `${phaseHeaderH - 6}px`,
+                }}
                 data-phase-band={band.phase.id}
+                data-has-summary={showSummaryLine ? 'true' : 'false'}
               >
-                <div className="flex items-center justify-between gap-2 min-w-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="bl-ch-phase-ord mono">
-                      {String(band.phase.order || idx + 1).padStart(2, '0')}
-                    </span>
-                    <span className="bl-ch-phase-title truncate" title={band.phase.title}>
-                      {band.phase.title}
-                    </span>
+                <div
+                  className="bl-ch-phase-head-inner"
+                  data-phase-sticky-inner="true"
+                  data-band-x={band.x}
+                  data-band-w={band.width}
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="bl-ch-phase-ord mono">
+                        {String(band.phase.order || idx + 1).padStart(2, '0')}
+                      </span>
+                      <span className="bl-ch-phase-title truncate" title={band.phase.title}>
+                        {band.phase.title}
+                      </span>
+                    </div>
+                    <span className="bl-ch-phase-count mono shrink-0">{band.nodeCount} 节点</span>
                   </div>
-                  <span className="bl-ch-phase-count mono shrink-0">{band.nodeCount} 节点</span>
+                  {showGoalLine && (
+                    <p className="bl-ch-phase-goal truncate shrink-0" title={goalText}>
+                      {goalText}
+                    </p>
+                  )}
+                  {showSummaryLine && (
+                    <p
+                      className="bl-ch-phase-summary"
+                      data-testid="chronicle-phase-summary"
+                      title={summaryText}
+                    >
+                      <span className="bl-ch-phase-summary-spark" aria-hidden="true">✦</span>
+                      <span>{summaryText}</span>
+                    </p>
+                  )}
                 </div>
-                {band.phase.goal && (
-                  <p className="bl-ch-phase-goal truncate" title={band.phase.goal}>
-                    {band.phase.goal}
-                  </p>
-                )}
               </div>
             );
           })}

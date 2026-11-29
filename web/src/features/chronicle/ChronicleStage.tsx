@@ -59,6 +59,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 function matchesChronicleSearch(node: ChronicleNode, q: string): boolean {
   const fields = [
     node.title,
+    node.subtitle,
     node.rawTitle,
     node.ref,
     node.shortSha,
@@ -205,6 +206,8 @@ export const ChronicleStage: React.FC = () => {
   const setRepoCamera = useChronicleViewStore((s) => s.setCamera);
   const setLockedPosition = useChronicleViewStore((s) => s.setLockedPosition);
   const autoArrange = useChronicleViewStore((s) => s.autoArrange);
+  const showPhaseSummary = useChronicleViewStore((s) => s.showPhaseSummary);
+  const toggleShowPhaseSummary = useChronicleViewStore((s) => s.toggleShowPhaseSummary);
 
   const [submitOpen, setSubmitOpen] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -1060,8 +1063,27 @@ export const ChronicleStage: React.FC = () => {
           </div>
           )}
 
-          {/* 右侧操作组：完整提交主干精简开关 + ⋯ 更多下拉菜单 */}
+          {/* 右侧操作组：阶段总结直达开关 + 完整提交主干精简开关 + ⋯ 更多下拉菜单 */}
           <div className="bl-ch-actions">
+            {viewMode !== 'trace' && (
+              <button
+                type="button"
+                aria-pressed={showPhaseSummary}
+                data-active={showPhaseSummary ? 'true' : undefined}
+                onClick={toggleShowPhaseSummary}
+                data-testid="chronicle-phase-summary-toggle"
+                className="bl-pill-action bl-ch-summary-toggle text-[11.5px] font-medium whitespace-nowrap"
+                title={
+                  showPhaseSummary
+                    ? '当前展示每个阶段 / 每天的说人话总结（点击隐藏以收紧画布高度）'
+                    : '展开每个阶段 / 每天的说人话 AI 总结'
+                }
+              >
+                <span aria-hidden="true">✦</span>
+                <span>阶段总结</span>
+              </button>
+            )}
+
             {viewMode === 'swimlane' && granularity === 'commit' && (
               <button
                 type="button"
@@ -1298,6 +1320,7 @@ export const ChronicleStage: React.FC = () => {
               canvasHandleRef={canvasHandleRef}
               searchMatchIds={searchMatchIds}
               activeDshSessionId={activeDshSessionId}
+              showPhaseSummary={showPhaseSummary}
               onSelectNode={handleSelectNode}
               onFocusNode={handleFocusNode}
               onToggleCollapseBranch={handleToggleCollapseBranch}
@@ -1310,6 +1333,7 @@ export const ChronicleStage: React.FC = () => {
               phases={chronicle.phases}
               nodes={filteredNodes}
               selectedNodeId={isShowingPreviousGranularity ? null : selectedNodeId}
+              showPhaseSummary={showPhaseSummary}
               onSelectNode={handleSelectTimelineNode}
             />
           )}

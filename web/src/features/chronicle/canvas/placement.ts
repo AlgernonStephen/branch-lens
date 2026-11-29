@@ -94,7 +94,7 @@ export function placeCards<T extends PlaceableCard>(
     const card = cards[i];
     const saved = lookupLockedPosition(lockedPositions, card.id, card.positionKey);
     if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      const position: Point = { x: saved.x, y: saved.y };
+      const position: Point = { x: saved.x, y: Math.max(minY, saved.y) };
       occupied.set({ id: card.id, position });
       placed[i] = {
         ...card,

@@ -10,6 +10,7 @@ import {
 
 const POSITIONS_KEY_PREFIX = 'branch-lens:chronicle-positions:v1:';
 const QUICK_PHRASES_KEY = 'branch-lens:chronicle-quick-phrases:v1';
+export const SHOW_PHASE_SUMMARY_KEY = 'branch-lens:chronicle-show-phase-summary:v1';
 const MAX_CHRONICLE_CACHE_ENTRIES = 18;
 
 const chronicleDataCache = new Map<string, ProjectChronicle>();
@@ -191,10 +192,29 @@ export function persistQuickPhrases(phrases: string[]): void {
   }
 }
 
+export function loadShowPhaseSummary(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SHOW_PHASE_SUMMARY_KEY);
+    if (raw === 'false' || raw === '0') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function persistShowPhaseSummary(show: boolean): void {
+  try {
+    window.localStorage.setItem(SHOW_PHASE_SUMMARY_KEY, show ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 interface ChronicleViewStoreState {
   byRepo: Record<string, RepoChronicleViewState>;
   lockedPositionsByRepo: Record<string, Record<string, Point>>;
   quickPhrases: string[];
+  showPhaseSummary: boolean;
 
   ensureRepo: (repoHash: string, defaultViewMode: ChronicleViewMode) => void;
   setViewMode: (repoHash: string, mode: ChronicleViewMode, userInitiated?: boolean) => void;
@@ -213,6 +233,8 @@ interface ChronicleViewStoreState {
   addQuickPhrase: (phrase: string) => boolean;
   removeQuickPhrase: (index: number) => void;
   resetQuickPhrases: () => void;
+  setShowPhaseSummary: (show: boolean) => void;
+  toggleShowPhaseSummary: () => void;
   resetAll: () => void;
 }
 
@@ -235,6 +257,7 @@ export const useChronicleViewStore = create<ChronicleViewStoreState>((set) => ({
   byRepo: {},
   lockedPositionsByRepo: {},
   quickPhrases: loadQuickPhrases(),
+  showPhaseSummary: loadShowPhaseSummary(),
 
   ensureRepo: (repoHash, defaultViewMode) =>
     set((state) => {
@@ -406,12 +429,26 @@ export const useChronicleViewStore = create<ChronicleViewStoreState>((set) => ({
       return { quickPhrases: next };
     }),
 
+  setShowPhaseSummary: (show) =>
+    set(() => {
+      persistShowPhaseSummary(show);
+      return { showPhaseSummary: show };
+    }),
+
+  toggleShowPhaseSummary: () =>
+    set((state) => {
+      const next = !state.showPhaseSummary;
+      persistShowPhaseSummary(next);
+      return { showPhaseSummary: next };
+    }),
+
   resetAll: () => {
     chronicleDataCache.clear();
     set({
       byRepo: {},
       lockedPositionsByRepo: {},
       quickPhrases: loadQuickPhrases(),
+      showPhaseSummary: loadShowPhaseSummary(),
     });
   },
 }));

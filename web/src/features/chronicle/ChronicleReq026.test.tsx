@@ -124,7 +124,12 @@ describe('REQ-026: 开发历程视觉精修（卡片去胶囊 + 抽屉瘦身 + 6
   });
 
   it('2. 卡片渲染去胶囊降噪：合并轮次+来源、单行等宽坐标+提交数、无裸 Markdown 符号，保留关键 testid', () => {
-    const reqNode = makeRequirementNode('req:65', 65);
+    // REQ-036 起对话节点以清洗后的用户原话为主标题（.bl-ch-node-title），下方摘要区展示改动总结（不再重复原话）
+    const reqNode = makeRequirementNode('req:65', 65, {
+      title: `# REQ-026-BACKEND · 视觉精修\n> - 修改 \`server/ai/chronicle.ts\` 的 **布局逻辑**，参见 [设计文档](https://example.com/spec)`,
+      subtitle: '收敛卡片胶囊与布局逻辑',
+      summary: '> 完成 `chronicle.css` 的 **视觉收敛** 与 [可读性](https://example.com/read) 精修。',
+    });
     const branchNode = makeRequirementNode('branch:feat-1', 66, {
       status: 'merged',
       ref: 'feat/polish',
@@ -178,14 +183,20 @@ describe('REQ-026: 开发历程视觉精修（卡片去胶囊 + 抽屉瘦身 + 6
     expect(reqCard.querySelector('[data-testid="chronicle-turn-badge"]')?.textContent).toBe('#65');
     expect(reqCard.textContent).toContain('✦ Codex 对话');
     expect(reqCard.querySelector('[data-testid="chronicle-req-commits"]')?.textContent).toBe('2 提交');
-    // Card preview text strips raw Markdown symbols
+    // Card prompt title & summary preview both strip raw Markdown symbols (REQ-026 + REQ-036)
+    const titleEl = reqCard.querySelector('.bl-ch-node-title') as HTMLElement;
+    expect(titleEl.textContent).toContain('REQ-026-BACKEND · 视觉精修');
+    expect(titleEl.textContent).toContain('server/ai/chronicle.ts');
+    expect(titleEl.textContent).not.toContain('# REQ-026-BACKEND');
+    expect(titleEl.textContent).not.toContain('`');
+    expect(titleEl.textContent).not.toContain('**');
+    expect(titleEl.textContent).not.toContain('https://example.com/spec');
     const previewEl = reqCard.querySelector('.bl-ch-node-origin') as HTMLElement;
-    expect(previewEl.textContent).toContain('REQ-026-BACKEND · 视觉精修');
-    expect(previewEl.textContent).toContain('server/ai/chronicle.ts');
-    expect(previewEl.textContent).not.toContain('# REQ-026-BACKEND');
+    expect(previewEl.textContent).toContain('chronicle.css');
+    expect(previewEl.textContent).toContain('视觉收敛');
     expect(previewEl.textContent).not.toContain('`');
     expect(previewEl.textContent).not.toContain('**');
-    expect(previewEl.textContent).not.toContain('https://example.com/spec');
+    expect(previewEl.textContent).not.toContain('https://example.com/read');
     // No old .bl-ch-meta-chip pill box in Row 2
     expect(reqCard.querySelector('.bl-ch-meta-chip')).toBeNull();
     // Status uses minimal dot + text
