@@ -1174,3 +1174,48 @@ export interface AgentStatusResponse {
     reasoningEffort?: CodexReasoningEffort;
   };
 }
+
+export interface SpotlightElementSnapshot {
+  tag: string;
+  text: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  bg?: string;
+  color?: string;
+  fontSize?: string;
+  fontWeight?: string;
+  fontFamily?: string;
+  borderRadius?: string;
+  borderColor?: string;
+  padding?: string;
+  selector?: string;
+}
+
+export interface SpotlightExplainRequest {
+  baseRef: string;
+  targetRef: string;
+  route: string;
+  spotId: number;
+  kind: 'added' | 'removed' | 'changed' | 'style';
+  label: string;
+  sideClicked: 'a' | 'b';
+  elementA?: SpotlightElementSnapshot | null;
+  elementB?: SpotlightElementSnapshot | null;
+  refresh?: boolean;
+}
+
+export interface SpotlightExplainResponse {
+  spotId: number;
+  title: string;
+  summary: string;
+  beforeSummary: string;
+  afterSummary: string;
+  differences: string[];
+  impact?: string;
+  relatedFiles: string[];
+  provider: string;
+  isFallback: boolean;
+  cached: boolean;
+}

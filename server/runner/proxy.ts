@@ -222,6 +222,19 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     }
     return el;
   };
+  const compactSegment = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const legalName = /^(?:[A-Za-z_]|-[A-Za-z_-])[\\w-]*$/;
+    if (el.id.length <= 80 && legalName.test(el.id)) return tag + '#' + el.id;
+    const raw = el.getAttribute('class') || '';
+    const classes = raw.slice(0, 180).split(/\\s+/);
+    if (raw.length > 180 && !/\\s/.test(raw[180])) classes.pop();
+    return tag + classes.filter(name => name.length <= 80 && legalName.test(name)).slice(0, 2)
+      .map(name => '.' + name).join('');
+  };
+  const compactSelector = (el) => el.parentElement
+    ? compactSegment(el.parentElement) + ' > ' + compactSegment(el)
+    : compactSegment(el);
   const scanDom = () => {
     const selector = 'h1,h2,h3,h4,button,a,[role="button"],[role="tab"],[role="alert"],label,th,td,p,li,section,article,form,header';
     const els = Array.from(document.querySelectorAll(selector));
@@ -258,6 +271,13 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
         h,
         bg: style.backgroundColor || '',
         color: style.color || '',
+        fontSize: style.fontSize || '',
+        fontWeight: style.fontWeight || '',
+        fontFamily: (style.fontFamily || '').slice(0, 120),
+        borderRadius: style.borderRadius || '',
+        borderColor: style.borderColor || '',
+        padding: style.padding || '',
+        selector: compactSelector(el),
       });
       if (items.length >= 220) break;
     }
@@ -270,52 +290,162 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     });
   };
 
-  let highlights = [];
+  let highlights = new Map();
   let activeHighlightId = null;
+  let highlightInteractive = false;
+  let hoveredHighlightId = null;
+  let localHoveredId = null;
+  let highlightBoxesById = new Map();
+  let highlightLayoutKey = '';
   let highlightFrame = 0;
-  const rememberHighlights = (items, activeId) => {
-    highlights = Array.isArray(items) ? items.map(h => ({ id: h.id, el: lastScannedNodes[h.idx] })) : [];
-    activeHighlightId = highlights.length ? activeId : null;
+  const clearLocalHighlightHover = () => {
+    if (localHoveredId === null) return;
+    localHoveredId = null;
+    hoveredHighlightId = null;
+    post('bl:spotlight-hover', { id: null });
+  };
+  const rememberHighlights = (d) => {
+    if (typeof d.interactive === 'boolean' && d.interactive !== highlightInteractive) {
+      highlightInteractive = d.interactive;
+      clearLocalHighlightHover();
+      highlightLayoutKey = '';
+    }
+    if (Object.prototype.hasOwnProperty.call(d, 'highlights')) {
+      const next = new Map(Array.isArray(d.highlights) ? d.highlights.map(h => [h.id, lastScannedNodes[h.idx]]) : []);
+      if (next.size !== highlights.size || [...next].some(([id, el]) => !highlights.has(id) || highlights.get(id) !== el)) {
+        if (localHoveredId !== null && next.get(localHoveredId) !== highlights.get(localHoveredId)) {
+          clearLocalHighlightHover();
+        }
+        highlights = next;
+        highlightLayoutKey = '';
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(d, 'activeId')) {
+      activeHighlightId = d.activeId ?? null;
+    }
+    if (Object.prototype.hasOwnProperty.call(d, 'hoverId')) {
+      hoveredHighlightId = typeof d.hoverId === 'number' ? d.hoverId : null;
+    }
+    if (!highlights.size) {
+      hoveredHighlightId = null;
+      activeHighlightId = null;
+    }
+  };
+  const updateHighlightBoxVisuals = () => {
+    for (const [id, { box, hint, zIndex }] of highlightBoxesById) {
+      const hovered = highlightInteractive && id === hoveredHighlightId;
+      const active = id === activeHighlightId;
+      box.style.border = active || hovered ? '2.5px solid #d70015' : '1.5px solid rgba(215,0,21,0.72)';
+      box.style.background = hovered ? 'rgba(215,0,21,0.16)' : active ? 'rgba(215,0,21,0.10)' : 'rgba(215,0,21,0.04)';
+      box.style.boxShadow = hovered ? '0 0 0 3px rgba(215,0,21,.24)' : '';
+      box.style.animation = active && !hovered ? 'blPulse 1.6s ease-in-out infinite' : '';
+      box.setAttribute('data-hovered', String(hovered));
+      if (hint) {
+        hint.hidden = !hovered;
+        hint.style.display = hovered ? 'block' : 'none';
+        // 占用当前面积层级预留的一级，悬停时也不会盖住更小的热区。
+        box.style.zIndex = String(zIndex + Number(hovered));
+      }
+    }
+  };
+  const blockHighlightEvent = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const createHighlightBox = (id, el) => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:absolute;border-radius:8px;pointer-events:none;cursor:default;';
+    const tag = document.createElement('span');
+    tag.textContent = String(id);
+    tag.style.cssText = 'pointer-events:none;position:absolute;top:-11px;left:-1px;background:#d70015;color:#fff;font:600 10px/16px ui-monospace,SFMono-Regular,Menlo,monospace;padding:0 5px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.22);';
+    box.appendChild(tag);
+    let hint = null;
+    if (highlightInteractive) {
+      box.style.pointerEvents = 'auto';
+      box.style.cursor = 'pointer';
+      box.style.boxSizing = 'border-box';
+      box.setAttribute('data-bl-spot-id', String(id));
+      box.setAttribute('data-bl-interactive', 'true');
+      hint = document.createElement('span');
+      hint.textContent = '✦ 点击 AI 讲解 #' + id;
+      hint.style.cssText = 'pointer-events:none;position:absolute;left:0;top:100%;margin-top:3px;white-space:nowrap;background:#a90011;color:#fff;padding:3px 7px;border-radius:999px;font:600 11px/1.4 system-ui;';
+      box.appendChild(hint);
+      box.addEventListener('mouseenter', () => {
+        localHoveredId = id;
+        hoveredHighlightId = id;
+        updateHighlightBoxVisuals();
+        post('bl:spotlight-hover', { id });
+      });
+      box.addEventListener('mouseleave', () => {
+        if (localHoveredId !== id) return;
+        clearLocalHighlightHover();
+        updateHighlightBoxVisuals();
+      });
+      box.addEventListener('mousedown', blockHighlightEvent);
+      box.addEventListener('click', (e) => {
+        blockHighlightEvent(e);
+        const r = el.getBoundingClientRect();
+        post('bl:spotlight-click', {
+          id,
+          rect: { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) },
+          clientX: Math.round(e.clientX),
+          clientY: Math.round(e.clientY),
+        });
+      });
+    }
+    return { box, hint, el, interactive: highlightInteractive, zIndex: 0 };
   };
   const renderHighlights = () => {
-    const root = document.getElementById(OVERLAY_ID) || (highlights.length && ensureOverlay());
-    if (!root) return;
-    root.innerHTML = '';
-    if (highlights.length === 0) return;
-    if (!document.getElementById('__bl_spotlight_style__')) {
+    const root = document.getElementById(OVERLAY_ID) || (highlights.size && ensureOverlay());
+    if (highlights.size && !document.getElementById('__bl_spotlight_style__')) {
       const st = document.createElement('style');
       st.id = '__bl_spotlight_style__';
       st.textContent = '@keyframes blPulse{0%,100%{box-shadow:0 0 0 2px rgba(215,0,21,.75),0 0 0 6px rgba(215,0,21,.18)}50%{box-shadow:0 0 0 2.5px rgba(215,0,21,1),0 0 0 11px rgba(215,0,21,.06)}}';
       document.head && document.head.appendChild(st);
     }
-    for (const { id, el } of highlights) {
+    const layouts = [];
+    for (const [id, el] of highlights) {
       if (!el || !el.isConnected) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4) continue;
-      const isActive = id === activeHighlightId;
-      const box = document.createElement('div');
+      layouts.push({ id, el, rect });
+    }
+    if (highlightInteractive) layouts.sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
+    const next = new Map();
+    for (const [rank, { id, el, rect }] of layouts.entries()) {
+      let entry = highlightBoxesById.get(id);
+      if (!entry || entry.el !== el || entry.interactive !== highlightInteractive || entry.box.parentNode !== root) {
+        entry = createHighlightBox(id, el);
+        root.appendChild(entry.box);
+      }
       const pad = 4;
-      box.style.cssText = [
-        'position:absolute',
-        'pointer-events:none',
-        'border-radius:8px',
-        'left:' + Math.max(0, rect.left + window.scrollX - pad) + 'px',
-        'top:' + Math.max(0, rect.top + window.scrollY - pad) + 'px',
-        'width:' + (rect.width + pad * 2) + 'px',
-        'height:' + (rect.height + pad * 2) + 'px',
-        'border:' + (isActive ? '2.5px solid #d70015' : '1.5px solid rgba(215,0,21,0.72)'),
-        'background:' + (isActive ? 'rgba(215,0,21,0.10)' : 'rgba(215,0,21,0.04)'),
-        isActive ? 'animation:blPulse 1.6s ease-in-out infinite;' : '',
-      ].join(';');
-      const tag = document.createElement('span');
-      tag.textContent = String(id);
-      tag.style.cssText = 'position:absolute;top:-11px;left:-1px;background:#d70015;color:#fff;font:600 10px/16px ui-monospace,SFMono-Regular,Menlo,monospace;padding:0 5px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.22);';
-      box.appendChild(tag);
-      root.appendChild(box);
+      entry.box.style.left = Math.max(0, rect.left + window.scrollX - pad) + 'px';
+      entry.box.style.top = Math.max(0, rect.top + window.scrollY - pad) + 'px';
+      entry.box.style.width = (rect.width + pad * 2) + 'px';
+      entry.box.style.height = (rect.height + pad * 2) + 'px';
+      entry.zIndex = 1000 + rank * 2;
+      next.set(id, entry);
+    }
+    for (const [id, entry] of highlightBoxesById) {
+      if (next.get(id) === entry) continue;
+      entry.box.remove();
+      if (id === localHoveredId) clearLocalHighlightHover();
+    }
+    highlightBoxesById = next;
+    highlightLayoutKey = next.size ? (highlightInteractive ? 'interactive' : 'passive') : '';
+    updateHighlightBoxVisuals();
+  };
+  const applyHighlightCommand = (d) => {
+    rememberHighlights(d);
+    const layoutKey = highlightInteractive ? 'interactive' : 'passive';
+    if (highlightLayoutKey === layoutKey && [...highlightBoxesById.values()].every(({ box, el }) => box.isConnected && el.isConnected)) {
+      updateHighlightBoxVisuals();
+    } else {
+      renderHighlights();
     }
   };
   const scheduleHighlightRender = () => {
-    if (!highlights.length || highlightFrame) return;
+    if (!highlights.size || highlightFrame) return;
     highlightFrame = requestAnimationFrame(() => {
       highlightFrame = 0;
       renderHighlights();
@@ -816,17 +946,15 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     } else if (d.type === 'bl:scan-dom') {
       scanDom();
     } else if (d.type === 'bl:highlight') {
-      rememberHighlights(d.highlights, d.activeId ?? null);
-      renderHighlights();
+      applyHighlightCommand(d);
     } else if (d.type === 'bl:clear-highlights') {
-      rememberHighlights([], null);
-      renderHighlights();
+      applyHighlightCommand({ interactive: d.interactive, highlights: [], hoverId: null });
     } else if (d.type === 'bl:focus') {
+      applyHighlightCommand(d);
       const el = lastScannedNodes[d.idx];
       if (el && el.isConnected) {
         suppressScrollUntil = Date.now() + 600;
         el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-        rememberHighlights(d.highlights, d.activeId ?? null);
         setTimeout(renderHighlights, 360);
       }
     } else if (d.type === 'bl:pick:start') {

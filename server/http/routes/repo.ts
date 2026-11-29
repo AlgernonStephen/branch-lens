@@ -1,10 +1,12 @@
 import type { Hono } from 'hono';
 import path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
+import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { getBranchDiff, repoHash, git } from '../../git/tree.js';
 import { discoverCompareTargets } from '../../git/routeFinder.js';
 import { explainBranchDiff } from '../../ai/diffExplain.js';
+import { explainSpotlightDiff } from '../../ai/spotlightExplain.js';
 import { buildDshWorkspaceChronicle, buildProjectChronicle } from '../../ai/projectChronicle.js';
 import { getChronicleExecutionTrace, listRepoTraceSessions } from '../../ai/executionTrace.js';
 import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
@@ -15,6 +17,37 @@ import { deleteStoredAgentChronicle, saveAgentChronicle } from '../../store/chro
 import type { DshActiveContext } from '../../types.js';
 
 const traceSources = new Set(['dsh', 'codex', 'branch-lens-task', 'git']);
+
+const clippedString = (limit: number) => z.string().transform(value => value.slice(0, limit));
+const spotlightStyle = clippedString(160).optional();
+const spotlightElement = z.strictObject({
+    tag: clippedString(40),
+    text: clippedString(260),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    w: z.number().optional(),
+    h: z.number().optional(),
+    bg: spotlightStyle,
+    color: spotlightStyle,
+    fontSize: spotlightStyle,
+    fontWeight: spotlightStyle,
+    fontFamily: clippedString(120).optional(),
+    borderRadius: spotlightStyle,
+    borderColor: spotlightStyle,
+    padding: spotlightStyle,
+    selector: clippedString(360).optional()
+}).nullish();
+const spotlightBody = z.strictObject({
+    baseRef: z.string().trim().min(1),
+    targetRef: z.string().trim().min(1),
+    route: z.string().trim().min(1).transform(value => value.slice(0, 2048)).default('/'),
+    spotId: z.number().int().positive(),
+    kind: z.enum(['added', 'removed', 'changed', 'style']),
+    label: clippedString(200),
+    sideClicked: z.enum(['a', 'b']),
+    elementA: spotlightElement,
+    elementB: spotlightElement
+});
 
 export function register(app: Hono, ctx: AppContext): void {
     const traceWorkspace = async () => {
@@ -158,6 +191,17 @@ export function register(app: Hono, ctx: AppContext): void {
         }
         const refresh = parseOptionalBoolean(forceRefresh, 'forceRefresh');
         return c.json(await explainBranchDiff(await ctx.repo(), baseRef, targetRef, ctx.store, refresh));
+    });
+    app.post('/api/repo/spotlight-explain', async c => {
+        const { refresh, ...body } = await readJsonObjectBody(c.req);
+        const parsed = spotlightBody.safeParse(body);
+        if (!parsed.success) {
+            const issue = parsed.error.issues[0];
+            const field = issue.path.join('.') || '请求体';
+            throw new HttpError(400, issue.code === 'unrecognized_keys' ? `${field} 包含未定义字段` : `参数 ${field} 无效`);
+        }
+        const forceRefresh = parseOptionalBoolean(refresh, 'refresh');
+        return c.json(await explainSpotlightDiff(await ctx.repo(), { ...parsed.data, refresh: forceRefresh }, ctx.store));
     });
     app.post('/api/repo/sanitize-picked-elements', async (c) => {
         const { ref, instanceId, elements } = await readJsonObjectBody(c.req);

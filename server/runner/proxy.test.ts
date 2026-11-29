@@ -23,7 +23,7 @@ import { RepoSessionStore } from './sessionStore.js';
 import { ConfigStore } from '../store/configStore.js';
 import { repoHash } from '../git/tree.js';
 import type { BusEvent } from '../events/bus.js';
-import type { PreviewInstance, RepoAuthConfig } from '../types.js';
+import type { PreviewInstance, RepoAuthConfig, SpotlightElementSnapshot } from '../types.js';
 
 function extractInjectedOrigins(script: string): string[] {
     const match = /const PARENT_ORIGINS = (\[[^\]]*\]);/.exec(script);
@@ -289,14 +289,15 @@ function bridgeWindow(t: TestContext) {
     t.after(() => win.close());
     const origin = 'http://127.0.0.1:4955';
     const messages: Array<{ type: string; localStorage: Record<string, string>; sessionStorage: Record<string, string>;
-        route: string; navKind: string; isLoginRoute: boolean; isLoginLike: boolean }> = [];
+        route: string; navKind: string; isLoginRoute: boolean; isLoginLike: boolean;
+        items?: Array<SpotlightElementSnapshot & { idx: number }>; id?: number | null }> = [];
     const parent = { postMessage(message: typeof messages[number], dest: string) {
         assert.equal(dest, origin);
         messages.push(structuredClone(message));
     } };
     Object.defineProperty(win, 'parent', { value: parent });
-    const send = (data: object, senderOrigin = origin) => win.dispatchEvent(new win.MessageEvent('message', {
-        source: win.parent, origin: senderOrigin, data: { __bl_cmd: true, ...data }
+    const send = (data: object, senderOrigin = origin, source = win.parent) => win.dispatchEvent(new win.MessageEvent('message', {
+        source, origin: senderOrigin, data: { __bl_cmd: true, ...data }
     }));
     let reloads = 0;
     const location = {
@@ -354,6 +355,110 @@ test('Spotlight 在视口与文档尺寸变化后用新坐标重绘，清除后�
     notifyResize();
     assert.equal(frames.length, 0);
     assert.equal(root.childElementCount, 0);
+});
+
+test('REQ-035 DOM 快照上报紧凑样式和两段选择器，沿用扫描序号', t => {
+    const { win, messages, send, install } = bridgeWindow(t);
+    win.document.body.innerHTML = '<div id="profile"><button class="wide bg:red primary extra" aria-label="保存"></button></div>';
+    const button = win.document.querySelector('button')!;
+    button.style.cssText = 'opacity:1;background-color:rgb(20, 34, 48);color:rgb(255, 255, 255);font-size:18px;font-weight:600;font-family:Inter, sans-serif;border-radius:8px;border-color:rgb(9, 20, 32);padding:4px 8px';
+    button.getBoundingClientRect = () => new win.DOMRect(10, 20, 90, 32);
+    install();
+    const query = t.mock.method(win.document, 'querySelectorAll');
+    send({ type: 'bl:scan-dom' });
+    assert.equal(query.mock.callCount(), 1);
+    const items = messages.find(message => message.type === 'bl:dom-snapshot')?.items;
+    assert.deepEqual(items, [{
+        idx: 0, tag: 'button', text: '保存', x: 10, y: 20, w: 90, h: 32,
+        bg: 'rgb(20, 34, 48)', color: 'rgb(255, 255, 255)',
+        fontSize: '18px', fontWeight: '600', fontFamily: 'Inter, sans-serif', borderRadius: '8px',
+        borderColor: 'rgb(9, 20, 32)', padding: '4px 8px', selector: 'div#profile > button.wide.primary'
+    }]);
+    button.style.fontFamily = 'VeryLongFont'.repeat(20);
+    send({ type: 'bl:scan-dom' });
+    assert.equal(messages.at(-1)?.items?.[0].fontFamily?.length, 120);
+});
+
+test('REQ-035 交互红框原地联动悬停，嵌套热区可点，并拦截页面鼠标事件', t => {
+    const { win, messages, send, install } = bridgeWindow(t);
+    win.document.body.innerHTML = '<section aria-label="卡片"><button aria-label="保存"></button></section>';
+    const section = win.document.querySelector('section')!, button = win.document.querySelector('button')!;
+    section.style.opacity = button.style.opacity = '1';
+    const readSectionRect = t.mock.fn(() => new win.DOMRect(10, 20, 300, 160));
+    section.getBoundingClientRect = readSectionRect;
+    button.getBoundingClientRect = () => new win.DOMRect(30.7, 51.3, 80.2, 28.9);
+    button.scrollIntoView = t.mock.fn();
+    install();
+    send({ type: 'bl:scan-dom' });
+    const highlight = { type: 'bl:highlight', highlights: [{ idx: 0, id: 1 }, { idx: 1, id: 2 }], activeId: 1 };
+    send({ ...highlight, interactive: false });
+    const root = win.document.getElementById('__bl_spotlight_root__')!;
+    for (const box of Array.from(root.children) as HTMLElement[]) {
+        assert.equal(box.style.pointerEvents, 'none');
+        assert.equal(box.style.cursor, 'default');
+    }
+    send({ ...highlight, interactive: true }, 'https://outside.invalid');
+    send({ ...highlight, interactive: true }, undefined, win);
+    assert.equal(root.querySelector('[data-bl-interactive]'), null);
+    send({ ...highlight, interactive: true });
+    const cardBox = root.querySelector<HTMLElement>('[data-bl-spot-id="1"]')!;
+    const buttonBox = root.querySelector<HTMLElement>('[data-bl-spot-id="2"]')!;
+    const [tag, hint] = Array.from(buttonBox.children) as HTMLElement[];
+    assert.equal(buttonBox.getAttribute('data-bl-interactive'), 'true');
+    assert.equal(buttonBox.style.pointerEvents, 'auto');
+    assert.equal(buttonBox.style.cursor, 'pointer');
+    assert.equal(buttonBox.style.boxSizing, 'border-box');
+    assert.equal(tag.style.pointerEvents, 'none');
+    assert.equal(hint.style.pointerEvents, 'none');
+    assert.equal(hint.hidden, true);
+    assert.equal(hint.textContent, '✦ 点击 AI 讲解 #2');
+
+    cardBox.dispatchEvent(new win.MouseEvent('mouseenter'));
+    assert.ok(Number(buttonBox.style.zIndex) > Number(cardBox.style.zIndex), '悬停的容器仍在内部按钮下方');
+    cardBox.dispatchEvent(new win.MouseEvent('mouseleave'));
+    buttonBox.dispatchEvent(new win.MouseEvent('mouseenter'));
+    assert.equal(buttonBox.getAttribute('data-hovered'), 'true');
+    assert.equal(hint.hidden, false);
+    assert.equal(messages.at(-1)?.id, 2);
+    assert.equal(messages.at(-1)?.type, 'bl:spotlight-hover');
+    const count = messages.length, layoutReads = readSectionRect.mock.callCount();
+    send({ ...highlight, highlights: [...highlight.highlights].reverse(), hoverId: 2, activeId: 2 });
+    send({ type: 'bl:highlight', hoverId: 1 });
+    assert.equal(cardBox.getAttribute('data-hovered'), 'true');
+    send({ type: 'bl:focus', idx: 1, hoverId: null, activeId: 1 });
+    assert.equal(cardBox.getAttribute('data-hovered'), 'false');
+    assert.match(cardBox.style.animation, /blPulse/);
+    assert.equal(root.querySelector('[data-bl-spot-id="1"]'), cardBox);
+    assert.equal(root.querySelector('[data-bl-spot-id="2"]'), buttonBox);
+    assert.equal(readSectionRect.mock.callCount(), layoutReads);
+    assert.equal(messages.length, count);
+    buttonBox.dispatchEvent(new win.MouseEvent('mouseleave'));
+    assert.equal(buttonBox.getAttribute('data-hovered'), 'false');
+    assert.equal(hint.hidden, true);
+    assert.equal(messages.at(-1)?.id, null);
+
+    const pageEvent = t.mock.fn();
+    win.document.body.addEventListener('mousedown', pageEvent);
+    win.document.body.addEventListener('click', pageEvent);
+    for (const type of ['mousedown', 'click']) {
+        const mouse = new win.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 62, clientY: 67 });
+        assert.equal(buttonBox.dispatchEvent(mouse), false);
+        assert.equal(mouse.defaultPrevented, true);
+    }
+    assert.equal(pageEvent.mock.callCount(), 0);
+    assert.deepEqual(messages.at(-1), {
+        __bl: true, slot: 'b', type: 'bl:spotlight-click', id: 2,
+        rect: { left: 31, top: 51, width: 80, height: 29 }, clientX: 62, clientY: 67
+    });
+    send({ type: 'bl:clear-highlights' }, 'https://outside.invalid');
+    assert.equal(root.childElementCount, 2);
+    send({ type: 'bl:clear-highlights' });
+    assert.equal(root.childElementCount, 0);
+    send(highlight);
+    assert.equal(root.querySelectorAll('[data-bl-interactive="true"]').length, 2);
+    send({ type: 'bl:clear-highlights', interactive: false });
+    send(highlight);
+    assert.equal(root.querySelector('[data-bl-interactive]'), null);
 });
 
 test('桥接脚本先同步 Storage 再上报路由，识别登录跳转，接收同步时不回传凭证', async t => {
