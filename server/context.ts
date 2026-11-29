@@ -18,9 +18,10 @@ import type { SquashAcceptOptions } from './agent/taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './agent/verify.js';
 import type { HygieneTestHooks } from './git/hygiene.js';
 import { generateMcpToken } from './mcp/runtime.js';
+import { HttpError } from './http/errors.js';
 import type { TerminateProcessTreeOptions } from './core/processTree.js';
 import type { capturePage } from './ai/capture.js';
-import type { AgentTask, BranchAnalysis, BranchLensHost, RepoTreeResponse } from './types.js';
+import type { AgentTask, BranchAnalysis, BranchLensHost, DshActiveContext, RepoTreeResponse } from './types.js';
 
 export { snapshotFolder };
 
@@ -113,6 +114,9 @@ export interface AppContext {
     chronicleSignal: AbortSignal;
     closeChronicleEnrichment: () => Promise<void>;
     repo: () => Promise<string>;
+    activeWorkspace: () => Promise<ActiveWorkspace>;
+    selectRepo: (root: string) => Promise<RepoTreeResponse>;
+    setDshContext: (context: DshActiveContext) => Promise<RepoTreeResponse>;
     tree: (triggerAutoAnalyze?: boolean, forceRefresh?: boolean) => Promise<RepoTreeResponse>;
     runAnalysisBatch: (
         repoPath: string,
@@ -128,6 +132,25 @@ export interface AppContext {
     getRepoGeneration: () => number;
     bumpRepoGeneration: () => number;
     setCachedBranchThumbnail: (repoPath: string, ref: string, thumbnailUrl: string) => void;
+}
+
+interface ActiveWorkspace {
+    repoPath: string;
+    isGitRepo: boolean;
+    hasGitCommits: boolean;
+    dshContext?: DshActiveContext;
+}
+
+async function gitWorkspace(cwd: string): Promise<ActiveWorkspace> {
+    const root = await git(cwd, 'rev-parse', '--show-toplevel').catch(error => {
+        if (error.code !== 128) throw error;
+    });
+    if (!root) return { repoPath: cwd, isGitRepo: false, hasGitCommits: false };
+    const hasGitCommits = await git(root, 'rev-parse', '--verify', 'HEAD').then(() => true, error => {
+        if (error.code !== 128) throw error;
+        return false;
+    });
+    return { repoPath: hasGitCommits ? root : cwd, isGitRepo: true, hasGitCommits };
 }
 
 export function createAppContext(options: AppContextOptions): AppContext {
@@ -166,6 +189,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
     const treeInFlight = new Map<string, Promise<RepoTreeResponse>>();
     const chronicleTimers = new Map<string, NodeJS.Timeout>();
     const chronicleController = new AbortController();
+    let dshWorkspace: ActiveWorkspace | undefined;
+    let workspaceSwitch = Promise.resolve();
 
     const emit = (type: BusEvent['type'], data: unknown) => {
         bus.emit({ type, data });
@@ -194,12 +219,27 @@ export function createAppContext(options: AppContextOptions): AppContext {
         pool.on(type, data => emit(type, data));
     }
 
-    const repo = async () => {
-        const c = await store.public();
-        if (!c.activeRepoPath)
+    const activeWorkspace = async (): Promise<ActiveWorkspace> => {
+        if (dshWorkspace) return dshWorkspace;
+        const { activeRepoPath } = await store.read();
+        if (dshWorkspace) return dshWorkspace;
+        if (!activeRepoPath)
             throw new Error('尚未选择仓库');
-        return c.activeRepoPath;
+        return { repoPath: activeRepoPath, isGitRepo: true, hasGitCommits: true };
     };
+    const repo = async () => (await activeWorkspace()).repoPath;
+
+    function switchWorkspace(action: () => Promise<RepoTreeResponse>) {
+        const result = workspaceSwitch.then(action);
+        workspaceSwitch = result.then(() => {}, () => {});
+        return result;
+    }
+
+    async function stopPreviews() {
+        await pool.stopAll();
+        pool.instances.clear();
+        repoGeneration++;
+    }
 
     const runAnalysisBatch = async (
         repoPath: string,
@@ -369,30 +409,79 @@ export function createAppContext(options: AppContextOptions): AppContext {
         return task;
     };
 
+    const treeWithContext = (data: RepoTreeResponse, workspace: ActiveWorkspace): RepoTreeResponse => ({
+        ...data, isGitRepo: workspace.isGitRepo, hasGitCommits: workspace.hasGitCommits,
+        activeDshSessionId: workspace.dshContext?.sessionId, activeDshSessionTitle: workspace.dshContext?.sessionTitle,
+        dshWorkspaceTitle: workspace.dshContext?.workspaceTitle
+    });
+
     const tree = async (triggerAutoAnalyze = true, forceRefresh = false) => {
-        const r = await repo();
+        const workspace = await activeWorkspace();
+        const r = workspace.repoPath;
+        if (!workspace.hasGitCommits) return treeWithContext({
+            repoPath: r, repoHash: repoHash(r), repoName: workspace.dshContext?.workspaceTitle || path.basename(r),
+            baseBranch: 'main', currentBranch: '', framework: 'unknown', packageManager: 'npm', detectedDevCommand: '',
+            branches: [], instances: {}
+        }, workspace);
+        const gen = repoGeneration;
         const cached = treeCache.get(r);
         if (!forceRefresh && cached && Date.now() - cached.ts < 5 * 60 * 1000) {
             // 外部开发者可直接推进 Git 分支。使用当前引用核对树缓存里的 SHA，再计算报告鲜度。
             const heads = await git(r, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(HEAD)%00', 'refs/heads');
             if (heads.split('\n').sort().join('\n') !== cached.heads ||
                 (cached.detachedHead && await git(r, 'rev-parse', 'HEAD') !== cached.detachedHead)) {
-                return buildTreeFresh(r, triggerAutoAnalyze);
+                return treeWithContext(await buildTreeFresh(r, triggerAutoAnalyze), workspace);
             }
             await hydrateTreeMeta(r, cached.data);
             if (Date.now() - cached.ts > 60000) {
                 // 超过 60s 时后台静默更新 Git 拓扑，前台 0 阻塞毫秒秒出
                 void buildTreeFresh(r, triggerAutoAnalyze)
-                    .then(fresh => emit('repo:update', fresh))
+                    .then(fresh => { if (gen === repoGeneration) emit('repo:update', treeWithContext(fresh, workspace)); })
                     .catch(() => {});
             }
             else if (triggerAutoAnalyze) {
                 void scheduleAutoAnalyze(r, cached.data, repoGeneration);
             }
-            return cached.data;
+            return treeWithContext(cached.data, workspace);
         }
-        return buildTreeFresh(r, triggerAutoAnalyze);
+        return treeWithContext(await buildTreeFresh(r, triggerAutoAnalyze), workspace);
     };
+
+    async function publishWorkspace() {
+        const current = await tree();
+        emit('repo:update', current);
+        return current;
+    }
+
+    const selectRepo = (root: string) => switchWorkspace(async () => {
+        if (!(await gitWorkspace(root)).hasGitCommits) throw new HttpError(400, '指定仓库尚无 Git 提交，请通过 DSH 工作区打开');
+        await stopPreviews();
+        await store.select(root);
+        dshWorkspace = undefined;
+        return publishWorkspace();
+    });
+
+    const setDshContext = (input: DshActiveContext) => switchWorkspace(async () => {
+        const selected = dshWorkspace?.repoPath ?? (await store.read()).activeRepoPath;
+        const previous = dshWorkspace?.dshContext;
+        const cwd = input.cwd ?? previous?.cwd ?? selected ?? await fs.realpath(options.cwd ?? process.cwd());
+        const next = !input.cwd && dshWorkspace ? dshWorkspace : await gitWorkspace(cwd);
+        const change = selected !== next.repoPath || (!!dshWorkspace && dshWorkspace.hasGitCommits !== next.hasGitCommits);
+        if (change) {
+            await stopPreviews();
+            if (next.hasGitCommits) await store.select(next.repoPath);
+        } else {
+            // 刷新中的旧树不可覆盖新会话元数据。
+            repoGeneration++;
+        }
+        const sameCwd = previous?.cwd === cwd;
+        const sessionChanged = input.sessionId !== undefined && input.sessionId !== previous?.sessionId;
+        dshWorkspace = {
+            ...next,
+            dshContext: { ...sameCwd && previous, ...sessionChanged && { sessionTitle: undefined }, ...input, cwd }
+        };
+        return publishWorkspace();
+    });
 
     function invalidateRepoCache(repoPath?: string) {
         treeGeneration++;
@@ -409,9 +498,10 @@ export function createAppContext(options: AppContextOptions): AppContext {
         scheduleChronicleUpdate(repoHash(root));
         invalidateRepoCache(root);
         const gen = repoGeneration;
-        if (await repo() !== root) return;
+        const workspace = await activeWorkspace();
+        if (!workspace.hasGitCommits || workspace.repoPath !== root) return;
         const fresh = await buildTreeFresh(root, false);
-        if (gen === repoGeneration) emit('repo:update', fresh);
+        if (gen === repoGeneration) emit('repo:update', treeWithContext(fresh, workspace));
     };
 
     const taskRunner = new TaskRunner({
@@ -463,6 +553,9 @@ export function createAppContext(options: AppContextOptions): AppContext {
             await drainChronicleJobs(chronicleController.signal);
         },
         repo,
+        activeWorkspace,
+        selectRepo,
+        setDshContext,
         tree,
         runAnalysisBatch,
         invalidateRepoCache,

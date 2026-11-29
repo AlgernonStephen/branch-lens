@@ -123,6 +123,14 @@ export interface PreviewInstance {
   logs: string[];
 }
 
+export interface DshActiveContext {
+  cwd?: string;
+  sessionId?: string;
+  sessionTitle?: string;
+  workspaceId?: string;
+  workspaceTitle?: string;
+}
+
 export interface RepoTreeResponse {
   repoPath: string;
   repoHash: string;
@@ -136,6 +144,11 @@ export interface RepoTreeResponse {
   trunkCommits?: CommitBrief[];
   branches: BranchNode[];
   instances: Record<string, PreviewInstance>;
+  isGitRepo?: boolean;
+  hasGitCommits?: boolean;
+  activeDshSessionId?: string;
+  activeDshSessionTitle?: string;
+  dshWorkspaceTitle?: string;
 }
 
 export interface BoundingBox {
@@ -602,6 +615,100 @@ export interface ProjectChronicle {
   nodes: ChronicleNode[];
   edges: ChronicleEdge[];
   fullMarkdown: string;
+}
+
+export type TraceSource = 'dsh' | 'codex' | 'branch-lens-task' | 'git';
+export type TraceLane = 'input' | 'model' | 'tool';
+export type TraceStepKind = 'system' | 'user' | 'thinking' | 'assistant' | 'tool_call' | 'tool_result' | 'commit';
+
+export interface TraceTokenUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  totalTokens?: number;
+}
+
+export interface TraceStep {
+  id: string;
+  turnIndex: number;
+  stepIndex: number;
+  lane: TraceLane;
+  kind: TraceStepKind;
+  title: string;
+  summary?: string;
+  startedAt?: string;
+  endedAt?: string;
+  offsetMs: number;
+  durationMs?: number;
+  status: 'ok' | 'error' | 'running' | 'unknown';
+  model?: string;
+  tokens?: TraceTokenUsage;
+  ttftMs?: number;
+  generationMs?: number;
+  tps?: number;
+  thinkingText?: string;
+  previewText?: string;
+  toolName?: string;
+  toolCallId?: string;
+  toolArgs?: string;
+  toolOutput?: string;
+  exitCode?: number;
+  rawPayload?: string;
+}
+
+export interface TraceSessionSummary {
+  id: string;
+  source: TraceSource;
+  title: string;
+  startedAt?: string;
+  updatedAt?: string;
+  turnCount: number;
+  model?: string;
+  gitBranch?: string;
+  taskId?: string;
+}
+
+export interface ExecutionTraceSummary {
+  turnCount: number;
+  stepCount: number;
+  callCount: number;
+  toolCallCount: number;
+  errorCount: number;
+  totalDurationMs?: number;
+  tokens?: TraceTokenUsage;
+  avgTtftMs?: number;
+  avgTps?: number;
+}
+
+export interface ExecutionTrace {
+  id: string;
+  source: TraceSource;
+  title: string;
+  sessionId?: string;
+  taskId?: string;
+  nodeId?: string;
+  model?: string;
+  gitBranch?: string;
+  startedAt?: string;
+  endedAt?: string;
+  truncated?: boolean;
+  emptyReason?: string;
+  summary: ExecutionTraceSummary;
+  steps: TraceStep[];
+}
+
+export interface TraceSessionsResponse {
+  repoPath: string;
+  sessions: TraceSessionSummary[];
+}
+
+export interface ExecutionTraceResponse {
+  repoPath: string;
+  trace: ExecutionTrace | null;
+  sessions: TraceSessionSummary[];
+  focusTurnIndex?: number;
 }
 
 export interface DiffExplanationResult extends ExplanationSource {

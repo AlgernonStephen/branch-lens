@@ -2,6 +2,7 @@ import { chronicleChangedPaths, chronicleCommits, chronicleImpact, type Chronicl
 import { GitRefNotFoundError, mapLimit, resolveRefToSha } from '../git/tree.js';
 import { excerpt, type ConversationTurn } from '../agent/conversationFiles.js';
 import { parseBranchReportMarkdown } from '../store/branchReportMarkdown.js';
+import { traceText } from './executionTraceLog.js';
 import type {
     AgentTask, BranchChangeReport, ChronicleConversationSource, ChronicleEdge, ChronicleNode, ChronicleNodeOrigin,
     ChroniclePhase, StoredAgentChronicle
@@ -45,6 +46,7 @@ interface HistoryCommit extends ChronicleCommit {
 function localTurns(source: 'dsh' | 'codex', turns: ConversationTurn[]): Turn[] {
     return turns.map(turn => ({
         ...turn, id: `${source}:${turn.id}`, source,
+        parentTurnId: turn.parentTurnId ? `${source}:${turn.parentTurnId}` : undefined,
         ref: turn.gitBranch ? refName(turn.gitBranch) : undefined, commits: []
     }));
 }
@@ -308,11 +310,13 @@ function linkTurns(turns: Turn[], forkedSessions: Set<string>) {
     for (const turn of turns) {
         const session = `${turn.source}:${turn.sessionId}`;
         const lane = forkedSessions.has(session) ? session : turn.source;
-        const candidates = turn.parentSessionId ? sameSession.get(`${turn.source}:${turn.parentSessionId}`) ??
-            sameSession.get(`codex:${turn.parentSessionId}`) ?? [] : [];
-        const parent = (turn.parentTurnId ? byId.get(turn.parentTurnId) : undefined) ??
-            candidates.find(candidate => candidate.id !== turn.id && candidate.timestamp <= turn.timestamp &&
+        let parent = turn.parentTurnId ? byId.get(turn.parentTurnId) : undefined;
+        if (!parent && turn.parentSessionId) {
+            const candidates = sameSession.get(`${turn.source}:${turn.parentSessionId}`) ??
+                sameSession.get(`codex:${turn.parentSessionId}`);
+            parent = candidates?.find(candidate => candidate.id !== turn.id && candidate.timestamp <= turn.timestamp &&
                 (turn.parentEventIndex === undefined || (candidate.eventIndex ?? Infinity) <= turn.parentEventIndex));
+        }
         const from = parent ?? previous.get(lane);
         if (from) {
             const kind = parent ? 'fork' : 'trunk';
@@ -321,6 +325,38 @@ function linkTurns(turns: Turn[], forkedSessions: Set<string>) {
         previous.set(lane, turn);
     }
     return edges;
+}
+
+export function buildDshConversationGraph(input: ConversationTurn[], baseRef: string) {
+    const all = localTurns('dsh', input).sort(chronological);
+    const forkedSessions = new Set(all.filter(isCrossSessionFork).map(turn => `dsh:${turn.sessionId}`));
+    const turns = all.slice(-nodeLimit);
+    const phases = new Map<string, ChroniclePhase>();
+    const indices = new Map<string, number>();
+    const sessionRef = (id: string | undefined) => forkedSessions.has(`dsh:${id}`) ? `dsh:${id}` : baseRef;
+    const nodes: ChronicleNode[] = turns.map(turn => {
+        const date = turn.timestamp.slice(0, 10);
+        const phaseId = `date:${date}`;
+        if (!phases.has(phaseId)) phases.set(phaseId, { id: phaseId, order: phases.size + 1, title: date, goal: '', summary: '', nodeIds: [] });
+        const sessionId = turn.sessionId!;
+        const turnIndex = turn.turnIndex ?? (indices.get(sessionId) ?? 0) + 1;
+        indices.set(sessionId, turnIndex);
+        const ref = sessionRef(sessionId);
+        const prompt = traceText(turn.userPrompt, 400) ?? 'DSH 对话';
+        const outcome = traceText(turn.outcomeSummary, 500);
+        return {
+            id: turn.id, phaseId, ref, title: excerpt(prompt, 72), parentRef: sessionRef(turn.parentSessionId),
+            sha: '', shortSha: '', mergeBaseSha: '', status: ref === baseRef ? 'trunk' : 'archived', timestamp: turn.timestamp,
+            requirementOrigin: prompt, hasRecordedRequirement: true, summary: outcome ?? '尚未记录改进结论',
+            improvements: [], impactCategory: 'unknown', origin: { ...origins.dsh, conversationSource: 'dsh' },
+            requirementMeta: {
+                turnIndex, conversationSource: 'dsh', sessionId, sessionTitle: traceText(turn.sessionTitle, 120),
+                parentSessionId: turn.parentSessionId, userPrompt: prompt, outcomeSummary: outcome, linkedRefs: [], linkedCommitCount: 0
+            },
+            evidence: { commitShas: [], changedFilesCount: 0 }
+        };
+    });
+    return { nodes, phases: [...phases.values()], edges: linkTurns(turns, forkedSessions) };
 }
 
 export async function buildRequirementChronicle(input: {
@@ -373,9 +409,11 @@ export async function buildRequirementChronicle(input: {
         const items = [...turn.commits].reverse();
         const compare = comparePair(turn.commits) ?? working?.comparePair;
         const shas = items.map(commit => commit.sha);
+        const forkedSession = forkedSessions.has(`${turn.source}:${turn.sessionId}`);
         const onTrunk = ref === baseRef && (!anchor || anchor.status === 'trunk') &&
-            !forkedSessions.has(`${turn.source}:${turn.sessionId}`) && !isCrossSessionFork(turn) &&
+            !forkedSession && !isCrossSessionFork(turn) &&
             shas.length > 0 && turn.commits.some(commit => commit.onTrunk);
+        const anchorStatus = forkedSession && turn.source === 'dsh' ? undefined : anchor?.status;
         const head = compare?.targetRef === '__working__' ? anchor?.sha : compare?.targetRef ?? shas[0];
         const files = unique([...turn.commits.flatMap(commit => filesByCommit.get(commit.sha)!), ...working?.changedFiles ?? []]);
         const summary = turn.outcomeSummary || excerpt(items[0]?.subject, 500);
@@ -386,7 +424,7 @@ export async function buildRequirementChronicle(input: {
             ...(inferredSubject && inferredSubject !== title ? { rawTitle: inferredSubject } : {}),
             parentRef: anchor?.parentRef ?? baseRef, mergedIntoRef: anchor?.mergedIntoRef,
             sha: head ?? '', shortSha: (head ?? '').replace(/^working-/, '').slice(0, 7), mergeBaseSha: compare?.baseRef ?? '',
-            status: onTrunk ? 'trunk' : anchor?.status ?? (shas.length ? 'merged' : 'archived'), timestamp: turn.timestamp,
+            status: onTrunk ? 'trunk' : anchorStatus ?? (shas.length ? 'merged' : 'archived'), timestamp: turn.timestamp,
             requirementOrigin: turn.userPrompt, summary: summary || '尚未记录改进结论',
             improvements: items.slice(0, 5).map(commit => excerpt(commit.subject, 240)),
             impactCategory: chronicleImpact(files),

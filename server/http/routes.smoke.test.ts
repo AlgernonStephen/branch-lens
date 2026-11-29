@@ -20,7 +20,10 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'PUT', path: '/api/config' },
     { method: 'GET', path: '/api/events' },
     { method: 'POST', path: '/api/repo/select' },
+    { method: 'POST', path: '/api/repo/dsh-context' },
     { method: 'GET', path: '/api/repo/tree' },
+    { method: 'GET', path: '/api/repo/chronicle/traces' },
+    { method: 'GET', path: '/api/repo/chronicle/trace' },
     { method: 'GET', path: '/api/repo/chronicle' },
     { method: 'POST', path: '/api/repo/chronicle' },
     { method: 'DELETE', path: '/api/repo/chronicle' },
@@ -54,6 +57,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'POST', path: '/api/tasks/race' },
     { method: 'POST', path: '/api/pr-draft' },
     { method: 'GET', path: '/api/tasks/:id' },
+    { method: 'GET', path: '/api/tasks/:id/trace' },
     { method: 'POST', path: '/api/tasks/:id/approve' },
     { method: 'POST', path: '/api/tasks/:id/reject-plan' },
     { method: 'POST', path: '/api/tasks/:id/follow-up' },
@@ -91,7 +95,7 @@ test('回环 API 写操作拒绝跨站和非 JSON 请求，兼容同源、白名
     const select = '/api/repo/select';
     const body = JSON.stringify({ repoPath: repo });
     for (const [method, path] of [
-        ['POST', select], ['POST', '/api/repo/branch-reports'], ['POST', '/api/branches/delete'],
+        ['POST', select], ['POST', '/api/repo/dsh-context'], ['POST', '/api/repo/branch-reports'], ['POST', '/api/branches/delete'],
         ['POST', '/api/tasks'], ['PUT', '/api/config'], ['PATCH', '/api/tasks'], ['DELETE', '/api/repo/chronicle']
     ]) {
         const res = await app.request(path, {

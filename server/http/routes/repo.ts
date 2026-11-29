@@ -1,17 +1,31 @@
 import type { Hono } from 'hono';
 import path from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
 import type { AppContext } from '../../context.js';
 import { getBranchDiff, repoHash, git } from '../../git/tree.js';
 import { discoverCompareTargets } from '../../git/routeFinder.js';
 import { explainBranchDiff } from '../../ai/diffExplain.js';
-import { buildProjectChronicle } from '../../ai/projectChronicle.js';
+import { buildDshWorkspaceChronicle, buildProjectChronicle } from '../../ai/projectChronicle.js';
+import { getChronicleExecutionTrace, listRepoTraceSessions } from '../../ai/executionTrace.js';
 import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
 import { parseOptionalBoolean, readJsonObjectBody } from '../body.js';
 import { HttpError } from '../errors.js';
 import { deleteBranchReport, listResolvedBranchReports, resolveBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
 import { deleteStoredAgentChronicle, saveAgentChronicle } from '../../store/chronicleStore.js';
+import type { DshActiveContext } from '../../types.js';
+
+const traceSources = new Set(['dsh', 'codex', 'branch-lens-task', 'git']);
 
 export function register(app: Hono, ctx: AppContext): void {
+    const traceWorkspace = async () => {
+        const active = await ctx.activeWorkspace();
+        return {
+            repo: active.repoPath,
+            workspaceOnly: !active.hasGitCommits,
+            activeDshSessionId: active.hasGitCommits ? undefined : active.dshContext?.sessionId
+        };
+    };
+
     app.post('/api/repo/select', async (c) => {
         const { repoPath } = await readJsonObjectBody(c.req);
         if (typeof repoPath !== 'string' || !repoPath)
@@ -24,21 +38,57 @@ export function register(app: Hono, ctx: AppContext): void {
             if ((error as { code?: number }).code !== 128) throw error;
             throw new HttpError(400, '指定路径不是有效的 Git 仓库');
         }
-        ctx.bumpRepoGeneration();
-        await ctx.pool.stopAll();
-        ctx.pool.instances.clear();
-        await ctx.store.select(root);
-        const full = await ctx.tree();
-        ctx.emit('repo:update', full);
-        return c.json(full);
+        return c.json(await ctx.selectRepo(root));
+    });
+    app.post('/api/repo/dsh-context', async c => {
+        const body = await readJsonObjectBody(c.req);
+        const input: DshActiveContext = {};
+        for (const key of ['sessionId', 'sessionTitle', 'workspaceId', 'workspaceTitle', 'cwd'] as const) {
+            const value = body[key];
+            if (value === undefined) continue;
+            if (typeof value !== 'string') throw new HttpError(400, `参数 ${key} 必须为字符串`);
+            input[key] = value;
+        }
+        if (input.cwd !== undefined) {
+            const invalid = () => new HttpError(400, 'cwd 必须是存在的绝对目录路径');
+            if (!path.isAbsolute(input.cwd) || input.cwd.includes('\0')) throw invalid();
+            try {
+                input.cwd = await realpath(input.cwd);
+                if (!(await stat(input.cwd)).isDirectory()) throw invalid();
+            } catch (error) {
+                if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw invalid();
+                throw error;
+            }
+        }
+        const tree = await ctx.setDshContext(input);
+        return c.json({ ok: true, isGitRepo: tree.isGitRepo, hasGitCommits: tree.hasGitCommits, tree });
     });
     app.get('/api/repo/tree', async (c) => c.json(await ctx.tree(true, c.req.query('refresh') === '1')));
+    app.get('/api/repo/chronicle/traces', async c => {
+        const workspace = await traceWorkspace();
+        return c.json(await listRepoTraceSessions(workspace.repo, ctx.taskStore, workspace));
+    });
+    app.get('/api/repo/chronicle/trace', async c => {
+        const { source, sessionId, taskId, nodeId, turnIndex: rawIndex } = c.req.query();
+        if (source !== undefined && !traceSources.has(source)) throw new HttpError(400, '无效的执行轨迹来源');
+        const turnIndex = rawIndex === undefined ? undefined : Number(rawIndex);
+        if (rawIndex !== undefined && (!/^[1-9]\d*$/.test(rawIndex) || !Number.isSafeInteger(turnIndex))) {
+            throw new HttpError(400, 'turnIndex 必须为正整数');
+        }
+        const workspace = await traceWorkspace();
+        const baseBranch = !workspace.workspaceOnly && nodeId?.startsWith('branch:') ?
+            (await ctx.store.read()).repoConfigs[workspace.repo]?.baseBranch : undefined;
+        return c.json(await getChronicleExecutionTrace(workspace.repo, ctx.taskStore, { source, sessionId, taskId, nodeId, turnIndex }, {
+            ...workspace, baseBranch
+        }));
+    });
     app.get('/api/repo/chronicle', async c => {
         const granularity = c.req.query('granularity') ?? 'commit';
         if (granularity !== 'commit' && granularity !== 'branch' && granularity !== 'requirement') {
             throw new HttpError(400, '历程粒度必须为 branch、requirement 或 commit');
         }
-        const root = await ctx.repo();
+        const { repoPath: root, hasGitCommits, dshContext } = await ctx.activeWorkspace();
+        if (!hasGitCommits) return c.json(await buildDshWorkspaceChronicle(root, dshContext));
         const refresh = c.req.query('refresh') === '1';
         return c.json(await buildProjectChronicle(root, ctx.store, ctx.taskStore, refresh, granularity, {
             asyncEnrich: !refresh,
@@ -60,7 +110,9 @@ export function register(app: Hono, ctx: AppContext): void {
         return c.json({ ok: true, deleted });
     });
     app.get('/api/repo/branch-reports', async c => {
-        const root = await ctx.repo(), ref = c.req.query('ref');
+        const { repoPath: root, hasGitCommits } = await ctx.activeWorkspace();
+        if (!hasGitCommits) return c.json({ reports: [] });
+        const ref = c.req.query('ref');
         if (ref !== undefined) return c.json(await resolveBranchReport(root, ref));
         const heads = await git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)', 'refs/heads');
         const branches = heads.split('\n').filter(Boolean).map(line => {

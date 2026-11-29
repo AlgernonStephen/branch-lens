@@ -3,7 +3,7 @@ import path from 'node:path';
 import { codexStatePath, CodexSnapshotUnavailable, withCodexSnapshot } from './codexSessions.js';
 import {
     canonicalFile, containsPath, conversationFile, conversationLines, excerpt, isoDate, MiB,
-    scanConversationFiles, sessionLimit, turnLimit, unavailableConversation,
+    scanConversationFiles, sessionLimit, traceReadLimits, turnLimit, unavailableConversation,
     type ConversationFile, type ConversationTurn, type repoConversationMatcher
 } from './conversationFiles.js';
 
@@ -42,6 +42,7 @@ interface RolloutRecord {
 
 const rolloutLines = (info: ConversationFile) => conversationLines(info, { input: 12 * MiB, output: 12 * MiB, line: 12 * MiB });
 const systemMessage = /^(?:#\s*AGENTS\.md instructions\b|<(?:INSTRUCTIONS|environment_context|permissions\s+instructions|collaboration_mode|user_instructions|skill|turn_aborted)\b)/i;
+export const isCodexInstruction = (text: string) => systemMessage.test(text.trimStart());
 const userText = (value: string) => !systemMessage.test(value.trimStart()) ? excerpt(value, 400) : '';
 const stringValue = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 
@@ -207,17 +208,20 @@ async function readRollout(info: ConversationFile, session: Session) {
 
 const fallbackHeaders = new Map<string, { size: number; mtimeMs: number; session?: Session }>();
 
-async function fallbackSessions(home: string, matches: Awaited<ReturnType<typeof repoConversationMatcher>>) {
-    const result: { session: Session; info?: ConversationFile }[] = [];
+async function fallbackSessions(home: string, matches: Awaited<ReturnType<typeof repoConversationMatcher>>,
+    trace?: { sessionId?: string }) {
+    const result: { session: Session; info: ConversationFile }[] = [];
+    const seen = new Set<string>();
+    const cache = trace ? traceHeaders : fallbackHeaders;
     const files = await scanConversationFiles(path.join(home, 'sessions'), /\.jsonl$/);
     const existing = new Set(files.map(info => info.file));
-    for (const file of fallbackHeaders.keys()) if (!existing.has(file)) fallbackHeaders.delete(file);
+    for (const file of cache.keys()) if (!existing.has(file)) cache.delete(file);
     for (const info of files) {
-        let cached = fallbackHeaders.get(info.file);
+        let cached = cache.get(info.file);
         if (!cached || cached.size !== info.size || cached.mtimeMs !== info.mtimeMs) {
             let session: Session | undefined;
             try {
-                for await (const { text } of rolloutLines(info)) {
+                for await (const { text } of trace ? conversationLines(info, traceReadLimits) : rolloutLines(info)) {
                     if (!text.trim()) continue;
                     session = rolloutMeta(JSON.parse(text) ?? {});
                     break;
@@ -226,16 +230,29 @@ async function fallbackSessions(home: string, matches: Awaited<ReturnType<typeof
                 if (!unavailableConversation(error)) throw error;
             }
             cached = { ...info, session };
-            fallbackHeaders.set(info.file, cached);
+            cache.set(info.file, cached);
         }
-        if (cached.session && await matches(cached.session.cwd)) result.push({ session: cached.session, info });
-        if (result.length === sessionLimit) break;
+        const { session } = cached;
+        if (session && !seen.has(session.id) && (result.length < sessionLimit || session.id === trace?.sessionId) &&
+            await matches(session.cwd)) {
+            seen.add(session.id);
+            result.push({ session, info });
+        }
+        if (result.length >= sessionLimit && (!trace?.sessionId || seen.has(trace.sessionId))) break;
     }
     return result;
 }
 
+const traceHeaders = new Map<string, { size: number; mtimeMs: number; session?: Session }>();
+const codexHome = () => path.resolve(process.env.BRANCH_LENS_CODEX_HOME || process.env.CODEX_HOME || path.join(homedir(), '.codex'));
+
+export function discoverCodexRollouts(matches: Awaited<ReturnType<typeof repoConversationMatcher>>, sessionId?: string) {
+    // 轨迹的 ID 和 cwd 均须由实际日志头证明。
+    return fallbackSessions(codexHome(), matches, { sessionId });
+}
+
 export async function discoverCodexConversations(matches: Awaited<ReturnType<typeof repoConversationMatcher>>) {
-    const home = path.resolve(process.env.BRANCH_LENS_CODEX_HOME || process.env.CODEX_HOME || path.join(homedir(), '.codex'));
+    const home = codexHome();
     const rows = await indexedSessions(home);
     const selected: { session: Session; info?: ConversationFile }[] = [];
     if (rows) {

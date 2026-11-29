@@ -5,6 +5,7 @@ import { dataHome } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
 import { assertValidTaskTransition, RECOVERABLE_INTERRUPTED_STATUSES } from './stateMachine.js';
 import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../types.js';
+import { conversationFile, conversationLines } from './conversationFiles.js';
 
 export function validateTaskId(id: unknown): string {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) {
@@ -328,47 +329,38 @@ export class TaskStore {
         });
     }
 
-    async readEvents(repoHash: string, id: string): Promise<AgentEventBrief[]> {
+    async readEvents(repoHash: string, id: string, limits?: { input: number; output: number; line: number }): Promise<AgentEventBrief[]> {
         const file = this.eventsFilePath(repoHash, id);
-        let raw: string;
-        try {
-            raw = await fs.readFile(file, 'utf8');
-        }
-        catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-                return [];
+        const info = await conversationFile(file);
+        if (!info) return [];
+        const bounds = limits ?? { input: Infinity, output: Infinity, line: Infinity };
+        const lines = conversationLines(info, bounds);
+        return this.parseEvents(lines, !limits).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return [];
             throw error;
-        }
+        });
+    }
+
+    private async parseEvents(lines: AsyncIterable<{ text: string }>, legacyTimeFallback: boolean) {
         const events: AgentEventBrief[] = [];
         let fallbackSeq = 0;
-        for (const line of raw.split('\n')) {
-            const trimmed = line.trim();
-            if (!trimmed)
-                continue;
+        for await (const { text } of lines) {
+            const trimmed = text.trim();
+            if (!trimmed) continue;
             fallbackSeq++;
-            try {
-                const parsed = JSON.parse(trimmed) as Partial<StoredEventLine>;
-                if (parsed.brief && typeof parsed.brief.kind === 'string' && typeof parsed.brief.text === 'string') {
-                    const seq = normalizeSeq(parsed.brief.seq) ?? fallbackSeq;
-                    fallbackSeq = Math.max(fallbackSeq, seq);
-                    events.push({
-                        ...parsed.brief,
-                        seq
-                    });
-                }
-                else {
-                    events.push({
-                        seq: fallbackSeq,
-                        ts: typeof parsed.ts === 'string' ? parsed.ts : new Date().toISOString(),
-                        kind: 'status',
-                        text: trimmed
-                    });
-                }
+            let parsed: Partial<StoredEventLine> | null = null;
+            try { parsed = JSON.parse(trimmed); }
+            catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
             }
-            catch {
+            if (parsed?.brief && typeof parsed.brief.kind === 'string' && typeof parsed.brief.text === 'string') {
+                const seq = normalizeSeq(parsed.brief.seq) ?? fallbackSeq;
+                fallbackSeq = Math.max(fallbackSeq, seq);
+                events.push({ ...parsed.brief, seq });
+            } else {
                 events.push({
                     seq: fallbackSeq,
-                    ts: new Date().toISOString(),
+                    ts: typeof parsed?.ts === 'string' ? parsed.ts : legacyTimeFallback ? new Date().toISOString() : '',
                     kind: 'status',
                     text: trimmed
                 });

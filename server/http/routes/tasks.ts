@@ -6,6 +6,7 @@ import { validateTaskId } from '../../agent/taskStore.js';
 import { listCodexSessions } from '../../agent/codexSessions.js';
 import { isSafeCodexId } from '../../agent/sessionBinding.js';
 import { generatePrDraft } from '../../agent/prDraft.js';
+import { getTaskExecutionTrace } from '../../ai/executionTrace.js';
 import { HttpError } from '../errors.js';
 import type {
     AcceptTaskRequest,
@@ -47,14 +48,15 @@ export function register(app: Hono, ctx: AppContext): void {
             throw new HttpError(400, '无效的 Codex 项目 ID');
         }
         const all = c.req.query('all');
-        const { root } = await activeRepoInfo();
-        return c.json(await listCodexSessions(root, { projectId, includeAll: all === '1' || all === 'true' }));
+        const { repoPath, hasGitCommits } = await ctx.activeWorkspace();
+        return c.json(await listCodexSessions(repoPath, { projectId, includeAll: all === '1' || all === 'true', workspaceOnly: !hasGitCommits }));
     });
 
     app.get('/api/tasks', async (c) => {
+        const { repoPath, hasGitCommits } = await ctx.activeWorkspace();
+        if (!hasGitCommits) return c.json([]);
         await ctx.taskRunner.ensureRecovered();
-        const { hash } = await activeRepoInfo();
-        return c.json(await ctx.taskStore.list(hash));
+        return c.json(await ctx.taskStore.list(repoHash(repoPath)));
     });
 
     app.post('/api/tasks', async (c) => {
@@ -85,6 +87,14 @@ export function register(app: Hono, ctx: AppContext): void {
             throw new HttpError(404, `任务「${id}」不存在`);
         }
         return c.json(task);
+    });
+
+    app.get('/api/tasks/:id/trace', async c => {
+        const id = validateTaskId(c.req.param('id'));
+        const { repoPath, hasGitCommits, dshContext } = await ctx.activeWorkspace();
+        return c.json(await getTaskExecutionTrace(repoPath, ctx.taskStore, id, {
+            workspaceOnly: !hasGitCommits, activeDshSessionId: hasGitCommits ? undefined : dshContext?.sessionId
+        }));
     });
 
     app.post('/api/tasks/:id/approve', async (c) => {

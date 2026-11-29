@@ -1,7 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { pipeline } from 'node:stream';
 import * as zlib from 'node:zlib';
 import { git } from '../git/tree.js';
 
@@ -17,6 +16,7 @@ export interface ConversationTurn {
     parentTurnId?: string;
     eventIndex?: number;
     parentEventIndex?: number;
+    turnIndex?: number;
     branchLensPrompt?: 'initial' | 'follow-up';
     timestamp: string;
     endedAt?: string;
@@ -51,9 +51,16 @@ export const canonicalFile = (file: string) => realpath(file).catch((error: Node
     if (!missing(error)) throw error;
 });
 
-export async function repoConversationMatcher(repo: string) {
+export async function repoConversationMatcher(repo: string, workspaceOnly = false) {
     const commonDir = async (cwd: string) => path.resolve(cwd, await git(cwd, 'rev-parse', '--git-common-dir'));
-    const [common, worktrees] = await Promise.all([commonDir(repo), git(repo, 'worktree', 'list', '--porcelain', '-z')]);
+    const common = !workspaceOnly && await commonDir(repo).catch((error: { code?: number }) => {
+        if (error.code !== 128) throw error;
+    });
+    if (!common) {
+        const root = await canonicalFile(repo) ?? repo;
+        return async (cwd: unknown) => validConversationCwd(cwd) && containsPath(root, await canonicalFile(cwd) ?? cwd);
+    }
+    const worktrees = await git(repo, 'worktree', 'list', '--porcelain', '-z');
     const canonicalCommon = await canonicalFile(common);
     const roots = [repo, ...worktrees.split('\0').filter(line => line.startsWith('worktree ')).map(line => line.slice(9))];
     const matched = new Map<string, Promise<boolean>>();
@@ -68,11 +75,18 @@ export async function repoConversationMatcher(repo: string) {
         return !!dir && await canonicalFile(dir) === canonicalCommon;
     }
     return (cwd: unknown) => {
-        if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || cwd.includes('\0')) return Promise.resolve(false);
+        if (!validConversationCwd(cwd)) return Promise.resolve(false);
         if (!matched.has(cwd)) matched.set(cwd, match(cwd));
         return matched.get(cwd)!;
     };
 }
+
+export function validConversationCwd(cwd: unknown): cwd is string {
+    return typeof cwd === 'string' && path.isAbsolute(cwd) && !cwd.includes('\0');
+}
+
+export const traceReadLimits = { input: 24 * MiB, output: 24 * MiB, line: 24 * MiB };
+export const traceCompressedLimits = { ...traceReadLimits, input: 16 * MiB };
 
 export interface ConversationFile {
     file: string;
@@ -105,27 +119,96 @@ export async function scanConversationFiles(root: string, pattern: RegExp) {
     return result.sort((a, b) => b.mtimeMs - a.mtimeMs || a.file.localeCompare(b.file));
 }
 
-class ConversationLimitError extends Error {}
+export class ConversationLimitError extends Error {}
 
 export function unavailableConversation(error: unknown) {
     const code = (error as NodeJS.ErrnoException).code;
     return error instanceof SyntaxError || error instanceof ConversationLimitError ||
-        code === 'ENOENT' || code === 'ENOTDIR' || code === 'Z_BUF_ERROR' || code?.startsWith('ZSTD_') || code === 'ERR_ZSTD_ERROR';
+        code === 'ENOENT' || code === 'ENOTDIR' || code === 'Z_BUF_ERROR' || code === 'ERR_BUFFER_TOO_LARGE' ||
+        code?.startsWith('ZSTD_') || code === 'ERR_ZSTD_ERROR';
+}
+
+// Zstd 的块头给出压缩字节长度。按格式定界，帧内出现魔数也不会误切。
+async function* zstdFrames(input: AsyncIterable<Buffer>) {
+    const reader = input[Symbol.asyncIterator]();
+    let chunk: Buffer = Buffer.alloc(0);
+    let position = 0;
+    async function take(size: number, allowEof = false) {
+        if (size <= chunk.length - position) {
+            position += size;
+            return chunk.subarray(position - size, position);
+        }
+        const parts = [chunk.subarray(position)];
+        let remaining = size - parts[0].length;
+        while (remaining > 0) {
+            const next = await reader.next();
+            if (next.done) {
+                if (allowEof && remaining === size) return;
+                throw new SyntaxError('Zstd 帧不完整');
+            }
+            chunk = next.value;
+            position = Math.min(remaining, chunk.length);
+            parts.push(chunk.subarray(0, position));
+            remaining -= position;
+        }
+        return Buffer.concat(parts, size);
+    }
+
+    for (;;) {
+        const magic = await take(4, true);
+        if (!magic) return;
+        const tag = magic.readUInt32LE();
+        if (tag >= 0x184d2a50 && tag <= 0x184d2a5f) {
+            let remaining = (await take(4))!.readUInt32LE();
+            while (remaining > 0) {
+                const size = Math.min(remaining, 64 * 1024);
+                await take(size);
+                remaining -= size;
+            }
+            continue;
+        }
+        if (tag !== 0xfd2fb528) throw new SyntaxError('无效的 Zstd 帧');
+        const descriptor = (await take(1))!;
+        const singleSegment = (descriptor[0] & 32) !== 0;
+        const sizeFlag = descriptor[0] >> 6;
+        const headerSize = (singleSegment ? 0 : 1) + [0, 1, 2, 4][descriptor[0] & 3] +
+            (sizeFlag === 0 ? Number(singleSegment) : 1 << sizeFlag);
+        const parts = [magic, descriptor, (await take(headerSize))!];
+        for (;;) {
+            const header = (await take(3))!;
+            const block = header.readUIntLE(0, 3);
+            const type = (block >> 1) & 3;
+            if (type === 3) throw new SyntaxError('无效的 Zstd 数据块');
+            parts.push(header, (await take(type === 1 ? 1 : block >> 3))!);
+            if (block & 1) break;
+        }
+        if (descriptor[0] & 4) parts.push((await take(4))!);
+        yield Buffer.concat(parts);
+    }
+}
+
+async function* zstdChunks(input: AsyncIterable<Buffer>, limit: number) {
+    let remaining = limit;
+    const params = { [zlib.constants.ZSTD_d_windowLogMax]: Math.max(10, Math.ceil(Math.log2(limit))) };
+    for await (const frame of zstdFrames(input)) {
+        const chunk = zlib.zstdDecompressSync(frame, { params, maxOutputLength: Math.max(1, remaining) });
+        remaining -= chunk.length;
+        if (remaining < 0) throw new ConversationLimitError();
+        yield chunk;
+    }
 }
 
 export async function* conversationLines(info: ConversationFile, limits: { input: number; output: number; line: number },
     compressed = false) {
     if (info.size > limits.input) throw new ConversationLimitError();
-    if (compressed && !zlib.createZstdDecompress) return;
+    if (compressed && !zlib.zstdDecompressSync) return;
     const input = createReadStream(info.file, { end: limits.input });
-    const stream = compressed ? pipeline(input, zlib.createZstdDecompress({
-        params: { [zlib.constants.ZSTD_d_windowLogMax]: Math.ceil(Math.log2(limits.output)) }
-    }), () => { /* 流错误由下方异步迭代抛出。 */ }) : input;
+    const stream = compressed ? zstdChunks(input, limits.output) : input as AsyncIterable<Buffer>;
     let total = 0;
     let pending: Buffer[] = [];
     let pendingBytes = 0;
     try {
-        for await (const chunk of stream as AsyncIterable<Buffer>) {
+        for await (const chunk of stream) {
             total += chunk.length;
             if (total > limits.output || input.bytesRead > limits.input) throw new ConversationLimitError();
             let offset = 0;
@@ -146,9 +229,9 @@ export async function* conversationLines(info: ConversationFile, limits: { input
                 yield { text: line.toString('utf8'), terminated: true };
             }
         }
+        if (input.bytesRead > limits.input) throw new ConversationLimitError();
         if (pendingBytes) yield { text: Buffer.concat(pending, pendingBytes).toString('utf8'), terminated: false };
     } finally {
-        stream.destroy();
         input.destroy();
     }
 }

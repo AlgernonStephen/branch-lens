@@ -11,6 +11,7 @@ export interface ListCodexSessionsOptions {
     projectId?: string;
     includeAll?: boolean;
     limit?: number;
+    workspaceOnly?: boolean;
 }
 
 type Project = Omit<CodexProjectInfo, 'matchedCurrentRepo'>;
@@ -179,7 +180,7 @@ async function scanRollouts(dir: string, sessions: Session[]): Promise<void> {
 
 export async function listCodexSessions(repoPath: string, opts: ListCodexSessionsOptions = {}): Promise<CodexSessionsResponse> {
     const repo = await canonicalPath(repoPath);
-    const codexHome = path.resolve(opts.codexHome ?? (process.env.CODEX_HOME || path.join(homedir(), '.codex')));
+    const codexHome = path.resolve(opts.codexHome ?? (process.env.BRANCH_LENS_CODEX_HOME || process.env.CODEX_HOME || path.join(homedir(), '.codex')));
     const response: CodexSessionsResponse = {
         available: false, codexHome, repoPath: repo, allProjects: [], matchedProjects: [], sessions: []
     };
@@ -201,13 +202,13 @@ export async function listCodexSessions(repoPath: string, opts: ListCodexSession
     }
 
     response.available = true;
-    const roots = await repoRoots(repo);
+    const roots = opts.workspaceOnly ? [repo] : await repoRoots(repo);
     const paths = new Map<string, string>([[repo, repo]]);
     async function normalize(dir: string) {
         if (!paths.has(dir)) paths.set(dir, await canonicalPath(dir));
         return paths.get(dir)!;
     }
-    const matchesRepo = (dir: string) => roots.some(root => related(root, dir));
+    const matchesRepo = (dir: string) => opts.workspaceOnly ? contains(repo, dir) : roots.some(root => related(root, dir));
     for (const project of index.projects) {
         const dirs = await Promise.all(project.roots.map(normalize));
         response.allProjects.push({ ...project, roots: dirs, matchedCurrentRepo: dirs.some(matchesRepo) });
@@ -218,6 +219,7 @@ export async function listCodexSessions(repoPath: string, opts: ListCodexSession
     const hideTemporary = !temporary(repo);
     for (const row of index.sessions) {
         const cwd = row.cwd && await normalize(row.cwd);
+        if (opts.workspaceOnly && (!cwd || !matchesRepo(cwd))) continue;
         if (hideTemporary && cwd && temporary(cwd)) continue;
         const project = row.projectId ? projects.get(row.projectId) : undefined;
         const matchedCurrentRepo = !!project?.matchedCurrentRepo || (!!cwd && matchesRepo(cwd));

@@ -13,6 +13,7 @@ import { saveBranchReport } from '../store/branchReportStore.js';
 import { chronicleCacheFile, saveAgentChronicle } from '../store/chronicleStore.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { AgentTask, ChronicleGranularity, ProjectChronicle } from '../types.js';
+import { buildDshWorkspaceChronicle } from './projectChronicle.js';
 
 const at = (clock: string) => `2026-01-01T${clock}:00.000Z`;
 const jsonl = (records: unknown[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
@@ -186,6 +187,73 @@ const codexEvent = (type: string, message: string, clock: string, phase?: string
 });
 const codexMessage = (role: string, text: string, clock: string, phase?: string) => ({
     type: 'response_item', timestamp: at(clock), payload: { type: 'message', role, content: [{ text }], phase }
+});
+
+test('DSH v4 无显式父会话的分叉去除继承轮次，并从第二轮接入独立迭代轨', async t => {
+    const f = await fixture(t);
+    const inherited = [
+        { type: 'user/message', seq: 4, time: Date.parse(at('08:05')),
+            data: { id: 'ac4b463f-1111-4111-8111-111111111111', content: '父会话第一轮' } },
+        { type: 'user/message', seq: 8, time: Date.parse(at('08:10')),
+            data: { id: 'b9726624-2222-4222-8222-222222222222', content: '父会话第二轮' } }
+    ];
+    await writeSession(f.dsh, 'repo/parent/session.v4.jsonl.zstd', zstdCompressSync(jsonl([
+        dshHeader('parent', f.repo, { isSeeded: false }), ...inherited,
+        dshEvent('user/message', '父会话第三轮', '08:15'),
+        dshEvent('user/message', '父会话第四轮', '08:20')
+    ])));
+    await writeSession(f.dsh, 'repo/child/session.v4.jsonl', jsonl([
+        dshHeader('child', f.repo, { isSeeded: true, createdAt: Date.parse(at('08:12')) }),
+        ...inherited.map((event, index) => ({ ...event, seq: index })),
+        dshEvent('user/message', '派生会话第一轮', '08:13'),
+        dshEvent('user/message', '派生会话第二轮', '08:18')
+    ]));
+    const source = await discoverDshConversations(await repoConversationMatcher(f.repo, true));
+    const turns = await source.read();
+    const main = turns.filter(turn => turn.sessionId === 'parent');
+    const branch = turns.filter(turn => turn.sessionId === 'child');
+    assert.deepEqual(branch.map(turn => turn.userPrompt), ['派生会话第一轮', '派生会话第二轮']);
+    assert.deepEqual([branch[0].parentSessionId, branch[0].parentEventIndex, branch[0].parentTurnId],
+        ['parent', 9, main[1].id]);
+
+    const graph = await buildDshWorkspaceChronicle(f.repo, { sessionId: 'child' });
+    checkTopology(graph);
+    assert.equal(graph.stats.totalNodes, 6);
+    assert.deepEqual(graph.nodes.filter(node => node.status === 'trunk').map(node => node.id),
+        main.map(turn => 'dsh:' + turn.id));
+    assert.deepEqual(graph.nodes.filter(node => node.status !== 'trunk').map(node => [node.id, node.ref, node.status]),
+        branch.map(turn => ['dsh:' + turn.id, 'dsh:child', 'archived']));
+    assert.deepEqual(graph.edges.filter(edge => edge.kind === 'fork').map(edge => [edge.fromId, edge.toId]),
+        [['dsh:' + main[1].id, 'dsh:' + branch[0].id]]);
+    assert.ok(graph.edges.some(edge => edge.fromId === 'dsh:' + branch[0].id && edge.toId === 'dsh:' + branch[1].id));
+});
+
+test('DSH 分叉在轮次窗口外比较旧日志前缀，并选择最长匹配的父会话', async t => {
+    const f = await fixture(t);
+    const inherited = Array.from({ length: 61 }, (_, index) => ({
+        type: 'user/message', time: Date.parse(at('08:05')) + index, data: { content: `共同输入 ${index}` }
+    }));
+    const shared = dshEvent('user/message', '中间分叉输入', '08:08');
+    const diverged = dshEvent('user/message', '文字相同的新输入', '08:12');
+    await writeSession(f.dsh, 'root.jsonl', jsonl([
+        dshHeader('root', f.repo), ...inherited, dshEvent('user/message', '主线继续', '08:07')
+    ]));
+    await writeSession(f.dsh, 'middle.jsonl', jsonl([
+        dshHeader('middle', f.repo, { isSeeded: true, createdAt: at('08:06') }), ...inherited, shared,
+        { ...diverged, data: { ...diverged.data, id: 'middle-message' } }
+    ]));
+    await writeSession(f.dsh, 'leaf.jsonl', jsonl([
+        dshHeader('leaf', f.repo, { isSeeded: true, createdAt: at('08:10') }), ...inherited, shared,
+        { ...diverged, data: { ...diverged.data, id: 'leaf-message' } }
+    ]));
+    const source = await discoverDshConversations(await repoConversationMatcher(f.repo, true));
+    const turns = await source.read();
+    const middle = turns.filter(turn => turn.sessionId === 'middle');
+    const leaf = turns.filter(turn => turn.sessionId === 'leaf');
+    assert.equal(turns.filter(turn => turn.sessionId === 'root').length, 60);
+    assert.deepEqual(middle.map(turn => turn.userPrompt), ['中间分叉输入', '文字相同的新输入']);
+    assert.deepEqual(leaf.map(turn => turn.userPrompt), ['文字相同的新输入']);
+    assert.deepEqual([leaf[0].parentSessionId, leaf[0].parentTurnId], ['middle', middle[0].id]);
 });
 
 test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git，保留原始输入与派生证据', async t => {

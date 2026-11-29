@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { discoverCodexConversations } from '../agent/codexSessionTurns.js';
 import { repoConversationMatcher } from '../agent/conversationFiles.js';
 import { discoverDshConversations } from '../agent/dshSessions.js';
@@ -15,13 +16,14 @@ import { writePrivateJson, type ConfigStore } from '../store/configStore.js';
 import { normalizeVerification } from '../types.js';
 import type {
     AgentChronicleEntryInput, AgentChroniclePhaseInput, AgentTask, BranchAnalysis, BranchChangeReport, ChronicleNode,
-    ChronicleGranularity, ChronicleOriginKind, ChroniclePhase, DiffExplanationResult, ProjectChronicle, StoredAgentChronicle
+    ChronicleGranularity, ChronicleOriginKind, ChroniclePhase, DiffExplanationResult, DshActiveContext, ProjectChronicle, StoredAgentChronicle
 } from '../types.js';
 import { branchAnalysisSettings, loadCachedBranchAnalyses } from './branchAnalysis.js';
 import { synthesizeProjectChronicleWithCodex } from './codexExplain.js';
 import { loadCachedDiffExplanations } from './diffExplain.js';
 import { callJsonLlm } from './providers.js';
-import { buildRequirementChronicle } from './requirementChronicle.js';
+import { buildDshConversationGraph, buildRequirementChronicle } from './requirementChronicle.js';
+import { traceText } from './executionTraceLog.js';
 import { humanizeChronicleNode, needsPlainTitle } from './chronicleHumanizer.js';
 import { applyChronicleNodeText, applyChroniclePhases, chronicleCandidates, chronicleOutputSchema, enrichChronicleNodes,
     type ChronicleEnricher, type ChronicleNarrative, type ChronicleNodeHints, type ChronicleNodeText } from './chronicleEnricher.js';
@@ -260,6 +262,26 @@ export async function buildProjectChronicle(repoPath: string, store: ConfigStore
     return prepared.job.completion;
 }
 
+export async function buildDshWorkspaceChronicle(repo: string, context?: DshActiveContext): Promise<ProjectChronicle> {
+    const matches = await repoConversationMatcher(repo, true);
+    const source = await discoverDshConversations(matches, { activeSessionId: context?.sessionId });
+    const baseBranch = '对话';
+    const { nodes, phases, edges } = buildDshConversationGraph(await source.read(), baseBranch);
+    finishPhases(phases, nodes);
+    const result = {
+        repoPath: repo, repoName: traceText(context?.workspaceTitle, 160) ?? path.basename(repo), baseBranch,
+        granularity: 'requirement', generatedAt: new Date().toISOString(), cached: false,
+        fingerprint: createHash('sha256').update(JSON.stringify([repo, context, source.signature])).digest('hex'),
+        sourceMode: 'agent-only', primaryOrigin: 'agent-chronicle', aiPowered: false, overview: '',
+        stats: {
+            totalPhases: phases.length, totalNodes: nodes.length, mergedCount: 0, activeCount: 0,
+            agentNativeCount: nodes.length, branchLensTaskCount: 0, aiOrStaticCount: 0
+        },
+        nodes, phases, edges
+    } satisfies Omit<ProjectChronicle, 'fullMarkdown'>;
+    return { ...result, fullMarkdown: markdown(result, undefined, []) };
+}
+
 async function prepareChronicle(root: string, store: ConfigStore, taskStore: TaskStore, forceRefresh: boolean,
     granularity: ChronicleGranularity, options: BuildChronicleOptions):
     Promise<{ result: ProjectChronicle } | { job: ReturnType<typeof startChronicleJob> }> {
@@ -296,7 +318,7 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
         tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
             ...(granularity === 'commit' ? [] : [task.version])]),
         [...analyses].filter(([, analysis]) => targetShas.has(analysis.sha)).sort(([a], [b]) => a.localeCompare(b)), diffs,
-        ...(conversations ? ['req-trunk-v2', conversations.map(source => source.signature),
+        ...(conversations ? ['req-trunk-v3', conversations.map(source => source.signature),
             agentChronicles.map(({ chronicle }) => [chronicle.id, chronicle.createdAt, chronicle.updatedAt]),
             storedReports.map(report => report.id).sort()] : [])
     ])).digest('hex');
