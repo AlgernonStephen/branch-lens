@@ -10,6 +10,7 @@ import { ConfigStore, dataHome, writePrivateJson } from '../store/configStore.js
 import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { AgentTask, BranchAnalysis, ProjectChronicle } from '../types.js';
 import { branchAnalysisSettings } from './branchAnalysis.js';
+import { isHumanPhaseSummary } from './chronicleEnricher.js';
 import { explainBranchDiff } from './diffExplain.js';
 import { buildProjectChronicle } from './projectChronicle.js';
 
@@ -27,6 +28,10 @@ function assertGraph(result: ProjectChronicle) {
     assert.deepEqual(new Set(membership), ids);
     for (const phase of result.phases) {
         for (const id of phase.nodeIds) assert.equal(result.nodes.find(node => node.id === id)?.phaseId, phase.id);
+        if (phase.nodeIds.length) {
+            assert.ok(phase.summary.trim());
+            assert.doesNotMatch(phase.summary, /共包含|个节点|模块化重构|状态收敛|一级父链|汇总开发分支、任务交付与工作区改动/);
+        }
     }
 }
 
@@ -75,13 +80,19 @@ test('真实 Git 历程融合项目与分支报告、任务、缓存和静态证
     await f.write('web/src/Pending.tsx', 'export default null;\n');
     const chronicle = await saveAgentChronicle(f.repo, {
         source: 'mcp', agentName: '原开发组', overview: '项目一手摘要', markdown: '# 原开发记录',
-        phases: [{ id: 'delivery', title: '搜索首版', goal: '让用户找到内容', order: 1 }],
-        entries: [{ sha: feature.slice(0, 9), ref: 'bl/task-search', phaseId: 'delivery', requirementOrigin: '原始搜索需求',
-            summary: '项目历程优先摘要', improvements: ['交付搜索入口'] }]
+        phases: [
+            { id: 'delivery', title: '搜索首版', goal: '让用户找到内容', order: 1, summary: '把搜到的内容直接展示在入口下方。' },
+            { id: 'setup', title: '配置准备', summary: '按主干的一级父链排列里程碑。' }
+        ],
+        entries: [
+            { sha: feature.slice(0, 9), ref: 'bl/task-search', phaseId: 'delivery', requirementOrigin: '原始搜索需求',
+                summary: '项目历程优先摘要', improvements: ['交付搜索入口'] },
+            { sha: previousMain, phaseId: 'setup' }
+        ]
     });
     const first = await buildProjectChronicle(f.repo, store, taskStore);
     assertGraph(first);
-    assert.equal(api.mock.callCount(), 1);
+    assert.equal(api.mock.callCount(), 2);
     assert.equal(first.cached, false);
     assert.equal(first.primaryOrigin, 'agent-chronicle');
     assert.equal(first.aiPowered, false);
@@ -107,6 +118,8 @@ test('真实 Git 历程融合项目与分支报告、任务、缓存和静态证
     assert.deepEqual([docs.origin.kind, docs.impactCategory, docs.summary], ['git-static', 'docs', analysis.summary]);
     assert.equal(first.nodes.find(node => node.ref === '__working__')?.status, 'working');
     assert.match(first.fullMarkdown, /搜索首版/);
+    assert.equal(first.phases.find(phase => phase.title === '搜索首版')?.summary, '把搜到的内容直接展示在入口下方。');
+    assert.match(first.phases.find(phase => phase.title === '配置准备')!.summary, /配置清单/);
     assert.ok(first.fullMarkdown.includes(chronicle.markdown!));
     assert.ok(first.fullMarkdown.includes(`${f.base}\` → bl/task-search \`${feature.slice(0, 7)}`));
     assert.equal((await stat(chronicleCacheFile(f.repo))).mode & 0o777, 0o600);
@@ -200,7 +213,7 @@ test('没有密钥时仅使用 Git 与已缓存差异，AI 输出失败或包含
 
     await store.update({ ai: { provider: 'openai', apiKey: 'test-key', explainSourceMode: 'builtin' } });
     const failed = await buildProjectChronicle(f.repo, store, taskStore);
-    assert.deepEqual([failed.aiPowered, fetchFn.mock.callCount()], [false, 1]);
+    assert.deepEqual([failed.aiPowered, fetchFn.mock.callCount()], [false, 2]);
     assert.match(failed.aiFallbackReason!, /AI 服务.*本地资料/);
     fetchFn.mock.mockImplementation(async () => Response.json({
         choices: [{ message: { content: JSON.stringify({
@@ -222,6 +235,7 @@ test('没有密钥时仅使用 Git 与已缓存差异，AI 输出失败或包含
     assert.deepEqual([built.aiPowered, built.aiProvider, built.primaryOrigin], [true, 'openai', 'ai-synthesis']);
     assert.equal(built.nodes.find(item => item.id === node.id)?.summary, '补齐演进描述');
     assert.equal(built.phases.find(phase => phase.nodeIds.includes(node.id))?.title, '交付');
+    assert.match(built.phases.find(phase => phase.nodeIds.includes(node.id))!.summary, /交付页面与服务/);
     assertGraph(built);
 });
 
@@ -232,9 +246,29 @@ test('AI 历程兼容阶段整理，过滤不存在的阶段归属和节点说�
     const nextId = 'trunk:' + await f.commit('更新计数');
     await store.update({ ai: { provider: 'openai', apiKey: 'test-key', explainSourceMode: 'builtin' } });
     let narrative: object;
-    t.mock.method(globalThis, 'fetch', async () => Response.json({
-        choices: [{ message: { content: JSON.stringify(narrative) } }]
-    }));
+    const human = '这阶段先把初始版本搭起来，项目有了可以继续往下改的底子。后来调整计数时就能沿着这版接着做。';
+    const mechanical = '这个阶段共包含 3 个节点，项目通过模块化重构完成状态收敛并提升可维护性。';
+    const phaseRequests: string[][] = [];
+    t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
+        const prompt: string = JSON.parse(String(init?.body)).messages[0].content;
+        const data = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1));
+        let response = narrative;
+        if (data.phases) {
+            const ids = data.phases.map((phase: { id: string }) => phase.id);
+            phaseRequests.push(ids);
+            response = { phases: [
+                { id: 'fake', summary: human },
+                { id: 'ai:1', summary: human },
+                { id: 'ai:2', summary: mechanical }
+            ] };
+        }
+        return Response.json({ choices: [{ message: { content: JSON.stringify(response) } }] });
+    });
+    assert.equal(isHumanPhaseSummary(human), true);
+    assert.equal(isHumanPhaseSummary(mechanical), false);
+    assert.equal(isHumanPhaseSummary('共包含 3 个节点'), false);
+    assert.equal(isHumanPhaseSummary('太短'), false);
+    assert.equal(isHumanPhaseSummary(null), false);
     const read = () => buildProjectChronicle(f.repo, store, taskStore, true);
     const phases = [{ title: '初始阶段', nodeIds: [firstId] }, { title: '后续阶段', nodeIds: [firstId, nextId] }];
     const nodes = [
@@ -252,9 +286,13 @@ test('AI 历程兼容阶段整理，过滤不存在的阶段归属和节点说�
         assert.equal(result.aiPowered, true);
         assert.equal(result.aiFallbackReason, undefined);
         if ('phases' in input) {
-            assert.deepEqual(result.phases.map(({ title, goal, summary, nodeIds }) => [title, goal, summary, nodeIds]), [
-                ['初始阶段', '', '', [firstId]], ['后续阶段', '', '', [nextId]]
+            assert.deepEqual(result.phases.map(({ title, goal, nodeIds }) => [title, goal, nodeIds]), [
+                ['初始阶段', '', [firstId]], ['后续阶段', '', [nextId]]
             ]);
+            assert.deepEqual(phaseRequests.at(-1), ['ai:1', 'ai:2']);
+            assert.equal(result.phases[0].summary, human);
+            assert.match(result.phases[1].summary, /更新计数/);
+            assert.match(result.fullMarkdown, new RegExp(human));
         }
         if ('nodes' in input) {
             assert.equal(result.nodes.find(node => node.id === firstId)?.summary, '初始版本说明');

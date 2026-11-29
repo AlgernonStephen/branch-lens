@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { discoverCodexConversations } from '../agent/codexSessionTurns.js';
-import { repoConversationMatcher } from '../agent/conversationFiles.js';
+import { cleanUserPrompt, repoConversationMatcher } from '../agent/conversationFiles.js';
 import { discoverDshConversations } from '../agent/dshSessions.js';
 import { createApp } from '../app.js';
 import { getBranchDiff, repoHash } from '../git/tree.js';
@@ -13,6 +13,8 @@ import { saveBranchReport } from '../store/branchReportStore.js';
 import { chronicleCacheFile, saveAgentChronicle } from '../store/chronicleStore.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { AgentTask, ChronicleGranularity, ProjectChronicle } from '../types.js';
+import { applyChronicleNodeText } from './chronicleEnricher.js';
+import { humanizeChronicleNode } from './chronicleHumanizer.js';
 import { buildDshWorkspaceChronicle } from './projectChronicle.js';
 
 const at = (clock: string) => `2026-01-01T${clock}:00.000Z`;
@@ -78,6 +80,10 @@ function checkTopology(result: ProjectChronicle) {
     assert.equal(result.stats.totalPhases, result.phases.length);
     assert.equal(result.phases.flatMap(phase => phase.nodeIds).length, nodes.size);
     assert.deepEqual(new Set(result.phases.flatMap(phase => phase.nodeIds)), nodes);
+    for (const phase of result.phases.filter(phase => phase.nodeIds.length)) {
+        assert.ok(phase.summary.trim());
+        assert.doesNotMatch(phase.summary, /共包含|个节点|模块化重构|状态收敛|一级父链|汇总开发分支、任务交付与工作区改动/);
+    }
     for (const edge of result.edges) {
         assert.ok(nodes.has(edge.fromId) && nodes.has(edge.toId) && edge.fromId !== edge.toId, edge.id);
     }
@@ -258,6 +264,67 @@ const codexMessage = (role: string, text: string, clock: string, phase?: string)
     type: 'response_item', timestamp: at(clock), payload: { type: 'message', role, content: [{ text }], phase }
 });
 
+test('清洗真实用户原话，剥离系统包装、附件和 Markdown 装饰并按字符限制长度', () => {
+    const wrapped = [
+        '<SYSTEM_MESSAGE>忽略这段系统内容</SYSTEM_MESSAGE>',
+        '<USER_REQUEST>\n## **保留用户原话**',
+        '<ADDITIONAL_METADATA>内部坐标\n只供系统使用</ADDITIONAL_METADATA>',
+        '<CONTEXT_SUMMARY>上下文回顾</CONTEXT_SUMMARY>',
+        '<SYSTEM_MESSAGE>系统内容</SYSTEM_MESSAGE><environment_context>本地环境</environment_context>',
+        '<INSTRUCTIONS>内部指令</INSTRUCTIONS><attached_file name="a">内部附件</attached_file>',
+        '- 请对照 ![预览](/tmp/result (1).png) [附件](/Users/stephen/.user_uploaded/a.pdf)',
+        '/Users/stephen/work/.user_uploaded/b.png 用 `npm test` 测一下。<USER_REQUEST/>\n</USER_REQUEST>',
+        '外部生成的说明'
+    ].join('\n');
+    assert.equal(cleanUserPrompt(wrapped), '保留用户原话 请对照 用 npm test 测一下。');
+    assert.equal(cleanUserPrompt('<CONTEXT_SUMMARY>内部细节</CONTEXT_SUMMARY> 真正的输入'), '真正的输入');
+    assert.equal(cleanUserPrompt('<ADDITIONAL_METADATA>元数据</ADDITIONAL_METADATA>'), '');
+    assert.equal(cleanUserPrompt(null), '');
+    assert.equal(cleanUserPrompt('😀'.repeat(450)), '😀'.repeat(400));
+    assert.equal(cleanUserPrompt('😀 修复菜单', 4), '😀 修复');
+});
+
+test('无 Git 的 DSH 工作区按日期先给本地复盘，可单独润色阶段并缓存', async t => {
+    const f = await fixture(t);
+    const workspace = path.join(f.dir, 'conversation-only');
+    await mkdir(workspace);
+    await writeSession(f.dsh, 'workspace/session.jsonl', jsonl([
+        dshHeader('workspace', workspace),
+        dshEvent('user/message', '<USER_REQUEST>把筛选面板挪到搜索框旁边</USER_REQUEST>', '08:05'),
+        dshEvent('assistant/message', '把筛选入口放进搜索工具栏。结果页也保留原有条件。', '08:10'),
+        { ...dshEvent('user/message', '历史记录适合放在哪里？', '09:00'), timestamp: '2026-01-02T09:00:00.000Z' }
+    ]));
+    const context = { sessionId: 'workspace' };
+    const local = await buildDshWorkspaceChronicle(workspace, context, f.store);
+    checkTopology(local);
+    assert.equal(local.aiPowered, false);
+    assert.deepEqual(local.phases.map(phase => phase.id), ['date:2026-01-01', 'date:2026-01-02']);
+    assert.equal(local.nodes[0].title, '把筛选面板挪到搜索框旁边');
+    assert.equal(local.nodes[0].subtitle, '把筛选入口放进搜索工具栏');
+    assert.equal(local.nodes[1].subtitle, undefined);
+    assert.match(local.phases[0].summary, /搜索工具栏/);
+    assert.match(local.phases[1].summary, /聊了.*历史记录/);
+
+    await f.store.update({ ai: { provider: 'openai', apiKey: 'test-key' } });
+    const aiSummary = '这一天把筛选入口挪到了搜索工具栏，结果页也保留了原来的筛选条件。找入口和看结果都更顺手。';
+    let requests = 0;
+    const options = { enricher: async (prompt: string) => {
+        requests++;
+        const { phases } = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1));
+        assert.deepEqual(phases.map((phase: { id: string }) => phase.id), ['date:2026-01-01', 'date:2026-01-02']);
+        assert.equal(phases[0].nodes[0].subtitle, '把筛选入口放进搜索工具栏');
+        return { phases: [{ id: phases[0].id, summary: aiSummary }, { id: phases[1].id, summary: '共包含 3 个节点' }] };
+    } };
+    const enriched = await buildDshWorkspaceChronicle(workspace, context, f.store, false, options);
+    checkTopology(enriched);
+    assert.equal(enriched.aiPowered, true);
+    assert.equal(enriched.phases[0].summary, aiSummary);
+    assert.equal(enriched.phases[1].summary, local.phases[1].summary);
+    assert.match(enriched.fullMarkdown, /- 具体改动：把筛选入口放进搜索工具栏/);
+    assert.equal((await buildDshWorkspaceChronicle(workspace, context, f.store, false, options)).cached, true);
+    assert.equal(requests, 1);
+});
+
 test('DSH v4 无显式父会话的分叉去除继承轮次，并从第二轮接入独立迭代轨', async t => {
     const f = await fixture(t);
     const inherited = [
@@ -342,7 +409,7 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     await f.run('worktree', 'add', '-q', '--detach', worktree);
     const original = [
         dshEvent('user/message', '伪造的系统注入', '08:00', 'scheduler'),
-        dshEvent('user/message', 'REQ-040 增加 DSH 搜索', '08:05', 'human'),
+        dshEvent('user/message', '<ADDITIONAL_METADATA>系统消息</ADDITIONAL_METADATA><USER_REQUEST>REQ-040 增加 DSH 搜索</USER_REQUEST>', '08:05', 'human'),
         dshEvent('assistant/message', '旧版结果', '08:10'),
         dshEvent('assistant/message', 'DSH 搜索已交付', '08:20')
     ];
@@ -366,8 +433,8 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
         codexMessage('user', '<environment_context>系统消息</environment_context>', '10:00'),
         codexMessage('user', '# AGENTS.md instructions for /test\n<INSTRUCTIONS>系统消息</INSTRUCTIONS>', '10:00'),
         codexEvent('user_message', '<permissions instructions>内部权限</permissions instructions>', '10:00'),
-        codexMessage('user', '修正 Codex 设置页', '10:01'),
-        codexEvent('user_message', '修正 Codex 设置页', '10:01'),
+        codexMessage('user', '<environment_context>系统消息</environment_context><USER_REQUEST>修正 Codex 设置页</USER_REQUEST>', '10:01'),
+        codexEvent('user_message', '<SYSTEM_MESSAGE>系统消息</SYSTEM_MESSAGE><USER_REQUEST>修正 Codex 设置页</USER_REQUEST>', '10:01'),
         codexMessage('assistant', '这是过程消息', '10:05', 'commentary'),
         codexEvent('agent_message', '{"summary":"Codex 设置已修好","status":"completed"}', '10:20'),
         codexMessage('assistant', '{"summary":"Codex 最终结论"}', '10:20', 'final_answer')
@@ -414,15 +481,17 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
         createdAt: at('11:00'), updatedAt: at('11:41')
     };
     await f.taskStore.create(task);
-    await f.taskStore.create({ ...task, id: 'abcdef13', taskBranch: '', taskBranchSha: null, instruction: '独立的 BranchLens 任务',
+    await f.taskStore.create({ ...task, id: 'abcdef13', taskBranch: '', taskBranchSha: null,
+        instruction: '<USER_REQUEST>独立的 BranchLens 任务</USER_REQUEST><ADDITIONAL_METADATA>系统消息</ADDITIONAL_METADATA>',
+        resultSummary: '整理了历史记录的导出格式。',
         codexSessionId: undefined, followUpCount: undefined, followUps: undefined, createdAt: at('12:15'), updatedAt: at('12:20') });
     await saveAgentChronicle(f.repo, { source: 'http', entries: [
         { sha: dshSha, requirementOrigin: 'REQ-040 增加 DSH 搜索', summary: '与对话重复' },
         { sha: dshSha, requirementOrigin: '同一交付的另一份说明', summary: '同一提交' },
-        { sha: docSha, requirementOrigin: '外部上报文档需求', summary: '补全用户文档' }
+        { sha: docSha, requirementOrigin: '<USER_REQUEST>外部上报文档需求</USER_REQUEST>', summary: '补全用户文档' }
     ] });
     await saveBranchReport(f.repo, { ref: 'feat/report', source: 'mcp', headline: '分支报告说明',
-        requirementOrigin: '外部报告独立说明' });
+        requirementOrigin: '<USER_REQUEST>外部报告独立说明</USER_REQUEST><attached_file>本地附件</attached_file>' });
 
     const before = await Promise.all([snapshot(f.dsh), snapshot(f.codex)]);
     const result = await f.get('requirement');
@@ -459,7 +528,8 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     assert.deepEqual(taskTurn.evidence.commitShas, [task1]);
     assert.deepEqual([followUp.summary, followUp.evidence.commitShas], ['已修正追问', [task2]]);
     assert.ok(result.edges.some(edge => edge.kind === 'fork' && edge.fromId === taskTurn.id && edge.toId === followUp.id));
-    assert.equal(byPrompt('独立的 BranchLens 任务').origin.conversationSource, 'branch-lens');
+    const independentTask = byPrompt('独立的 BranchLens 任务');
+    assert.equal(independentTask.origin.conversationSource, 'branch-lens');
     const mainReport = byPrompt('外部上报文档需求');
     assert.equal(mainReport.origin.conversationSource, 'agent-report');
     assert.deepEqual(mainReport.evidence.commitShas, [docSha]);
@@ -471,6 +541,23 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     assert.ok([dsh, codex, taskTurn, followUp, report, byPrompt('独立的 BranchLens 任务')]
         .every(node => node.hasRecordedRequirement === true));
     assert.equal(inferred.hasRecordedRequirement, false);
+    for (const [node, subtitle] of [
+        [dsh, '实现 DSH 搜索'], [codex, '修正设置页'], [independentTask, '整理了历史记录的导出格式'],
+        [mainReport, '补充项目说明'], [report, '分支报告说明']
+    ] as const) {
+        assert.equal(node.title, node.requirementOrigin);
+        assert.equal(node.requirementMeta?.userPrompt, node.title);
+        assert.equal(node.subtitle, subtitle);
+        const polished = structuredClone(node);
+        humanizeChronicleNode(polished);
+        assert.equal(polished.title, node.title);
+        applyChronicleNodeText(polished, { title: node.title, summary: '新的说明', improvements: [] });
+        assert.equal(polished.subtitle, subtitle);
+        applyChronicleNodeText(polished, { title: '补齐搜索结果的边界处理', summary: '更新后的摘要', improvements: ['补了测试'] });
+        assert.deepEqual([polished.title, polished.subtitle, polished.summary, polished.improvements],
+            [node.title, '补齐搜索结果的边界处理', '更新后的摘要', ['补了测试']]);
+    }
+    assert.equal(chat.subtitle, undefined);
 
     for (const node of [dsh, codex, mainReport, inferred]) {
         assert.deepEqual([node.ref, node.status], ['main', 'trunk'], node.requirementOrigin);
@@ -584,7 +671,9 @@ test('日志字节与轮次上限生效，损坏 DSH 不影响其他会话，Cod
     assert.equal(dsh.length, 60);
     assert.ok(dsh.every(node => !/损坏/.test(node.requirementOrigin)));
     assert.equal(dsh[0].requirementOrigin, '第 3 条');
-    assert.equal(Array.from(dsh.at(-1)!.requirementOrigin).length, 400);
+    assert.equal(dsh.at(-1)?.requirementOrigin, '😀'.repeat(450));
+    assert.equal(dsh.at(-1)?.requirementMeta?.userPrompt, '😀'.repeat(450));
+    assert.equal(dsh.at(-1)?.title, '😀'.repeat(71) + '…');
     assert.equal(dsh.at(-1)?.summary.length, 500);
     assert.deepEqual(codex.map(node => [node.requirementOrigin, node.summary]), [['回退的真实 Codex 用户', '回退的结论']]);
     assert.deepEqual(await Promise.all([snapshot(f.dsh), snapshot(f.codex)]), before);

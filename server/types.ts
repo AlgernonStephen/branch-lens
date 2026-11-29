@@ -508,6 +508,7 @@ export interface ChronicleNode {
   phaseId: string;
   ref: string;
   title: string;
+  subtitle?: string;
   rawTitle?: string;
   sha: string;
   shortSha: string;

@@ -10,8 +10,9 @@ type Entry = z.infer<typeof entrySchema>;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 export function chronicleNodeKey(node: ChronicleNode, granularity: ChronicleGranularity, profile: string, baseUrl?: string) {
-    return digest(['v1', granularity, node.id, node.sha, node.mergeBaseSha, digest(node.evidence.commitShas),
-        node.rawTitle ?? node.title, profile, baseUrl ?? '']);
+    return digest(['v2', granularity, node.id, node.sha, node.mergeBaseSha, digest(node.evidence.commitShas),
+        node.rawTitle ?? node.title, profile, baseUrl ?? '', ...(granularity === 'requirement' ?
+            [node.requirementOrigin, node.subtitle, node.requirementMeta?.outcomeSummary] : [])]);
 }
 
 async function readEntries(file: string): Promise<Map<string, Entry>> {

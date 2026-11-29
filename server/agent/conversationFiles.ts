@@ -32,6 +32,26 @@ export function excerpt(value: unknown, limit: number) {
     return Array.from(normalized).slice(0, limit).join('');
 }
 
+const userRequest = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/iu;
+const metadataBlock = /<(ADDITIONAL_METADATA|CONTEXT_SUMMARY|SYSTEM_MESSAGE|environment_context|INSTRUCTIONS|attached_file)\b[^>]*>[\s\S]*?<\/\1\s*>/giu;
+const uploadedFile = /(?:file:\/\/)?\/Users\/[^\s<>"'`()[\]]*?\/\.user_uploaded\/[^\s<>"'`()[\]，。！？；、]+/gu;
+
+export function cleanUserPrompt(value: unknown, limit = 400): string {
+    if (typeof value !== 'string') return '';
+    const clean = (userRequest.exec(value)?.[1] ?? value)
+        .replace(metadataBlock, '\n')
+        .replace(/!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/gu, ' ')
+        .replace(/\[[^\]\n]*\]\((?:file:\/\/)?\/Users\/[^)\n]*\/\.user_uploaded\/[^)\n]*\)/gu, ' ')
+        .replace(/(["'`])(?:file:\/\/)?\/Users\/[^\n"'`]*\/\.user_uploaded\/[^\n"'`]+\1/gu, ' ')
+        .replace(uploadedFile, ' ')
+        .replace(/<<ImageDisplayed>>|\[Image #\d+\]/gu, ' ')
+        .replace(/<\/?[a-z][\w:-]*(?:\s+[^<>]*)?\s*\/?>/giu, '')
+        .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gmu, '')
+        .replace(/(\*\*|__|~~|`{1,3})([^\n]+?)\1/gu, '$2')
+        .replace(/(^|\s)\*([^*\n]+)\*(?=$|[\s，。！？、])/gu, '$1$2');
+    return limit === Infinity ? clean.trim().replace(/\s+/gu, ' ') : excerpt(clean, limit);
+}
+
 export function isoDate(value: string | number | undefined) {
     if (typeof value !== 'string' && typeof value !== 'number') return undefined;
     const date = new Date(value);

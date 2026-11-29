@@ -20,19 +20,26 @@ type InputNode = {
     status: string; impactCategory: string; changedFilesCount: number; changedFiles: string[]; commitMessages: string[];
     fileDistribution: Record<string, number>;
 };
+type InputPhase = { id: string; title: string; nodes: { title: string; subtitle?: string; summary: string }[] };
 
 const route = '/api/repo/chronicle?granularity=branch';
 const aiConfig = { provider: 'openai', apiKey: 'test-key' } as const;
 const aiTitle = '整理开发改动';
 const aiSummary = '将相关改动归到同一处，审阅时更容易找到。';
+const aiPhaseSummary = '这阶段把原来的分支树整理了一遍，现在打开页面就能顺着主干看到各分支的来龙去脉。';
 const aiPoints = ['集中查看改动'];
-const inputNodes = (prompt: string): InputNode[] => JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)).nodes;
+const input = (prompt: string): { nodes?: InputNode[]; phases?: InputPhase[] } =>
+    JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1));
+const inputNodes = (prompt: string) => input(prompt).nodes ?? [];
 const aiRows = (nodes: InputNode[], title = aiTitle) => nodes.map(({ id }) => ({
     id, title, summary: aiSummary, improvements: aiPoints
 }));
-const aiResponse = (nodes: InputNode[], title?: string) =>
-    Response.json({ choices: [{ message: { content: JSON.stringify({ nodes: aiRows(nodes, title) }) } }] });
-const fetchNodes = (init?: RequestInit) => inputNodes(JSON.parse(String(init?.body)).messages[0].content);
+const phaseRows = (phases: InputPhase[], summary = aiPhaseSummary) => phases.map(({ id }) => ({ id, summary }));
+const aiResponse = (init?: RequestInit, title?: string) => {
+    const { nodes, phases } = input(JSON.parse(String(init?.body)).messages[0].content);
+    return Response.json({ choices: [{ message: { content: JSON.stringify(phases ?
+        { phases: phaseRows(phases) } : { nodes: aiRows(nodes!, title) }) } }] });
+};
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
@@ -218,11 +225,13 @@ test('三种粒度润色并只修改呈现字段，保留对话原文和一手�
 
     const before = await f.build('requirement');
     const original = before.nodes.find(node => node.requirementMeta?.userPrompt === userPrompt)!;
-    assert.doesNotMatch(original.title, /REQ-014|feat\/typecheck/);
+    assert.equal(original.title, [...userPrompt].slice(0, 71).join('').trimEnd() + '…');
     assert.equal(original.requirementOrigin, userPrompt);
     await f.store.update({ ai: aiConfig });
     const seen: InputNode[][] = [];
     const enricher: BuildChronicleOptions['enricher'] = async prompt => {
+        const { phases } = input(prompt);
+        if (phases) return { phases: phaseRows(phases) };
         assert.match(prompt, /严禁编造需求/);
         const nodes = inputNodes(prompt);
         seen.push(nodes);
@@ -231,6 +240,7 @@ test('三种粒度润色并只修改呈现字段，保留对话原文和一手�
     for (const granularity of ['branch', 'requirement', 'commit'] as const) {
         const result = await f.build(granularity, { enricher });
         assert.deepEqual([result.aiPowered, result.aiEnriching, result.aiPendingCount], [true, false, 0]);
+        assert.ok(result.phases.filter(phase => phase.nodeIds.length).every(phase => phase.summary === aiPhaseSummary));
         const git = result.nodes.find(node => node.sha === sha && node.rawTitle === gitTitle)!;
         assert.deepEqual([git.title, git.summary, git.improvements, git.hasRecordedRequirement], [aiTitle, aiSummary, aiPoints, false]);
         assert.equal(git.origin.kind, 'ai-synthesis');
@@ -244,7 +254,9 @@ test('三种粒度润色并只修改呈现字段，保留对话原文和一手�
             assert.equal(git.origin.conversationSource, 'git-inferred');
             const prior = before.nodes.find(node => node.requirementMeta?.userPrompt === userPrompt)!;
             const after = result.nodes.find(node => node.id === prior.id)!;
-            assert.equal(after.title, aiTitle);
+            assert.equal(after.title, prior.title);
+            assert.equal(after.subtitle, aiTitle);
+            assert.match(result.fullMarkdown, /- 具体改动：整理开发改动/);
             assert.equal(after.requirementOrigin, userPrompt);
             assert.deepEqual(after.requirementMeta, prior.requirementMeta);
             assert.deepEqual(after.origin, prior.origin);
@@ -290,6 +302,7 @@ test('已删除的 PR 支线保留本地标题并进入两种粒度的 AI 润色
     for (const granularity of ['branch', 'commit'] as const) {
         const candidates: InputNode[] = [];
         const result = await f.build(granularity, { enricher: async prompt => {
+            if (input(prompt).phases) return { phases: [] };
             const nodes = inputNodes(prompt);
             candidates.push(...nodes);
             return { nodes: aiRows(nodes) };
@@ -313,6 +326,7 @@ test('每批 15 个且最多两批并发，忽略未知、重复和字段异常�
     let active = 0, maxActive = 0, invalidId = '';
     const result = await f.build('branch', {
         enricher: async prompt => {
+            if (input(prompt).phases) return { phases: [] };
             const nodes = inputNodes(prompt);
             batchSizes.push(nodes.length);
             maxActive = Math.max(maxActive, ++active);
@@ -333,14 +347,28 @@ test('每批 15 个且最多两批并发，忽略未知、重复和字段异常�
     assert.ok(result.nodes.every(node => node.title !== '来自重复条目'));
 });
 
-test('语义缓存持久化后只润色新增节点，损坏缓存重建', async t => {
+test('语义缓存只润色新增节点，节点全命中时仍生成阶段总结，完整缓存命中时不请求 AI', async t => {
     const f = await fixture(t);
     await f.store.update({ ai: aiConfig });
     await f.write('server/api.ts', 'export const api = 1;\n');
     const oldTip = await f.commit('feat(server): add API');
     await f.run('tag', 'v1.0', oldTip);
     const requested: string[][] = [];
-    const enricher: BuildChronicleOptions['enricher'] = async prompt => {
+    const requestedPhases: string[][] = [];
+    const { promise: phaseGate, resolve: finishPhase } = deferred<void>();
+    t.after(() => finishPhase());
+    let nodeSignal: AbortSignal | undefined;
+    let holdPhase = false;
+    const phaseSignals: AbortSignal[] = [];
+    const enricher: BuildChronicleOptions['enricher'] = async (prompt, signal) => {
+        const { phases } = input(prompt);
+        if (phases) {
+            requestedPhases.push(phases.map(phase => phase.id));
+            phaseSignals.push(signal);
+            if (holdPhase) await phaseGate;
+            return { phases: phaseRows(phases) };
+        }
+        nodeSignal = signal;
         const nodes = inputNodes(prompt);
         requested.push(nodes.map(node => node.id));
         return { nodes: aiRows(nodes) };
@@ -349,6 +377,8 @@ test('语义缓存持久化后只润色新增节点，损坏缓存重建', async
     const file = chronicleNodeCacheFile(f.repo);
     const first = await f.build('branch', { enricher });
     assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.ok(nodeSignal);
+    assert.equal(phaseSignals[0], nodeSignal);
     assert.equal(Object.keys(JSON.parse(await readFile(file, 'utf8'))).length, 2);
     assert.match(first.nodes.find(node => node.sha === oldTip)!.title, /v1\.0/);
     assert.deepEqual([first.aiPendingCount, first.aiPowered], [0, true]);
@@ -356,13 +386,26 @@ test('语义缓存持久化后只润色新增节点，损坏缓存重建', async
     await f.write('server/api.ts', 'export const api = 2;\n');
     const newSha = await f.commit('fix(server): update API');
     const second = await f.build('branch', { enricher });
+    assert.equal(phaseSignals[1], nodeSignal);
     assert.deepEqual(requested[1], ['trunk:' + newSha]);
     assert.equal(second.nodes.find(node => node.sha === oldTip)?.title, first.nodes.find(node => node.sha === oldTip)?.title);
 
     await rm(chronicleCacheFile(f.repo, 'branch'));
+    holdPhase = true;
     const nodeCacheOnly = await f.build('branch', { asyncEnrich: true, enricher });
     assert.equal(requested.length, 2);
-    assert.deepEqual([nodeCacheOnly.aiEnriching, nodeCacheOnly.aiPendingCount, nodeCacheOnly.aiPowered], [false, 0, true]);
+    assert.deepEqual([nodeCacheOnly.aiEnriching, nodeCacheOnly.aiPendingCount, nodeCacheOnly.aiPowered], [true, 0, true]);
+    assert.notEqual(nodeCacheOnly.phases[0].summary, aiPhaseSummary);
+    assert.ok(nodeCacheOnly.phases[0].summary);
+    finishPhase();
+    const polished = await f.build('branch', { enricher });
+    assert.equal(polished.phases[0].summary, aiPhaseSummary);
+    assert.deepEqual(requestedPhases, [['git-history'], ['git-history'], ['git-history']]);
+    assert.equal(requested.length, 2);
+    const cached = await f.build('branch', { enricher });
+    assert.equal(cached.cached, true);
+    assert.equal(cached.phases[0].summary, aiPhaseSummary);
+    assert.equal(requestedPhases.length, 3);
 
     await writeFile(file, '{');
     await rm(chronicleCacheFile(f.repo, 'branch'));
@@ -409,6 +452,7 @@ test('大量完整提交只润色主干首尾、标签、分叉和合入锚点�
     const requested: string[] = [];
     const result = await f.build('commit', {
         enricher: async prompt => {
+            if (input(prompt).phases) return { phases: [] };
             const nodes = inputNodes(prompt);
             requested.push(...nodes.map(node => node.id));
             return { nodes: aiRows(nodes) };
@@ -470,12 +514,13 @@ test('HTTP 首屏先返回本地结果，相同请求共享后台任务，完成
     const { promise: gate, resolve: finish } = deferred<void>();
     const fetch = t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
         await gate;
-        return aiResponse(fetchNodes(init));
+        return aiResponse(init);
     });
     try {
         const first = await f.get();
         assert.deepEqual([first.aiEnriching, first.aiPendingCount, first.aiPowered], [true, 2, false]);
         assert.equal(first.nodes.find(node => node.sha === f.sha)?.title, '新增分支树');
+        assert.match(first.phases[0].summary, /分支树/);
         const duplicate = await f.get();
         assert.equal(duplicate.fingerprint, first.fingerprint);
         assert.equal(duplicate.aiEnriching, true);
@@ -487,7 +532,8 @@ test('HTTP 首屏先返回本地结果，相同请求共享后台任务，完成
         const second = await f.get();
         assert.deepEqual([second.cached, second.aiEnriching, second.aiPendingCount, second.aiPowered], [true, false, 0, true]);
         assert.equal(second.nodes.find(node => node.sha === f.sha)?.title, aiTitle);
-        assert.equal(fetch.mock.callCount(), 1);
+        assert.equal(second.phases[0].summary, aiPhaseSummary);
+        assert.equal(fetch.mock.callCount(), 2);
 
         await f.write('web/View.tsx', 'export default 2;\n');
         const failingSha = await f.commit('fix(web): fix branch tree');
@@ -499,7 +545,7 @@ test('HTTP 首屏先返回本地结果，相同请求共享后台任务，完成
         assert.deepEqual([failed.aiEnriching, failed.aiPendingCount, failed.aiPowered], [false, 0, true]);
         assert.equal(failed.nodes.find(node => node.sha === failingSha)?.title, '修复分支树');
         assert.match(failed.aiFallbackReason ?? '', /AI 服务整理失败/);
-        assert.equal(fetch.mock.callCount(), 2);
+        assert.equal(fetch.mock.callCount(), 4);
     } finally {
         finish();
         await events.close();
@@ -515,12 +561,12 @@ test('HTTP 主动刷新取消旧任务，关闭服务取消并回收其待完成
     const fetch = t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
         onStarted(init!.signal!);
         await oldResponse;
-        return aiResponse(fetchNodes(init), '较早的后台结果');
+        return aiResponse(init, '较早的后台结果');
     });
     try {
         assert.equal((await f.get()).aiEnriching, true);
         const oldSignal = await started;
-        fetch.mock.mockImplementation(async (_url: unknown, init?: RequestInit) => aiResponse(fetchNodes(init), '用户主动重新梳理'));
+        fetch.mock.mockImplementation(async (_url: unknown, init?: RequestInit) => aiResponse(init, '用户主动重新梳理'));
         const refreshed = await f.get(true);
         assert.equal(oldSignal.aborted, true);
         assert.deepEqual([refreshed.aiEnriching, refreshed.aiPendingCount, refreshed.aiPowered], [false, 0, true]);

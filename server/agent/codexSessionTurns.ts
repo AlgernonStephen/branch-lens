@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { codexStatePath, CodexSnapshotUnavailable, withCodexSnapshot } from './codexSessions.js';
 import {
-    canonicalFile, containsPath, conversationFile, conversationLines, excerpt, isoDate, MiB,
+    canonicalFile, cleanUserPrompt, containsPath, conversationFile, conversationLines, excerpt, isoDate, MiB,
     scanConversationFiles, sessionLimit, traceReadLimits, turnLimit, unavailableConversation,
     type ConversationFile, type ConversationTurn, type repoConversationMatcher
 } from './conversationFiles.js';
@@ -43,7 +43,10 @@ interface RolloutRecord {
 const rolloutLines = (info: ConversationFile) => conversationLines(info, { input: 12 * MiB, output: 12 * MiB, line: 12 * MiB });
 const systemMessage = /^(?:#\s*AGENTS\.md instructions\b|<(?:INSTRUCTIONS|environment_context|permissions\s+instructions|collaboration_mode|user_instructions|skill|turn_aborted)\b)/i;
 export const isCodexInstruction = (text: string) => systemMessage.test(text.trimStart());
-const userText = (value: string) => !systemMessage.test(value.trimStart()) ? excerpt(value, 400) : '';
+const leadingContext = /^(?:\s*<(INSTRUCTIONS|environment_context)\b[^>]*>[\s\S]*?<\/\1>)+/iu;
+const canContainUserText = (value: string) => !isCodexInstruction(value.replace(leadingContext, '')) ||
+    /<USER_REQUEST>[\s\S]*?<\/USER_REQUEST>/iu.test(value);
+const userText = (value: string) => canContainUserText(value) ? cleanUserPrompt(value, Infinity) : '';
 const stringValue = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 
 function taskPrompt(value: string): ConversationTurn['branchLensPrompt'] {
@@ -57,10 +60,7 @@ function readSessionRows(snapshot: string): Session[] {
     const db = new DatabaseSync(snapshot, { readOnly: true });
     try {
         const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row => row.name));
-        const optional = (name: string) => {
-            if (!columns.has(name)) return `NULL AS ${name}`;
-            return name === 'first_user_message' ? 'substr(first_user_message, 1, 4096) AS first_user_message' : name;
-        };
+        const optional = (name: string) => columns.has(name) ? name : `NULL AS ${name}`;
         const date = (field: string) => `COALESCE(${columns.has(field + '_ms') ? field + '_ms' : 'NULL'}, ${columns.has(field) ? field + ' * 1000' : 'NULL'}) AS ${field}_ms`;
         const rows = db.prepare(`SELECT id, cwd, ${[
             'title', 'rollout_path', 'first_user_message', 'git_branch', 'git_sha', 'attached_thread_parent_id', 'forked_from_id'
@@ -108,7 +108,7 @@ function rolloutMeta({ type, payload, timestamp }: RolloutRecord): Session | und
 function messageContent(value: unknown, user = false) {
     if (typeof value === 'string') return value;
     return Array.isArray(value) ? value.flatMap(item =>
-        typeof item?.text === 'string' && (!user || !systemMessage.test(item.text.trimStart())) ? [item.text] : []).join('\n') : '';
+        typeof item?.text === 'string' && (!user || canContainUserText(item.text)) ? [item.text] : []).join('\n') : '';
 }
 
 function outcome(value: string) {

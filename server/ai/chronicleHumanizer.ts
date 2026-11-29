@@ -1,3 +1,4 @@
+import { cleanUserPrompt } from '../agent/conversationFiles.js';
 import type { ChronicleNode } from '../types.js';
 
 const conventional = /^(feat|fix|perf|refactor|chore|build|ci|docs|test|release|style|revert)(?:\(([^)]*)\))?!?[:：]\s*/i;
@@ -7,7 +8,7 @@ const han = /\p{Script=Han}/u;
 const mergeSubject = /^(?:merge(?:[:：]|\s+(?:branch|branches|pull request|remote|tag|commit)\b)|合(?:并|入)(?:分支|主干|远程|拉取请求))/i;
 const placeholderSubject = /^(?:(?:裸|普通|临时|空白)?提交|更新|修改|改动)(?:\s*#?[\d零一二三四五六七八九十]+)?$/u;
 const issuePrefix = /^(?:(?:REQ-\d+|\[#\d+\]|#\d+(?=[\s:：-]))[\s:：-]*)+/i;
-const chineseAction = /^(微调|防止|采用|编写|开启|记录|补齐|优化|清理|合并|重塑|梳理|对齐|引入|增强|放宽|限制|替换|校验|支持|提供|移除|禁用|启用|关闭|打开|切换|处理|拦截|兜底|同步|持久化|暴露|展示|隐藏|解决|改善|提升|降低|加速|重构|拆分|提取|整理|完善|补充|修改|更新|修复|新增|添加|增加|删除|去掉|调整|改用|改为|加入|升级|修正|维护|发布|撤回|完成|将|让)/;
+const chineseAction = /^(实现|微调|防止|采用|编写|开启|记录|补齐|优化|清理|合并|重塑|梳理|对齐|引入|增强|放宽|限制|替换|校验|支持|提供|移除|禁用|启用|关闭|打开|切换|处理|拦截|兜底|同步|持久化|暴露|展示|隐藏|解决|改善|提升|降低|加速|重构|拆分|提取|整理|完善|补充|修改|更新|修复|新增|添加|增加|删除|去掉|调整|改用|改为|加入|升级|修正|维护|发布|撤回|完成|将|让)/;
 const actions: Record<string, string> = {
     feat: '新增', fix: '修复', perf: '优化', refactor: '重构', chore: '维护', build: '调整', ci: '调整',
     docs: '补充', test: '补充', release: '发布', style: '调整', revert: '撤回'
@@ -98,7 +99,7 @@ export function chronicleTitleWithTag(title: string, node: ChronicleNode, limit:
     return shorten(core, limit - length(suffix)) + suffix;
 }
 
-function plainChange(subject: string, area?: string) {
+export function plainChange(subject: string, area?: string) {
     subject = subject.replace(issuePrefix, '');
     const prefix = conventional.exec(subject);
     const kind = prefix?.[1].toLowerCase() ?? '';
@@ -190,12 +191,51 @@ function requirementTitle(title: string, ref: string) {
     return text;
 }
 
+export function hasUserPromptTitle(node: ChronicleNode) {
+    return node.hasRecordedRequirement === true && !!node.requirementMeta && node.origin.conversationSource !== 'git-inferred';
+}
+
+function subtitleKey(text: string) {
+    return text.replace(issuePrefix, '').replace(/^(?:(?:麻烦|请|帮我|能不能|能否|已经|已)[\s：:]*)+/u, '')
+        .replace(/[\s\p{P}]+/gu, '').toLowerCase();
+}
+
+export function chronicleSubtitle(node: ChronicleNode, value: unknown) {
+    const phrase = cleanUserPrompt(value).split(/[。！？!?；;]|\.(?=\s|$)/u, 1)[0]
+        .replace(/[\s，,、：:]+$/u, '');
+    const subtitle = shorten(phrase, 24);
+    const key = subtitleKey(subtitle);
+    if (!key || placeholderSubject.test(key)) return;
+    for (const title of [node.title, node.requirementMeta?.userPrompt ?? '']) {
+        const original = subtitleKey(title);
+        if (original === key || (key.length >= 6 && original.includes(key) &&
+            (subtitle.endsWith('…') || key.length >= original.length * 0.8))) return;
+    }
+    return subtitle;
+}
+
 export function humanizeChronicleNode(node: ChronicleNode, native?: { title: boolean; summary: boolean }) {
     const originalTitle = node.title;
     const requirement = node.requirementOrigin.trim();
     node.hasRecordedRequirement = node.origin.conversationSource !== 'git-inferred' && !!requirement &&
         requirement !== '原始需求尚未记录';
     const area = areas[node.impactCategory];
+    if (hasUserPromptTitle(node)) {
+        const outcome = node.requirementMeta?.outcomeSummary;
+        node.subtitle = chronicleSubtitle(node, node.subtitle);
+        for (const message of node.evidence.commitMessages ?? []) {
+            if (node.subtitle) break;
+            node.subtitle = chronicleSubtitle(node, plainChange(message));
+        }
+        node.subtitle ??= chronicleSubtitle(node, outcome && plainChange(outcome));
+        const summary = node.summary.trim();
+        const repeatsChange = !outcome && [node.title, node.subtitle, ...node.evidence.commitMessages ?? []]
+            .some(candidate => candidate && summaryKey(candidate) === summaryKey(summary));
+        if (!summary || repeatsChange || summary === '尚未记录改进结论' && node.evidence.commitShas.length > 0) {
+            node.summary = fallbackSummary(node, [node.title, node.subtitle ?? ''], area, node.status === 'working');
+        }
+        return;
+    }
     const displayTitle = node.requirementMeta ? requirementTitle(originalTitle, node.ref) : originalTitle.trim().replace(issuePrefix, '');
     const bareRef = (!displayTitle || node.status !== 'trunk' && displayTitle === node.ref);
     const subject = !bareRef ? displayTitle : node.evidence.commitMessages?.find(message => {

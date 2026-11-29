@@ -121,13 +121,15 @@ export function register(app: Hono, ctx: AppContext): void {
             throw new HttpError(400, '历程粒度必须为 branch、requirement 或 commit');
         }
         const { repoPath: root, hasGitCommits, dshContext } = await ctx.activeWorkspace();
-        if (!hasGitCommits) return c.json(await buildDshWorkspaceChronicle(root, dshContext));
         const refresh = c.req.query('refresh') === '1';
-        return c.json(await buildProjectChronicle(root, ctx.store, ctx.taskStore, refresh, granularity, {
+        const options = {
             asyncEnrich: !refresh,
             signal: ctx.chronicleSignal,
-            onEnriched: (repoPath, granularity) => ctx.emit('chronicle:update', { repoHash: repoHash(repoPath), granularity })
-        }));
+            onEnriched: (repoPath: string, view: typeof granularity) =>
+                ctx.emit('chronicle:update', { repoHash: repoHash(repoPath), granularity: view })
+        };
+        return c.json(await (hasGitCommits ? buildProjectChronicle(root, ctx.store, ctx.taskStore, refresh, granularity, options) :
+            buildDshWorkspaceChronicle(root, dshContext, ctx.store, refresh, options)));
     });
     app.post('/api/repo/chronicle', async c => {
         const root = await ctx.repo();

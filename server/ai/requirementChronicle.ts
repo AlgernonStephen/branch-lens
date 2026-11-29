@@ -1,6 +1,6 @@
 import { chronicleChangedPaths, chronicleCommits, chronicleImpact, type ChronicleCommit } from '../git/chronicleGraph.js';
 import { GitRefNotFoundError, mapLimit, resolveRefToSha } from '../git/tree.js';
-import { excerpt, type ConversationTurn } from '../agent/conversationFiles.js';
+import { cleanUserPrompt, excerpt, type ConversationTurn } from '../agent/conversationFiles.js';
 import { parseBranchReportMarkdown } from '../store/branchReportMarkdown.js';
 import { traceText } from './executionTraceLog.js';
 import type {
@@ -44,11 +44,25 @@ interface HistoryCommit extends ChronicleCommit {
 }
 
 function localTurns(source: 'dsh' | 'codex', turns: ConversationTurn[]): Turn[] {
-    return turns.map(turn => ({
-        ...turn, id: `${source}:${turn.id}`, source,
-        parentTurnId: turn.parentTurnId ? `${source}:${turn.parentTurnId}` : undefined,
-        ref: turn.gitBranch ? refName(turn.gitBranch) : undefined, commits: []
-    }));
+    return turns.flatMap(turn => {
+        const userPrompt = recordedPrompt(turn.userPrompt);
+        if (!userPrompt) return [];
+        return [{
+            ...turn, id: `${source}:${turn.id}`, source, userPrompt,
+            parentTurnId: turn.parentTurnId ? `${source}:${turn.parentTurnId}` : undefined,
+            ref: turn.gitBranch ? refName(turn.gitBranch) : undefined, commits: []
+        }];
+    });
+}
+
+function recordedPrompt(value: unknown) {
+    const prompt = cleanUserPrompt(value, Infinity);
+    return prompt === '原始需求尚未记录' ? '' : prompt;
+}
+
+function userPromptTitle(prompt: string) {
+    const chars = [...excerpt(prompt, 73)];
+    return chars.length <= 72 ? prompt : chars.slice(0, 71).join('').trimEnd() + '…';
 }
 
 function skipInheritedCodexTurns(turns: Turn[]) {
@@ -94,7 +108,7 @@ function addTaskTurns(codex: Turn[], tasks: AgentTask[], anchors: Map<string, Ch
         }, ...task.followUps ?? []];
         let parent: Turn | undefined;
         for (const [index, item] of known.entries()) {
-            const prompt = excerpt(item.prompt, 400);
+            const prompt = recordedPrompt(item.prompt);
             if (!prompt) continue;
             const exact = thread.find(turn => !used.has(turn.id) && turn.userPrompt === prompt &&
                 Date.parse(turn.timestamp) >= Date.parse(task.createdAt) - 60_000);
@@ -138,7 +152,7 @@ function addTaskTurns(codex: Turn[], tasks: AgentTask[], anchors: Map<string, Ch
 function reportTurns(chronicles: StoredAgentChronicle[], reports: BranchChangeReport[], refShas: Map<string, string>) {
     const turns: Turn[] = [];
     chronicles.forEach(chronicle => chronicle.entries?.forEach((entry, index) => {
-        const userPrompt = excerpt(entry.requirementOrigin, 400);
+        const userPrompt = recordedPrompt(entry.requirementOrigin);
         if (!userPrompt) return;
         const ref = entry.ref && refName(entry.ref);
         const shas = [entry.sha, ...entry.commitShas ?? []].filter((sha): sha is string => !!sha);
@@ -152,7 +166,7 @@ function reportTurns(chronicles: StoredAgentChronicle[], reports: BranchChangeRe
         });
     }));
     for (const report of reports) {
-        const userPrompt = excerpt(report.requirementOrigin ?? parseBranchReportMarkdown(report.markdown).requirementOrigin, 400);
+        const userPrompt = recordedPrompt(report.requirementOrigin ?? parseBranchReportMarkdown(report.markdown).requirementOrigin);
         if (!userPrompt) continue;
         turns.push({
             id: `report:${report.id}`, source: 'agent-report', timestamp: report.createdAt, ref: report.ref,
@@ -342,10 +356,10 @@ export function buildDshConversationGraph(input: ConversationTurn[], baseRef: st
         const turnIndex = turn.turnIndex ?? (indices.get(sessionId) ?? 0) + 1;
         indices.set(sessionId, turnIndex);
         const ref = sessionRef(sessionId);
-        const prompt = traceText(turn.userPrompt, 400) ?? 'DSH 对话';
+        const prompt = turn.userPrompt;
         const outcome = traceText(turn.outcomeSummary, 500);
         return {
-            id: turn.id, phaseId, ref, title: excerpt(prompt, 72), parentRef: sessionRef(turn.parentSessionId),
+            id: turn.id, phaseId, ref, title: userPromptTitle(prompt), parentRef: sessionRef(turn.parentSessionId),
             sha: '', shortSha: '', mergeBaseSha: '', status: ref === baseRef ? 'trunk' : 'archived', timestamp: turn.timestamp,
             requirementOrigin: prompt, hasRecordedRequirement: true, summary: outcome ?? '尚未记录改进结论',
             improvements: [], impactCategory: 'unknown', origin: { ...origins.dsh, conversationSource: 'dsh' },
@@ -376,6 +390,7 @@ export async function buildRequirementChronicle(input: {
         if (match) {
             match.reportId ??= report.reportId;
             match.outcomeSummary ??= report.outcomeSummary;
+            match.title ??= report.title;
             match.explicitShas = unique([...(match.explicitShas ?? []), ...(report.explicitShas ?? [])]);
         }
         return !match;
@@ -417,10 +432,13 @@ export async function buildRequirementChronicle(input: {
         const head = compare?.targetRef === '__working__' ? anchor?.sha : compare?.targetRef ?? shas[0];
         const files = unique([...turn.commits.flatMap(commit => filesByCommit.get(commit.sha)!), ...working?.changedFiles ?? []]);
         const summary = turn.outcomeSummary || excerpt(items[0]?.subject, 500);
-        const title = turn.title || excerpt(turn.userPrompt, 72);
-        const inferredSubject = turn.source === 'git-inferred' ? turn.commits[0].subject : undefined;
+        const hasRecordedRequirement = turn.source !== 'git-inferred';
+        const title = hasRecordedRequirement ? userPromptTitle(turn.userPrompt) : excerpt(turn.userPrompt, 72);
+        const subtitle = cleanUserPrompt(turn.title);
+        const inferredSubject = !hasRecordedRequirement ? turn.commits[0].subject : undefined;
         return {
-            id: turn.id, phaseId, ref, title,
+            id: turn.id, phaseId, ref, title, hasRecordedRequirement,
+            ...(subtitle && subtitle !== turn.userPrompt ? { subtitle } : {}),
             ...(inferredSubject && inferredSubject !== title ? { rawTitle: inferredSubject } : {}),
             parentRef: anchor?.parentRef ?? baseRef, mergedIntoRef: anchor?.mergedIntoRef,
             sha: head ?? '', shortSha: (head ?? '').replace(/^working-/, '').slice(0, 7), mergeBaseSha: compare?.baseRef ?? '',

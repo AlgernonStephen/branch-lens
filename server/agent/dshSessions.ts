@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { git } from '../git/tree.js';
 import {
-    canonicalFile, conversationLines, excerpt, isoDate, MiB, scanConversationFiles, sessionLimit, turnLimit, unavailableConversation,
+    canonicalFile, cleanUserPrompt, conversationLines, excerpt, isoDate, MiB, scanConversationFiles, sessionLimit, turnLimit, unavailableConversation,
     traceCompressedLimits, traceReadLimits, validConversationCwd,
     type ConversationFile, type ConversationTurn, type repoConversationMatcher
 } from './conversationFiles.js';
@@ -101,14 +101,14 @@ async function readTurns(info: ConversationFile, header: DshHeader) {
             } else if (event.type === 'user/message') {
                 const kind = event.data?.source?.kind;
                 if (!isDshHuman(kind)) continue;
-                const userPrompt = excerpt(messageText(event.data), 400);
+                const userPrompt = cleanUserPrompt(messageText(event.data), Infinity);
                 if (!userPrompt) continue;
                 const prompt = {
                     id: `${header.id}:${index}`, timestamp, userPrompt, eventIndex: index,
                     messageId: typeof event.data?.id === 'string' ? event.data.id : undefined
                 };
                 // 即使可见轮次窗口已滑过开头，分叉仍需从首轮比较。
-                prompts.push(prompt);
+                prompts.push({ ...prompt, userPrompt: excerpt(userPrompt, 400) });
                 current = {
                     ...prompt, sessionId: header.id, sessionTitle: excerpt(header.title, 120) || undefined, turnIndex: loggedTurn,
                     gitBranch: typeof header.gitBranch === 'string' ? header.gitBranch : undefined,
