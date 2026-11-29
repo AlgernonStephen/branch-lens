@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from 'node:fs';
+import path from 'node:path';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +8,8 @@ import { api } from '../../api';
 import { VIEWPORT_PRESETS, useUiStore } from '../../stores';
 import type { BranchNode, PreviewInstance } from '../../types';
 import { CompareStage } from './CompareStage';
+import { SplitView } from './views/SplitView';
+import { computeStageLayout } from './views/stageLayout';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -707,5 +711,182 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     });
     expect(useUiStore.getState().settingsOpen).toBe(true);
     expect(useUiStore.getState().settingsTab).toBe('repo');
+  });
+
+  it('REQ-033 Sub-item A: 并排双栏按视口宽度决定左右/上下，harness-panel 与 < 1024px 保持左右双栏，单列退化严格收口至 <= 560px', async () => {
+    // 1. SplitView 与 computeStageLayout（含 isOverlayPending）全部保持 grid-cols-2 与 min-w-0/min-h-0
+    expect(SplitView.containerClass).toContain('grid-cols-2');
+    expect(SplitView.containerClass).not.toContain('grid-cols-1');
+    expect(SplitView.containerClass).not.toContain('lg:grid-cols-2');
+    expect(SplitView.slotAClass).toContain('min-w-0');
+    expect(SplitView.slotAClass).toContain('min-h-0');
+    expect(SplitView.slotAClass).not.toContain('min-h-[260px]');
+    expect(SplitView.slotBClass).toContain('min-w-0');
+    expect(SplitView.slotBClass).toContain('min-h-0');
+    expect(SplitView.slotBClass).not.toContain('min-h-[260px]');
+
+    const splitLayout = computeStageLayout({
+      viewMode: 'split',
+      holdingOriginal: false,
+      sliderPos: 50,
+      opacity: 50,
+      draggingSlider: false,
+      viewport: VIEWPORT_PRESETS[0],
+      baseUrl: 'http://127.0.0.1:4411',
+      targetUrl: 'http://127.0.0.1:4412',
+    });
+    expect(splitLayout.canvasInnerClass).toContain('grid-cols-2');
+    expect(splitLayout.canvasInnerClass).not.toContain('grid-cols-1');
+    expect(splitLayout.canvasInnerClass).not.toContain('lg:grid-cols-2');
+
+    const pendingOverlayLayout = computeStageLayout({
+      viewMode: 'slider',
+      holdingOriginal: false,
+      sliderPos: 50,
+      opacity: 50,
+      draggingSlider: false,
+      viewport: VIEWPORT_PRESETS[0],
+      baseUrl: 'http://127.0.0.1:4411',
+      targetUrl: null,
+    });
+    expect(pendingOverlayLayout.isOverlayPending).toBe(true);
+    expect(pendingOverlayLayout.canvasInnerClass).toContain('grid-cols-2');
+    expect(pendingOverlayLayout.canvasInnerClass).not.toContain('grid-cols-1');
+    expect(pendingOverlayLayout.canvasInnerClass).not.toContain('lg:grid-cols-2');
+    expect(pendingOverlayLayout.slotAClass).toContain('min-w-0');
+    expect(pendingOverlayLayout.slotAClass).toContain('min-h-0');
+    expect(pendingOverlayLayout.slotBClass).toContain('min-w-0');
+    expect(pendingOverlayLayout.slotBClass).toContain('min-h-0');
+
+    // 2. ?host=harness-panel 下手动点击「并排」渲染 .bl-split-grid 保持 grid-cols-2，且 SplitViewHeader 具备窄屏防挤压保护
+    const instances: Record<string, PreviewInstance> = {
+      main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+    try {
+      window.history.replaceState({}, '', '/?host=harness-panel');
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} instances={instances} />);
+      });
+      await act(async () => {
+        findButton(container, '并排').click();
+      });
+
+      const grid = container.querySelector('.bl-split-grid') as HTMLElement;
+      expect(grid).not.toBeNull();
+      expect(grid.className).toContain('grid-cols-2');
+      expect(grid.className).not.toContain('grid-cols-1');
+      expect(grid.className).not.toContain('lg:grid-cols-2');
+
+      const slots = Array.from(container.querySelectorAll('.bl-split-slot')) as HTMLElement[];
+      expect(slots).toHaveLength(2);
+      for (const slot of slots) {
+        expect(slot.className).toContain('min-w-0');
+        expect(slot.className).toContain('min-h-0');
+        expect(slot.className).not.toContain('min-h-[260px]');
+      }
+
+      const frameHeads = Array.from(container.querySelectorAll('.bl-frame-head'));
+      expect(frameHeads).toHaveLength(2);
+      for (const head of frameHeads) {
+        expect(head.querySelector('span.truncate.min-w-0')).not.toBeNull();
+        expect(head.querySelector('a.shrink-0')).not.toBeNull();
+      }
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+
+    // 3. 静态 CSS 契约门禁：compare.css 禁止 harness-panel 或 1023px 将并排压成 1fr，仅 <= 560px 退化为单列
+    const cssPath = path.resolve(__dirname, '../../styles/features/compare.css');
+    const cssText = fs.readFileSync(cssPath, 'utf8');
+
+    expect(cssText).toMatch(/\.bl-split-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\);/);
+
+    const harnessSplitBlock = cssText.match(/\[data-host="harness-panel"\]\s+\.bl-split-grid\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(harnessSplitBlock).not.toBe('');
+    expect(harnessSplitBlock).not.toMatch(/grid-template-columns:\s*1fr/);
+    expect(cssText).not.toMatch(/\[data-host="harness-panel"\]\s+\.bl-split-slot/);
+
+    const media1023Block = cssText.match(/@media\s*\(max-width:\s*1023px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(media1023Block).not.toBe('');
+    expect(media1023Block).not.toMatch(/grid-template-columns:\s*1fr/);
+
+    const media560Block = cssText.match(/@media\s*\(max-width:\s*560px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(media560Block).toMatch(/\.bl-split-grid\s*\{[\s\S]*?grid-template-columns:\s*1fr;/);
+    expect(media560Block).toMatch(/\.bl-split-slot\s*\{[\s\S]*?min-height:\s*240px;/);
+  });
+
+  it('REQ-033 Sub-item B: CompareToolbar 固定双行语义结构，切换 5 种对比模式时 viewmodes 永远锚定第二行左侧首位且切到代码/矩阵舞台自动收起第二行', async () => {
+    const instances: Record<string, PreviewInstance> = {
+      main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+    const onCompareSurfaceChange = vi.fn();
+    const onOpenPrDraft = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <CompareStage
+          {...baseProps}
+          instances={instances}
+          compareSurface="visual"
+          onCompareSurfaceChange={onCompareSurfaceChange}
+          onOpenPrDraft={onOpenPrDraft}
+        />,
+      );
+    });
+
+    const primaryRow = container.querySelector('.bl-compare-toolbar-primary') as HTMLElement;
+    const secondaryRow = container.querySelector('.bl-compare-toolbar-secondary') as HTMLElement;
+    expect(primaryRow).not.toBeNull();
+    expect(secondaryRow).not.toBeNull();
+
+    // 「生成 PR 描述」稳定留在第一行，不再孤立掉行
+    const prBtn = Array.from(primaryRow.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('生成 PR 描述'),
+    );
+    expect(prBtn).toBeDefined();
+
+    // 依次切换 并排 → 卷帘 → 差异 → 叠图 → 独览：.bl-compare-viewmodes 始终是第二行左侧 .bl-compare-mode-cluster 的第一个子元素
+    for (const label of ['并排', '卷帘', '差异', '叠图', '独览']) {
+      await act(async () => {
+        findButton(container, label).click();
+      });
+
+      const modeCluster = secondaryRow.querySelector('.bl-compare-mode-cluster') as HTMLElement;
+      const viewModes = secondaryRow.querySelector('.bl-compare-viewmodes') as HTMLElement;
+      const actions = secondaryRow.querySelector('.bl-compare-actions') as HTMLElement;
+
+      expect(secondaryRow.firstElementChild).toBe(modeCluster);
+      expect(modeCluster.firstElementChild).toBe(viewModes);
+
+      const onionControl = container.querySelector('[data-testid="compare-onion-opacity"]');
+      if (label === '叠图') {
+        expect(onionControl).not.toBeNull();
+        // 透叠滑块紧跟在 .bl-compare-viewmodes 之后的同左组内，不在 .bl-compare-actions 内
+        expect(modeCluster.contains(onionControl)).toBe(true);
+        expect(viewModes.nextElementSibling).toBe(onionControl);
+        expect(actions.contains(onionControl)).toBe(false);
+      } else {
+        expect(onionControl).toBeNull();
+      }
+    }
+
+    // 切至代码对比 / 响应式矩阵舞台时第二行完全收起，第一行保持干净单行
+    for (const surface of ['code', 'matrix'] as const) {
+      await act(async () => {
+        root.render(
+          <CompareStage
+            {...baseProps}
+            instances={instances}
+            compareSurface={surface}
+            onCompareSurfaceChange={onCompareSurfaceChange}
+            onOpenPrDraft={onOpenPrDraft}
+          />,
+        );
+      });
+      expect(container.querySelector('.bl-compare-toolbar-primary')).not.toBeNull();
+      expect(container.querySelector('.bl-compare-toolbar-secondary')).toBeNull();
+    }
   });
 });

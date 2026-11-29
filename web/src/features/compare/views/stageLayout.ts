@@ -124,7 +124,7 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
             ? `bl-frame bl-frame-primary relative overflow-hidden bg-white select-none ${
                 isAutoViewport ? '' : 'mx-auto'
               }`
-            : 'bl-split-grid w-full h-full grid grid-cols-1 lg:grid-cols-2 gap-6',
+            : 'bl-split-grid w-full h-full grid grid-cols-2 gap-6 min-h-0 min-w-0',
     canvasInnerStyle: showHoldingOriginal
       ? { ...frameBoxStyle, border: '2px solid var(--accent)' }
       : isOverlayReady
@@ -138,7 +138,7 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
           ? 'hidden'
           : isOverlayReady
             ? 'absolute inset-0'
-            : 'bl-frame flex',
+            : 'bl-frame flex min-w-0 min-h-0',
     slotBClass: showHoldingOriginal
       ? 'hidden'
       : isSplitMode
@@ -147,7 +147,7 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
           ? SingleView.slotBClass
           : isOverlayReady
             ? 'absolute inset-0'
-            : 'bl-frame bl-frame-primary flex',
+            : 'bl-frame bl-frame-primary flex min-w-0 min-h-0',
     slotBStyle,
     hostAClass:
       showHoldingOriginal || isOverlayReady

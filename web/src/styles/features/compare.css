@@ -541,19 +541,32 @@
 }
 
 /* ==========================================================================
-   REQ-010：harness-panel 与 360–720px 窄屏对比工作台紧凑布局
+   REQ-010 & REQ-033：实时对比并排双栏与固定双行工具栏（按视口宽度决定左右/上下）
    ========================================================================== */
+.bl-compare-toolbar-secondary {
+  border-top: 1px solid var(--hair);
+}
+
+[data-style="glass"] .bl-compare-toolbar .sheet-btn {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.bl-split-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
 [data-host="harness-panel"] .bl-split-grid {
-  grid-template-columns: 1fr;
   gap: 10px;
-  overflow-y: auto;
 }
 
-[data-host="harness-panel"] .bl-split-slot {
-  min-height: 260px;
+[data-host="harness-panel"] .bl-compare-toolbar {
+  padding-left: 12px;
+  padding-right: 12px;
+  gap: 6px;
 }
 
-[data-host="harness-panel"] .bl-compare-toolbar,
 [data-host="harness-panel"] .bl-live-diff-bar,
 [data-host="harness-panel"] .bl-codediff-topbar {
   padding-left: 12px;
@@ -576,18 +589,21 @@
 
 @media (max-width: 1023px) {
   .bl-split-grid {
-    grid-template-columns: 1fr;
     gap: 10px;
-    overflow-y: auto;
-  }
-
-  .bl-split-slot {
-    min-height: 240px;
   }
 }
 
 @media (max-width: 720px) {
-  .bl-compare-toolbar,
+  .bl-compare-toolbar {
+    padding: 6px 10px;
+    gap: 5px;
+    min-height: 0;
+  }
+
+  .bl-compare-toolbar-secondary {
+    padding-top: 5px;
+  }
+
   .bl-live-diff-bar,
   .bl-codediff-topbar {
     padding: 6px 10px;
@@ -660,5 +676,17 @@
 
   .bl-codediff-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .bl-split-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    overflow-y: auto;
+  }
+
+  .bl-split-slot {
+    min-height: 240px;
   }
 }
