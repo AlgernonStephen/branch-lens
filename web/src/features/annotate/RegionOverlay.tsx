@@ -1,5 +1,6 @@
 import React from 'react';
 import { resolveApiUrl } from '../../api';
+import { isManualRegion } from '../../stores/annotationStore';
 import type { AnnotatedRegion, RouteSideEffect } from '../../types';
 import type { CanvasSubMode } from './SubModeSwitch';
 
@@ -30,6 +31,7 @@ interface RegionOverlayProps {
   baseImageUrl?: string;
   imageSize?: { width: number; height: number };
   verificationOverlay?: VerificationOverlayConfig;
+  drawMode?: boolean;
   selectedId: number | null;
   hoveredId: number | null;
   onSelectRegion: (id: number) => void;
@@ -66,6 +68,7 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
   baseImageUrl,
   imageSize,
   verificationOverlay,
+  drawMode = false,
   selectedId,
   hoveredId,
   onSelectRegion,
@@ -174,12 +177,15 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
       {regions.map((region) => {
         const isSelected = selectedId === region.id;
         const isHovered = hoveredId === region.id;
+        const isManual = isManualRegion(region);
         const numLabel = String(region.id).padStart(2, '0');
         const nearTop = region.normBox.y < 0.05;
         const nearRight = region.normBox.x + region.normBox.width > 0.62;
         const nearBottom = region.normBox.y + region.normBox.height > 0.84;
         const isDeleted = region.category === '删除';
         const showDeletedGhost = isDeleted && effectiveMode === 'annotated' && !!baseImageUrl;
+        const strokeColor = isManual ? 'var(--accent)' : 'var(--redline, var(--accent))';
+        const softFill = isManual ? 'var(--accent-soft)' : 'var(--redline-soft, var(--accent-soft))';
 
         // 编号角标优先放框外左上角，避免压住被测元素文字；贴顶时优先放框外左下角或右上角
         const badgeStyle: React.CSSProperties = !nearTop
@@ -210,6 +216,8 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
           <button
             key={region.id}
             type="button"
+            data-region-id={region.id}
+            data-region-source={isManual ? 'manual' : 'auto'}
             onClick={() => onSelectRegion(region.id)}
             onMouseEnter={() => onHoverRegion(region.id)}
             onMouseLeave={() => onHoverRegion(null)}
@@ -218,14 +226,13 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
               top: `${region.normBox.y * 100}%`,
               width: `${region.normBox.width * 100}%`,
               height: `${region.normBox.height * 100}%`,
-              border: `${isSelected ? 2 : 1.5}px ${isDeleted ? 'dashed' : 'solid'} var(--redline, var(--accent))`,
-              background:
-                isSelected || isHovered ? 'var(--redline-soft, var(--accent-soft))' : 'transparent',
+              border: `${isSelected ? 2 : 1.5}px ${isDeleted || isManual ? 'dashed' : 'solid'} ${strokeColor}`,
+              background: isSelected || isHovered ? softFill : 'transparent',
             }}
-            className={`bl-redbox absolute cursor-pointer text-left transition-colors ${
-              isSelected || isHovered ? 'z-20' : 'z-10'
-            }`}
-            aria-label={`批注 ${numLabel}：${region.title}`}
+            className={`bl-redbox absolute text-left transition-colors ${
+              drawMode ? 'pointer-events-none' : 'cursor-pointer'
+            } ${isSelected || isHovered ? 'z-20' : 'z-10'}`}
+            aria-label={`${isManual ? '手动批注' : '批注'} ${numLabel}：${region.title}`}
           >
             {/* 已删除区域：叠加原版虚影切片 + 细斜纹，无需按住空格即可一眼看清被移除的元素 */}
             {showDeletedGhost && region.normBox.width > 0 && region.normBox.height > 0 && (
@@ -261,13 +268,13 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
 
             {/* 编号标 */}
             <span
-              className="bl-redbox-tag absolute mono text-[10.5px] font-semibold px-1.5 leading-[18px] text-white pointer-events-none"
+              className="bl-redbox-tag absolute mono text-[10.5px] font-semibold px-1.5 leading-[18px] text-white pointer-events-none whitespace-nowrap"
               style={{
-                background: 'var(--redline, var(--accent))',
+                background: strokeColor,
                 ...badgeStyle,
               }}
             >
-              {numLabel}
+              {isManual ? `手动 ${numLabel}` : numLabel}
               {isDeleted ? ' · 已移除' : ''}
             </span>
 

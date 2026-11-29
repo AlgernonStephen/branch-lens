@@ -1,19 +1,39 @@
 import { create } from 'zustand';
 import { api } from '../api';
-import type { AnnotationResult } from '../types';
+import type { AnnotatedRegion, AnnotationResult } from '../types';
 import { useCompareStore } from './compareStore';
 import { useRepoStore } from './repoStore';
 import { registerStoreBridge } from './shared';
 import { useUiStore } from './uiStore';
+
+export interface ManualAnnotatedRegion extends AnnotatedRegion {
+  source?: 'auto' | 'manual';
+}
+
+export function isManualRegion(region: AnnotatedRegion): boolean {
+  return (
+    (region as ManualAnnotatedRegion).source === 'manual' ||
+    (Array.isArray(region.domHints) && region.domHints.includes('manual-box'))
+  );
+}
 
 export interface AnnotationState {
   annotation: AnnotationResult | null;
   annotating: boolean;
   annotateProgress: string;
   annotateError: string | null;
+  manualRegionsByKey: Record<string, ManualAnnotatedRegion[]>;
 
   setAnnotation: (annotation: AnnotationResult | null) => void;
   setAnnotateProgress: (progress: string) => void;
+  addManualRegion: (cacheKey: string, region: ManualAnnotatedRegion) => void;
+  updateManualRegion: (
+    cacheKey: string,
+    id: number,
+    patch: { title?: string; description?: string },
+  ) => void;
+  deleteManualRegion: (cacheKey: string, id: number) => void;
+  clearManualRegions: (cacheKey?: string) => void;
   runAnnotationPair: (
     baseRef: string,
     targetRef: string,
@@ -34,9 +54,44 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
   annotating: false,
   annotateProgress: '',
   annotateError: null,
+  manualRegionsByKey: {},
 
   setAnnotation: (annotation) => set({ annotation }),
   setAnnotateProgress: (annotateProgress) => set({ annotateProgress }),
+
+  addManualRegion: (cacheKey, region) =>
+    set((state) => ({
+      manualRegionsByKey: {
+        ...state.manualRegionsByKey,
+        [cacheKey]: [...(state.manualRegionsByKey[cacheKey] ?? []), region],
+      },
+    })),
+
+  updateManualRegion: (cacheKey, id, patch) =>
+    set((state) => ({
+      manualRegionsByKey: {
+        ...state.manualRegionsByKey,
+        [cacheKey]: (state.manualRegionsByKey[cacheKey] ?? []).map((r) =>
+          r.id === id ? { ...r, ...patch } : r,
+        ),
+      },
+    })),
+
+  deleteManualRegion: (cacheKey, id) =>
+    set((state) => ({
+      manualRegionsByKey: {
+        ...state.manualRegionsByKey,
+        [cacheKey]: (state.manualRegionsByKey[cacheKey] ?? []).filter((r) => r.id !== id),
+      },
+    })),
+
+  clearManualRegions: (cacheKey) =>
+    set((state) => {
+      if (!cacheKey) return { manualRegionsByKey: {} };
+      const next = { ...state.manualRegionsByKey };
+      delete next[cacheKey];
+      return { manualRegionsByKey: next };
+    }),
 
   runAnnotationPair: async (baseRef, targetRef, forceRefresh = false, routeOverride) => {
     const { route, viewport } = useCompareStore.getState();
@@ -103,7 +158,10 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
 }));
 
 registerStoreBridge({
-  clearAnnotation: () => useAnnotationStore.getState().setAnnotation(null),
+  clearAnnotation: () => {
+    useAnnotationStore.getState().setAnnotation(null);
+    useAnnotationStore.getState().clearManualRegions();
+  },
   runAnnotationPair: (baseRef, targetRef, forceRefresh, routeOverride) =>
     useAnnotationStore.getState().runAnnotationPair(baseRef, targetRef, forceRefresh, routeOverride),
   enterAnnotate: (baseOverride, targetOverride, routeOverride) =>

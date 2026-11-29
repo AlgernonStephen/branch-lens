@@ -13,12 +13,16 @@ interface AnnotatorSidebarProps {
   checkedIds?: number[];
   onToggleCheck?: (id: number) => void;
   onDispatchToCodex?: () => void;
+  onUpdateManualRegion?: (id: number, patch: { title?: string; description?: string }) => void;
+  onDeleteManualRegion?: (id: number) => void;
   onRightTabChange: (tab: 'regions' | 'files') => void;
   onToggleSelect: (id: number) => void;
   onHoverRegion: (id: number | null) => void;
   onOpenFileDiff: (baseRef: string, targetRef: string, filePath?: string) => void;
   onHoldingOriginalChange: (holding: boolean) => void;
 }
+
+const DANGER_INK = 'var(--diff-del-ink, var(--redline, #ef4444))';
 
 export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
   result,
@@ -28,14 +32,32 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
   checkedIds = [],
   onToggleCheck,
   onDispatchToCodex,
+  onUpdateManualRegion,
+  onDeleteManualRegion,
   onRightTabChange,
   onToggleSelect,
   onHoverRegion,
   onOpenFileDiff,
   onHoldingOriginalChange,
 }) => {
-  const effectiveSelectedCount =
-    checkedIds.length > 0 ? checkedIds.length : selectedId !== null ? 1 : 0;
+  const validCheckedIds = result
+    ? checkedIds.filter((id) => result.regions.some((r) => r.id === id))
+    : [];
+  const activeRegion =
+    result && selectedId !== null
+      ? result.regions.find((r) => r.id === selectedId) ?? null
+      : null;
+  const canDispatch = validCheckedIds.length > 0 || activeRegion !== null;
+  const dispatchLabel =
+    validCheckedIds.length > 0
+      ? `交给 Codex（已选 ${validCheckedIds.length} 处）`
+      : activeRegion
+        ? `交给 Codex（当前 #${String(activeRegion.id).padStart(2, '0')}）`
+        : '交给 Codex';
+
+  const affectedOtherRoutes = (verificationOverlay?.otherRouteEffects ?? []).filter(
+    (item) => typeof item.totalDiffRatio === 'number' && item.totalDiffRatio >= 0.0001,
+  );
 
   return (
   <aside className="bl-side-panel w-[316px] xl:w-[348px] shrink-0 flex flex-col h-full">
@@ -58,7 +80,7 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
                     ? '#d97706'
                     : verificationOverlay.passed
                       ? '#16a34a'
-                      : '#dc2626',
+                      : DANGER_INK,
               }}
             >
               {verificationOverlay.legacy
@@ -104,7 +126,7 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
                   style={{
                     color:
                       (verificationOverlay.outsideChanged ?? 0) > 0 && !verificationOverlay.passed
-                        ? '#dc2626'
+                        ? DANGER_INK
                         : 'var(--ink)',
                   }}
                 >
@@ -127,30 +149,30 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
             </p>
           )}
 
-          {verificationOverlay.otherRouteEffects && verificationOverlay.otherRouteEffects.length > 0 && (
+          {affectedOtherRoutes.length > 0 && (
             <div
               className="pt-2 space-y-1"
               style={{ borderTop: '1px dashed var(--hair)' }}
               data-other-route-effects="true"
             >
-              <div className="caps text-[10px]" style={{ color: '#dc2626' }}>
-                受影响的其他路由（{verificationOverlay.otherRouteEffects.length}）
+              <div className="caps text-[10px]" style={{ color: DANGER_INK }}>
+                受影响的其他路由（{affectedOtherRoutes.length}）
               </div>
               <ul className="space-y-1">
-                {verificationOverlay.otherRouteEffects.map((item) => (
+                {affectedOtherRoutes.map((item) => (
                   <li
                     key={item.route}
                     className="flex items-center justify-between gap-2 px-2 py-1 rounded text-[11px] mono"
                     style={{
-                      background: 'rgba(220, 38, 38, 0.08)',
-                      border: '1px dashed rgba(220, 38, 38, 0.45)',
+                      background: `color-mix(in srgb, ${DANGER_INK} 10%, transparent)`,
+                      border: `1px dashed color-mix(in srgb, ${DANGER_INK} 45%, transparent)`,
                     }}
                   >
                     <span className="truncate" title={item.label || item.route}>
                       {item.route}
                       {item.label ? ` · ${item.label}` : ''}
                     </span>
-                    <span className="shrink-0 font-semibold" style={{ color: '#dc2626' }}>
+                    <span className="shrink-0 font-semibold" style={{ color: DANGER_INK }}>
                       {(item.totalDiffRatio * 100).toFixed(2)}%
                     </span>
                   </li>
@@ -203,15 +225,16 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
         </p>
       )}
 
-      {result && result.regions.length > 0 && onDispatchToCodex && effectiveSelectedCount > 0 && (
+      {result && result.regions.length > 0 && onDispatchToCodex && canDispatch && (
         <button
           type="button"
           onClick={onDispatchToCodex}
+          data-testid="annotate-dispatch-codex"
           className="sheet-btn sheet-btn-primary w-full"
           style={{ height: 34, fontSize: 12.5 }}
         >
           <Sparkles size={13} />
-          <span>交给 Codex（已选 {effectiveSelectedCount} 处）</span>
+          <span>{dispatchLabel}</span>
         </button>
       )}
 
@@ -248,8 +271,10 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
         <RegionList
           result={result}
           selectedId={selectedId}
-          checkedIds={checkedIds}
+          checkedIds={validCheckedIds}
           onToggleCheck={onToggleCheck}
+          onUpdateManualRegion={onUpdateManualRegion}
+          onDeleteManualRegion={onDeleteManualRegion}
           onToggleSelect={onToggleSelect}
           onHoverRegion={onHoverRegion}
           onOpenFileDiff={onOpenFileDiff}

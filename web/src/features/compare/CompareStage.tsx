@@ -144,9 +144,16 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   );
   const effectiveCodeDiffMode = codeDiffMode ?? localCodeDiffMode;
 
+  const stageBodyRef = useRef<HTMLDivElement>(null);
   const sliderContainerRef = useRef<HTMLDivElement>(null);
   const iframeARef = useRef<HTMLIFrameElement>(null);
   const iframeBRef = useRef<HTMLIFrameElement>(null);
+  const rescanTimerRef = useRef<number | null>(null);
+  const prevLayoutRef = useRef<{
+    key: string;
+    paused: boolean;
+  } | null>(null);
+  const prevContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
 
   const baseInst = baseRef ? instances[baseRef] : undefined;
   const targetInst = targetRef ? instances[targetRef] : undefined;
@@ -186,8 +193,76 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     if (!hiddenSlots.b) rescanB();
   }, [rescanA, rescanB, hiddenSlots.a, hiddenSlots.b]);
 
+  const clearSpotlightBoxes = useCallback(() => {
+    postToFrame('a', { type: 'bl:highlight', highlights: [], activeId: null });
+    postToFrame('b', { type: 'bl:highlight', highlights: [], activeId: null });
+  }, [postToFrame]);
+
+  // blend（像素差异）模式下暂停推送高亮红框，避免 mix-blend-mode: difference 反色产生青色噪框
+  const spotlightPaused = anySlotHidden || viewMode === 'blend';
+
   const { spotlightEnabled, activeDiffIdx, toggleSpotlight, resetActiveDiff, focusDiffSpot } =
-    useSpotlight(liveDiffs, postToFrame, anySlotHidden);
+    useSpotlight(liveDiffs, postToFrame, spotlightPaused);
+
+  const scheduleLayoutRescan = useCallback(
+    (clearFirst: boolean) => {
+      if (rescanTimerRef.current !== null) {
+        window.clearTimeout(rescanTimerRef.current);
+        rescanTimerRef.current = null;
+      }
+      if (clearFirst) {
+        clearSpotlightBoxes();
+      }
+      if (compareSurface !== 'visual' || spotlightPaused) return;
+      rescanTimerRef.current = window.setTimeout(() => {
+        rescanTimerRef.current = null;
+        triggerDomRescan();
+      }, 120);
+    },
+    [clearSpotlightBoxes, compareSurface, spotlightPaused, triggerDomRescan],
+  );
+
+  // 切换对比模式或视口尺寸（含 auto/满屏 ↔ 固定 1280px 等预设 id 变化）时，先清旧高亮并短防抖重算最新 DOM 坐标
+  useEffect(() => {
+    const layoutKey = `${viewMode}:${viewport.id}:${viewport.width}x${viewport.height}`;
+    const prev = prevLayoutRef.current;
+    prevLayoutRef.current = { key: layoutKey, paused: spotlightPaused };
+    if (!prev || prev.key === layoutKey) return;
+    const clearFirst = !prev.paused && !spotlightPaused;
+    scheduleLayoutRescan(clearFirst);
+  }, [viewMode, viewport.id, viewport.width, viewport.height, spotlightPaused, scheduleLayoutRescan]);
+
+  // 监听预览容器尺寸变化（窗口缩放、侧栏显隐等），重算差异红框坐标
+  useEffect(() => {
+    if (compareSurface !== 'visual' || typeof ResizeObserver === 'undefined') return;
+    const el = stageBodyRef.current;
+    if (!el) return;
+    prevContainerSizeRef.current = null;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect) return;
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      const prev = prevContainerSizeRef.current;
+      prevContainerSizeRef.current = { width: w, height: h };
+      if (!prev) return;
+      if (Math.abs(prev.width - w) < 2 && Math.abs(prev.height - h) < 2) return;
+      scheduleLayoutRescan(!spotlightPaused);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, [compareSurface, spotlightPaused, scheduleLayoutRescan]);
+
+  useEffect(() => {
+    return () => {
+      if (rescanTimerRef.current !== null) {
+        window.clearTimeout(rescanTimerRef.current);
+        rescanTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const {
     picking,
@@ -578,7 +653,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
           />
 
           <div
-            className="bl-compare-stage-body flex-1 min-h-0 relative overflow-hidden p-5 flex flex-col"
+            ref={stageBodyRef}
+            className="bl-compare-stage-body flex-1 min-h-0 relative overflow-hidden p-3 sm:p-4 flex flex-col"
             data-compare-view-mode={viewMode}
           >
             <StageCanvas

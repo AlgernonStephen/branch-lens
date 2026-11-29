@@ -1,6 +1,6 @@
-import React, { type RefObject } from 'react';
+import React, { useEffect, useState, type RefObject } from 'react';
 import { resolveApiUrl } from '../../api';
-import type { AnnotationResult, BranchNode } from '../../types';
+import type { AnnotationResult, BoundingBox, BranchNode } from '../../types';
 import { RegionOverlay, type VerificationOverlayConfig } from './RegionOverlay';
 import type { CanvasSubMode } from './SubModeSwitch';
 
@@ -11,6 +11,8 @@ interface AnnotatorCanvasProps {
   route: string;
   result: AnnotationResult | null;
   verificationOverlay?: VerificationOverlayConfig;
+  chromeMissing?: boolean;
+  drawMode?: boolean;
   loading: boolean;
   progressText: string;
   error: string | null;
@@ -21,12 +23,27 @@ interface AnnotatorCanvasProps {
   hoveredId: number | null;
   stageRef: RefObject<HTMLDivElement | null>;
   onDragSliderStart: () => void;
+  onCreateManualRegion?: (payload: { box: BoundingBox; normBox: BoundingBox }) => void;
   onSelectRegion: (id: number) => void;
   onHoverRegion: (id: number | null) => void;
   onTargetChange: (ref: string) => void;
   onRunAnnotate: (forceRefresh?: boolean) => void;
+  onOpenEnvSettings?: () => void;
   onBackToLiveCompare: () => void;
   onBackToTree: () => void;
+}
+
+interface DragBoxState {
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+  width: number;
+  height: number;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
 }
 
 export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
@@ -36,6 +53,8 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
   route,
   result,
   verificationOverlay,
+  chromeMissing = false,
+  drawMode = false,
   loading,
   progressText,
   error,
@@ -46,13 +65,113 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
   hoveredId,
   stageRef,
   onDragSliderStart,
+  onCreateManualRegion,
   onSelectRegion,
   onHoverRegion,
   onTargetChange,
   onRunAnnotate,
+  onOpenEnvSettings,
   onBackToLiveCompare,
   onBackToTree,
-}) => (
+}) => {
+  const [dragBox, setDragBox] = useState<DragBoxState | null>(null);
+  const canDraw = Boolean(
+    drawMode && result && effectiveMode !== 'slider' && !verificationOverlay && onCreateManualRegion,
+  );
+
+  useEffect(() => {
+    if (!canDraw) {
+      setDragBox(null);
+    }
+  }, [canDraw]);
+
+  useEffect(() => {
+    if (!dragBox || !result || !onCreateManualRegion) return;
+
+    const handleMove = (e: MouseEvent) => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      const curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      setDragBox((prev) =>
+        prev ? { ...prev, curX, curY, width: rect.width, height: rect.height } : null,
+      );
+    };
+
+    const handleUp = (e: MouseEvent) => {
+      const rect = stageRef.current?.getBoundingClientRect();
+      const stageW = rect && rect.width > 0 ? rect.width : dragBox.width;
+      const stageH = rect && rect.height > 0 ? rect.height : dragBox.height;
+      const endX =
+        rect && rect.width > 0
+          ? Math.max(0, Math.min(rect.width, e.clientX - rect.left))
+          : dragBox.curX;
+      const endY =
+        rect && rect.height > 0
+          ? Math.max(0, Math.min(rect.height, e.clientY - rect.top))
+          : dragBox.curY;
+      const dx = Math.abs(endX - dragBox.startX);
+      const dy = Math.abs(endY - dragBox.startY);
+      setDragBox(null);
+
+      // 过滤 < 8px 的误触微拖
+      if (dx < 8 || dy < 8 || stageW <= 0 || stageH <= 0) return;
+
+      const minX = Math.min(dragBox.startX, endX);
+      const minY = Math.min(dragBox.startY, endY);
+      const normBox: BoundingBox = {
+        x: clamp01(minX / stageW),
+        y: clamp01(minY / stageH),
+        width: clamp01(dx / stageW),
+        height: clamp01(dy / stageH),
+      };
+      const baseW = result.viewport?.width || result.imageSize.width || 1280;
+      const baseH = result.viewport?.height || result.imageSize.height || 800;
+      const box: BoundingBox = {
+        x: Math.round(normBox.x * baseW),
+        y: Math.round(normBox.y * baseH),
+        width: Math.max(1, Math.round(normBox.width * baseW)),
+        height: Math.max(1, Math.round(normBox.height * baseH)),
+      };
+      onCreateManualRegion({ box, normBox });
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+  }, [dragBox, result, stageRef, onCreateManualRegion]);
+
+  const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!canDraw || e.button !== 0) return;
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    e.preventDefault();
+    const startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const startY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    setDragBox({
+      startX,
+      startY,
+      curX: startX,
+      curY: startY,
+      width: rect.width,
+      height: rect.height,
+    });
+  };
+
+  const previewStyle =
+    dragBox && dragBox.width > 0 && dragBox.height > 0
+      ? {
+          left: `${(Math.min(dragBox.startX, dragBox.curX) / dragBox.width) * 100}%`,
+          top: `${(Math.min(dragBox.startY, dragBox.curY) / dragBox.height) * 100}%`,
+          width: `${(Math.abs(dragBox.curX - dragBox.startX) / dragBox.width) * 100}%`,
+          height: `${(Math.abs(dragBox.curY - dragBox.startY) / dragBox.height) * 100}%`,
+        }
+      : null;
+
+  return (
   <div className="flex-1 min-w-0 overflow-auto p-6 flex flex-col items-center justify-center">
     {loading ? (
       <div className="bl-empty-card max-w-md w-full text-center flex flex-col items-center">
@@ -121,6 +240,25 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
               ← 返回分支树挑选
             </button>
           </div>
+        ) : chromeMissing ? (
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              type="button"
+              disabled
+              className="sheet-btn disabled:opacity-45"
+              title="需先安装或配置本机 Chrome 后才能运行红框截图批注"
+            >
+              开始红框批注 →
+            </button>
+            <button
+              type="button"
+              onClick={onOpenEnvSettings}
+              data-testid="annotate-open-chrome-guide"
+              className="sheet-btn sheet-btn-accent"
+            >
+              查看本机 Chrome 配置 →
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -169,10 +307,16 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
         {/* 图版框 */}
         <div
           ref={stageRef}
-          className="bl-frame bl-frame-primary relative w-full overflow-hidden bg-white select-none"
+          data-testid="annotator-stage"
+          data-draw-mode={canDraw ? 'true' : undefined}
+          onMouseDown={handleStageMouseDown}
+          className={`bl-frame bl-frame-primary relative w-full overflow-hidden bg-white select-none ${
+            canDraw ? 'cursor-crosshair' : ''
+          }`}
           style={{
             aspectRatio: `${result.imageSize.width} / ${result.imageSize.height}`,
             borderColor: effectiveMode === 'original' ? 'var(--accent)' : undefined,
+            cursor: canDraw ? 'crosshair' : undefined,
           }}
         >
           {effectiveMode === 'slider' ? (
@@ -249,6 +393,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
                 baseImageUrl={result.baseImageUrl}
                 imageSize={result.imageSize}
                 verificationOverlay={verificationOverlay}
+                drawMode={canDraw}
                 selectedId={selectedId}
                 hoveredId={hoveredId}
                 onSelectRegion={onSelectRegion}
@@ -256,8 +401,21 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
               />
             </>
           )}
+
+          {previewStyle && (
+            <div
+              data-testid="manual-draw-preview"
+              className="absolute pointer-events-none z-40"
+              style={{
+                ...previewStyle,
+                border: '2px dashed var(--accent)',
+                background: 'var(--accent-soft)',
+              }}
+            />
+          )}
         </div>
       </div>
     )}
   </div>
-);
+  );
+};

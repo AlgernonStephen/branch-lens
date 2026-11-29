@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
-import { VIEWPORT_PRESETS } from '../../stores';
+import { VIEWPORT_PRESETS, useUiStore } from '../../stores';
 import type { BranchNode, PreviewInstance } from '../../types';
 import { CompareStage } from './CompareStage';
 
@@ -514,5 +514,198 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     } finally {
       window.history.replaceState({}, '', '/');
     }
+  });
+
+  it('BL-P1-03: 切换视图模式、切换视口或容器 ResizeObserver 尺寸变化时先清旧高亮并在防抖后重扫 DOM；blend 像素差异模式暂停高亮并在切回后自动恢复', async () => {
+    vi.useFakeTimers();
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let resizeCb: ResizeObserverCallback | null = null;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCb = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const instances: Record<string, PreviewInstance> = {
+        main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+        'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+      };
+
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} instances={instances} />);
+      });
+
+      const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+      const winA = iframeA.contentWindow!;
+      const winB = iframeB.contentWindow!;
+      const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+      const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+      const originA = 'http://127.0.0.1:4411';
+      const originB = 'http://127.0.0.1:4412';
+
+      // 先推送双端 DOM 快照产生 1 处差异高亮
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: originA,
+            data: {
+              __bl: true,
+              slot: 'a',
+              type: 'bl:dom-snapshot',
+              route: '/',
+              isLoginLike: false,
+              scrollHeight: 900,
+              items: [{ idx: 0, tag: 'H1', text: '旧标题', x: 10, y: 10, w: 100, h: 30, bg: '', color: '' }],
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: originB,
+            data: {
+              __bl: true,
+              slot: 'b',
+              type: 'bl:dom-snapshot',
+              route: '/',
+              isLoginLike: false,
+              scrollHeight: 900,
+              items: [{ idx: 0, tag: 'H1', text: '新标题', x: 10, y: 10, w: 100, h: 30, bg: '', color: '' }],
+            },
+          }),
+        );
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [{ id: 1, idx: 0 }], activeId: 1 },
+        originA,
+      );
+
+      // 1. 切到卷帘（slider）：先清旧高亮，120ms 防抖后发送 bl:scan-dom
+      postA.mockClear();
+      postB.mockClear();
+      await act(async () => {
+        findButton(container, '卷帘').click();
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
+        originA,
+      );
+      expect(postB).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
+        originB,
+      );
+      expect(postA).not.toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originA);
+      await act(async () => {
+        vi.advanceTimersByTime(130);
+      });
+      expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originA);
+      expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originB);
+
+      // 2. 切换视口（auto → 1280 laptop 再到 768 tablet）：先清旧高亮，防抖后重扫
+      postA.mockClear();
+      postB.mockClear();
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} instances={instances} viewport={VIEWPORT_PRESETS[3]} />);
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
+        originA,
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(130);
+      });
+      expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originA);
+
+      // 3. 容器 ResizeObserver 尺寸变更：清旧高亮并防抖重扫
+      postA.mockClear();
+      postB.mockClear();
+      const stageBody = container.querySelector('.bl-compare-stage-body')!;
+      await act(async () => {
+        resizeCb?.(
+          [{ target: stageBody, contentRect: { width: 1200, height: 700 } as DOMRectReadOnly } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+        resizeCb?.(
+          [{ target: stageBody, contentRect: { width: 960, height: 700 } as DOMRectReadOnly } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
+        originA,
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(130);
+      });
+      expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originA);
+
+      // 4. 切到 blend（像素差异）：暂停推送高亮（清空红框），且不触发重扫；切回并排自动恢复高亮
+      postA.mockClear();
+      postB.mockClear();
+      await act(async () => {
+        findButton(container, '差异').click();
+        vi.advanceTimersByTime(150);
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [], activeId: null },
+        originA,
+      );
+      expect(postA).not.toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originA);
+
+      postA.mockClear();
+      postB.mockClear();
+      await act(async () => {
+        findButton(container, '并排').click();
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [{ id: 1, idx: 0 }], activeId: 1 },
+        originA,
+      );
+      expect(postB).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:highlight', highlights: [{ id: 1, idx: 0 }], activeId: 1 },
+        originB,
+      );
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+      vi.useRealTimers();
+    }
+  });
+
+  it('预览启动失败态展示最多 3 行关键错误日志并支持一键打开项目启动命令设置', async () => {
+    useUiStore.setState({ settingsOpen: false, settingsTab: 'ai' });
+    const failedInstances: Record<string, PreviewInstance> = {
+      main: {
+        ...makeInstance('main', 'error', null),
+        error: 'EADDRINUSE: port 5173 already in use',
+        logs: [
+          'booting vite...',
+          'Error: missing script dev',
+          'FATAL: exit code 1',
+          'Error: cannot bind port',
+        ],
+      },
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} instances={failedInstances} />);
+    });
+
+    const errBox = container.querySelector('[data-testid="frame-error-lines"]');
+    expect(errBox).not.toBeNull();
+    expect(errBox?.children.length).toBeLessThanOrEqual(3);
+    expect(errBox?.textContent).toContain('EADDRINUSE');
+
+    const cfgBtn = findButton(container, '配置启动命令 →');
+    await act(async () => {
+      cfgBtn.click();
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('repo');
   });
 });

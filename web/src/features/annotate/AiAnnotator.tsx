@@ -1,9 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Sparkles } from 'lucide-react';
-import { useRepoStore, type CodeDiffDisplayMode } from '../../stores';
+import {
+  useAnnotationStore,
+  useRepoStore,
+  useUiStore,
+  type CodeDiffDisplayMode,
+} from '../../stores';
 import type {
   AnnotatedRegion,
   AnnotationResult,
+  BoundingBox,
   BranchNode,
   CompareTarget,
   CompareTargetsResponse,
@@ -72,11 +78,40 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [holdingOriginal, setHoldingOriginal] = useState(false);
   const [showBoxes, setShowBoxes] = useState(true);
+  const [drawMode, setDrawMode] = useState(false);
   const [sliderPos, setSliderPos] = useState(50);
   const [draggingSlider, setDraggingSlider] = useState(false);
   const [rightTab, setRightTab] = useState<'regions' | 'files'>('regions');
   const stageRef = useRef<HTMLDivElement>(null);
   const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+
+  const cacheKey = result?.cacheKey ?? '';
+  const manualRegionsByKey = useAnnotationStore((s) => s.manualRegionsByKey);
+  const addManualRegion = useAnnotationStore((s) => s.addManualRegion);
+  const updateManualRegion = useAnnotationStore((s) => s.updateManualRegion);
+  const deleteManualRegion = useAnnotationStore((s) => s.deleteManualRegion);
+
+  const manualRegions = useMemo(
+    () => (cacheKey && !verificationOverlay ? (manualRegionsByKey[cacheKey] ?? []) : []),
+    [cacheKey, verificationOverlay, manualRegionsByKey],
+  );
+
+  const effectiveResult = useMemo<AnnotationResult | null>(() => {
+    if (!result) return null;
+    if (manualRegions.length === 0) return result;
+    return {
+      ...result,
+      regions: [...result.regions, ...manualRegions],
+    };
+  }, [result, manualRegions]);
+
+  // 进入卷帘或验收只读态时自动退出手动拉框，避免与卷帘拖杆冲突
+  useEffect(() => {
+    if (subMode === 'slider' || verificationOverlay) {
+      setDrawMode(false);
+    }
+  }, [subMode, verificationOverlay]);
 
   useEffect(() => {
     if (result && result.regions.length > 0) {
@@ -86,29 +121,82 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
       setSelectedId(null);
       setCheckedIds([]);
     }
+    setDrawMode(false);
   }, [result?.cacheKey]);
 
   const handleToggleCheck = (id: number) => {
     setCheckedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
+  const handleCreateManualRegion = useCallback(
+    (payload: { box: BoundingBox; normBox: BoundingBox }) => {
+      if (!effectiveResult || !cacheKey || verificationOverlay) return;
+      const maxId = effectiveResult.regions.reduce((acc, r) => Math.max(acc, r.id), 0);
+      const nextId = maxId + 1;
+      const numLabel = String(nextId).padStart(2, '0');
+      addManualRegion(cacheKey, {
+        id: nextId,
+        box: payload.box,
+        normBox: payload.normBox,
+        diffPixels: Math.max(1, payload.box.width * payload.box.height),
+        diffRatio: 0,
+        category: '样式调整',
+        title: `手动批注 #${numLabel}`,
+        description: '',
+        relatedFiles: [],
+        domHints: ['manual-box'],
+        source: 'manual',
+      });
+      setShowBoxes(true);
+      setSelectedId(nextId);
+      setRightTab('regions');
+      setCheckedIds((prev) => (prev.includes(nextId) ? prev : [...prev, nextId]));
+    },
+    [effectiveResult, cacheKey, verificationOverlay, addManualRegion],
+  );
+
+  const handleUpdateManualRegion = useCallback(
+    (id: number, patch: { title?: string; description?: string }) => {
+      if (!cacheKey) return;
+      updateManualRegion(cacheKey, id, patch);
+    },
+    [cacheKey, updateManualRegion],
+  );
+
+  const handleDeleteManualRegion = useCallback(
+    (id: number) => {
+      if (!cacheKey) return;
+      deleteManualRegion(cacheKey, id);
+      setCheckedIds((prev) => prev.filter((item) => item !== id));
+      setSelectedId((cur) => (cur === id ? null : cur));
+      setHoveredId((cur) => (cur === id ? null : cur));
+    },
+    [cacheKey, deleteManualRegion],
+  );
+
   const handleDispatch = () => {
-    if (!result || !onDispatchToCodex) return;
+    if (!effectiveResult || !onDispatchToCodex) return;
+    const validChecked = checkedIds.filter((id) =>
+      effectiveResult.regions.some((r) => r.id === id),
+    );
     const picked =
-      checkedIds.length > 0
-        ? result.regions.filter((r) => checkedIds.includes(r.id))
+      validChecked.length > 0
+        ? effectiveResult.regions.filter((r) => validChecked.includes(r.id))
         : selectedId !== null
-          ? result.regions.filter((r) => r.id === selectedId)
+          ? effectiveResult.regions.filter((r) => r.id === selectedId)
           : [];
     if (picked.length === 0) return;
-    onDispatchToCodex(picked, result);
+    onDispatchToCodex(picked, effectiveResult);
   };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !e.repeat) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+          return;
+        }
         e.preventDefault();
         setHoldingOriginal(true);
       }
@@ -216,9 +304,10 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           <button
             type="button"
             onClick={() => onRunAnnotate(false)}
-            disabled={loading || !baseRef || !targetRef}
+            disabled={loading || !baseRef || !targetRef || chromeMissing}
             className="sheet-link ml-1 disabled:opacity-35"
             style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}
+            title={chromeMissing ? '未检测到本机 Chrome，请先在本机环境设置中安装配置' : undefined}
           >
             {loading ? '分析中…' : result ? '运行批注' : '开始批注 →'}
           </button>
@@ -227,9 +316,9 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             <button
               type="button"
               onClick={() => onRunAnnotate(true)}
-              disabled={loading}
+              disabled={loading || chromeMissing}
               title="忽略缓存重新截图分析"
-              className="mono opacity-65 hover:opacity-100"
+              className="mono opacity-65 hover:opacity-100 disabled:opacity-35"
             >
               ↻
             </button>
@@ -244,8 +333,23 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
                 effectiveMode={effectiveMode}
                 showBoxes={showBoxes}
                 holdingOriginal={holdingOriginal}
+                drawMode={drawMode}
+                drawDisabled={subMode === 'slider'}
                 onSubModeChange={setSubMode}
                 onToggleBoxes={() => setShowBoxes((v) => !v)}
+                onToggleDrawMode={
+                  !verificationOverlay
+                    ? () =>
+                        setDrawMode((prev) => {
+                          const next = !prev;
+                          if (next) {
+                            setShowBoxes(true);
+                            if (subMode === 'heatmap') setSubMode('annotated');
+                          }
+                          return next;
+                        })
+                    : undefined
+                }
                 onHoldingOriginalChange={setHoldingOriginal}
               />
             )}
@@ -368,8 +472,10 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           baseRef={baseRef}
           targetRef={targetRef}
           route={route}
-          result={result}
+          result={effectiveResult}
           verificationOverlay={verificationOverlay}
+          chromeMissing={chromeMissing}
+          drawMode={drawMode && !verificationOverlay}
           loading={loading}
           progressText={progressText}
           error={error}
@@ -380,6 +486,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           hoveredId={hoveredId}
           stageRef={stageRef}
           onDragSliderStart={() => setDraggingSlider(true)}
+          onCreateManualRegion={handleCreateManualRegion}
           onSelectRegion={(id) => {
             setSelectedId(id);
             setRightTab('regions');
@@ -387,18 +494,21 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           onHoverRegion={setHoveredId}
           onTargetChange={onTargetChange}
           onRunAnnotate={onRunAnnotate}
+          onOpenEnvSettings={() => setSettingsOpen(true, 'env')}
           onBackToLiveCompare={onBackToLiveCompare}
           onBackToTree={onBackToTree}
         />
 
         <AnnotatorSidebar
-          result={result}
+          result={effectiveResult}
           verificationOverlay={verificationOverlay}
           rightTab={rightTab}
           selectedId={selectedId}
           checkedIds={checkedIds}
           onToggleCheck={onDispatchToCodex ? handleToggleCheck : undefined}
           onDispatchToCodex={onDispatchToCodex ? handleDispatch : undefined}
+          onUpdateManualRegion={!verificationOverlay ? handleUpdateManualRegion : undefined}
+          onDeleteManualRegion={!verificationOverlay ? handleDeleteManualRegion : undefined}
           onRightTabChange={setRightTab}
           onToggleSelect={(id) => setSelectedId(selectedId === id ? null : id)}
           onHoverRegion={setHoveredId}

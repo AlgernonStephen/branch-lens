@@ -688,4 +688,69 @@ describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异�
     expect(writeTextMock.mock.calls[0][0]).toContain('submit_branch_report');
     expect(useUiStore.getState().toasts.some((t) => t.title.includes('已复制 Agent 联动规范'))).toBe(true);
   });
+
+  it('BL-P1-02: Split 模式不含 min-w-max 挤出右栏，默认自动折行且支持切换折行，并可在静态降级框直达 AI 配置', async () => {
+    window.localStorage.setItem(CODE_DIFF_MODE_STORAGE_KEY, 'code');
+    const longLeftPatch = [
+      'diff --git a/server/routes/orders.ts b/server/routes/orders.ts',
+      '--- a/server/routes/orders.ts',
+      '+++ b/server/routes/orders.ts',
+      '@@ -1,2 +1,2 @@',
+      `-export const veryLongLeftLine = "${'x'.repeat(240)}";`,
+      '+export const newRightAddedCode = "clean-added-line";',
+    ].join('\n');
+    vi.spyOn(api, 'getBranchDiff').mockResolvedValue({
+      baseRef: 'main',
+      targetRef: 'feat/orders',
+      files: SAMPLE_FILES,
+      selectedFile: 'server/routes/orders.ts',
+      patch: longLeftPatch,
+      truncated: false,
+    });
+    vi.spyOn(api, 'explainBranchDiff').mockResolvedValue({
+      ...SAMPLE_EXPLAIN,
+      aiPowered: false,
+      fallbackReason: '未配置 AI API Key，已降级为本地静态总结',
+    });
+    useUiStore.setState({ settingsOpen: false, settingsTab: 'repo' });
+
+    await act(async () => {
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/orders" />);
+      await Promise.resolve();
+    });
+
+    const fileBody = container.querySelector('[data-diff-file-body="true"]') as HTMLDivElement;
+    expect(fileBody).not.toBeNull();
+    expect(fileBody.className).not.toContain('min-w-max');
+
+    const wrapBtn = container.querySelector('[data-diff-wrap]') as HTMLButtonElement;
+    expect(wrapBtn).not.toBeNull();
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
+
+    const splitRow = container.querySelector('.bl-diff-split-row') as HTMLDivElement;
+    expect(splitRow.getAttribute('data-wrap')).toBe('true');
+    const codeSpans = Array.from(splitRow.querySelectorAll('.bl-diff-code'));
+    expect(codeSpans[0].className).toContain('whitespace-pre-wrap');
+    expect(splitRow.textContent).toContain('clean-added-line');
+
+    // 关闭自动折行：Split 仍不得退回 min-w-max，改为双栏独立滚动（data-wrap="false" + whitespace-pre）
+    await act(async () => {
+      wrapBtn.click();
+    });
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(fileBody.className).not.toContain('min-w-max');
+    expect(splitRow.getAttribute('data-wrap')).toBe('false');
+    expect(codeSpans[0].className).toContain('whitespace-pre');
+
+    // 静态降级提示框内点击「去配置 AI →」直达 AI 设置页
+    const goAiBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('去配置 AI →'),
+    ) as HTMLButtonElement;
+    expect(goAiBtn).toBeDefined();
+    await act(async () => {
+      goAiBtn.click();
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('ai');
+  });
 });

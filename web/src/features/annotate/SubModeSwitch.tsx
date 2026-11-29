@@ -1,4 +1,5 @@
 import React from 'react';
+import { SquareDashed } from 'lucide-react';
 
 export type CanvasSubMode = 'annotated' | 'original' | 'slider' | 'heatmap';
 
@@ -6,8 +7,11 @@ interface SubModeSwitchProps {
   effectiveMode: CanvasSubMode;
   showBoxes: boolean;
   holdingOriginal: boolean;
+  drawMode?: boolean;
+  drawDisabled?: boolean;
   onSubModeChange: (mode: CanvasSubMode) => void;
   onToggleBoxes: () => void;
+  onToggleDrawMode?: () => void;
   onHoldingOriginalChange: (holding: boolean) => void;
 }
 
@@ -22,11 +26,14 @@ export const SubModeSwitch: React.FC<SubModeSwitchProps> = ({
   effectiveMode,
   showBoxes,
   holdingOriginal,
+  drawMode = false,
+  drawDisabled = false,
   onSubModeChange,
   onToggleBoxes,
+  onToggleDrawMode,
   onHoldingOriginalChange,
 }) => (
-  <div className="flex items-center gap-5 text-[13px] font-medium">
+  <div className="flex items-center gap-4 text-[13px] font-medium flex-wrap">
     <div className="flex items-center gap-4">
       {SUB_MODE_ITEMS.map((item) => (
         <button
@@ -52,6 +59,28 @@ export const SubModeSwitch: React.FC<SubModeSwitchProps> = ({
         </button>
       ))}
     </div>
+
+    {onToggleDrawMode && (
+      <button
+        type="button"
+        onClick={onToggleDrawMode}
+        disabled={drawDisabled}
+        aria-pressed={drawMode}
+        data-active={drawMode ? 'true' : undefined}
+        data-testid="annotate-manual-draw-toggle"
+        className="bl-picker-toggle disabled:opacity-35"
+        title={
+          drawDisabled
+            ? '卷帘模式下暂不可手动画框，请切回红框新版或原版'
+            : drawMode
+              ? '正在手动拉框：在截图上拖拽绘制修改区域（再次点击退出）'
+              : '开启手动拉框，在截图任意位置拖拽框选并写下修改意见'
+        }
+      >
+        <SquareDashed size={13} />
+        <span>{drawMode ? '拉框中' : '手动拉框'}</span>
+      </button>
+    )}
 
     <button
       type="button"

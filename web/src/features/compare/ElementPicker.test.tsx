@@ -1046,4 +1046,62 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     expect(branchSelect.value).toBe('');
     expect(branchSelect.textContent).toContain('请选择源分支');
   });
+
+  it('UX Top 1: PickedElementsTray 采用单行紧凑胶囊，点击胶囊才按需展开样式与 DOM 路径详情', async () => {
+    vi.spyOn(api, 'sanitizePickedElements').mockImplementation(async ({ elements }) => ({ elements }));
+
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} />);
+    });
+
+    const [, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winB = iframeB.contentWindow!;
+    vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+
+    const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('点选元素'),
+    )!;
+    await act(async () => {
+      pickBtn.click();
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: 'http://127.0.0.1:4412',
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:pick:selected',
+            element: {
+              selector: 'div.hero-card',
+              domPath: 'main > section.hero > div.hero-card',
+              tag: 'div',
+              text: '卡片标题',
+              rect: { x: 10, y: 20, width: 300, height: 120 },
+              styles: { display: 'flex', padding: '16px' },
+              source: { file: 'src/HomePage.tsx', line: 19, component: 'HomePage' },
+            },
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    // 默认单行紧凑态不展开样式详情
+    expect(container.querySelector('[data-testid="picked-element-detail"]')).toBeNull();
+
+    // 点击胶囊展开详情，展示完整 domPath 与样式芯片
+    const expandBtn = container.querySelector('.bl-picker-card button[aria-expanded]') as HTMLButtonElement;
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      expandBtn.click();
+    });
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('true');
+    const detail = container.querySelector('[data-testid="picked-element-detail"]');
+    expect(detail).not.toBeNull();
+    expect(detail?.textContent).toContain('main > section.hero > div.hero-card');
+    expect(detail?.textContent).toContain('padding: 16px');
+  });
 });

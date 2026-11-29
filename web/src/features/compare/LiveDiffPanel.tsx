@@ -62,7 +62,7 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
 }) => {
   return (
     <div
-      className="bl-live-diff-bar px-6 py-2 shrink-0 flex items-center justify-between gap-3 flex-wrap text-xs z-20"
+      className="bl-live-diff-bar px-4 py-1.5 shrink-0 flex items-center justify-between gap-2.5 flex-wrap text-xs z-20"
       style={{
         borderBottom: '1px solid var(--hair)',
         background: 'var(--surface)',

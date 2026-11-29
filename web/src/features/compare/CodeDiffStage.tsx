@@ -8,11 +8,13 @@ import {
   RefreshCw,
   Rows3,
   Sparkles,
+  WrapText,
 } from 'lucide-react';
 import { api } from '../../api';
 import { useHost } from '../../hooks/useHost';
 import {
   readStoredCodeDiffMode,
+  useUiStore,
   writeStoredCodeDiffMode,
   type CodeDiffDisplayMode,
 } from '../../stores';
@@ -110,6 +112,7 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>(() =>
     isHarnessPanel ? 'unified' : 'split',
   );
+  const [wrapLines, setWrapLines] = useState(true);
 
   const [patchLoading, setPatchLoading] = useState(false);
   const [patchError, setPatchError] = useState<string | null>(null);
@@ -610,6 +613,21 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
           <div className="flex items-center gap-1 shrink-0" role="group" aria-label="代码视图模式">
             <button
               type="button"
+              aria-pressed={wrapLines}
+              data-diff-wrap={wrapLines ? 'true' : 'false'}
+              onClick={() => setWrapLines((v) => !v)}
+              className="bl-card-action inline-flex items-center gap-1 text-[11.5px]"
+              style={{
+                color: wrapLines ? 'var(--accent)' : 'var(--muted)',
+                fontWeight: wrapLines ? 600 : 450,
+              }}
+              title={wrapLines ? '关闭自动折行（长行可在双栏内各自横向滚动）' : '开启自动折行，长行完整显示在视口内'}
+            >
+              <WrapText size={12} />
+              <span>自动折行</span>
+            </button>
+            <button
+              type="button"
               aria-pressed={diffViewMode === 'split'}
               onClick={() => setDiffViewMode('split')}
               className="bl-card-action inline-flex items-center gap-1 text-[11.5px]"
@@ -671,7 +689,11 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
             </div>
           ) : (
             parsedFiles.map((pf, fileIdx) => (
-              <div key={`${pf.newPath || pf.oldPath}-${fileIdx}`} className="min-w-max">
+              <div
+                key={`${pf.newPath || pf.oldPath}-${fileIdx}`}
+                data-diff-file-body="true"
+                className={diffViewMode === 'unified' && !wrapLines ? 'min-w-max' : 'w-full'}
+              >
                 {pf.isBinary ? (
                   <div className="p-6 text-center text-xs" style={{ color: 'var(--muted)' }}>
                     二进制文件已变更（不支持文本差异对比）
@@ -692,9 +714,13 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
                       </div>
 
                       {diffViewMode === 'split' ? (
-                        <div data-diff-mode="split">
+                        <div data-diff-mode="split" data-wrap={wrapLines ? 'true' : 'false'}>
                           {hunk.splitRows.map((row, rowIdx) => (
-                            <div key={rowIdx} className="bl-diff-split-row">
+                            <div
+                              key={rowIdx}
+                              className="bl-diff-split-row"
+                              data-wrap={wrapLines ? 'true' : 'false'}
+                            >
                               <div
                                 className="bl-diff-cell"
                                 style={
@@ -714,7 +740,13 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
                                 <span className="bl-diff-sign">
                                   {row.left?.kind === 'del' ? '-' : ' '}
                                 </span>
-                                <span className="whitespace-pre">{row.left?.text ?? ''}</span>
+                                <span
+                                  className={`bl-diff-code ${
+                                    wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
+                                  }`}
+                                >
+                                  {row.left?.text ?? ''}
+                                </span>
                               </div>
 
                               <div
@@ -736,13 +768,19 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
                                 <span className="bl-diff-sign">
                                   {row.right?.kind === 'add' ? '+' : ' '}
                                 </span>
-                                <span className="whitespace-pre">{row.right?.text ?? ''}</span>
+                                <span
+                                  className={`bl-diff-code ${
+                                    wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
+                                  }`}
+                                >
+                                  {row.right?.text ?? ''}
+                                </span>
                               </div>
                             </div>
                           ))}
                         </div>
                       ) : (
-                        <div data-diff-mode="unified">
+                        <div data-diff-mode="unified" data-wrap={wrapLines ? 'true' : 'false'}>
                           {hunk.lines.map((line, lineIdx) => {
                             const rowStyle: React.CSSProperties =
                               line.kind === 'add'
@@ -765,7 +803,13 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
                                 <span className="bl-diff-lineno">{line.oldLine ?? ''}</span>
                                 <span className="bl-diff-lineno">{line.newLine ?? ''}</span>
                                 <span className="bl-diff-sign">{sign}</span>
-                                <span className="whitespace-pre">{line.text}</span>
+                                <span
+                                  className={`bl-diff-code ${
+                                    wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
+                                  }`}
+                                >
+                                  {line.text}
+                                </span>
                               </div>
                             );
                           })}
@@ -841,14 +885,22 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
               {!explanation.aiPowered && explanation.fallbackReason && (
                 <div
                   role="status"
-                  className="p-2.5 rounded-lg text-[11.5px] leading-relaxed"
+                  className="p-2.5 rounded-lg text-[11.5px] leading-relaxed flex items-center justify-between gap-2 flex-wrap"
                   style={{
                     background: 'var(--surface)',
                     border: '1px solid var(--hair-strong)',
                     color: 'var(--muted)',
                   }}
                 >
-                  {explanation.fallbackReason}
+                  <span className="min-w-0 flex-1">{explanation.fallbackReason}</span>
+                  <button
+                    type="button"
+                    onClick={() => useUiStore.getState().setSettingsOpen(true, 'ai')}
+                    className="bl-card-action shrink-0 font-medium"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    去配置 AI →
+                  </button>
                 </div>
               )}
 

@@ -371,14 +371,23 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
               {!explanation.aiPowered && explanation.fallbackReason && (
                 <div
                   role="status"
-                  className="p-2.5 rounded-lg text-[11.5px] leading-relaxed"
+                  data-testid="plain-fallback-banner"
+                  className="p-2.5 rounded-lg text-[11.5px] leading-relaxed flex items-center justify-between gap-3 flex-wrap"
                   style={{
                     background: 'var(--surface)',
                     border: '1px solid var(--hair-strong)',
                     color: 'var(--muted)',
                   }}
                 >
-                  {explanation.fallbackReason}
+                  <span className="min-w-0 flex-1">{explanation.fallbackReason}</span>
+                  <button
+                    type="button"
+                    onClick={() => useUiStore.getState().setSettingsOpen(true, 'ai')}
+                    className="bl-card-action shrink-0 font-medium"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    去配置 AI →
+                  </button>
                 </div>
               )}
             </section>

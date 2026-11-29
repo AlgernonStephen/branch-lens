@@ -70,13 +70,13 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   const backendFiles = changeSummary?.backendFiles ?? 0;
 
   return (
-    <div className="bl-subbar bl-compare-toolbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
+    <div className="bl-subbar bl-compare-toolbar min-h-10 py-1.5 px-4 shrink-0 flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap z-10">
       {/* 返回分支树 + A ⇄ B */}
-      <div className="bl-compare-refs flex items-center gap-2.5 text-[13.5px] flex-wrap min-w-0 max-w-full">
+      <div className="bl-compare-refs flex items-center gap-2 text-[13px] flex-wrap min-w-0 max-w-full">
         <button
           type="button"
           onClick={onBackToTree}
-          className="hover:underline underline-offset-4 mr-1.5 font-medium shrink-0"
+          className="hover:underline underline-offset-4 mr-1 font-medium shrink-0"
           style={{ color: 'var(--ink)' }}
         >
           ← 分支树
@@ -87,7 +87,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
           value={baseRef || ''}
           onChange={(e) => onBaseChange(e.target.value)}
           aria-label="选择原版分支"
-          className="sheet-select bl-compare-ref-select text-[13px] font-medium py-0.5 max-w-[170px] min-w-0"
+          className="sheet-select bl-compare-ref-select text-[12.5px] font-medium py-0.5 max-w-[148px] min-w-0"
         >
           <option value="" disabled>
             选择原版
@@ -118,7 +118,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
           value={targetRef || ''}
           onChange={(e) => onTargetChange(e.target.value)}
           aria-label="选择对比分支"
-          className="sheet-select bl-compare-ref-select text-[13px] font-medium py-0.5 max-w-[170px] min-w-0"
+          className="sheet-select bl-compare-ref-select text-[12.5px] font-medium py-0.5 max-w-[148px] min-w-0"
         >
           <option value="" disabled>
             选择分支
@@ -184,13 +184,13 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
       {/* 视觉对比模式切换与操作（仅界面对比舞台展示） */}
       {isVisualSurface && (
         <>
-          <div className="bl-compare-viewmodes flex items-center gap-4 flex-wrap min-w-0 max-w-full">
+          <div className="bl-compare-viewmodes flex items-center gap-3 flex-wrap min-w-0 max-w-full">
             {VIEW_MODE_ITEMS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => onViewModeChange(item.id)}
-                className="text-[13.5px] pb-0.5 transition-colors whitespace-nowrap"
+                className="text-[13px] pb-0.5 transition-colors whitespace-nowrap"
                 style={{
                   color: viewMode === item.id ? 'var(--ink)' : 'var(--muted)',
                   fontWeight: viewMode === item.id ? 600 : 480,
@@ -203,7 +203,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
             ))}
           </div>
 
-          <div className="bl-compare-actions flex items-center gap-4 text-[13px] font-medium flex-wrap min-w-0 max-w-full">
+          <div className="bl-compare-actions flex items-center gap-2.5 text-[12.5px] font-medium flex-wrap min-w-0 max-w-full">
             {viewMode === 'onion' && (
               <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--muted)' }}>
                 <span>透叠</span>
@@ -225,11 +225,15 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
               onMouseDown={() => onHoldingOriginalChange(true)}
               onMouseUp={() => onHoldingOriginalChange(false)}
               onMouseLeave={() => onHoldingOriginalChange(false)}
-              className="text-[13px] transition-colors"
-              style={{ color: holdingOriginal ? 'var(--accent)' : 'var(--muted)' }}
+              className="text-[12px] px-2 py-0.5 rounded-full whitespace-nowrap transition-colors"
+              style={{
+                color: holdingOriginal ? 'var(--accent)' : 'var(--muted)',
+                background: holdingOriginal ? 'var(--accent-soft)' : 'transparent',
+                border: `1px solid ${holdingOriginal ? 'var(--accent)' : 'var(--hair-strong)'}`,
+              }}
               title="按住鼠标或空格键，瞬间闪看原版"
             >
-              {holdingOriginal ? '■ 正在看原版' : '按住看原版 (Space)'}
+              {holdingOriginal ? '■ 正在看原版' : '按住 Space 闪看原版'}
             </button>
 
             <button
