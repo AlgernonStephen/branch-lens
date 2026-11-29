@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, FileText } from 'lucide-react';
+import { useUiStore } from '../../stores';
 import type { BranchAnalysis } from '../../types';
 import { resolveExplainOriginBadge } from '../../ui/explainSource';
 import { SafeMarkdown } from '../tasks/SafeMarkdown';
@@ -184,6 +185,16 @@ export const BranchAnalysisPanel: React.FC<BranchAnalysisPanelProps> = ({
               直接对比前置版本 →
             </button>
             <div className="flex items-center gap-2.5">
+              {!aiHasKey && !analysis.aiPowered && (
+                <button
+                  type="button"
+                  onClick={() => useUiStore.getState().setSettingsOpen(true, 'ai')}
+                  className="font-medium hover:underline underline-offset-4"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  去配置 AI →
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onAnalyzeBranch(branchRef, true)}

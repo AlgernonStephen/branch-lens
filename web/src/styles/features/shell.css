@@ -399,6 +399,10 @@
   color: var(--ink);
 }
 
+.bl-pill-action[data-active="true"] {
+  color: var(--accent);
+}
+
 [data-style="sheet"] .bl-pill-action,
 [data-style="sheet"] .bl-style-pill {
   padding: 4px 10px;
@@ -410,7 +414,13 @@
   background: transparent;
 }
 
+[data-style="sheet"] .bl-pill-action[data-active="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 [data-style="sheet"] .bl-pill-action:hover:not(:disabled),
+[data-style="sheet"] .bl-pill-action[data-active="true"]:hover:not(:disabled),
 [data-style="sheet"] .bl-style-pill:hover:not(:disabled) {
   background: var(--ink);
   color: var(--bg);
@@ -426,6 +436,12 @@
     0 2px 6px rgba(15, 23, 42, 0.04),
     inset 0 1px 0 rgba(255, 255, 255, 0.92);
   color: var(--ink);
+}
+
+[data-style="glass"] .bl-pill-action[data-active="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-pill-action {
@@ -929,7 +945,7 @@
   padding: 0;
 }
 
-/* REQ-010: 360–720px 窄屏 / harness-panel 紧凑自适应（零横向溢出） */
+/* REQ-010 & BL-P1-05: 360–980px 窄屏 / harness-panel 双行自适应（彻底消除 768px 顶栏元素碰撞） */
 .bl-topbar-tabs {
   display: flex;
   align-items: center;
@@ -937,7 +953,7 @@
   min-width: 0;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 980px) {
   .bl-topbar,
   .bl-topbar[data-host="harness-panel"],
   [data-host="harness-panel"] .bl-topbar,
@@ -946,7 +962,7 @@
   [data-style="glass"][data-host="harness-panel"] .bl-topbar {
     height: auto;
     min-height: 46px;
-    padding: 6px 10px;
+    padding: 6px 12px;
     flex-wrap: wrap;
     row-gap: 6px;
     column-gap: 8px;
@@ -981,12 +997,12 @@
   .bl-topbar .bl-nav-tabs .sheet-tab {
     flex: 1 1 0;
     justify-content: center;
-    padding: 4px 4px;
+    padding: 4px 6px;
     font-size: 12px;
   }
 
   [data-style="glass"] .bl-topbar .bl-nav-tabs .sheet-tab {
-    padding: 5px 6px;
+    padding: 5px 8px;
     font-size: 12px;
   }
 
@@ -999,12 +1015,12 @@
   }
 
   .bl-topbar .bl-pill-action {
-    padding: 3px 7px;
+    padding: 3px 8px;
     font-size: 12px;
   }
 
   [data-style="glass"] .bl-topbar .bl-pill-action {
-    padding: 4px 8px;
+    padding: 4px 9px;
     font-size: 12px;
   }
 
@@ -1108,12 +1124,12 @@
   padding-bottom: 10px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 980px) {
   .bl-topbar[data-host="harness-page"],
   [data-host="harness-page"] .bl-topbar,
   [data-style="glass"] .bl-topbar[data-host="harness-page"],
   [data-style="glass"][data-host="harness-page"] .bl-topbar {
     min-height: 102px;
-    padding: 56px 10px 8px;
+    padding: 56px 12px 8px;
   }
 }

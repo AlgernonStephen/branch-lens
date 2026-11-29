@@ -9,6 +9,7 @@ interface TreeToolbarProps {
   keyword: string;
   onKeywordChange: (value: string) => void;
   showThumbs: boolean;
+  chromeMissing?: boolean;
   onToggleThumbs: () => void;
   onRefreshSnapshots: () => void;
   batchSnapshotting: boolean;
@@ -30,6 +31,7 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   keyword,
   onKeywordChange,
   showThumbs,
+  chromeMissing = false,
   onToggleThumbs,
   onRefreshSnapshots,
   batchSnapshotting,
@@ -76,8 +78,9 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
       <button
         type="button"
         onClick={onRefreshSnapshots}
-        disabled={batchSnapshotting}
+        disabled={batchSnapshotting || chromeMissing}
         className="bl-pill-action disabled:opacity-40"
+        title={chromeMissing ? '未检测到本机 Chrome，暂不可抓取缩略图快照' : undefined}
       >
         {batchSnapshotting ? '抓图中…' : '刷新快照'}
       </button>

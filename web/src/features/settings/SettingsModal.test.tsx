@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
-import { useRepoStore, useUiStore } from '../../stores';
+import { useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import type { AppConfigResponse } from '../../types';
 import { SettingsModal } from './SettingsModal';
 
@@ -159,7 +159,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       (b) => b.textContent?.trim() === '本机环境',
     )!;
     const aiTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'AI 批注模型',
+      (b) => b.textContent?.trim() === 'AI 模型与解读',
     )!;
     await act(async () => {
       envTabBtn.click();
@@ -254,7 +254,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       (b) => b.textContent?.trim() === '项目启动参数',
     )!;
     const aiTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'AI 批注模型',
+      (b) => b.textContent?.trim() === 'AI 模型与解读',
     )!;
 
     // 切到项目启动参数 Tab 填入超出 max=8 的值 9
@@ -913,5 +913,40 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       window.history.replaceState({}, '', '/');
       useUiStore.setState({ desktopUpdateCheckSeq: 0 });
     }
+  });
+
+  it('UX Top 5: AI 模型与解读页将 API KEY / 模型配置置于差异说明策略上方，且 Agent 设置页缺 Codex 引导支持一键复制安装命令', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+    useTaskStore.setState({
+      agentStatus: { codex: { installed: false, model: 'gpt-6.2-astra' } },
+    });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const aiSection = container.querySelector('[data-settings-tab="ai"]')!;
+    const keyInput = aiSection.querySelector('input[type="password"]')!;
+    const strategyGroup = aiSection.querySelector('[role="radiogroup"][aria-label="差异说明来源策略"]')!;
+    expect(keyInput.compareDocumentPosition(strategyGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Agent（Codex）',
+    )!;
+    await act(async () => {
+      agentTabBtn.click();
+    });
+    const copyBtn = container.querySelector('[data-testid="agent-settings-copy-install"]') as HTMLButtonElement;
+    expect(copyBtn).not.toBeNull();
+    await act(async () => {
+      copyBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('npm install -g @openai/codex');
+    expect(copyBtn.textContent).toContain('已复制');
   });
 });

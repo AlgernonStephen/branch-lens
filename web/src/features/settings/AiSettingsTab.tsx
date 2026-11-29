@@ -116,38 +116,7 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
         className={hidden ? 'hidden' : 'space-y-4'}
         aria-hidden={hidden || undefined}
       >
-        {/* 差异说明来源策略 */}
-        <div>
-          <div className="caps mb-2">差异说明来源策略</div>
-          <div
-            className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-stretch"
-            role="radiogroup"
-            aria-label="差异说明来源策略"
-          >
-            {EXPLAIN_SOURCE_MODE_OPTIONS.map((item) => {
-              const active = explainSourceMode === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-explain-source-mode={item.id}
-                  data-active={active ? 'true' : undefined}
-                  onClick={() => setExplainSourceMode(item.id)}
-                  className="bl-choice-btn bl-strategy-card w-full"
-                >
-                  <span className="bl-strategy-title">{item.title}</span>
-                  <span className="bl-strategy-badge">{item.badge}</span>
-                </button>
-              );
-            })}
-          </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-            {activeStrategyHint}
-          </p>
-        </div>
-
+        {/* 优先展示服务商、API Key 与模型配置 */}
         <div>
           <div className="caps mb-2">服务商</div>
           <div className="grid grid-cols-2 gap-2">
@@ -207,69 +176,6 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
 
         {provider !== 'none' && provider !== 'codex-agent' && (
           <>
-            <div>
-              <label className="caps block mb-1">API BASE URL</label>
-              <input
-                type="text"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder={PROVIDER_DEFAULTS[provider].baseUrl}
-                className="sheet-input w-full h-8 text-xs mono"
-              />
-            </div>
-
-            <div>
-              <label className="caps block mb-1">模型名称 (MODEL)</label>
-              <input
-                type="text"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder={PROVIDER_DEFAULTS[provider].model}
-                className="sheet-input w-full h-8 text-xs mono"
-              />
-              {provider === 'gemini' && (
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {GEMINI_MODEL_PRESETS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setModel(p.id)}
-                      className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
-                      style={{
-                        border: `1px solid ${model === p.id ? 'var(--accent)' : 'var(--hair-strong)'}`,
-                        color: model === p.id ? 'var(--accent)' : 'var(--muted)',
-                        background: model === p.id ? 'var(--accent-soft)' : 'transparent',
-                      }}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {provider === 'openai' && (
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {OPENAI_MODEL_PRESETS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        setModel(p.id);
-                        setBaseUrl(p.baseUrl);
-                      }}
-                      className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
-                      style={{
-                        border: `1px solid ${model === p.id ? 'var(--accent)' : 'var(--hair-strong)'}`,
-                        color: model === p.id ? 'var(--accent)' : 'var(--muted)',
-                        background: model === p.id ? 'var(--accent-soft)' : 'transparent',
-                      }}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <div>
               <div className="flex items-baseline justify-between mb-1">
                 <label className="caps">API KEY</label>
@@ -336,8 +242,103 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
                 </div>
               )}
             </div>
+
+            <div>
+              <label className="caps block mb-1">模型名称 (MODEL)</label>
+              <input
+                type="text"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder={PROVIDER_DEFAULTS[provider].model}
+                className="sheet-input w-full h-8 text-xs mono"
+              />
+              {provider === 'gemini' && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {GEMINI_MODEL_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setModel(p.id)}
+                      className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
+                      style={{
+                        border: `1px solid ${model === p.id ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                        color: model === p.id ? 'var(--accent)' : 'var(--muted)',
+                        background: model === p.id ? 'var(--accent-soft)' : 'transparent',
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {provider === 'openai' && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {OPENAI_MODEL_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setModel(p.id);
+                        setBaseUrl(p.baseUrl);
+                      }}
+                      className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
+                      style={{
+                        border: `1px solid ${model === p.id ? 'var(--accent)' : 'var(--hair-strong)'}`,
+                        color: model === p.id ? 'var(--accent)' : 'var(--muted)',
+                        background: model === p.id ? 'var(--accent-soft)' : 'transparent',
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="caps block mb-1">API BASE URL</label>
+              <input
+                type="text"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder={PROVIDER_DEFAULTS[provider].baseUrl}
+                className="sheet-input w-full h-8 text-xs mono"
+              />
+            </div>
           </>
         )}
+
+        {/* 差异说明来源策略（进阶协作策略放在模型与密钥配置下方） */}
+        <div className="pt-2" style={{ borderTop: '1px solid var(--hair)' }}>
+          <div className="caps mb-2">差异说明来源策略</div>
+          <div
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-stretch"
+            role="radiogroup"
+            aria-label="差异说明来源策略"
+          >
+            {EXPLAIN_SOURCE_MODE_OPTIONS.map((item) => {
+              const active = explainSourceMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  data-explain-source-mode={item.id}
+                  data-active={active ? 'true' : undefined}
+                  onClick={() => setExplainSourceMode(item.id)}
+                  className="bl-choice-btn bl-strategy-card w-full"
+                >
+                  <span className="bl-strategy-title">{item.title}</span>
+                  <span className="bl-strategy-badge">{item.badge}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+            {activeStrategyHint}
+          </p>
+        </div>
 
         {provider !== 'none' && (
           <div className="space-y-1 pt-1">

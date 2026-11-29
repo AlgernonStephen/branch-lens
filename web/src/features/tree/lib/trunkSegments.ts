@@ -10,6 +10,24 @@ export interface TrunkSegment {
   pairs: Array<{ left: BranchNode | null; right: BranchNode | null }>;
 }
 
+function branchPriorityTier(branch: BranchNode): number {
+  if (branch.isCurrent) return 0;
+  if (branch.ahead > 0) return 1;
+  return 2;
+}
+
+/**
+ * 同层分支排序：当前检出分支 > 最近活跃未合并分支（新到旧） > 已合并较旧分支。
+ */
+export function compareSiblingBranches(a: BranchNode, b: BranchNode): number {
+  const tierDiff = branchPriorityTier(a) - branchPriorityTier(b);
+  if (tierDiff !== 0) return tierDiff;
+  if (branchPriorityTier(a) === 1) {
+    return b.date.localeCompare(a.date) || a.ref.localeCompare(b.ref);
+  }
+  return a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref);
+}
+
 export function matchesWorkingNode(workingNode: BranchNode | null, keyword: string): boolean {
   const kw = keyword.trim().toLowerCase();
   if (!workingNode) return false;
@@ -114,9 +132,7 @@ export function buildTrunkSegments(
   let singleToggleSide: 'left' | 'right' = 'left';
 
   for (const sha of sortedKeys) {
-    const list = (groups.get(sha) || []).sort(
-      (a, b) => a.date.localeCompare(b.date) || a.ref.localeCompare(b.ref),
-    );
+    const list = [...(groups.get(sha) || [])].sort(compareSiblingBranches);
     const info = trunkInfoMap.get(sha);
     const isHead = !!headSha && sha === headSha;
     const pairs: Array<{ left: BranchNode | null; right: BranchNode | null }> = [];

@@ -7,7 +7,7 @@ import { EnvTab } from './EnvTab';
 import { RepoSettingsTab, type RepoSettingsTabHandle } from './RepoSettingsTab';
 
 const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> = [
-  { id: 'ai', label: 'AI 批注模型' },
+  { id: 'ai', label: 'AI 模型与解读' },
   { id: 'repo', label: '项目启动参数' },
   { id: 'agent', label: 'Agent（Codex）' },
   { id: 'env', label: '本机环境' },

@@ -94,11 +94,15 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
     );
   }
 
+  const filteredOtherRoutes = (verification.otherRouteEffects ?? []).filter(
+    (r) => typeof r.totalDiffRatio === 'number' && r.totalDiffRatio >= 0.0001,
+  );
+
   const overlay: VerificationOverlayConfig = {
     targetRegions: task.context?.regions ?? [],
     hitRegions: verification.hitRegions,
     sideEffects: verification.sideEffects,
-    otherRouteEffects: verification.otherRouteEffects,
+    otherRouteEffects: filteredOtherRoutes,
     insideChanged: verification.insideChanged,
     outsideChanged: verification.outsideChanged,
     outsideRatio: verification.outsideRatio,
@@ -116,7 +120,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
       ? '#d97706'
       : isPassed
         ? '#16a34a'
-        : '#dc2626';
+        : 'var(--diff-del-ink, var(--redline, #ef4444))';
 
   const headerNode = (
     <>

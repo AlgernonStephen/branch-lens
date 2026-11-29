@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Crosshair, Flame, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Crosshair, Flame, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { api } from '../../api';
 import { useRepoStore, useTaskStore } from '../../stores';
 import type {
@@ -113,13 +113,17 @@ export const TaskComposer: React.FC = () => {
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const instructionRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!draft) return;
-    setKind(draft.defaultKind ?? 'visual-fix');
-    setMode('direct');
+    const nextKind = draft.defaultKind ?? 'visual-fix';
+    setKind(nextKind);
+    setMode(nextKind === 'cleanup' ? 'plan-first' : 'direct');
     setStrategy('single');
     setSingleModel('');
     setSingleEffort('');
@@ -133,7 +137,8 @@ export const TaskComposer: React.FC = () => {
           : repo?.baseBranch || branchOptions[0]?.ref || 'main';
     setSourceRef(safeSource);
     const cleanSha = draft.sourceSha?.trim() || '';
-    setSourceSha(/^[0-9a-f]{7,40}$/i.test(cleanSha) ? cleanSha : '');
+    const validSha = /^[0-9a-f]{7,40}$/i.test(cleanSha) ? cleanSha : '';
+    setSourceSha(validSha);
     const picked = draft.pickedElements ?? [];
     setTitle(
       draft.defaultTitle ||
@@ -151,16 +156,30 @@ export const TaskComposer: React.FC = () => {
       draft.defaultInstruction || buildDefaultInstruction(draft.regions, draft.pickedElements),
     );
     const repoConfig = useRepoStore.getState().config?.repoConfig;
-    const defaultLinked =
+    const defaultLinked = Boolean(
       repoConfig?.codexSessionId &&
-      (repoConfig.codexSessionMode === 'fork' || repoConfig.codexSessionMode === 'resume');
+        (repoConfig.codexSessionMode === 'fork' || repoConfig.codexSessionMode === 'resume'),
+    );
     setProjectId(repoConfig?.codexProjectId || '');
-    setSessionMode(defaultLinked ? repoConfig.codexSessionMode! : 'new');
-    setBaseSessionId(defaultLinked ? repoConfig.codexSessionId || '' : '');
-    setBaseSessionTitle(defaultLinked ? repoConfig.codexSessionTitle || '' : '');
+    setSessionMode(defaultLinked ? repoConfig!.codexSessionMode! : 'new');
+    setBaseSessionId(defaultLinked ? repoConfig!.codexSessionId || '' : '');
+    setBaseSessionTitle(defaultLinked ? repoConfig!.codexSessionTitle || '' : '');
+    // 需显式选择源分支、指定基线提交、代码清理或继承关联会话时自动展开高级选项
+    setAdvancedOpen(
+      Boolean(
+        draft.requireExplicitSourceRef ||
+          !safeSource ||
+          validSha ||
+          defaultLinked ||
+          nextKind === 'cleanup',
+      ),
+    );
     setSessionsError(null);
     setError(null);
     setSubmitting(false);
+    window.setTimeout(() => {
+      instructionRef.current?.focus();
+    }, 0);
   }, [draft, repo?.baseBranch, branchOptions]);
 
   useEffect(() => {
@@ -273,6 +292,23 @@ export const TaskComposer: React.FC = () => {
   };
 
   const isRace = strategy === 'race' && kind !== 'review';
+  const modeLabel = mode === 'plan-first' ? '先出方案' : '直接执行';
+  const strategyLabel = isRace ? `${raceCount} 路赛马` : '单方案';
+  const sessionLabel =
+    sessionMode === 'fork'
+      ? '分叉继承'
+      : sessionMode === 'resume'
+        ? '直接续接'
+        : '独立新会话';
+  const advancedSummary = [
+    sourceRef || '待选分支',
+    strategyLabel,
+    modeLabel,
+    sessionLabel,
+    !isRace && singleModel.trim() ? singleModel.trim() : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <Modal
@@ -303,7 +339,12 @@ export const TaskComposer: React.FC = () => {
         </>
       }
     >
-      <form id="bl-task-composer-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4 text-xs">
+      <form
+        ref={formRef}
+        id="bl-task-composer-form"
+        onSubmit={(e) => void handleSubmit(e)}
+        className="space-y-3.5 text-xs"
+      >
         {draft.regions.length > 0 && (
           <div
             className="p-3 rounded-xl space-y-1.5"
@@ -370,6 +411,71 @@ export const TaskComposer: React.FC = () => {
           </div>
         )}
 
+        {/* 首屏核心区：任务指令直达输入框（默认聚焦，支持 ⌘/Ctrl + Enter 提交） */}
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <label className="caps" htmlFor="bl-task-instruction">
+              任务指令
+            </label>
+            <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+              ⌘/Ctrl + Enter 直接提交
+            </span>
+          </div>
+          <textarea
+            ref={instructionRef}
+            id="bl-task-instruction"
+            autoFocus
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !submitting && instruction.trim()) {
+                e.preventDefault();
+                formRef.current?.requestSubmit();
+              }
+            }}
+            rows={5}
+            placeholder="描述需要 Codex 修改的视觉细节或代码改动…"
+            className="w-full p-3 text-xs leading-relaxed rounded-xl outline-none resize-y"
+            style={{
+              background: 'var(--surface)',
+              border: '1px solid var(--hair-strong)',
+              color: 'var(--ink)',
+            }}
+          />
+        </div>
+
+        {/* 折叠式高级执行选项：默认收起为单行摘要条，按需展开编辑 */}
+        <details
+          open={advancedOpen}
+          data-testid="task-composer-advanced"
+          className="rounded-xl overflow-hidden"
+          style={{ background: 'var(--surface)', border: '1px solid var(--hair-strong)' }}
+        >
+          <summary
+            onClick={(e) => {
+              e.preventDefault();
+              setAdvancedOpen((v) => !v);
+            }}
+            className="px-3 py-2 cursor-pointer select-none flex items-center justify-between gap-2 list-none"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium shrink-0" style={{ color: 'var(--ink)' }}>
+              {advancedOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <SlidersHorizontal size={12} style={{ color: 'var(--accent)' }} />
+              <span>高级执行选项</span>
+            </span>
+            <span
+              className="mono text-[11px] truncate"
+              style={{ color: !sourceRef ? 'var(--redline, var(--accent))' : 'var(--muted)' }}
+              title={advancedSummary}
+            >
+              {advancedSummary}
+            </span>
+          </summary>
+
+          <div
+            className="px-3 pb-3 pt-3 space-y-3.5"
+            style={{ borderTop: '1px solid var(--hair)', background: 'var(--bg)' }}
+          >
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="caps block mb-1">基准源分支</label>
@@ -434,7 +540,10 @@ export const TaskComposer: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setKind(item.id);
-                  if (item.id === 'cleanup') setMode('plan-first');
+                  if (item.id === 'cleanup') {
+                    setMode('plan-first');
+                    setAdvancedOpen(true);
+                  }
                   if (item.id === 'review') setStrategy('single');
                 }}
                 className="bl-choice-btn flex items-center justify-between gap-2"
@@ -494,7 +603,10 @@ export const TaskComposer: React.FC = () => {
             <button
               type="button"
               disabled={kind === 'review'}
-              onClick={() => setStrategy('race')}
+              onClick={() => {
+                setStrategy('race');
+                setAdvancedOpen(true);
+              }}
               className="bl-choice-btn flex items-center justify-between gap-2 disabled:opacity-40"
               data-active={isRace ? 'true' : undefined}
               title={
@@ -672,22 +784,8 @@ export const TaskComposer: React.FC = () => {
           }}
           onRefresh={() => setRefreshNonce((n) => n + 1)}
         />
-
-        <div>
-          <label className="caps block mb-1">任务指令</label>
-          <textarea
-            value={instruction}
-            onChange={(e) => setInstruction(e.target.value)}
-            rows={5}
-            placeholder="描述需要 Codex 修改的视觉细节或代码改动…"
-            className="w-full p-3 text-xs leading-relaxed rounded-xl outline-none resize-y"
-            style={{
-              background: 'var(--surface)',
-              border: '1px solid var(--hair-strong)',
-              color: 'var(--ink)',
-            }}
-          />
-        </div>
+          </div>
+        </details>
 
         {error && (
           <div

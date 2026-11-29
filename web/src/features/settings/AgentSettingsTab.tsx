@@ -1,4 +1,5 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 import { api } from '../../api';
 import { useTaskStore } from '../../stores';
 import type {
@@ -9,7 +10,10 @@ import type {
   CodexSessionsResponse,
   RepoOverrideConfig,
 } from '../../types';
+import { copyText } from '../../ui/clipboard';
 import { CodexSessionBindingFields } from '../tasks/CodexSessionBindingFields';
+
+const CODEX_INSTALL_CMD = 'npm install -g @openai/codex';
 import {
   CODEX_MODEL_PRESETS,
   CODEX_REASONING_EFFORT_OPTIONS,
@@ -56,6 +60,15 @@ export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettings
     const [loadingSessions, setLoadingSessions] = useState(false);
     const [sessionsError, setSessionsError] = useState<string | null>(null);
     const [refreshNonce, setRefreshNonce] = useState(0);
+    const [copiedInstallCmd, setCopiedInstallCmd] = useState(false);
+
+    const handleCopyInstallCmd = async () => {
+      const ok = await copyText(CODEX_INSTALL_CMD);
+      if (ok) {
+        setCopiedInstallCmd(true);
+        window.setTimeout(() => setCopiedInstallCmd(false), 1800);
+      }
+    };
 
     useEffect(() => {
       if (!config || !open) return;
@@ -178,14 +191,30 @@ export const AgentSettingsTab = forwardRef<AgentSettingsTabHandle, AgentSettings
 
         {agentStatus && !agentStatus.codex.installed && (
           <div
-            className="p-3 rounded-lg text-[11.5px] space-y-1"
+            className="p-3 rounded-lg text-[11.5px] space-y-1.5"
             style={{
               background: 'var(--redline-soft, var(--accent-soft))',
               color: 'var(--redline, var(--accent))',
             }}
           >
             <div>请先在本机安装 Codex CLI 后再派发自动修改任务：</div>
-            <code className="mono block">npm install -g @openai/codex</code>
+            <div
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md"
+              style={{ background: 'var(--bg)', border: '1px solid var(--hair-strong)', color: 'var(--ink)' }}
+            >
+              <code className="mono text-[11px] select-all truncate">{CODEX_INSTALL_CMD}</code>
+              <button
+                type="button"
+                onClick={() => void handleCopyInstallCmd()}
+                data-testid="agent-settings-copy-install"
+                className="bl-card-action shrink-0 inline-flex items-center gap-1 text-[11px] font-medium"
+                style={{ color: 'var(--accent)' }}
+                title="复制 Codex CLI 安装命令"
+              >
+                {copiedInstallCmd ? <Check size={11} /> : <Copy size={11} />}
+                <span>{copiedInstallCmd ? '已复制' : '复制'}</span>
+              </button>
+            </div>
           </div>
         )}
 

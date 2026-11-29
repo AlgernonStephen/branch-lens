@@ -258,4 +258,59 @@ describe('buildTreeIndex & buildTrunkSegments', () => {
     expect(searchHit).toHaveLength(1);
     expect(searchHit[0].pairs).toEqual([{ left: branchB, right: null }]);
   });
+
+  it('同层分支优先排序：当前分支与最近活跃分支前置，已合并较旧分支后置', () => {
+    const base = makeBranch({
+      ref: 'main',
+      sha: 'base0000001',
+      shortSha: 'base000',
+      isBase: true,
+      parentBranch: null,
+      mergeBaseSha: null,
+    });
+    const mergedOld = makeBranch({
+      ref: 'feat/merged-old',
+      label: 'feat/merged-old',
+      ahead: 0,
+      behind: 3,
+      date: '2026-01-01T00:00:00Z',
+      mergeBaseSha: 'base0000001',
+    });
+    const activeOlder = makeBranch({
+      ref: 'feat/active-older',
+      label: 'feat/active-older',
+      ahead: 2,
+      date: '2026-01-03T00:00:00Z',
+      mergeBaseSha: 'base0000001',
+    });
+    const activeNewer = makeBranch({
+      ref: 'feat/active-newer',
+      label: 'feat/active-newer',
+      ahead: 1,
+      date: '2026-01-05T00:00:00Z',
+      mergeBaseSha: 'base0000001',
+    });
+    const currentBranch = makeBranch({
+      ref: 'feat/current-wip',
+      label: 'feat/current-wip',
+      isCurrent: true,
+      ahead: 1,
+      date: '2026-01-02T00:00:00Z',
+      mergeBaseSha: 'base0000001',
+    });
+
+    const segs = buildTrunkSegments(
+      [base, mergedOld, activeOlder, activeNewer, currentBranch],
+      undefined,
+      'main',
+    );
+    expect(segs).toHaveLength(1);
+    const orderedRefs = segs[0].pairs.flatMap((p) => [p.left?.ref, p.right?.ref].filter(Boolean));
+    expect(orderedRefs).toEqual([
+      'feat/current-wip',
+      'feat/active-newer',
+      'feat/active-older',
+      'feat/merged-old',
+    ]);
+  });
 });

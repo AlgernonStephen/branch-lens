@@ -132,10 +132,12 @@ const ToastCard: React.FC<{ item: ToastItem; onDismiss: (id: string) => void }> 
             className="sheet-btn sheet-btn-accent"
             style={{ height: 28, padding: '0 12px', fontSize: 12 }}
           >
-            <RotateCcw size={12} />
+            {item.actionLabel.includes('撤销') && <RotateCcw size={12} />}
             <span>
               {acting
-                ? '撤销中…'
+                ? item.actionLabel.includes('撤销')
+                  ? '撤销中…'
+                  : '处理中…'
                 : remainingSec !== null
                   ? `${item.actionLabel}（${remainingSec}s）`
                   : item.actionLabel}
@@ -155,7 +157,7 @@ export const ToastStack: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-5 right-5 z-[60] flex flex-col gap-2.5 pointer-events-none"
+      className="fixed top-20 right-5 z-[60] flex flex-col gap-2.5 pointer-events-none"
       aria-label="系统通知"
     >
       {toasts.map((item) => (

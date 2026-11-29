@@ -28,18 +28,18 @@ const SESSION_MODE_OPTIONS: ReadonlyArray<{
   {
     id: 'new',
     label: '独立新会话',
-    hint: '每次任务通过 codex app-server thread/start 开启独立新会话，不读取外部历史对话上下文。',
+    hint: '每次新建干净会话，不继承外部历史对话上下文。',
   },
   {
     id: 'fork',
     label: '分叉继承',
     badge: '推荐',
-    hint: '通过 codex app-server thread/fork 继承原对话上下文，在隔离 worktree 创建独立分支子会话，绝不污染原对话。',
+    hint: '继承选定历史对话上下文，在隔离工作区创建独立分支子会话（thread/fork），绝不污染原对话。',
   },
   {
     id: 'resume',
     label: '直接续接',
-    hint: '通过 codex app-server thread/resume 直接续写回原 Codex 对话线程（请确保原对话当前未在运行，避免并发冲突）。',
+    hint: '直接续写回选定的原 Codex 对话（thread/resume；请确保原对话当前未在运行，避免并发冲突）。',
   },
 ];
 

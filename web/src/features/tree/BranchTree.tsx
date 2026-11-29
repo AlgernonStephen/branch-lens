@@ -119,16 +119,40 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
     onBatchSnapshot();
   }, [onBatchSnapshot]);
 
+  const notifyLocalAiFallback = useCallback(() => {
+    useUiStore.getState().pushToast({
+      tone: 'info',
+      title: '未配置 AI Key，当前展示本地摘要',
+      detail: '配置 Gemini / OpenAI / Anthropic Key 或启用本机 Codex 后，可获得更精准的 AI 语义与视觉解读。',
+      actionLabel: '去配置 AI →',
+      onAction: () => useUiStore.getState().setSettingsOpen(true, 'ai'),
+      durationMs: 6500,
+    });
+  }, []);
+
+  const handleAnalyzeAll = useCallback(
+    (forceRefresh?: boolean) => {
+      if (!aiHasKey) {
+        notifyLocalAiFallback();
+      }
+      onAnalyzeAll(forceRefresh);
+    },
+    [aiHasKey, notifyLocalAiFallback, onAnalyzeAll],
+  );
+
   const handleToggleExpandAnalysis = useCallback(
     (ref: string, hasAnalysis: boolean, isAnalyzing: boolean) => {
       if (!hasAnalysis && !isAnalyzing) {
+        if (!aiHasKey) {
+          notifyLocalAiFallback();
+        }
         setExpandedAnalysis((prev) => ({ ...prev, [ref]: true }));
         onAnalyzeBranch(ref, false);
         return;
       }
       setExpandedAnalysis((prev) => ({ ...prev, [ref]: !prev[ref] }));
     },
-    [onAnalyzeBranch],
+    [aiHasKey, notifyLocalAiFallback, onAnalyzeBranch],
   );
 
   const handleCollapseAnalysis = useCallback((ref: string) => {
@@ -168,10 +192,11 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
             keyword={keyword}
             onKeywordChange={setKeyword}
             showThumbs={showThumbs}
+            chromeMissing={chromeMissing}
             onToggleThumbs={toggleThumbs}
             onRefreshSnapshots={handleRefreshSnapshots}
             batchSnapshotting={batchSnapshotting}
-            onAnalyzeAll={onAnalyzeAll}
+            onAnalyzeAll={handleAnalyzeAll}
             batchAnalyzing={batchAnalyzing}
             aiHasKey={aiHasKey}
             aiModel={aiModel}
@@ -216,6 +241,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
               selectedA={selectedA}
               selectedB={selectedB}
               showThumbs={showThumbs}
+              chromeMissing={chromeMissing}
               snapshottingRef={snapshottingRef}
               batchSnapshotting={batchSnapshotting}
               analyzingRefs={analyzingRefs}

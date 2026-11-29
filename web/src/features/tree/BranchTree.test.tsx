@@ -2,6 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useRepoStore, useUiStore } from '../../stores';
 import type { AgentTask, BranchNode } from '../../types';
 
 const tiltRenderCounts = new Map<string, number>();
@@ -566,5 +567,135 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
     expect(docEl.querySelector('a[href^="javascript:"]')).toBeNull();
     expect((window as unknown as { __treeXss?: unknown }).__treeXss).toBeUndefined();
     expect(docEl.textContent).toContain('导出任务现走后台队列');
+  });
+
+  it('UX Top 5 & BL-P2-11: 纯后端隐藏空缩略图框并突出看代码入口、工作区置顶、无 AI Key 显式弹配置 Toast 且不误选卡片、缺 Chrome 隐藏抓图入口', async () => {
+    useUiStore.setState({ toasts: [], settingsOpen: false, settingsTab: 'repo' });
+    useRepoStore.setState({
+      config: {
+        activeRepoPath: '/tmp/demo',
+        recentRepos: [],
+        repoConfig: {},
+        ai: {
+          provider: 'none',
+          baseUrl: '',
+          model: '',
+          hasApiKey: false,
+          apiKeyMasked: '',
+          autoAnalyzeNewBranches: false,
+        },
+        chromePath: null,
+      },
+    });
+
+    const onTogglePick = vi.fn();
+    const onAnalyzeBranch = vi.fn();
+    const onAnalyzeAll = vi.fn();
+
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    const working = makeBranch({
+      ref: '__working__',
+      label: '当前工作区',
+      isWorkingTree: true,
+      parentBranch: 'main',
+    });
+    const pureBackend = makeBranch({
+      ref: 'feat/backend-only',
+      label: 'feat/backend-only',
+      changeKind: 'backend',
+      changedFilesCount: 4,
+      changedFrontendFilesCount: 0,
+      changedBackendFilesCount: 4,
+    });
+    const uiBranch = makeBranch({
+      ref: 'feat/ui-card',
+      label: 'feat/ui-card',
+      changeKind: 'frontend',
+      changedFilesCount: 2,
+      changedFrontendFilesCount: 2,
+    });
+
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, pureBackend, uiBranch, working]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={onTogglePick}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef={null}
+          batchSnapshotting={false}
+          snapshotProgress=""
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={onAnalyzeBranch}
+          onAnalyzeAll={onAnalyzeAll}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+        />,
+      );
+    });
+
+    // 1. 当前工作区排在主干卡片之前（首屏置顶）
+    const workingCard = Array.from(container.querySelectorAll('.bl-branch-node')).find((el) =>
+      el.textContent?.includes('当前工作区'),
+    )!;
+    const trunkNode = container.querySelector('.bl-trunk-node')!;
+    expect(workingCard).toBeDefined();
+    expect(trunkNode).not.toBeNull();
+    expect(workingCard.compareDocumentPosition(trunkNode) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 2. 纯后端卡主按钮突出为「看代码与 AI 解读 →」，且缺 Chrome 与纯后端下均不显示「点击单独抓图 →」
+    expect(container.textContent).toContain('看代码与 AI 解读 →');
+    expect(container.textContent).not.toContain('点击单独抓图 →');
+    const refreshBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '刷新快照',
+    ) as HTMLButtonElement;
+    expect(refreshBtn.disabled).toBe(true);
+
+    // 3. 无 AI Key 点击卡片「✦ 解读」：不误选卡片且弹出带「去配置 AI →」的 Toast
+    const cardAnalyzeBtn = Array.from(container.querySelectorAll('[role="button"]')).find((el) =>
+      el.textContent?.includes('✦ 解读'),
+    ) as HTMLElement;
+    await act(async () => {
+      cardAnalyzeBtn.click();
+    });
+    expect(onTogglePick).not.toHaveBeenCalled();
+    expect(onAnalyzeBranch).toHaveBeenCalledTimes(1);
+    const aiToast = useUiStore.getState().toasts.find((t) => t.actionLabel === '去配置 AI →');
+    expect(aiToast).toBeDefined();
+    await act(async () => {
+      await aiToast!.onAction!();
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('ai');
+
+    // 4. 点击顶栏「✦ AI 分析全部分支」同样弹出本地摘要引导 Toast
+    useUiStore.setState({ toasts: [] });
+    const allBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('AI 分析全部分支'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      allBtn.click();
+    });
+    expect(onAnalyzeAll).toHaveBeenCalledTimes(1);
+    expect(useUiStore.getState().toasts.some((t) => t.actionLabel === '去配置 AI →')).toBe(true);
   });
 });

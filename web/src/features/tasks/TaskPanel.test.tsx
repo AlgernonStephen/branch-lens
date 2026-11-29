@@ -9,6 +9,8 @@ import { normalizeVerification, type AgentEventBrief, type AgentTask, type Annot
 import { TopBar } from '../shell/TopBar';
 import { TaskComposer } from './TaskComposer';
 import { TaskPanel } from './TaskPanel';
+import { VerificationSummaryCard } from './VerificationSummaryCard';
+import { VerificationModal } from './VerificationView';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -755,5 +757,115 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
       copyBtn.click();
     });
     expect(container.textContent).toContain('复制失败');
+  });
+
+  it('UX Top 2 & BL-P2-06 & BL-P2-10: TaskComposer 首屏指令直达与高级折叠、Esc 仅关验收弹窗、过滤零差异路由与隐藏空续接冒号', async () => {
+    const createSpy = vi.spyOn(api, 'createTask').mockResolvedValue(makeTask('tquick', 'draft'));
+    useRepoStore.setState({
+      config: {
+        activeRepoPath: '/tmp/demo',
+        recentRepos: [],
+        repoConfig: {},
+        ai: {
+          provider: 'none',
+          baseUrl: '',
+          model: '',
+          hasApiKey: false,
+          apiKeyMasked: '',
+          autoAnalyzeNewBranches: false,
+        },
+        chromePath: null,
+      },
+    });
+
+    // 1. TaskComposer 默认指令框在高级选项之前、折叠高级选项摘要、无内部 RPC 术语，支持 Ctrl+Enter 直接提交
+    await act(async () => {
+      useTaskStore.getState().openComposer({
+        sourceRef: 'main',
+        regions: [],
+        defaultInstruction: '收紧导航内边距',
+      });
+      root.render(<TaskComposer />);
+    });
+
+    const advDetails = container.querySelector('[data-testid="task-composer-advanced"]') as HTMLDetailsElement;
+    expect(advDetails).not.toBeNull();
+    expect(advDetails.open).toBe(false);
+    expect(advDetails.textContent).toContain('单方案 · 直接执行 · 独立新会话');
+    expect(container.textContent).not.toContain('codex app-server thread/start');
+    expect(container.textContent).toContain('每次新建干净会话，不继承外部历史对话上下文');
+
+    const textarea = container.querySelector('#bl-task-instruction') as HTMLTextAreaElement;
+    expect(textarea).not.toBeNull();
+    expect(textarea.compareDocumentPosition(advDetails) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 点击摘要条可展开高级执行选项
+    const summary = advDetails.querySelector('summary') as HTMLElement;
+    await act(async () => {
+      summary.click();
+    });
+    expect(advDetails.open).toBe(true);
+
+    // 快捷键 Ctrl+Enter 直接提交
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+    });
+    expect(createSpy).toHaveBeenCalledTimes(1);
+
+    // 2. BL-P2-06: 打开 VerificationModal 时按 Esc 只关验收弹窗，不连带关掉 TaskPanel
+    const verifiedTask = makeTask('tveresc', 'done', {
+      sessionMode: 'resume',
+      usedSessionMode: 'resume',
+      baseSessionTitle: '',
+      baseSessionId: '',
+      codexSessionId: '',
+      verification: {
+        passed: false,
+        insideChanged: 120,
+        outsideChanged: 300,
+        outsideRatio: 0.01,
+        hitRegions: [],
+        sideEffects: [],
+        otherRouteEffects: [
+          { route: '/unchanged', label: '无差异页', totalDiffRatio: 0, regionsCount: 0 },
+          { route: '/tiny-noise', label: '极微噪点', totalDiffRatio: 0.00001, regionsCount: 0 },
+          { route: '/pricing', label: '定价页', totalDiffRatio: 0.032, regionsCount: 1 },
+        ],
+        note: '部分受影响',
+      },
+    });
+    useUiStore.setState({ taskPanelOpen: true });
+    useTaskStore.setState({
+      tasks: [verifiedTask],
+      selectedTaskId: 'tveresc',
+      verificationTaskId: 'tveresc',
+      eventsByTaskId: { tveresc: [] },
+      historyLoaded: { tveresc: true },
+    });
+
+    await act(async () => {
+      root.render(
+        <>
+          <TaskPanel />
+          <VerificationModal />
+          <VerificationSummaryCard task={verifiedTask} onOpenFullView={vi.fn()} />
+        </>,
+      );
+    });
+
+    // BL-P2-10: 零差异路由不被标红；空续接标题不出现孤立冒号「直接续接：」
+    expect(container.textContent).not.toContain('/unchanged');
+    expect(container.textContent).not.toContain('/tiny-noise');
+    expect(container.textContent).toContain('/pricing');
+    const bindingEl = container.querySelector('[data-task-session-binding="true"]');
+    expect(bindingEl?.textContent).toContain('直接续接');
+    expect(bindingEl?.textContent).not.toContain('直接续接：');
+
+    // 按 Escape：仅关闭 VerificationModal，TaskPanel 仍保持打开
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(useTaskStore.getState().verificationTaskId).toBeNull();
+    expect(useUiStore.getState().taskPanelOpen).toBe(true);
   });
 });

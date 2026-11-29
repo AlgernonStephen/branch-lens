@@ -1,9 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 import type { AgentStatusResponse, CodexReasoningEffort } from '../../types';
+import { copyText } from '../../ui/clipboard';
 import {
   DEFAULT_CODEX_MODEL,
   DEFAULT_CODEX_REASONING_EFFORT,
 } from '../settings/codexPresets';
+
+const CODEX_INSTALL_CMD = 'npm install -g @openai/codex';
 
 export interface CodexStatusPillProps {
   agentStatus: AgentStatusResponse | null;
@@ -21,7 +25,16 @@ export const CodexStatusPill: React.FC<CodexStatusPillProps> = ({
   onOpenAgentSettings,
 }) => {
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const handleCopyInstallCmd = async () => {
+    const ok = await copyText(CODEX_INSTALL_CMD);
+    if (ok) {
+      setCopiedCmd(true);
+      window.setTimeout(() => setCopiedCmd(false), 1800);
+    }
+  };
 
   useEffect(() => {
     if (!popoverOpen) return;
@@ -76,12 +89,23 @@ export const CodexStatusPill: React.FC<CodexStatusPillProps> = ({
             <p className="leading-relaxed" style={{ color: 'var(--muted)' }}>
               安装并登录 Codex CLI 后，即可在批注模式中一键派发自动修复任务：
             </p>
-            <code
-              className="mono block px-2.5 py-1.5 rounded-lg text-[11px] select-all"
+            <div
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg"
               style={{ background: 'var(--surface)', border: '1px solid var(--hair-strong)' }}
             >
-              npm install -g @openai/codex
-            </code>
+              <code className="mono text-[11px] select-all truncate">{CODEX_INSTALL_CMD}</code>
+              <button
+                type="button"
+                onClick={() => void handleCopyInstallCmd()}
+                data-testid="codex-pill-copy-install"
+                className="bl-card-action shrink-0 inline-flex items-center gap-1 text-[11px] font-medium"
+                style={{ color: 'var(--accent)' }}
+                title="复制安装命令"
+              >
+                {copiedCmd ? <Check size={11} /> : <Copy size={11} />}
+                <span>{copiedCmd ? '已复制' : '复制'}</span>
+              </button>
+            </div>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"

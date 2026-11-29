@@ -13,7 +13,7 @@ export function sanitizeMarkdownUrl(rawUrl: string): string {
     normalized.startsWith('https://') ||
     normalized.startsWith('mailto:') ||
     trimmed.startsWith('#') ||
-    trimmed.startsWith('/') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) ||
     trimmed.startsWith('./') ||
     trimmed.startsWith('../')
   ) {

@@ -418,4 +418,47 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       window.history.replaceState({}, '', '/');
     }
   });
+
+  it('BL-P2-07 & UX Top 5: TopBar 任务/日志按钮改用 data-active 交由样式表控色，Codex 未安装弹层支持一键复制安装命令', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    useUiStore.setState({ taskPanelOpen: true, logOpen: true, visualStyle: 'sheet', theme: 'light' });
+    useTaskStore.setState({
+      agentStatus: { codex: { installed: false, model: 'gpt-6.2-astra' } },
+    });
+
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const taskBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('任务'),
+    ) as HTMLButtonElement;
+    const logBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('日志'),
+    ) as HTMLButtonElement;
+
+    expect(taskBtn.getAttribute('data-active')).toBe('true');
+    expect(logBtn.getAttribute('data-active')).toBe('true');
+    expect(taskBtn.style.color).toBe('');
+    expect(logBtn.style.color).toBe('');
+
+    // 打开 Codex 未安装弹层并一键复制 npm install -g @openai/codex
+    const missingPill = container.querySelector('[data-codex-state="missing"]') as HTMLButtonElement;
+    await act(async () => {
+      missingPill.click();
+    });
+    const copyBtn = container.querySelector('[data-testid="codex-pill-copy-install"]') as HTMLButtonElement;
+    expect(copyBtn).not.toBeNull();
+    await act(async () => {
+      copyBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('npm install -g @openai/codex');
+    expect(copyBtn.textContent).toContain('已复制');
+  });
 });

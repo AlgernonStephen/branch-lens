@@ -33,7 +33,11 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
   const targetCount = task.context?.regions?.length ?? 0;
   const hitCount = verification.hitRegions.length;
   const sideEffectCount = verification.sideEffects.length;
-  const otherRoutes = verification.otherRouteEffects ?? [];
+  const otherRoutes = (verification.otherRouteEffects ?? []).filter(
+    (r) => typeof r.totalDiffRatio === 'number' && r.totalDiffRatio >= 0.0001,
+  );
+
+  const dangerInk = 'var(--diff-del-ink, var(--redline, #ef4444))';
 
   const toneColor = isLegacy
     ? 'var(--muted)'
@@ -41,7 +45,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
       ? '#d97706'
       : isPassed
         ? '#16a34a'
-        : '#dc2626';
+        : dangerInk;
 
   const statusLabel = isLegacy
     ? '历史数据，无法判定'
@@ -125,7 +129,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
               style={{ background: 'var(--bg)', border: '1px solid var(--hair)' }}
             >
               <span style={{ color: 'var(--faint)' }}>区域外变化：</span>
-              <strong style={{ color: isFailed ? '#dc2626' : 'var(--ink)' }}>
+              <strong style={{ color: isFailed ? dangerInk : 'var(--ink)' }}>
                 {verification.outsideChanged !== undefined
                   ? `${verification.outsideChanged} px`
                   : '—'}
@@ -142,7 +146,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
             <span>
               命中区域：{hitCount}/{targetCount || hitCount}
             </span>
-            <span style={{ color: sideEffectCount > 0 ? '#dc2626' : 'var(--muted)' }}>
+            <span style={{ color: sideEffectCount > 0 ? dangerInk : 'var(--muted)' }}>
               副作用区域：{sideEffectCount}
             </span>
           </div>
@@ -161,7 +165,7 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
           className="pt-1.5 space-y-1"
           style={{ borderTop: '1px dashed var(--hair)' }}
         >
-          <div className="text-[10.5px] font-medium" style={{ color: '#dc2626' }}>
+          <div className="text-[10.5px] font-medium" style={{ color: dangerInk }}>
             受影响的其他路由（{otherRoutes.length}）：
           </div>
           <div className="flex flex-wrap gap-1">
@@ -170,9 +174,9 @@ export const VerificationSummaryCard: React.FC<VerificationSummaryCardProps> = (
                 key={r.route}
                 className="mono text-[10.5px] px-1.5 py-0.5 rounded"
                 style={{
-                  background: 'rgba(220, 38, 38, 0.1)',
-                  border: '1px dashed rgba(220, 38, 38, 0.5)',
-                  color: '#dc2626',
+                  background: `color-mix(in srgb, ${dangerInk} 10%, transparent)`,
+                  border: `1px dashed color-mix(in srgb, ${dangerInk} 50%, transparent)`,
+                  color: dangerInk,
                 }}
               >
                 {r.route} ({(r.totalDiffRatio * 100).toFixed(2)}%)

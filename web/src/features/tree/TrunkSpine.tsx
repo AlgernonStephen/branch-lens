@@ -4,7 +4,7 @@ import { TiltGlass } from '../../ui/TiltGlass';
 import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
 import { BranchNodeCard } from './BranchNodeCard';
 import { BranchTaskTimeline } from './BranchTaskTimeline';
-import type { TrunkSegment } from './lib/trunkSegments';
+import { compareSiblingBranches, type TrunkSegment } from './lib/trunkSegments';
 
 interface TrunkSpineProps {
   segments: TrunkSegment[];
@@ -19,6 +19,7 @@ interface TrunkSpineProps {
   selectedA: string | null;
   selectedB: string | null;
   showThumbs: boolean;
+  chromeMissing?: boolean;
   snapshottingRef: string | null;
   batchSnapshotting: boolean;
   analyzingRefs: Record<string, boolean>;
@@ -52,6 +53,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
   selectedA,
   selectedB,
   showThumbs,
+  chromeMissing = false,
   snapshottingRef,
   batchSnapshotting,
   analyzingRefs,
@@ -76,7 +78,9 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
   const renderBranchSubtree = (branch: BranchNode) => {
     const idxRaw = indexMap.get(branch.ref) ?? 0;
     const idxNum = isGlass ? String(idxRaw) : String(idxRaw).padStart(2, '0');
-    const subChildren = (childrenMap.get(branch.ref) || []).filter((c) => !c.isWorkingTree);
+    const subChildren = (childrenMap.get(branch.ref) || [])
+      .filter((c) => !c.isWorkingTree)
+      .sort(compareSiblingBranches);
 
     return (
       <div className="flex flex-col items-stretch w-full min-w-0">
@@ -89,6 +93,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
           isA={selectedA === branch.ref}
           isB={selectedB === branch.ref}
           showThumbs={showThumbs}
+          chromeMissing={chromeMissing}
           isSnapshotting={snapshottingRef === branch.ref}
           batchSnapshotting={batchSnapshotting}
           isAnalyzing={!!analyzingRefs[branch.ref]}
@@ -129,14 +134,25 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
 
   return (
     <div className="relative flex flex-col items-stretch">
+      {/* 顶部优先展示：当前工作区，首屏无需翻页即可立即选中对比 */}
+      {workingNode && workingMatches && (
+        <div className="bl-stagger-item relative z-10 flex flex-col items-center">
+          <div className="w-[400px] max-w-full">{renderBranchSubtree(workingNode)}</div>
+          {segments.length > 0 && (
+            <div className="relative h-8 flex justify-center pointer-events-none">
+              <div className="bl-spine-line h-full" />
+            </div>
+          )}
+        </div>
+      )}
+
       {segments.map((seg, segIdx) => {
         const segRef = seg.isHead && baseNode ? baseNode.ref : seg.commitSha;
         const isSegA = !!segRef && selectedA === segRef;
         const isSegB = !!segRef && selectedB === segRef;
         const segPick = isSegB ? 'b' : isSegA ? 'a' : undefined;
         const hasNextSeg = segIdx < segments.length - 1;
-        const hasWorking = !!(workingNode && workingMatches);
-        const hasAnythingAfterSeg = hasNextSeg || hasWorking;
+        const hasAnythingAfterSeg = hasNextSeg;
         const hasBelowTrunk = seg.pairs.length > 0 || hasAnythingAfterSeg;
 
         return (
@@ -304,16 +320,6 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
           </div>
         );
       })}
-
-      {/* 末端居中：当前工作区（主线恰好止于其上沿） */}
-      {workingNode && workingMatches && (
-        <div
-          className="bl-stagger-item relative z-10 flex justify-center"
-          style={{ animationDelay: isGlass ? `${segments.length * 70}ms` : undefined }}
-        >
-          <div className="w-[400px] max-w-full">{renderBranchSubtree(workingNode)}</div>
-        </div>
-      )}
     </div>
   );
 };

@@ -209,7 +209,12 @@ export const TaskPanel: React.FC = () => {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !forceConfirmTask && !useTaskStore.getState().prDraftRequest) {
+      if (
+        e.key === 'Escape' &&
+        !forceConfirmTask &&
+        !useTaskStore.getState().prDraftRequest &&
+        !useTaskStore.getState().verificationTaskId
+      ) {
         setTaskPanelOpen(false);
       }
     };
@@ -486,34 +491,52 @@ export const TaskPanel: React.FC = () => {
                   style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
                 >
                   <div className="min-w-0 truncate" style={{ color: 'var(--muted)' }}>
-                    {selectedTask.sessionMode === 'fork' && selectedTask.usedSessionMode !== 'new' ? (
-                      <>
-                        <span className="font-semibold" style={{ color: 'var(--accent)' }}>
-                          分叉继承
+                    {(() => {
+                      const sessionDisplay =
+                        selectedTask.baseSessionTitle?.trim() ||
+                        selectedTask.baseSessionId?.trim().slice(0, 8) ||
+                        selectedTask.codexSessionId?.trim().slice(0, 8) ||
+                        '';
+                      if (
+                        selectedTask.sessionMode === 'fork' &&
+                        selectedTask.usedSessionMode !== 'new'
+                      ) {
+                        return (
+                          <>
+                            <span className="font-semibold" style={{ color: 'var(--accent)' }}>
+                              分叉继承
+                            </span>
+                            {sessionDisplay && <span>：{sessionDisplay}</span>}
+                          </>
+                        );
+                      }
+                      if (
+                        selectedTask.sessionMode === 'resume' &&
+                        selectedTask.usedSessionMode !== 'new'
+                      ) {
+                        return (
+                          <>
+                            <span className="font-semibold" style={{ color: 'var(--accent)' }}>
+                              直接续接
+                            </span>
+                            {sessionDisplay && <span>：{sessionDisplay}</span>}
+                          </>
+                        );
+                      }
+                      if (
+                        (selectedTask.sessionMode === 'fork' ||
+                          selectedTask.sessionMode === 'resume') &&
+                        selectedTask.usedSessionMode === 'new'
+                      ) {
+                        return <span style={{ color: '#d97706' }}>关联已降级为独立会话</span>;
+                      }
+                      const shortId = selectedTask.codexSessionId?.trim().slice(0, 8) || '';
+                      return (
+                        <span className="mono">
+                          {shortId ? `Codex 会话：${shortId}` : 'Codex 会话'}
                         </span>
-                        <span>
-                          ：{selectedTask.baseSessionTitle || selectedTask.baseSessionId?.slice(0, 8)}
-                        </span>
-                      </>
-                    ) : selectedTask.sessionMode === 'resume' &&
-                      selectedTask.usedSessionMode !== 'new' ? (
-                      <>
-                        <span className="font-semibold" style={{ color: 'var(--accent)' }}>
-                          直接续接
-                        </span>
-                        <span>
-                          ：{selectedTask.baseSessionTitle || selectedTask.baseSessionId?.slice(0, 8)}
-                        </span>
-                      </>
-                    ) : (selectedTask.sessionMode === 'fork' ||
-                        selectedTask.sessionMode === 'resume') &&
-                      selectedTask.usedSessionMode === 'new' ? (
-                      <span style={{ color: '#d97706' }}>关联已降级为独立会话</span>
-                    ) : (
-                      <span className="mono">
-                        Codex 会话：{selectedTask.codexSessionId?.slice(0, 8)}
-                      </span>
-                    )}
+                      );
+                    })()}
                   </div>
 
                   {selectedTask.codexSessionId && (

@@ -16,6 +16,7 @@ export interface BranchNodeCardProps {
   isA: boolean;
   isB: boolean;
   showThumbs: boolean;
+  chromeMissing?: boolean;
   isSnapshotting: boolean;
   batchSnapshotting: boolean;
   isAnalyzing: boolean;
@@ -47,6 +48,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   isA,
   isB,
   showThumbs,
+  chromeMissing = false,
   isSnapshotting,
   batchSnapshotting,
   isAnalyzing,
@@ -241,9 +243,14 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             {isB && <span className="mono bl-badge-b">B 对比</span>}
           </div>
         </div>
+      </button>
 
-        <div className="mt-2 flex items-center justify-between gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="mt-2 flex items-center justify-between gap-2 min-w-0 relative z-10">
+          <button
+            type="button"
+            onClick={() => onTogglePick(branch.ref)}
+            className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+          >
             {analysis?.aiPowered && (
               <span
                 className="mono text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
@@ -263,31 +270,23 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
                 branch.subject ||
                 '无提交说明'}
             </p>
-          </div>
+          </button>
           {!branch.isBase && (
-            <span
+            <button
+              type="button"
               role="button"
-              tabIndex={0}
               onClick={(e) => {
                 e.stopPropagation();
                 if (!isAnalyzing) onToggleExpandAnalysis(branch.ref, !!analysis, isAnalyzing);
-              }}
-              onKeyDown={(e) => {
-                if ((e.key === 'Enter' || e.key === ' ') && !isAnalyzing) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onToggleExpandAnalysis(branch.ref, !!analysis, isAnalyzing);
-                }
               }}
               className="bl-card-action shrink-0 font-medium text-[11px] whitespace-nowrap"
               style={{ color: analysis?.aiPowered || isExpanded ? 'var(--accent)' : 'var(--muted)' }}
               title="查看 AI 分析此分支与前置版本的具体差别"
             >
               {isAnalyzing ? '分析中…' : isExpanded ? '收起' : '✦ 解读'}
-            </span>
+            </button>
           )}
         </div>
-      </button>
 
       {/* 展开的「与前置版本差别」AI 解析面板 */}
       {(isExpanded || isAnalyzing) && (
@@ -322,7 +321,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               className="w-full h-full object-cover object-top block transition-transform duration-500 group-hover:scale-[1.03]"
             />
           </button>
-        ) : (
+        ) : !isPureBackend && !chromeMissing ? (
           <button
             type="button"
             disabled={batchSnapshotting || isSnapshotting}
@@ -355,7 +354,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               </>
             )}
           </button>
-        ))}
+        ) : null)}
 
       <div
         className="mt-3.5 pt-2.5 flex items-center justify-between gap-2 bl-node-meta relative z-10"
@@ -405,13 +404,17 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               type="button"
               onClick={() => onQuickCompareWithBase(branch, false)}
               className="bl-card-action font-medium"
-              style={{ color: 'var(--ink)' }}
-              title={`直接对比 ${baseBranch} 与 ${branch.label}`}
+              style={{ color: isPureBackend ? 'var(--accent)' : 'var(--ink)' }}
+              title={
+                isPureBackend
+                  ? `查看 ${baseBranch} 与 ${branch.label} 的代码差异与 AI 解读`
+                  : `直接对比 ${baseBranch} 与 ${branch.label}`
+              }
             >
-              对比 →
+              {isPureBackend ? '看代码与 AI 解读 →' : '对比 →'}
             </button>
           )}
-          {!branch.isBase && (
+          {!branch.isBase && !isPureBackend && (
             <button
               type="button"
               onClick={() => onQuickCompareWithBase(branch, true)}

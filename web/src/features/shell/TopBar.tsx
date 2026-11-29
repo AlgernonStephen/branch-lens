@@ -231,8 +231,8 @@ export const TopBar: React.FC = () => {
         <button
           type="button"
           onClick={toggleTaskPanel}
+          data-active={taskPanelOpen ? 'true' : undefined}
           className="bl-pill-action inline-flex items-center text-[13px] font-medium whitespace-nowrap"
-          style={{ color: taskPanelOpen ? 'var(--accent)' : undefined }}
         >
           <span>任务</span>
           {(activeTaskCount > 0 || tasks.length > 0) && (
@@ -248,8 +248,8 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={toggleLogs}
+            data-active={logOpen ? 'true' : undefined}
             className="bl-pill-action inline-flex items-center text-[13px] font-medium whitespace-nowrap"
-            style={{ color: logOpen ? 'var(--accent)' : undefined }}
           >
             <span>日志</span>
             {runningCount > 0 && (
