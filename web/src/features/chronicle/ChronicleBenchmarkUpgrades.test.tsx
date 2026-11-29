@@ -498,10 +498,8 @@ describe('REQ-018 Stage 2 Benchmark Upgrades (P0-2 & P1-3 ~ P1-6)', () => {
     const drawer = container.querySelector('[data-testid="chronicle-detail-drawer"]') as HTMLElement;
     expect(drawer).not.toBeNull();
 
-    // 1. rawTitle immediately visible without expanding tech details
-    const rawTitleEl = drawer.querySelector('[data-testid="chronicle-raw-title"]') as HTMLElement;
-    expect(rawTitleEl).not.toBeNull();
-    expect(rawTitleEl.textContent).toContain('feat(REQ-018): slim header layout');
+    // 1. REQ-026: rawTitle moved out of slim drawer header into collapsible tech details panel
+    expect(drawer.querySelector('[data-testid="chronicle-raw-title"]')).toBeNull();
 
     // 2. Core summary renders BEFORE the secondary unrecorded footnote (which lives at the bottom of core summary)
     const coreSummary = drawer.querySelector(
@@ -518,7 +516,7 @@ describe('REQ-018 Stage 2 Benchmark Upgrades (P0-2 & P1-3 ~ P1-6)', () => {
       Boolean(summaryParagraph.compareDocumentPosition(unrecordedHint) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).toBe(true);
 
-    // 3. Tech details collapsed by default with 1-line summary, expands on click
+    // 3. Tech details collapsed by default with 1-line summary, expands on click to reveal rawTitle & commits
     const techToggle = drawer.querySelector(
       '[data-testid="chronicle-tech-details-toggle"]',
     ) as HTMLButtonElement;
@@ -536,6 +534,9 @@ describe('REQ-018 Stage 2 Benchmark Upgrades (P0-2 & P1-3 ~ P1-6)', () => {
       '[data-testid="chronicle-tech-details-panel"]',
     ) as HTMLElement;
     expect(techPanel).not.toBeNull();
+    const rawTitleEl = techPanel.querySelector('[data-testid="chronicle-raw-title"]') as HTMLElement;
+    expect(rawTitleEl).not.toBeNull();
+    expect(rawTitleEl.textContent).toContain('feat(REQ-018): slim header layout');
     expect(techPanel.textContent).toContain('web/src/features/chronicle/ChronicleStage.tsx');
     expect(techPanel.textContent).toContain('style: tighten toolbar spacing');
 

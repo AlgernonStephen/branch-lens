@@ -234,6 +234,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
     const viewportRef = useRef<HTMLDivElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
     const svgWorldGroupRef = useRef<SVGGElement | null>(null);
+    const stickyRailRef = useRef<HTMLDivElement | null>(null);
     const zoomPctTextRef = useRef<HTMLSpanElement | null>(null);
     const zoomPctBtnRef = useRef<HTMLButtonElement | null>(null);
     const schedulerRef = useRef<RegionSchedulerHandle | null>(null);
@@ -368,6 +369,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
       viewportRef,
       stageRef,
       svgWorldGroupRef,
+      stickyRailRef,
       zoomPctTextRef,
       zoomPctBtnRef,
       schedulerRef,
@@ -467,6 +469,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
             viewportRef={viewportRef}
             stageRef={stageRef}
             svgWorldGroupRef={svgWorldGroupRef}
+            stickyRailRef={stickyRailRef}
             cameraRef={cameraRef}
             viewportSizeRef={viewportSizeRef}
             suppressClickRef={suppressClickRef}

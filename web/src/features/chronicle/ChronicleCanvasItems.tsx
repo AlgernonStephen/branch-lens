@@ -10,6 +10,7 @@ import {
   formatShortDate,
   hasRecordedNodeRequirement,
   resolveOriginTone,
+  sanitizeChroniclePreviewText,
   type LayoutCollapsedSegment,
   type LayoutEdge,
   type LayoutNode,
@@ -137,11 +138,14 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
     const primaryDescText = recordedReq
       ? reqMeta?.userPrompt?.trim() || node.requirementOrigin
       : node.summary?.trim() || node.title;
+    const previewDescText = sanitizeChroniclePreviewText(primaryDescText) || primaryDescText.trim();
     const isAiSummary = !recordedReq && node.origin.kind === 'ai-synthesis';
     const absorbedCount = branchMeta?.absorbedTrunkCommits ?? 0;
     const reqPrimaryRef = reqMeta?.linkedRefs?.[0] || node.ref;
     const reqExtraRefsCount =
       reqMeta && reqMeta.linkedRefs.length > 1 ? reqMeta.linkedRefs.length - 1 : 0;
+    const hasBranchCommits = Boolean(branchMeta && branchMeta.commitCount > 0);
+    const hasReqCommits = Boolean(!branchMeta && reqMeta && reqMeta.linkedCommitCount > 0);
 
     return (
       <div
@@ -170,28 +174,33 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
         }}
       >
         <div className="bl-ch-node-card-inner">
-          {/* 行 1：轮次号（需求模式）+ 来源徽标 + 旧提交提示 + 状态 */}
-          <div className="flex items-center justify-between gap-1.5 w-full min-w-0 shrink-0">
-            <div className="flex items-center gap-1 min-w-0 flex-1">
+          {/* 行 1：轻元信息（轮次号 + 来源）+ 旧提交告警 + 极简色点状态 */}
+          <div className="bl-ch-card-row1 flex items-center justify-between gap-1.5 w-full min-w-0 shrink-0">
+            <div className="bl-ch-card-meta-line flex items-center min-w-0 flex-1">
               {reqMeta && (
-                <span
-                  className="bl-ch-turn-badge mono shrink-0"
-                  data-testid="chronicle-turn-badge"
-                  title={reqMeta.sessionTitle ? `会话：${reqMeta.sessionTitle}` : `第 ${reqMeta.turnIndex} 轮需求`}
-                >
-                  #{reqMeta.turnIndex}
-                </span>
+                <>
+                  <span
+                    className="bl-ch-card-turn mono shrink-0"
+                    data-testid="chronicle-turn-badge"
+                    title={reqMeta.sessionTitle ? `会话：${reqMeta.sessionTitle}` : `第 ${reqMeta.turnIndex} 轮需求`}
+                  >
+                    #{reqMeta.turnIndex}
+                  </span>
+                  <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                </>
               )}
               <span
-                className="bl-ch-badge bl-ch-badge-clip"
+                className="bl-ch-card-origin truncate"
                 data-tone={originTone}
                 title={originText}
               >
-                <span className="truncate block">{originText}</span>
+                {originText}
               </span>
               {node.origin.stale && (
                 <span
-                  className="bl-ch-badge shrink-0"
+                  className="bl-ch-badge bl-ch-stale-chip shrink-0 ml-1"
                   data-tone="stale"
                   data-stale-badge="true"
                   title="该 Agent 说明基于旧提交生成"
@@ -200,7 +209,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {isLatest && (
                 <span
                   className="bl-ch-latest-pill shrink-0"
@@ -210,79 +219,103 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
                   最新
                 </span>
               )}
-              <span className="bl-ch-status shrink-0" data-tone={statusMeta.tone}>
-                {statusMeta.label}
+              <span className="bl-ch-status-inline shrink-0" data-tone={statusMeta.tone}>
+                <span className="bl-ch-status-dot" aria-hidden="true" />
+                <span>{statusMeta.label}</span>
               </span>
             </div>
           </div>
 
-          {/* 行 2：人话标题 + Git 技术坐标（附分支聚合提交数 / 需求关联提交数） */}
+          {/* 行 2：主标题 + 单行等宽 Git 坐标与提交数 */}
           <div className="w-full min-w-0 text-left">
             <div className="bl-ch-node-title truncate" title={node.title}>
               {node.title}
             </div>
-            <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
-              <div className="bl-ch-node-ref mono truncate min-w-0">
-                <span>
-                  {reqMeta ? reqPrimaryRef : node.ref}
-                  {reqExtraRefsCount > 0 ? ` +${reqExtraRefsCount}` : ''}
-                </span>
-                <span className="mx-1 opacity-45">·</span>
-                <span>{node.shortSha || '无提交'}</span>
-              </div>
-              {branchMeta && branchMeta.commitCount > 0 && (
-                <span
-                  className="bl-ch-meta-chip mono shrink-0"
-                  data-testid="chronicle-branch-commits"
-                  title={
-                    absorbedCount > 0
-                      ? `本分支/里程碑共 ${branchMeta.commitCount} 次提交（含 ${absorbedCount} 次历史主干提交）`
-                      : `共聚合 ${branchMeta.commitCount} 次提交`
-                  }
-                >
-                  {branchMeta.commitCount} 次提交
-                </span>
+            <div className="bl-ch-node-ref mono flex items-center min-w-0">
+              <span className="truncate">
+                {reqMeta ? reqPrimaryRef : node.ref}
+                {reqExtraRefsCount > 0 ? ` +${reqExtraRefsCount}` : ''}
+              </span>
+              {node.shortSha ? (
+                <>
+                  <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="shrink-0">{node.shortSha}</span>
+                </>
+              ) : !hasBranchCommits && !hasReqCommits ? (
+                <>
+                  <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="shrink-0">无提交</span>
+                </>
+              ) : null}
+              {hasBranchCommits && branchMeta && (
+                <>
+                  <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span
+                    className="shrink-0"
+                    data-testid="chronicle-branch-commits"
+                    title={
+                      absorbedCount > 0
+                        ? `本分支/里程碑共 ${branchMeta.commitCount} 次提交（含 ${absorbedCount} 次历史主干提交）`
+                        : `共聚合 ${branchMeta.commitCount} 次提交`
+                    }
+                  >
+                    {branchMeta.commitCount} 提交
+                  </span>
+                </>
               )}
-              {!branchMeta && reqMeta && reqMeta.linkedCommitCount > 0 && (
-                <span
-                  className="bl-ch-meta-chip mono shrink-0"
-                  data-testid="chronicle-req-commits"
-                  title={`本轮需求关联 ${reqMeta.linkedCommitCount} 次代码提交`}
-                >
-                  关联 {reqMeta.linkedCommitCount} 提交
-                </span>
+              {hasReqCommits && reqMeta && (
+                <>
+                  <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+                    ·
+                  </span>
+                  <span
+                    className="shrink-0"
+                    data-testid="chronicle-req-commits"
+                    title={`本轮需求关联 ${reqMeta.linkedCommitCount} 次代码提交`}
+                  >
+                    {reqMeta.linkedCommitCount} 提交
+                  </span>
+                </>
               )}
             </div>
           </div>
 
-          {/* 行 3：有真实需求时展示「由来」；纯 Git 节点直接展示 2 行大白话 summary（彻底告别满屏「原始需求尚未记录」） */}
-          <p className="bl-ch-node-origin" title={primaryDescText}>
+          {/* 行 3：去 Markdown 噪声的两行清爽正文 + 极轻行内前缀 */}
+          <p className="bl-ch-node-origin" title={previewDescText}>
             <span
-              className="bl-ch-origin-prefix"
+              className="bl-ch-origin-prefix-inline"
               data-tone={recordedReq ? 'origin' : isAiSummary ? 'ai' : 'summary'}
             >
-              {recordedReq ? '由来' : isAiSummary ? 'AI 解读' : '改动'}
+              {recordedReq ? '由来 · ' : isAiSummary ? 'AI 解读 · ' : '改动 · '}
             </span>
-            <span>{primaryDescText}</span>
+            <span>{previewDescText}</span>
           </p>
 
-          {/* 行 4：前后端分类 + 文件数/吸收主干提交 + 子树聚焦/折叠快捷按钮 + 日期 */}
+          {/* 行 4：极简底栏（无框影响分类 + 文件数/吸收主干提交）+ hover/focus-within 渐进清晰快捷按钮 + 日期 */}
           <div className="flex items-center justify-between gap-1.5 w-full mt-auto pt-1 text-[11px]">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="bl-ch-impact" data-impact={impactMeta.tone}>
+            <div className="bl-ch-card-foot-meta flex items-center min-w-0">
+              <span className="bl-ch-impact bl-ch-impact-plain shrink-0" data-impact={impactMeta.tone}>
                 {impactMeta.label}
+              </span>
+              <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+                ·
               </span>
               {absorbedCount > 0 ? (
                 <span
                   className="mono truncate"
-                  style={{ color: 'var(--faint)' }}
                   data-testid="chronicle-absorbed-commits"
                   title={`此里程碑节点吸收了 ${absorbedCount} 个前置裸主干提交`}
                 >
                   含 {absorbedCount} 历史提交
                 </span>
               ) : (
-                <span className="mono truncate" style={{ color: 'var(--faint)' }}>
+                <span className="mono truncate">
                   {node.evidence.changedFilesCount} 文件
                 </span>
               )}

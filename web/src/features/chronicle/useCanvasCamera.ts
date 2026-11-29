@@ -20,8 +20,15 @@ import {
   type ZoomAnimationState,
 } from './canvas/camera';
 import type { Point } from './canvas/regionIndex';
+import { OVERVIEW_ZOOM } from './canvas/regionPlan';
 import type { RegionSchedulerHandle } from './ChronicleCanvasContent';
 import type { EdgeDragUpdater } from './ChronicleCanvasItems';
+import {
+  SWIMLANE_LEFT_RAIL,
+  SWIMLANE_NODE_H,
+  SWIMLANE_PHASE_HEADER_H,
+  SWIMLANE_ROW_GAP,
+} from './chronicleMeta';
 
 const DRAG_THRESHOLD_PX = 5;
 const WHEEL_FLUSH_DELAY_MS = 150;
@@ -56,6 +63,7 @@ export interface UseCanvasCameraOptions {
   viewportRef: RefObject<HTMLDivElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
   svgWorldGroupRef: RefObject<SVGGElement | null>;
+  stickyRailRef?: RefObject<HTMLDivElement | null>;
   zoomPctTextRef: RefObject<HTMLSpanElement | null>;
   zoomPctBtnRef: RefObject<HTMLButtonElement | null>;
   schedulerRef: RefObject<RegionSchedulerHandle | null>;
@@ -111,6 +119,7 @@ export function useCanvasCamera({
   viewportRef,
   stageRef,
   svgWorldGroupRef,
+  stickyRailRef,
   zoomPctTextRef,
   zoomPctBtnRef,
   schedulerRef,
@@ -214,6 +223,37 @@ export function useCanvasCamera({
         );
       }
 
+      const stickyRail = stickyRailRef?.current;
+      if (stickyRail) {
+        const vpSize = viewportSizeRef.current;
+        const showSticky =
+          cam.zoom >= OVERVIEW_ZOOM &&
+          vpSize.width >= 560 &&
+          cam.x < -(SWIMLANE_LEFT_RAIL - 36) * cam.zoom;
+        const visStr = showSticky ? 'true' : 'false';
+        stickyRail.setAttribute('data-visible', visStr);
+        viewportRef.current?.setAttribute('data-sticky-rail', visStr);
+        if (showSticky) {
+          const minY = 12;
+          const maxY = vpSize.height - 58;
+          const children = stickyRail.children;
+          for (let i = 0; i < children.length; i += 1) {
+            const pill = children[i] as HTMLElement;
+            const idxAttr = pill.getAttribute('data-lane-index');
+            const idx = idxAttr !== null ? Number(idxAttr) : i;
+            const worldCenterY =
+              SWIMLANE_PHASE_HEADER_H +
+              20 +
+              idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) +
+              SWIMLANE_NODE_H / 2;
+            const screenY = cam.y + worldCenterY * cam.zoom;
+            const inBounds = screenY >= minY && screenY <= maxY;
+            pill.setAttribute('data-in-bounds', inBounds ? 'true' : 'false');
+            pill.style.transform = `translate3d(0, ${Math.round(screenY - 12)}px, 0)`;
+          }
+        }
+      }
+
       const pct = Math.round(cam.zoom * 100);
       if (pct !== lastZoomPctRef.current) {
         lastZoomPctRef.current = pct;
@@ -234,7 +274,7 @@ export function useCanvasCamera({
         viewportRef.current.setAttribute('data-zoom', cam.zoom.toFixed(3));
       }
     },
-    [stageRef, svgWorldGroupRef, viewportRef, zoomPctBtnRef, zoomPctTextRef],
+    [stageRef, stickyRailRef, svgWorldGroupRef, viewportRef, zoomPctBtnRef, zoomPctTextRef],
   );
 
   const syncCameraToDom = useCallback(() => {
@@ -463,6 +503,7 @@ export function useCanvasCamera({
           const next = { width: w, height: h };
           viewportSizeRef.current = next;
           schedulerRef.current?.notifyViewportSize(next);
+          applyCameraToDom(cameraRef.current, false);
         }
       }
     };
@@ -484,7 +525,7 @@ export function useCanvasCamera({
       window.removeEventListener('scroll', invalidateOrigin, true);
       ro?.disconnect();
     };
-  }, [schedulerRef, viewportRef]);
+  }, [applyCameraToDom, schedulerRef, viewportRef]);
 
   // Invalidate cached viewport origin when drawer opens/closes (selectedNodeId changes)
   // AND perform P0-2 minimum drawer-aware auto-pan / graceful restore on close

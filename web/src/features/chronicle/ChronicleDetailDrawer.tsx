@@ -194,6 +194,7 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
     node.summary?.trim() || node.improvements.length > 0 || node.evidence.reportMarkdown,
   );
   const [markdownExpanded, setMarkdownExpanded] = useState(true);
+  const [reqExpanded, setReqExpanded] = useState(false);
   const [techDetailsOpen, setTechDetailsOpen] = useState(
     !hasReadableContent || (!node.sha && !liveBranch),
   );
@@ -206,6 +207,18 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const selectionBarRef = useRef<HTMLDivElement | null>(null);
   const isPointerDraggingRef = useRef(false);
+  const prevNodeIdRef = useRef(node.id);
+
+  useEffect(() => {
+    if (prevNodeIdRef.current === node.id) return;
+    prevNodeIdRef.current = node.id;
+    setReqExpanded(false);
+    setShowAllFiles(false);
+    setShowAllCommits(false);
+    setSelectedQuote(null);
+    setPhraseEditorOpen(false);
+    setTechDetailsOpen(!hasReadableContent || (!node.sha && !liveBranch));
+  }, [node.id, hasReadableContent, node.sha, liveBranch]);
 
   const quickPhrases = useChronicleViewStore((s) => s.quickPhrases);
   const addQuickPhrase = useChronicleViewStore((s) => s.addQuickPhrase);
@@ -219,6 +232,11 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
   const branchMeta = node.branchMeta;
   const reqMeta = node.requirementMeta;
   const showRawTitle = Boolean(node.rawTitle && node.rawTitle.trim() && node.rawTitle.trim() !== node.title.trim());
+  const fullRequirementText = reqMeta?.userPrompt?.trim() || node.requirementOrigin || '';
+  const requirementLineCount = fullRequirementText ? fullRequirementText.split(/\r?\n/).length : 0;
+  const isLongRequirement = fullRequirementText.length > 180 || requirementLineCount > 4;
+  const isRequirementClamped = isLongRequirement && !reqExpanded;
+  const primaryHeaderRef = reqMeta?.linkedRefs?.[0] || node.ref;
 
   const changedFiles = node.evidence.changedFiles ?? [];
   const visibleFiles = showAllFiles ? changedFiles : changedFiles.slice(0, 10);
@@ -370,49 +388,71 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
       data-testid="chronicle-detail-drawer"
       aria-label="节点溯源详情"
     >
-      {/* 头部 */}
+      {/* 精简头部（96–125px）：单行轻元信息 + 最多 2 行主标题 + 单行坐标时间；原始标题/会话/完整分支列表收归下方技术溯源 */}
       <div className="bl-ch-drawer-head">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+          <div className="bl-ch-drawer-meta-row">
             {reqMeta && (
-              <span className="bl-ch-turn-badge mono" data-testid="chronicle-drawer-turn-badge">
-                #{reqMeta.turnIndex}
-              </span>
+              <>
+                <span className="bl-ch-drawer-turn mono shrink-0" data-testid="chronicle-drawer-turn-badge">
+                  #{reqMeta.turnIndex}
+                </span>
+                <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+                  ·
+                </span>
+              </>
             )}
-            <span className="bl-ch-badge" data-tone={originTone}>
+            <span className="bl-ch-drawer-origin truncate" data-tone={originTone}>
               {formatOriginBadgeText(node.origin)}
             </span>
             {node.origin.stale && (
-              <span className="bl-ch-badge" data-tone="stale" data-stale-badge="true">
+              <span className="bl-ch-badge bl-ch-stale-chip shrink-0" data-tone="stale" data-stale-badge="true">
                 旧提交
               </span>
             )}
-            <span className="bl-ch-status" data-tone={statusMeta.tone}>
-              {statusMeta.label}
+            <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+              ·
             </span>
-            <span className="bl-ch-impact" data-impact={impactMeta.tone}>
+            <span className="bl-ch-status-inline shrink-0" data-tone={statusMeta.tone}>
+              <span className="bl-ch-status-dot" aria-hidden="true" />
+              <span>{statusMeta.label}</span>
+            </span>
+            <span className="bl-ch-meta-sep shrink-0" aria-hidden="true">
+              ·
+            </span>
+            <span className="bl-ch-impact bl-ch-impact-plain shrink-0" data-impact={impactMeta.tone}>
               {impactMeta.label}
             </span>
           </div>
-          <h2 className="text-[15px] font-semibold leading-snug break-words">{node.title}</h2>
-          {showRawTitle && (
-            <div className="bl-ch-raw-title-bar mono" data-testid="chronicle-raw-title" title={node.rawTitle}>
-              <span className="bl-ch-raw-title-lbl">原始标题</span>
-              <span className="truncate">{node.rawTitle}</span>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] mono" style={{ color: 'var(--faint)' }}>
-            {phase && <span>阶段 {phase.order} · {phase.title}</span>}
-            {reqMeta?.sessionTitle && (
-              <span data-testid="chronicle-drawer-session-title">会话：{reqMeta.sessionTitle}</span>
+          <h2 className="bl-ch-drawer-title" title={node.title}>
+            {node.title}
+          </h2>
+          <div className="bl-ch-drawer-submeta mono truncate">
+            {phase && (
+              <>
+                <span>阶段 {phase.order}</span>
+                <span className="bl-ch-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+              </>
             )}
-            {reqMeta && reqMeta.linkedRefs.length > 0 && (
-              <span data-testid="chronicle-drawer-linked-refs">
-                关联分支：{reqMeta.linkedRefs.join(' · ')}
-              </span>
+            <span>{primaryHeaderRef}</span>
+            {node.timestamp && (
+              <>
+                <span className="bl-ch-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span>{formatChronicleDate(node.timestamp)}</span>
+              </>
             )}
-            {node.origin.sourceChannel && <span>渠道：{node.origin.sourceChannel}</span>}
-            <span>{formatChronicleDate(node.timestamp)}</span>
+            {node.origin.sourceChannel && (
+              <>
+                <span className="bl-ch-meta-sep" aria-hidden="true">
+                  ·
+                </span>
+                <span>{node.origin.sourceChannel}</span>
+              </>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -438,7 +478,7 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
         </div>
       </div>
 
-      {/* 滚动正文（P1-4 阅读优先：有记录需求时先展示需求原文再展示结论；纯 Git 节点先展示核心结论与要点，温和注脚置后） */}
+      {/* 滚动正文（P1-4 / REQ-026 阅读优先：弱化需求原文框并默认折叠长原文，首屏直出改进结论；完整原文保留可划词引用） */}
       <div
         ref={bodyRef}
         className="bl-ch-drawer-body"
@@ -453,15 +493,29 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
         {recordedReq ? (
           <>
             <section className="bl-ch-drawer-section">
-              <div className="caps mb-1.5">
-                {reqMeta ? '01 · 本轮用户需求原文' : '01 · 需求由来'}
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="caps">
+                  {reqMeta ? '01 · 本轮用户需求原文' : '01 · 需求由来'}
+                </div>
+                {isLongRequirement && (
+                  <button
+                    type="button"
+                    data-testid="chronicle-req-expand-btn"
+                    aria-expanded={reqExpanded}
+                    onClick={() => setReqExpanded((v) => !v)}
+                    className="bl-ch-req-expand-btn"
+                  >
+                    {reqExpanded ? '收起原文' : '展开全文'}
+                  </button>
+                )}
               </div>
               <div
-                className="bl-ch-callout text-[12.5px] leading-relaxed whitespace-pre-wrap"
+                className="bl-ch-callout text-[12.5px] leading-relaxed"
+                data-clamped={isRequirementClamped ? 'true' : 'false'}
                 data-chronicle-selectable="true"
                 data-testid="chronicle-drawer-requirement-text"
               >
-                {reqMeta?.userPrompt?.trim() || node.requirementOrigin}
+                <div className="bl-ch-callout-text whitespace-pre-wrap">{fullRequirementText}</div>
               </div>
             </section>
 
@@ -600,6 +654,18 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
             <div className="mt-2" data-testid="chronicle-tech-details-panel">
               {node.sha ? (
                 <div className="bl-ch-coord-card">
+                  {showRawTitle && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-raw-title" title={node.rawTitle}>
+                      <span className="bl-ch-coord-label">原始标题</span>
+                      <span className="mono text-[11.5px] break-all text-right">{node.rawTitle}</span>
+                    </div>
+                  )}
+                  {reqMeta?.sessionTitle && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-drawer-session-title">
+                      <span className="bl-ch-coord-label">来源会话</span>
+                      <span className="mono text-[11.5px] break-all text-right">{reqMeta.sessionTitle}</span>
+                    </div>
+                  )}
                   <div className="bl-ch-coord-row">
                     <span className="bl-ch-coord-label">分叉基线</span>
                     <span className="mono text-[11.5px] break-all">
@@ -619,7 +685,7 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                     </div>
                   )}
                   {reqMeta && reqMeta.linkedRefs.length > 0 && (
-                    <div className="bl-ch-coord-row">
+                    <div className="bl-ch-coord-row" data-testid="chronicle-drawer-linked-refs">
                       <span className="bl-ch-coord-label">关联分支</span>
                       <span className="mono text-[11.5px] break-all text-right">
                         {reqMeta.linkedRefs.join(' · ')}
@@ -666,6 +732,18 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                   className="bl-ch-coord-card text-[12px]"
                   data-testid="chronicle-live-branch-coord"
                 >
+                  {showRawTitle && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-raw-title" title={node.rawTitle}>
+                      <span className="bl-ch-coord-label">原始标题</span>
+                      <span className="mono text-[11.5px] break-all text-right">{node.rawTitle}</span>
+                    </div>
+                  )}
+                  {reqMeta?.sessionTitle && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-drawer-session-title">
+                      <span className="bl-ch-coord-label">来源会话</span>
+                      <span className="mono text-[11.5px] break-all text-right">{reqMeta.sessionTitle}</span>
+                    </div>
+                  )}
                   <div className="bl-ch-coord-row">
                     <span className="bl-ch-coord-label">关联分支</span>
                     <span className="mono text-[11.5px] break-all">
@@ -684,8 +762,8 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                       {effectiveComparePair?.baseRef || node.parentRef || baseBranch}
                     </span>
                   </div>
-                  {reqMeta && reqMeta.linkedRefs.length > 1 && (
-                    <div className="bl-ch-coord-row">
+                  {reqMeta && reqMeta.linkedRefs.length > 0 && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-drawer-linked-refs">
                       <span className="bl-ch-coord-label">全部关联分支</span>
                       <span className="mono text-[11.5px] break-all text-right">
                         {reqMeta.linkedRefs.join(' · ')}
@@ -698,6 +776,18 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                 </div>
               ) : (
                 <div className="bl-ch-coord-card text-[12px]" style={{ color: 'var(--muted)' }}>
+                  {showRawTitle && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-raw-title" title={node.rawTitle}>
+                      <span className="bl-ch-coord-label">原始标题</span>
+                      <span className="mono text-[11.5px] break-all text-right">{node.rawTitle}</span>
+                    </div>
+                  )}
+                  {reqMeta?.sessionTitle && (
+                    <div className="bl-ch-coord-row" data-testid="chronicle-drawer-session-title">
+                      <span className="bl-ch-coord-label">来源会话</span>
+                      <span className="mono text-[11.5px] break-all text-right">{reqMeta.sessionTitle}</span>
+                    </div>
+                  )}
                   <div className="font-medium" style={{ color: 'var(--ink)' }}>
                     历史分支与提交已不可用
                   </div>
@@ -705,7 +795,11 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                     原分支：{node.ref} · 基准：{node.parentRef}
                   </div>
                   {reqMeta && reqMeta.linkedRefs.length > 0 && (
-                    <div className="mono text-[11px] mt-1" style={{ color: 'var(--faint)' }}>
+                    <div
+                      className="mono text-[11px] mt-1"
+                      style={{ color: 'var(--faint)' }}
+                      data-testid="chronicle-drawer-linked-refs"
+                    >
                       关联分支：{reqMeta.linkedRefs.join(' · ')}
                       {reqMeta.linkedCommitCount > 0 ? ` · 关联 ${reqMeta.linkedCommitCount} 提交` : ''}
                     </div>
@@ -909,9 +1003,9 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
             data-testid="chronicle-fork-task-btn"
             onClick={() => launchNodeTask('fork')}
             className="bl-pill-action bl-ch-foot-btn"
-            title="从此节点 fork 新分支"
+            title="从此节点创建新分支继续开发"
           >
-            Fork
+            创建分支
           </button>
           {effectiveComparePair && (
             <button

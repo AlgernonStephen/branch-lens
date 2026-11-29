@@ -208,6 +208,7 @@ export interface ChronicleCanvasContentProps {
   viewportRef: RefObject<HTMLDivElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
   svgWorldGroupRef: RefObject<SVGGElement | null>;
+  stickyRailRef: RefObject<HTMLDivElement | null>;
   cameraRef: RefObject<CameraState>;
   viewportSizeRef: RefObject<ViewportSize>;
   suppressClickRef: RefObject<boolean>;
@@ -252,6 +253,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
     viewportRef,
     stageRef,
     svgWorldGroupRef,
+    stickyRailRef,
     cameraRef,
     viewportSizeRef,
     suppressClickRef,
@@ -723,6 +725,28 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
               />
             );
           })}
+        </div>
+
+        {/* REQ-026：视口左侧粘性轨道标签（由 useCanvasCamera 在 pan/zoom 帧同帧直写 translate3d，零 React 重渲染） */}
+        <div
+          ref={stickyRailRef}
+          className="bl-ch-sticky-lane-rail"
+          data-testid="chronicle-sticky-lane-rail"
+          data-visible="false"
+          aria-hidden="true"
+        >
+          {layout.laneLabels.map((label, idx) => (
+            <div
+              key={`${idx}:${label}`}
+              className="bl-ch-sticky-lane-pill"
+              data-lane-index={idx}
+              data-trunk={layout.hasTrunkLane && idx === 0 ? 'true' : 'false'}
+              data-in-bounds="true"
+            >
+              <span className="bl-ch-lane-dot" />
+              <span className="truncate">{label}</span>
+            </div>
+          ))}
         </div>
       </>
     );

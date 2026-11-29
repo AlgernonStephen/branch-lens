@@ -116,6 +116,49 @@ export function formatOriginBadgeText(origin: ChronicleNodeOrigin): string {
   return `${prefix}${base}${suffix}`;
 }
 
+/**
+ * Strip raw Markdown formatting noise for compact 2-line canvas card previews.
+ * Strictly for card preview text — never applied to full raw prompts in the detail drawer.
+ */
+export function sanitizeChroniclePreviewText(text: string): string {
+  if (!text) return '';
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const cleanedLines = normalized
+    .split('\n')
+    .map((line) => {
+      let s = line.trim();
+      if (!s) return '';
+      if (/^```[\w-]*$/.test(s)) return '';
+      let prev = '';
+      while (s !== prev) {
+        prev = s;
+        s = s
+          .replace(/^>+\s*/, '')
+          .replace(/^#{1,6}\s+/, '')
+          .replace(/^[-*+]\s+/, '');
+      }
+      return s;
+    })
+    .filter(Boolean);
+
+  let out = cleanedLines.join(' ');
+  out = out.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1');
+  out = out.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  out = out.replace(/`+([^`]+)`+/g, '$1');
+  out = out.replace(/\*\*((?:(?!\*\*).)+)\*\*/g, '$1');
+  out = out.replace(/__((?:(?!__).)+)__/g, '$1');
+  out = out.replace(/~~((?:(?!~~).)+)~~/g, '$1');
+  out = out.replace(
+    /(^|[\s([{"'「（])\*([^*\s][^*]*?)\*(?=[\s)\]}",.!?;:，。！？；：」）、]|$)/g,
+    '$1$2',
+  );
+  out = out.replace(
+    /(^|[\s([{"'「（])_([^_\s][^_]*?)_(?=[\s)\]}",.!?;:，。！？；：」）、]|$)/g,
+    '$1$2',
+  );
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 export function formatChronicleDate(iso?: string): string {
   if (!iso) return '';
   const ts = Date.parse(iso);

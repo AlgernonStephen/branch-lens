@@ -661,8 +661,12 @@
   user-select: none;
   contain: layout style paint;
   isolation: isolate;
-  background-image: radial-gradient(color-mix(in srgb, var(--ink) 10%, transparent) 1px, transparent 1px);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 6.5%, transparent) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+
+[data-theme="dark"] .bl-ch-canvas-viewport {
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 8.5%, transparent) 1px, transparent 1px);
 }
 
 .bl-ch-canvas-viewport:focus-visible {
@@ -700,7 +704,7 @@
 
 /* 交互期间禁用卡面/胶囊/边过渡，避免逐帧触发 CSS transition 重绘 */
 .bl-ch-canvas-viewport.is-interacting
-  :is(.bl-ch-node-card, .bl-ch-trunk-segment-pill, .bl-ch-svg-edge-group, .bl-ch-svg-edge) {
+  :is(.bl-ch-node-card, .bl-ch-trunk-segment-pill, .bl-ch-svg-edge-group, .bl-ch-svg-edge, .bl-ch-sticky-lane-pill) {
   transition: none !important;
 }
 
@@ -710,6 +714,88 @@
   top: 0;
   pointer-events: none;
   z-index: 3;
+  transition: opacity 0.14s ease;
+}
+
+.bl-ch-canvas-viewport[data-sticky-rail="true"] .bl-ch-lane-rail {
+  opacity: 0;
+}
+
+/* REQ-026：视口左侧粘性轨道标签（pointer-events: none，由 useCanvasCamera 同帧直写 translate3d） */
+.bl-ch-sticky-lane-rail {
+  position: absolute;
+  left: 12px;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease, visibility 0.14s ease;
+}
+
+.bl-ch-sticky-lane-rail[data-visible="true"] {
+  opacity: 1;
+  visibility: visible;
+}
+
+.bl-ch-sticky-lane-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: 118px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--muted);
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.14);
+  white-space: nowrap;
+  pointer-events: none;
+  will-change: transform;
+  transition: opacity 0.12s ease;
+}
+
+.bl-ch-sticky-lane-pill[data-trunk="true"] {
+  color: var(--ink);
+  border-color: var(--hair-strong);
+  font-weight: 640;
+}
+
+.bl-ch-sticky-lane-pill[data-trunk="true"] .bl-ch-lane-dot {
+  background: var(--accent);
+}
+
+.bl-ch-sticky-lane-pill[data-in-bounds="false"] {
+  opacity: 0;
+}
+
+[data-style="glass"] .bl-ch-sticky-lane-pill {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(145, 164, 188, 0.34);
+  box-shadow:
+    0 2px 10px -3px rgba(35, 52, 78, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-sticky-lane-pill {
+  background: rgba(28, 34, 46, 0.84);
+  border-color: rgba(188, 210, 243, 0.22);
+  box-shadow:
+    0 3px 12px -4px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-sticky-lane-pill[data-trunk="true"] {
+  border-color: rgba(188, 210, 243, 0.36);
 }
 
 .bl-ch-lane-label {
@@ -850,23 +936,37 @@
 
 .bl-ch-svg-lane-guide {
   stroke: var(--hair);
+  stroke-opacity: 0.65;
   stroke-width: 1;
   stroke-dasharray: 3 5;
 }
 
 .bl-ch-svg-lane-guide[data-trunk="true"] {
   stroke: var(--hair-strong);
-  stroke-width: 1.5;
+  stroke-opacity: 0.68;
+  stroke-width: 1.4;
   stroke-dasharray: none;
 }
 
-/* REQ-016：前置/尾置主干折叠胶囊虚线主干引导线 */
+[data-theme="dark"] .bl-ch-svg-lane-guide {
+  stroke-opacity: 0.78;
+}
+
+[data-theme="dark"] .bl-ch-svg-lane-guide[data-trunk="true"] {
+  stroke-opacity: 0.84;
+}
+
+/* REQ-016 / REQ-026：前置/尾置主干折叠胶囊虚线主干引导线 */
 .bl-ch-svg-trunk-guide {
   stroke: var(--ink);
-  stroke-opacity: 0.42;
+  stroke-opacity: 0.32;
   stroke-width: 2;
   stroke-dasharray: 5 5;
   stroke-linecap: round;
+}
+
+[data-theme="dark"] .bl-ch-svg-trunk-guide {
+  stroke-opacity: 0.44;
 }
 
 .bl-ch-svg-edge-group {
@@ -879,31 +979,41 @@
 
 .bl-ch-svg-edge {
   stroke: var(--faint);
-  stroke-width: 2;
-  transition: stroke 0.18s ease, stroke-width 0.18s ease;
+  stroke-opacity: 0.58;
+  stroke-width: 1.75;
+  transition: stroke 0.18s ease, stroke-opacity 0.18s ease, stroke-width 0.18s ease;
+}
+
+[data-theme="dark"] .bl-ch-svg-edge {
+  stroke-opacity: 0.72;
 }
 
 .bl-ch-svg-edge-group[data-edge-kind="trunk"] .bl-ch-svg-edge {
   stroke: var(--ink);
-  stroke-opacity: 0.52;
-  stroke-width: 2.5;
+  stroke-opacity: 0.36;
+  stroke-width: 2.2;
+}
+
+[data-theme="dark"] .bl-ch-svg-edge-group[data-edge-kind="trunk"] .bl-ch-svg-edge {
+  stroke-opacity: 0.48;
 }
 
 .bl-ch-svg-edge-group[data-edge-kind="merge"] .bl-ch-svg-edge {
   stroke: var(--accent);
+  stroke-opacity: 0.78;
   stroke-dasharray: 6 4;
   stroke-width: 2;
 }
 
 .bl-ch-svg-edge-group[data-spanning="true"] .bl-ch-svg-edge {
   stroke-dasharray: 5 5;
-  stroke-opacity: 0.72;
+  stroke-opacity: 0.62;
 }
 
 .bl-ch-svg-edge-group[data-highlighted="true"] .bl-ch-svg-edge {
   stroke: var(--accent);
   stroke-opacity: 1;
-  stroke-width: 3;
+  stroke-width: 2.8;
 }
 
 /* 主干里程碑折叠段胶囊 */
@@ -935,12 +1045,14 @@
 .bl-ch-svg-anchor {
   fill: var(--bg);
   stroke: var(--ink);
-  stroke-width: 1.8;
+  stroke-opacity: 0.65;
+  stroke-width: 1.7;
 }
 
 .bl-ch-svg-anchor-merge,
 .bl-ch-svg-edge-group[data-highlighted="true"] .bl-ch-svg-anchor {
   stroke: var(--accent);
+  stroke-opacity: 1;
 }
 
 /* 节点卡片（外层保留焦点环/阴影/拖卡位移，内层独立 contain: layout style paint） */
@@ -962,7 +1074,7 @@
 .bl-ch-node-card-inner {
   width: 100%;
   height: 100%;
-  padding: 10px 12px;
+  padding: 11px 13px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1083,7 +1195,7 @@
   border: 1px solid var(--hair);
   background: transparent;
   color: var(--muted);
-  opacity: 0.42;
+  opacity: 0.34;
   cursor: pointer;
   transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
 }
@@ -1117,20 +1229,20 @@
   border-width: 1.5px;
 }
 
-/* REQ-014 轻量化光学玻璃材质：1px 顶部高光渐变 + 145deg 光学渐变 + 单层轻阴影，零实时 backdrop-filter */
+/* REQ-014 / REQ-026 轻量化光学玻璃材质：适度提升卡面不透明度让底纹与穿越线不抢戏，零实时 backdrop-filter */
 [data-style="glass"] .bl-ch-stage {
-  --ch-face-top: rgb(255 255 255 / 94%);
-  --ch-face-bottom: rgb(229 238 249 / 80%);
-  --ch-rim: rgb(255 255 255 / 96%);
-  --ch-outline: rgb(145 164 188 / 42%);
-  --ch-shadow: 0 3px 10px -4px rgb(35 52 78 / 23%);
-  --ch-shadow-hover: 0 6px 16px -6px rgb(35 52 78 / 28%);
+  --ch-face-top: rgb(255 255 255 / 98%);
+  --ch-face-bottom: rgb(238 244 252 / 93%);
+  --ch-rim: rgb(255 255 255 / 98%);
+  --ch-outline: rgb(145 164 188 / 38%);
+  --ch-shadow: 0 3px 10px -4px rgb(35 52 78 / 18%);
+  --ch-shadow-hover: 0 6px 16px -6px rgb(35 52 78 / 25%);
   --ch-shadow-selected: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-ch-stage {
-  --ch-face-top: rgb(53 61 79 / 96%);
-  --ch-face-bottom: rgb(27 32 44 / 88%);
+  --ch-face-top: rgb(53 61 79 / 97%);
+  --ch-face-bottom: rgb(27 32 44 / 93%);
   --ch-rim: rgb(220 235 255 / 32%);
   --ch-outline: rgb(188 210 243 / 24%);
   --ch-shadow: 0 4px 12px -5px rgb(0 0 0 / 55%);
@@ -1183,22 +1295,114 @@
   border-radius: 999px;
 }
 
+/* REQ-026：卡片去胶囊降噪（轻元信息行 + 极简色点状态 + 清晰主标题 + 无框正文前缀） */
+.bl-ch-card-row1 {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.bl-ch-card-meta-line {
+  color: var(--muted);
+}
+
+.bl-ch-card-turn {
+  font-weight: 640;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.bl-ch-card-origin {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.bl-ch-meta-sep {
+  margin: 0 4px;
+  opacity: 0.45;
+  user-select: none;
+}
+
+.bl-ch-stale-chip {
+  padding: 0 5px;
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.bl-ch-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.bl-ch-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--faint);
+}
+
+.bl-ch-status-inline[data-tone="merged"] .bl-ch-status-dot {
+  background: var(--diff-add-ink);
+}
+
+.bl-ch-status-inline[data-tone="active"] .bl-ch-status-dot {
+  background: var(--accent);
+}
+
+.bl-ch-status-inline[data-tone="trunk"] .bl-ch-status-dot {
+  background: color-mix(in srgb, var(--ink) 62%, transparent);
+}
+
+.bl-ch-status-inline[data-tone="working"] .bl-ch-status-dot {
+  background: #d97706;
+}
+
+.bl-ch-status-inline[data-tone="working"] {
+  color: #b45309;
+}
+
+[data-theme="dark"] .bl-ch-status-inline[data-tone="working"] .bl-ch-status-dot {
+  background: #fbbf24;
+}
+
+[data-theme="dark"] .bl-ch-status-inline[data-tone="working"] {
+  color: #fbbf24;
+}
+
+.bl-ch-status-inline[data-tone="archived"] {
+  color: var(--faint);
+}
+
+.bl-ch-card-foot-meta {
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 .bl-ch-node-title {
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.3;
+  font-size: 13.5px;
+  font-weight: 640;
+  line-height: 1.32;
   color: var(--ink);
 }
 
 .bl-ch-node-ref {
   font-size: 10.5px;
+  line-height: 1.35;
   color: var(--faint);
-  margin-top: 1px;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 .bl-ch-node-origin {
-  font-size: 11.5px;
-  line-height: 1.42;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--muted);
   text-align: left;
   display: -webkit-box;
@@ -1206,8 +1410,18 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   flex-shrink: 0;
-  max-height: 33px;
+  max-height: 35px;
   width: 100%;
+}
+
+.bl-ch-origin-prefix-inline {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--faint);
+}
+
+.bl-ch-origin-prefix-inline[data-tone="ai"] {
+  color: color-mix(in srgb, var(--accent) 72%, var(--muted));
 }
 
 .bl-ch-origin-prefix {
@@ -1402,6 +1616,18 @@
   color: var(--faint);
   border-color: var(--hair);
   font-weight: 500;
+}
+
+.bl-ch-impact.bl-ch-impact-plain {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 /* 底部画布图例与缩放控制条 */
@@ -1764,13 +1990,54 @@
 }
 
 .bl-ch-drawer-head {
-  padding: 16px 18px 14px;
+  padding: 13px 16px 11px;
   border-bottom: 1px solid var(--hair);
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   flex-shrink: 0;
+}
+
+.bl-ch-drawer-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  margin-bottom: 5px;
+  overflow: hidden;
+}
+
+.bl-ch-drawer-turn {
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.bl-ch-drawer-origin {
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.bl-ch-drawer-title {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.bl-ch-drawer-submeta {
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--faint);
 }
 
 .bl-ch-drawer-body {
@@ -1912,10 +2179,38 @@
 }
 
 .bl-ch-callout {
-  padding: 10px 12px;
-  border-left: 2.5px solid var(--accent);
-  background: var(--accent-soft);
+  padding: 9px 12px;
+  border: 1px solid var(--hair);
+  border-left: 2px solid var(--hair-strong);
+  background: var(--surface);
   color: var(--ink);
+}
+
+.bl-ch-callout-text {
+  word-break: break-word;
+}
+
+.bl-ch-callout[data-clamped="true"] .bl-ch-callout-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.bl-ch-req-expand-btn {
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bl-ch-req-expand-btn:hover {
+  text-decoration: underline;
 }
 
 .bl-ch-callout[data-tone="muted"] {
@@ -1926,6 +2221,15 @@
 
 [data-style="glass"] .bl-ch-callout {
   border-radius: 10px;
+  background: rgba(15, 23, 42, 0.032);
+  border-color: rgba(15, 23, 42, 0.07);
+  border-left-color: rgba(15, 23, 42, 0.22);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-callout {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.09);
+  border-left-color: rgba(188, 210, 243, 0.3);
 }
 
 [data-style="glass"] .bl-ch-callout[data-tone="muted"] {

@@ -383,9 +383,11 @@ describe('REQ-015-WEB + REQ-017-WEB 三粒度切换、卡片人话展示、抽�
     });
     await flush();
 
-    // Branch granularity card metadata
+    // Branch granularity card metadata (REQ-026 merged single-line git coord + commit count)
     const milestoneCard = container.querySelector('[data-chronicle-node-id="trunk:ms-1"]') as HTMLElement;
-    expect(milestoneCard.textContent).toContain('8 次提交');
+    expect(milestoneCard.querySelector('[data-testid="chronicle-branch-commits"]')?.textContent).toBe(
+      '8 提交',
+    );
     expect(milestoneCard.textContent).toContain('含 6 历史提交');
 
     // Switch to requirement granularity
@@ -399,7 +401,7 @@ describe('REQ-015-WEB + REQ-017-WEB 三粒度切换、卡片人话展示、抽�
     const gitCard = container.querySelector('[data-chronicle-node-id="req:3"]') as HTMLElement;
     expect(dshCard.textContent).toContain('#1');
     expect(dshCard.textContent).toContain('✦ DSH 对话');
-    expect(dshCard.textContent).toContain('关联 4 提交');
+    expect(dshCard.querySelector('[data-testid="chronicle-req-commits"]')?.textContent).toBe('4 提交');
     expect(codexCard.textContent).toContain('#2');
     expect(codexCard.textContent).toContain('✦ Codex 对话');
     expect(gitCard.textContent).toContain('#3');
@@ -407,7 +409,7 @@ describe('REQ-015-WEB + REQ-017-WEB 三粒度切换、卡片人话展示、抽�
     // Pure Git-inferred requirement node MUST NOT display '原始需求尚未记录'
     expect(gitCard.textContent).not.toContain('原始需求尚未记录');
 
-    // Open drawer for DSH turn #1 -> full userPrompt, outcomeSummary, sessionTitle, linkedRefs
+    // Open drawer for DSH turn #1 -> full userPrompt & outcomeSummary upfront; sessionTitle & linkedRefs inside tech panel (REQ-026)
     await act(async () => {
       dshCard.click();
     });
@@ -416,13 +418,19 @@ describe('REQ-015-WEB + REQ-017-WEB 三粒度切换、卡片人话展示、抽�
     const drawer = container.querySelector('[data-testid="chronicle-detail-drawer"]') as HTMLElement;
     expect(drawer).not.toBeNull();
     expect(drawer.querySelector('[data-testid="chronicle-drawer-turn-badge"]')?.textContent).toBe('#1');
-    expect(drawer.querySelector('[data-testid="chronicle-drawer-session-title"]')?.textContent).toContain(
-      'BranchLens 演进规划会话',
-    );
     expect(drawer.querySelector('[data-testid="chronicle-drawer-requirement-text"]')?.textContent).toContain(
       '请把 DSH 对话中的需求轮次也汇总进开发历程',
     );
     expect(drawer.textContent).toContain('已完成 DSH 对话轮次提取');
+    expect(drawer.querySelector('[data-testid="chronicle-drawer-session-title"]')).toBeNull();
+    expect(drawer.querySelector('[data-testid="chronicle-drawer-linked-refs"]')).toBeNull();
+
+    await act(async () => {
+      (drawer.querySelector('[data-testid="chronicle-tech-details-toggle"]') as HTMLButtonElement).click();
+    });
+    expect(drawer.querySelector('[data-testid="chronicle-drawer-session-title"]')?.textContent).toContain(
+      'BranchLens 演进规划会话',
+    );
     expect(drawer.querySelector('[data-testid="chronicle-drawer-linked-refs"]')?.textContent).toContain(
       'feat/dsh-sync',
     );
@@ -447,13 +455,17 @@ describe('REQ-015-WEB + REQ-017-WEB 三粒度切换、卡片人话展示、抽�
     expect(gitCard.textContent).toContain('改动');
     expect(gitCard.textContent).toContain('消除拖拽和平移时的卡顿掉帧');
 
-    // Open drawer on pure Git card -> rawTitle traceability + calm honest hint + task launch uses summary
+    // Open drawer on pure Git card -> rawTitle traceability inside tech details (REQ-026) + calm honest hint + task launch uses summary
     await act(async () => {
       gitCard.click();
     });
     await flush();
 
     const drawer = container.querySelector('[data-testid="chronicle-detail-drawer"]') as HTMLElement;
+    expect(drawer.querySelector('[data-testid="chronicle-raw-title"]')).toBeNull();
+    await act(async () => {
+      (drawer.querySelector('[data-testid="chronicle-tech-details-toggle"]') as HTMLButtonElement).click();
+    });
     expect(drawer.querySelector('[data-testid="chronicle-raw-title"]')?.textContent).toContain(
       'feat(chronicle): ref-driven camera & viewport svg',
     );
