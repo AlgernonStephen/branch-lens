@@ -134,8 +134,9 @@ test('测试路由层的状态、工作区校验、真实路径去重和切换�
         }
     });
     const upstream = t.mock.method(globalThis, 'fetch', async (url, options) => {
-        assert.equal(url, 'http://127.0.0.1:4950/api/repo/select');
         assert.equal(options.method, 'POST');
+        if (url === 'http://127.0.0.1:4950/api/repo/dsh-context') return new Response(null, { status: 404 });
+        assert.equal(url, 'http://127.0.0.1:4950/api/repo/select');
         const { repoPath } = JSON.parse(options.body);
         if (repoPath === plain) return Response.json({}, { status: 400 });
         assert.equal(repoPath, git);
@@ -159,11 +160,52 @@ test('测试路由层的状态、工作区校验、真实路径去重和切换�
     assert.deepEqual((await sync(alias, { 'sec-fetch-site': 'same-origin', origin: `http://${host}` })).body,
         { ok: true, switched: true, activeRepoPath: git });
     assert.deepEqual((await sync(git, { 'sec-fetch-site': 'none' })).body, { ok: true, switched: false, activeRepoPath: git });
-    assert.equal(upstream.mock.callCount(), 2);
+    assert.deepEqual(upstream.mock.calls.map(call => new URL(call.arguments[0]).pathname), [
+        '/api/repo/dsh-context', '/api/repo/select',
+        '/api/repo/dsh-context', '/api/repo/select',
+        '/api/repo/dsh-context'
+    ]);
     offline = true;
     const down = await status();
     assert.equal(down.code, 503);
     assert.deepEqual(down.body, { ok: false, error: '枝镜服务暂不可用：服务未运行' });
+});
+
+test('新版同步接口优先转发完整上下文和非 Git 状态，支持仅更新会话，只有 404 会退回选仓', async t => {
+    const { plain, git, alias } = await workspaces(t);
+    const runtime = { async connect() { return { ...health, activeRepoPath: git }; } };
+    const connect = t.mock.method(runtime, 'connect');
+    const { dispatch } = mountRoutes(() => hostPort, runtime);
+    const context = { cwd: plain, sessionId: 's-1', sessionTitle: '执行任务', workspaceId: 'w-1', workspaceTitle: '默认工作区' };
+    const reply = { ok: true, isGitRepo: false, hasGitCommits: false, tree: { repoPath: plain, branches: [] } };
+    let status = 200;
+    const upstream = t.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url, 'http://127.0.0.1:4950/api/repo/dsh-context');
+        assert.equal(options.method, 'POST');
+        return Response.json(status === 200 ? reply : { error: '目录无效' }, { status });
+    });
+    const sync = payload => dispatchMock(dispatch, '/branch-lens/dsh/sync-repo', {
+        method: 'POST', headers: { origin: `http://${host}` }, body: JSON.stringify(payload)
+    });
+    for (const invalid of [null, [], { cwd: '../relative', repoPath: git }, { cwd: `${plain}\0` },
+        { cwd: '/' + 'x'.repeat(4096) }, { sessionId: 12 }]) {
+        assert.equal((await sync(invalid)).code, 400);
+    }
+    assert.equal(connect.mock.callCount(), 0);
+    assert.equal(upstream.mock.callCount(), 0);
+    assert.deepEqual((await sync({ ...context, repoPath: git })).body, reply);
+    assert.deepEqual(JSON.parse(upstream.mock.calls.at(-1).arguments[1].body), context);
+    await sync({ repoPath: alias });
+    assert.deepEqual(JSON.parse(upstream.mock.calls.at(-1).arguments[1].body), { cwd: git });
+    await sync({ sessionId: 's-2', sessionTitle: '继续执行' });
+    assert.deepEqual(JSON.parse(upstream.mock.calls.at(-1).arguments[1].body), { sessionId: 's-2', sessionTitle: '继续执行' });
+    status = 400;
+    const rejected = await sync(context);
+    assert.equal(rejected.code, 400);
+    assert.deepEqual(rejected.body, { error: '目录无效' });
+    status = 404;
+    assert.deepEqual((await sync({ sessionId: 's-3' })).body, { ok: true, switched: false, activeRepoPath: git });
+    assert.equal(upstream.mock.callCount(), 5);
 });
 
 async function listen(t, server) {
@@ -239,6 +281,12 @@ test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回�
             assert.equal(req.headers['sec-fetch-site'], undefined);
             res.writeHead(201, { 'Content-Type': 'application/json', 'X-Trace': 'upstream' });
             res.end(JSON.stringify({ method: req.method, type: req.headers['content-type'], body: await text(req) }));
+        } else if (req.url === '/api/repo/dsh-context') {
+            const { cwd, sessionId } = JSON.parse(await text(req));
+            if (sessionId) {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: true, isGitRepo: false, hasGitCommits: false, tree: { repoPath: cwd, branches: [] } }));
+            } else res.writeHead(404).end();
         } else if (req.url === '/api/repo/select') {
             assert.equal(req.method, 'POST');
             const { repoPath } = JSON.parse(await text(req));
@@ -302,14 +350,18 @@ test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回�
     assert.deepEqual(JSON.parse(await text(traversal)), blocked);
 
     const { plain, git } = await workspaces(t);
-    const sync = repoPath => incoming(proxyPort, '/branch-lens/dsh/sync-repo', {
+    const sync = payload => incoming(proxyPort, '/branch-lens/dsh/sync-repo', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
-        body: JSON.stringify({ repoPath })
+        body: JSON.stringify(payload)
     });
-    const skipped = await sync(plain);
+    const nonGit = await sync({ cwd: plain, sessionId: 'session-1' });
+    assert.equal(nonGit.statusCode, 200);
+    assert.deepEqual(JSON.parse(await text(nonGit)),
+        { ok: true, isGitRepo: false, hasGitCommits: false, tree: { repoPath: plain, branches: [] } });
+    const skipped = await sync({ repoPath: plain });
     assert.equal(skipped.statusCode, 200);
     assert.deepEqual(JSON.parse(await text(skipped)), { ok: false, skipped: true, reason: 'not-git-repo', activeRepoPath: '/previous' });
-    const switched = await sync(git);
+    const switched = await sync({ repoPath: git });
     assert.equal(switched.statusCode, 200);
     assert.deepEqual(JSON.parse(await text(switched)), { ok: true, switched: true, activeRepoPath: git });
 

@@ -3,6 +3,7 @@ import { request, type IncomingHttpHeaders, type IncomingMessage, type ServerRes
 import { isIP } from 'node:net';
 import path from 'node:path';
 import type { HealthResponse, RepoTreeResponse } from 'branch-lens/launcher';
+import type { DshActiveContext } from './client/switchLayout.js';
 
 interface WebRoute {
     kind: 'exact' | 'prefix';
@@ -86,7 +87,7 @@ function json(res: ServerResponse, status: number, data: object) {
     res.end(JSON.stringify(data));
 }
 
-async function readRepoPath(req: IncomingMessage, res: ServerResponse) {
+async function readDshContext(req: IncomingMessage, res: ServerResponse): Promise<DshActiveContext | undefined> {
     const chunks: Buffer[] = [];
     let length = 0;
     for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
@@ -98,38 +99,67 @@ async function readRepoPath(req: IncomingMessage, res: ServerResponse) {
         }
         chunks.push(chunk);
     }
-    let repoPath: unknown;
+    let body: Record<string, unknown>;
     try {
-        repoPath = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.repoPath;
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch {
         json(res, 400, { error: '工作区同步请求必须为有效的 JSON' });
         return;
     }
-    if (typeof repoPath !== 'string' || repoPath.length > repoPathLimit || repoPath.includes('\0') || !path.isAbsolute(repoPath)) {
-        json(res, 400, { error: 'repoPath 必须为有效的绝对路径，且最多 4096 字符' });
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        json(res, 400, { error: '工作区同步请求必须为 JSON 对象' });
         return;
     }
-    return repoPath;
+    const context: DshActiveContext = {};
+    for (const key of ['sessionId', 'sessionTitle', 'workspaceId', 'workspaceTitle'] as const) {
+        const value = body[key];
+        if (value === undefined) continue;
+        if (typeof value !== 'string') {
+            json(res, 400, { error: `参数 ${key} 必须为字符串` });
+            return;
+        }
+        context[key] = value;
+    }
+    const cwd = body.cwd ?? body.repoPath;
+    if (cwd !== undefined) {
+        if (typeof cwd !== 'string' || cwd.length > repoPathLimit || cwd.includes('\0') || !path.isAbsolute(cwd)) {
+            json(res, 400, { error: 'cwd 或 repoPath 必须为有效的绝对路径，且最多 4096 字符' });
+            return;
+        }
+        try {
+            context.cwd = await realpath(cwd);
+        } catch {
+            json(res, 400, { error: '无法解析 DSH 工作区路径' });
+            return;
+        }
+    }
+    return context;
 }
 
-async function syncRepo(res: ServerResponse, url: string, health: HealthResponse, workspacePath: string) {
-    let repoPath: string;
+async function syncDshContext(res: ServerResponse, url: string, health: HealthResponse, context: DshActiveContext) {
+    const post = (endpoint: string, body: object) => fetch(url + endpoint, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(15000)
+    });
     try {
-        repoPath = await realpath(workspacePath);
-    } catch {
-        json(res, 400, { error: '无法解析 DSH 工作区路径' });
-        return;
-    }
-    const { activeRepoPath } = health;
-    if (repoPath === activeRepoPath) {
-        json(res, 200, { ok: true, switched: false, activeRepoPath });
-        return;
-    }
-    try {
-        const selected = await fetch(url + '/api/repo/select', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ repoPath }), redirect: 'error', signal: AbortSignal.timeout(15000)
-        });
+        const updated = await post('/api/repo/dsh-context', context);
+        if (updated.ok || updated.status === 400) {
+            json(res, updated.status, await updated.json());
+            return;
+        }
+        await updated.body?.cancel();
+        if (updated.status !== 404) {
+            json(res, 502, { ok: false, error: `枝镜同步 DSH 上下文失败（HTTP ${updated.status}）` });
+            return;
+        }
+
+        const { activeRepoPath } = health;
+        const { cwd: repoPath } = context;
+        if (!repoPath || repoPath === activeRepoPath) {
+            json(res, 200, { ok: true, switched: false, activeRepoPath });
+            return;
+        }
+        const selected = await post('/api/repo/select', { repoPath });
         if (selected.status === 400) {
             await selected.body?.cancel();
             json(res, 200, { ok: false, skipped: true, reason: 'not-git-repo', activeRepoPath });
@@ -143,7 +173,7 @@ async function syncRepo(res: ServerResponse, url: string, health: HealthResponse
         const tree: RepoTreeResponse = await selected.json();
         json(res, 200, { ok: true, switched: true, activeRepoPath: tree.repoPath });
     } catch {
-        json(res, 502, { ok: false, error: '无法连接枝镜以切换仓库' });
+        json(res, 502, { ok: false, error: '无法连接枝镜以同步 DSH 上下文' });
     }
 }
 
@@ -223,10 +253,10 @@ export function* registerWebProxy(
             json(res, 403, { error: sync ? '工作区同步仅允许同源请求' : '禁止跨站请求访问枝镜接口' });
             return;
         }
-        let repoPath: string | undefined;
+        let context: DshActiveContext | undefined;
         if (sync) {
-            repoPath = await readRepoPath(req, res);
-            if (repoPath === undefined) return;
+            context = await readDshContext(req, res);
+            if (!context) return;
         }
         let health: HealthResponse;
         try {
@@ -239,7 +269,7 @@ export function* registerWebProxy(
         const { port, activeRepoPath, version } = health;
         const url = `http://127.0.0.1:${port}`;
         if (status) json(res, 200, { ok: true, port, url, activeRepoPath, version });
-        else if (repoPath !== undefined) await syncRepo(res, url, health, repoPath);
+        else if (context) await syncDshContext(res, url, health, context);
         else proxy(req, res, port, rest + search, write);
     };
 

@@ -1,7 +1,10 @@
 import {
-    clampSwitchPosition, clearSwitchPosition, computeAvoidancePosition, extractActiveWorkspacePath,
-    formatShortcutHint, isSwitchStyle, readSwitchPosition, readSwitchStyle, writeSwitchPosition, writeSwitchStyle,
-    type Position, type SessionsSnapshot, type SwitchStyle, type WorkspacesSnapshot
+    clampSwitchPosition, clearSplitRatio, clearSwitchPosition, computeAvoidancePosition, computeSplitWidth,
+    DEFAULT_SPLIT_RATIO, extractActiveDshContext, formatShortcutHint, isSwitchStyle,
+    readLayoutMode, readSplitRatio, readSwitchPosition, readSwitchStyle,
+    writeLayoutMode, writeSplitRatio, writeSwitchPosition, writeSwitchStyle,
+    type DshActiveContext, type Position, type SessionsSnapshot, type SwitchStyle,
+    type WorkbenchLayoutMode, type WorkspacesSnapshot
 } from './switchLayout.js';
 
 interface SnapshotList<T> {
@@ -19,19 +22,27 @@ const synapseOverlay = '.dsh-synapse-overlay';
 const visibleSynapseOverlay = `${synapseOverlay}:not([hidden])`;
 const disposeEvent = 'bl-dsh-dispose';
 const dragThreshold = 8;
+const splitAttribute = 'data-bl-dsh-split';
+const splitWidthProperty = '--bl-dsh-split-width';
 const branchSvg = '<svg class="bl-dsh-branch-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><path d="M4 5.6v4.8M12 5.6c0 3-4 2.2-8 4.8"/></svg>';
 const styleText = `
+    html[data-bl-dsh-split="true"] body > :not(.bl-dsh-host, .bl-dsh-switch, .bl-dsh-menu, .dsh-synapse-host, .dsh-synapse-switch, .dsh-synapse-overlay, script, style) {
+        width:calc(100% - var(--bl-dsh-split-width, 62%)) !important;
+        max-width:calc(100% - var(--bl-dsh-split-width, 62%)) !important;
+        box-sizing:border-box !important;
+    }
     .bl-dsh-switch {
         position:fixed; z-index:205;
         top:calc(var(--dsh-frame-chrome-top,var(--dsh-frame-top-clearance,0px)) + 12px);
         left:50%; transform:translateX(-50%); -webkit-app-region:no-drag;
-        user-select:none;
+        display:flex; align-items:center; gap:6px; user-select:none;
     }
-    .bl-dsh-switch button, .bl-dsh-menu button {
+    .bl-dsh-switch button, .bl-dsh-menu button, .bl-dsh-layout-btn {
         box-sizing:border-box; font:600 12px system-ui,-apple-system,sans-serif;
         white-space:nowrap; cursor:pointer; -webkit-app-region:no-drag;
     }
-    .bl-dsh-switch button:focus-visible, .bl-dsh-menu button:focus-visible {
+    .bl-dsh-switch button:focus-visible, .bl-dsh-menu button:focus-visible,
+    .bl-dsh-layout-btn:focus-visible, .bl-dsh-splitter:focus-visible {
         outline:2px solid #3b82f6; outline-offset:2px;
     }
     .bl-dsh-compact-btn {
@@ -123,12 +134,46 @@ const styleText = `
     body[data-ds-dark-theme] .bl-dsh-menu [data-check] { color:#93c5fd; }
     .bl-dsh-overlay {
         position:fixed; z-index:105;
+        display:flex; flex-direction:column; box-sizing:border-box;
+        width:100%;
         inset:var(--dsh-frame-chrome-top,var(--dsh-frame-top-clearance,0px)) 0 0;
         background:#f5f7fa; -webkit-app-region:no-drag;
     }
+    .bl-dsh-overlay[data-layout="split"] {
+        left:auto; width:var(--bl-dsh-split-width);
+        border-left:1px solid rgba(15,23,42,.10); box-shadow:-8px 0 28px rgba(15,23,42,.08);
+    }
     .bl-dsh-overlay[hidden] { display:none; }
-    .bl-dsh-overlay iframe { display:block; width:100%; height:100%; border:0; -webkit-app-region:no-drag; }
+    .bl-dsh-overlay iframe { display:block; flex:1; width:100%; min-height:0; border:0; -webkit-app-region:no-drag; }
+    .bl-dsh-overlay[data-resizing="true"] iframe { pointer-events:none; }
+    html:has(.bl-dsh-overlay[data-resizing="true"]) body { user-select:none; }
+    .bl-dsh-layout-btn {
+        height:30px; padding:0 10px; border:1px solid rgba(15,23,42,.12); border-radius:999px;
+        background:#f8fafc; color:#334155;
+    }
+    .bl-dsh-layout-btn:hover { background:#eaf1fc; }
+    .bl-dsh-splitter {
+        position:absolute; left:-5px; top:0; bottom:0; z-index:1;
+        display:none; width:8px; cursor:col-resize; touch-action:none; user-select:none; -webkit-app-region:no-drag;
+        align-items:center; justify-content:center;
+    }
+    .bl-dsh-overlay[data-layout="split"] .bl-dsh-splitter { display:flex; }
+    .bl-dsh-splitter::after {
+        content:''; width:3px; height:40px; border-radius:999px; background:#94a3b8;
+        opacity:.65; transition:opacity 160ms, background 160ms;
+    }
+    .bl-dsh-splitter:is(:hover,:focus-visible)::after, .bl-dsh-overlay[data-resizing="true"] .bl-dsh-splitter::after {
+        opacity:1; background:#3b82f6;
+    }
     body[data-ds-dark-theme] .bl-dsh-overlay { background:#111827; }
+    body[data-ds-dark-theme] .bl-dsh-overlay[data-layout="split"] {
+        border-left-color:rgba(226,232,240,.16); box-shadow:-8px 0 28px rgba(0,0,0,.32);
+    }
+    body[data-ds-dark-theme] .bl-dsh-layout-btn { background:#1e293b; color:#e2e8f0; border-color:rgba(226,232,240,.18); }
+    body[data-ds-dark-theme] .bl-dsh-layout-btn:hover { background:#29374c; }
+    body[data-ds-dark-theme] .bl-dsh-splitter::after { background:#64748b; }
+    body[data-ds-dark-theme] .bl-dsh-splitter:is(:hover,:focus-visible)::after,
+    body[data-ds-dark-theme] .bl-dsh-overlay[data-resizing="true"] .bl-dsh-splitter::after { background:#93c5fd; }
     html[data-fullscreen] .bl-dsh-switch { top:12px; }
     html[data-fullscreen] .bl-dsh-overlay { top:0; }
 `;
@@ -163,14 +208,20 @@ export function mountWorkbench(ctx: WorkbenchContext) {
                 <button type="button" class="bl-dsh-seg-btn" data-view="dialog" aria-pressed="true" title="返回对话视图（${shortcutHint} / 右键切换样式与复位位置）">对话</button>
                 <button type="button" class="bl-dsh-seg-btn" data-view="branch-lens" aria-pressed="false" aria-keyshortcuts="Alt+Shift+B" title="切换枝镜工作台（${shortcutHint} / 右键切换样式与复位位置）">${branchSvg}<span>枝镜</span><span class="bl-dsh-count" hidden></span></button>
             </div>
+            <button type="button" class="bl-dsh-layout-btn" data-action="toggle-layout" aria-pressed="false" hidden>⤢ 全屏</button>
         </div>
         <div class="bl-dsh-menu" role="menu" aria-label="枝镜切换入口设置">
             <button type="button" role="menuitemradio" tabindex="-1" data-style-option="compact-badge" aria-checked="false"><span data-check aria-hidden="true">✓</span>极简单键</button>
             <button type="button" role="menuitemradio" tabindex="-1" data-style-option="recessed-segmented" aria-checked="false"><span data-check aria-hidden="true">✓</span>内凹白键（含分支角标）</button>
             <div role="separator"></div>
+            <button type="button" role="menuitemradio" tabindex="-1" data-layout-option="split" aria-checked="false"><span data-check aria-hidden="true">✓</span>默认左右分屏</button>
+            <button type="button" role="menuitemradio" tabindex="-1" data-layout-option="fullscreen" aria-checked="false"><span data-check aria-hidden="true">✓</span>全屏展示</button>
+            <div role="separator"></div>
             <button type="button" role="menuitem" tabindex="-1" data-action="reset-position">复位位置</button>
         </div>
-        <section class="bl-dsh-overlay" aria-label="枝镜工作台" hidden></section>
+        <section class="bl-dsh-overlay" aria-label="枝镜工作台" hidden>
+            <div class="bl-dsh-splitter" role="separator" aria-orientation="vertical" aria-label="拖动调整枝镜分屏宽度" title="拖动调整宽度，双击复位" tabindex="0"></div>
+        </section>
     `;
     const pill = host.querySelector<HTMLElement>('.bl-dsh-switch')!;
     pill.dataset.mountedAt = String(Date.now());
@@ -182,15 +233,20 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     const workbench = host.querySelector<HTMLButtonElement>('[data-view="branch-lens"]')!;
     const countBadge = host.querySelector<HTMLElement>('.bl-dsh-count')!;
     const overlay = host.querySelector<HTMLElement>('.bl-dsh-overlay')!;
+    const splitter = overlay.querySelector<HTMLElement>('.bl-dsh-splitter')!;
+    const pillLayout = pill.querySelector<HTMLButtonElement>('[data-action="toggle-layout"]')!;
     const menu = host.querySelector<HTMLElement>('.bl-dsh-menu')!;
     const menuItems = [...menu.querySelectorAll<HTMLButtonElement>('button')];
-    const [compactOption, recessedOption, resetOption] = menuItems;
+    const [compactOption, recessedOption, splitOption, fullscreenOption, resetOption] = menuItems;
     menu.remove();
     document.head.append(style);
     document.body.append(host);
 
     const storage = window.localStorage;
     let switchStyle = readSwitchStyle(storage);
+    let layoutMode = readLayoutMode(storage);
+    let splitRatio = readSplitRatio(storage);
+    let splitDrag: { pointer: number; x: number; startWidth: number; startRatio: number } | undefined;
     let manual = readSwitchPosition(storage);
     let drag: { pointer: number; x: number; y: number; start: Position; moved: boolean } | undefined;
     let suppressNextClick = false;
@@ -208,15 +264,16 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     }
     function arrange() {
         if (drag) return;
-        if (manual) {
-            place(clamp(manual));
-            return;
-        }
-        place(null);
+        place(manual && clamp(manual));
+        if (manual && overlay.hidden) return;
         const base = pill.getBoundingClientRect();
-        const other = document.querySelector(synapseSwitch)?.getBoundingClientRect();
+        const obstacles = [document.querySelector(synapseSwitch)]
+            .flatMap(element => {
+                const rect = element?.getBoundingClientRect();
+                return rect?.width && rect.height ? [rect] : [];
+            });
         const bounds = viewport();
-        const position = computeAvoidancePosition(base, other?.width && other.height ? other : null, bounds)
+        const position = computeAvoidancePosition(base, obstacles, bounds)
             ?? clampSwitchPosition(base, bounds, base);
         if (position.left !== Math.round(base.left) || position.top !== Math.round(base.top)) place(position);
     }
@@ -229,8 +286,8 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     }
     function commitPosition(position: Position) {
         manual = clamp(position);
-        place(manual);
         writeSwitchPosition(storage, manual);
+        arrange();
     }
 
     pill.addEventListener('pointerdown', event => {
@@ -347,6 +404,117 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         }
     }
 
+    const root = document.documentElement;
+    function setHostSplit(widthPx?: number) {
+        if (widthPx === undefined) {
+            if (!root.hasAttribute(splitAttribute) && !root.style.getPropertyValue(splitWidthProperty)) return;
+            root.removeAttribute(splitAttribute);
+            root.style.removeProperty(splitWidthProperty);
+        } else {
+            const width = `${widthPx}px`;
+            if (root.getAttribute(splitAttribute) === 'true' && root.style.getPropertyValue(splitWidthProperty) === width) return;
+            root.style.setProperty(splitWidthProperty, width);
+            root.setAttribute(splitAttribute, 'true');
+        }
+        window.dispatchEvent(new Event('resize'));
+    }
+    function syncFrameLayout() {
+        if (!overlay.hidden) frame?.contentWindow?.postMessage({
+            source: 'branch-lens-dsh', type: 'bl:layout-mode', mode: overlay.dataset.layout
+        }, window.location.origin);
+    }
+    function renderLayout() {
+        if (pillLayout.hidden !== overlay.hidden) pillLayout.hidden = overlay.hidden;
+        const viewportWidth = window.innerWidth;
+        const split = computeSplitWidth(viewportWidth, splitRatio);
+        const showSplit = !overlay.hidden && layoutMode === 'split' && split.effectiveMode === 'split';
+        if (!showSplit) finishSplitDrag(false);
+        if (overlay.hidden) {
+            delete overlay.dataset.layout;
+            setHostSplit();
+            return;
+        }
+        const mode = showSplit ? 'split' : 'fullscreen';
+        const changed = overlay.dataset.layout !== mode;
+        if (changed) {
+            overlay.dataset.layout = mode;
+            pillLayout.setAttribute('aria-pressed', String(!showSplit));
+            pillLayout.textContent = showSplit ? '⤢ 全屏' : '◧ 显示对话';
+            pillLayout.title = showSplit ? '收起左侧对话，全屏展开枝镜' : '恢复左右分屏，在左侧保留 DSH 对话框';
+        }
+        if (showSplit) {
+            splitter.setAttribute('aria-valuemin', '460');
+            splitter.setAttribute('aria-valuemax', String(computeSplitWidth(viewportWidth, 1).widthPx));
+            splitter.setAttribute('aria-valuenow', String(split.widthPx));
+            splitter.setAttribute('aria-valuetext', `枝镜宽 ${split.widthPx} 像素，对话宽 ${split.leftChatPx} 像素`);
+        }
+        setHostSplit(showSplit ? split.widthPx : undefined);
+        if (changed) syncFrameLayout();
+    }
+    function setLayoutMode(mode: WorkbenchLayoutMode) {
+        layoutMode = mode;
+        writeLayoutMode(storage, mode);
+        renderLayout();
+        arrange();
+    }
+    pillLayout.addEventListener('click', () => {
+        setLayoutMode(overlay.dataset.layout === 'split' ? 'fullscreen' : 'split');
+    }, { signal });
+    function setSplitWidth(width: number) {
+        const viewportWidth = window.innerWidth;
+        splitRatio = computeSplitWidth(viewportWidth, width / viewportWidth).widthPx / viewportWidth;
+        renderLayout();
+    }
+    function finishSplitDrag(save: boolean) {
+        if (!splitDrag) return;
+        const { pointer, startRatio } = splitDrag;
+        splitDrag = undefined;
+        delete overlay.dataset.resizing;
+        window.removeEventListener('pointermove', moveSplitDrag, true);
+        window.removeEventListener('pointerup', endSplitDrag, true);
+        window.removeEventListener('pointercancel', endSplitDrag, true);
+        if (splitter.hasPointerCapture(pointer)) splitter.releasePointerCapture(pointer);
+        if (save) writeSplitRatio(storage, splitRatio);
+        else splitRatio = startRatio;
+    }
+    function moveSplitDrag(event: PointerEvent) {
+        if (splitDrag?.pointer === event.pointerId) setSplitWidth(splitDrag.startWidth - (event.clientX - splitDrag.x));
+    }
+    function endSplitDrag(event: PointerEvent) {
+        if (splitDrag?.pointer !== event.pointerId) return;
+        if (event.type === 'pointerup') moveSplitDrag(event);
+        finishSplitDrag(event.type === 'pointerup');
+        renderLayout();
+    }
+    splitter.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || splitDrag || overlay.dataset.layout !== 'split') return;
+        splitDrag = {
+            pointer: event.pointerId, x: event.clientX, startRatio: splitRatio,
+            startWidth: computeSplitWidth(window.innerWidth, splitRatio).widthPx
+        };
+        splitter.setPointerCapture(event.pointerId);
+        overlay.dataset.resizing = 'true';
+        window.addEventListener('pointermove', moveSplitDrag, { capture: true, signal });
+        window.addEventListener('pointerup', endSplitDrag, { capture: true, signal });
+        window.addEventListener('pointercancel', endSplitDrag, { capture: true, signal });
+    }, { signal });
+    function resetSplitRatio() {
+        splitRatio = DEFAULT_SPLIT_RATIO;
+        clearSplitRatio(storage);
+        renderLayout();
+    }
+    splitter.addEventListener('dblclick', resetSplitRatio, { signal });
+    splitter.addEventListener('keydown', event => {
+        if (event.key === 'Home') resetSplitRatio();
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const viewportWidth = window.innerWidth;
+            const step = event.key === 'ArrowLeft' ? 0.03 : -0.03;
+            setSplitWidth(computeSplitWidth(viewportWidth, splitRatio).widthPx + viewportWidth * step);
+            writeSplitRatio(storage, splitRatio);
+        } else return;
+        event.preventDefault();
+    }, { signal });
+
     function positionMenu() {
         const anchor = pill.getBoundingClientRect();
         const size = menu.getBoundingClientRect();
@@ -363,12 +531,21 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         event.preventDefault();
         compactOption.setAttribute('aria-checked', String(switchStyle === 'compact-badge'));
         recessedOption.setAttribute('aria-checked', String(switchStyle === 'recessed-segmented'));
+        splitOption.setAttribute('aria-checked', String(layoutMode === 'split'));
+        fullscreenOption.setAttribute('aria-checked', String(layoutMode === 'fullscreen'));
         host.append(menu);
         positionMenu();
         (switchStyle === 'compact-badge' ? compactOption : recessedOption).focus({ preventScroll: true });
     }, { signal });
     compactOption.addEventListener('click', () => setStyle('compact-badge', { broadcast: true }), { signal });
     recessedOption.addEventListener('click', () => setStyle('recessed-segmented', { broadcast: true }), { signal });
+    for (const [option, mode] of [[splitOption, 'split'], [fullscreenOption, 'fullscreen']] as const) {
+        option.addEventListener('click', () => {
+            closeMenu();
+            setLayoutMode(mode);
+            focusTrigger();
+        }, { signal });
+    }
     resetOption.addEventListener('click', () => {
         closeMenu();
         resetPosition();
@@ -402,24 +579,41 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     window.addEventListener('blur', closeMenu, { signal });
 
     let dismissingSynapse = false;
-    let desiredPath: string | undefined;
+    let desiredContext: string | undefined;
+    let syncedContext: (DshActiveContext & { isGitRepo?: boolean; hasGitCommits?: boolean }) | undefined;
     let revision = 0;
     let syncing = Promise.resolve();
+    function syncFrameContext() {
+        if (!overlay.hidden && syncedContext) frame?.contentWindow?.postMessage({
+            source: 'branch-lens-dsh', type: 'bl:dsh-context', context: syncedContext
+        }, window.location.origin);
+    }
     function syncWorkspace(force = false) {
         if (overlay.hidden) return;
-        const repoPath = extractActiveWorkspacePath(ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot());
-        if (!force && repoPath === desiredPath) return;
-        desiredPath = repoPath;
+        const context = extractActiveDshContext(ctx.sessions.list.getSnapshot(), ctx.workspaces.list.getSnapshot());
+        const signature = JSON.stringify(context);
+        if (signature === desiredContext && !force) return;
+        if (signature !== desiredContext) syncedContext = undefined;
+        desiredContext = signature;
         const current = ++revision;
-        if (!repoPath) return;
+        if (signature === '{}') return;
         // 先完成正在处理的切换，只提交最新工作区，避免前一个请求覆盖后一个。
         syncing = syncing.then(async () => {
             if (signal.aborted || current !== revision || overlay.hidden) return;
             try {
-                await window.fetch('branch-lens/dsh/sync-repo', {
+                const response = await window.fetch('branch-lens/dsh/sync-repo', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ repoPath }), signal
+                    body: signature, signal
                 });
+                if (!response.ok) return;
+                const result = await response.json();
+                if (!result.ok || signal.aborted || current !== revision) return;
+                syncedContext = {
+                    ...context,
+                    ...(typeof result.isGitRepo === 'boolean' && { isGitRepo: result.isGitRepo }),
+                    ...(typeof result.hasGitCommits === 'boolean' && { hasGitCommits: result.hasGitCommits })
+                };
+                syncFrameContext();
             } catch { /* 自动同步保持静默 */ }
         });
     }
@@ -441,6 +635,7 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         compactLabel.textContent = open ? '← 返回对话' : '打开枝镜';
         dialog.setAttribute('aria-pressed', String(!open));
         workbench.setAttribute('aria-pressed', String(open));
+        renderLayout();
         scheduleLayout();
         if (!open) return;
         if (!frame) {
@@ -450,6 +645,8 @@ export function mountWorkbench(ctx: WorkbenchContext) {
             frame.addEventListener('load', () => {
                 bindFrameShortcut(frame);
                 syncHostTheme(frame);
+                syncFrameLayout();
+                syncFrameContext();
             }, { signal });
             overlay.append(frame);
             syncHostTheme(frame);
@@ -497,7 +694,10 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     dialog.addEventListener('click', showDialog, { signal });
     workbench.addEventListener('click', openWorkbench, { signal });
     window.addEventListener('keydown', onShortcut, { signal, capture: true });
-    window.addEventListener('resize', scheduleLayout, { signal });
+    window.addEventListener('resize', () => {
+        renderLayout();
+        scheduleLayout();
+    }, { signal });
     window.addEventListener('message', event => {
         if (event.origin !== window.location.origin || event.data?.source !== 'branch-lens-web') return;
         if (frame && event.source && event.source !== frame.contentWindow && event.source !== window) return;
@@ -548,6 +748,8 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         if (signal.aborted) return;
         lifetime.abort();
         observer.disconnect();
+        finishSplitDrag(false);
+        setHostSplit();
         window.clearTimeout(convergeLater);
         window.cancelAnimationFrame(layoutFrame);
         closeMenu();

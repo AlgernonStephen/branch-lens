@@ -6,9 +6,11 @@ import { JSDOM } from 'jsdom';
 import { tsImport } from 'tsx/esm/api';
 
 const {
-    DEFAULT_SWITCH_STYLE, SWITCH_POSITION_KEY, SWITCH_STYLE_KEY, clampSwitchPosition, clearSwitchPosition,
-    computeAvoidancePosition, extractActiveWorkspacePath, formatShortcutHint, isSwitchStyle, readSwitchPosition,
-    readSwitchStyle, writeSwitchPosition, writeSwitchStyle
+    DEFAULT_SPLIT_RATIO, DEFAULT_SWITCH_STYLE, SWITCH_POSITION_KEY, SWITCH_STYLE_KEY,
+    WORKBENCH_LAYOUT_KEY, WORKBENCH_SPLIT_RATIO_KEY, clampSwitchPosition, clearSplitRatio, clearSwitchPosition,
+    computeAvoidancePosition, computeSplitWidth, extractActiveDshContext, extractActiveWorkspacePath,
+    formatShortcutHint, isSwitchStyle, readLayoutMode, readSplitRatio, readSwitchPosition,
+    readSwitchStyle, writeLayoutMode, writeSplitRatio, writeSwitchPosition, writeSwitchStyle
 } = await tsImport('../src/client/switchLayout.ts', import.meta.url);
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const script = new Script(await readFile(new URL('../dist/client.js', import.meta.url), 'utf8'));
@@ -65,6 +67,40 @@ test('胶囊默认水平优先右移或左移，窄窗口改为上下避让', ()
         { width: 240, height: 240 }), { left: 100, top: 72 });
 });
 
+test('分屏比例按窗口夹紧并保留布局偏好，存储无效时回到默认分屏', () => {
+    const { window } = new JSDOM('', { url: 'http://127.0.0.1:3080/' });
+    const { localStorage } = window;
+    for (const [viewport, ratio, widthPx, leftChatPx] of [
+        [1000, DEFAULT_SPLIT_RATIO, 620, 380],
+        [1000, 0.1, 460, 540],
+        [2001, 1, 1640, 361],
+        [800, DEFAULT_SPLIT_RATIO, 480, 320],
+        [801, 1, 481, 320]
+    ]) {
+        assert.deepEqual(computeSplitWidth(viewport, ratio), { effectiveMode: 'split', widthPx, leftChatPx });
+    }
+    assert.equal(readLayoutMode(localStorage), 'split');
+    assert.equal(readSplitRatio(localStorage), 0.62);
+    writeLayoutMode(localStorage, 'split');
+    assert.deepEqual(computeSplitWidth(799, DEFAULT_SPLIT_RATIO), {
+        effectiveMode: 'fullscreen', widthPx: 799, leftChatPx: 0
+    });
+    assert.equal(localStorage.getItem(WORKBENCH_LAYOUT_KEY), 'split');
+    writeLayoutMode(localStorage, 'fullscreen');
+    assert.equal(readLayoutMode(localStorage), 'fullscreen');
+    localStorage.setItem(WORKBENCH_LAYOUT_KEY, '意外值');
+    assert.equal(readLayoutMode(localStorage), 'split');
+    writeSplitRatio(localStorage, 0.71);
+    assert.equal(readSplitRatio(localStorage), 0.71);
+    clearSplitRatio(localStorage);
+    assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
+    for (const value of ['-0.2', '2', '"0.7"', 'NaN', '']) {
+        localStorage.setItem(WORKBENCH_SPLIT_RATIO_KEY, value);
+        assert.equal(readSplitRatio(localStorage), 0.62);
+    }
+    window.close();
+});
+
 test('工作区路径优先取主视图会话，其次匹配工作区，再回退首个目录', () => {
     const active = { id: 'active', retainedBy: { mainView: 1 } };
     const list = cwd => ({ byId: { old: { id: 'old', cwd: '/old' }, active: { ...active, cwd } } });
@@ -77,6 +113,28 @@ test('工作区路径优先取主视图会话，其次匹配工作区，再回�
     assert.equal(extractActiveWorkspacePath(list(null), workspaces), '/workspace');
     assert.equal(extractActiveWorkspacePath({ byId: {} }, workspaces), '/first');
     assert.equal(extractActiveWorkspacePath({ byId: {} }, { items: [] }), undefined);
+});
+
+test('提取主视图会话标题、工作区标识及非 Git 目录，兼容旧标题和无路径会话', () => {
+    const current = { id: 'current', title: '原始标题', displayTitle: '展示标题', retainedBy: { mainView: 1 } };
+    const sessions = { byId: { old: { id: 'old', cwd: '/old', retainedBy: { mainView: 0 } }, current } };
+    const first = { workspaceId: 'first', path: '/other', title: '其他', sessionIds: ['old'] };
+    const matched = { workspaceId: 'default', path: '/default-workspace', title: '默认工作区', sessionIds: ['current'] };
+    const workspaces = { items: [first, matched] };
+    const expected = {
+        cwd: '/default-workspace', sessionId: 'current', sessionTitle: '展示标题',
+        workspaceId: 'default', workspaceTitle: '默认工作区'
+    };
+    assert.deepEqual(extractActiveDshContext(sessions, workspaces), expected);
+    current.displayTitle = '';
+    current.cwd = '/active-cwd';
+    expected.sessionTitle = '原始标题';
+    assert.deepEqual(extractActiveDshContext(sessions, workspaces), { ...expected, cwd: '/active-cwd' });
+    delete current.cwd;
+    assert.deepEqual(extractActiveDshContext(sessions, { items: [first, { ...matched, path: null }] }),
+        { ...expected, cwd: '/other' });
+    assert.deepEqual(JSON.parse(JSON.stringify(extractActiveDshContext(sessions, { items: [] }))),
+        { sessionId: 'current', sessionTitle: '原始标题' });
 });
 
 function snapshotList(initial) {
@@ -381,7 +439,7 @@ test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最
     window.fetch = (url, options) => {
         assert.equal(url, 'branch-lens/dsh/sync-repo');
         assert.equal(options.method, 'POST');
-        requested.push(JSON.parse(options.body).repoPath);
+        requested.push(JSON.parse(options.body).cwd);
         if (requested.length === 1) return new Promise(resolve => { firstDone = resolve; });
         return Promise.resolve();
     };
@@ -427,6 +485,202 @@ test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最
     assert.equal(shortcut(window), true);
     assert.equal(overlay.hidden, true);
     assert.equal(overlay.querySelector('iframe'), frame);
+});
+
+test('打开默认分屏收缩宿主，窄窗口临时全屏，切换和退场复用 iframe 并清除宿主样式', t => {
+    const { entry, window, context, disposers } = browser(t);
+    const { document, localStorage } = window;
+    const html = document.documentElement;
+    const widthVar = '--bl-dsh-split-width';
+    const splitAttr = 'data-bl-dsh-split';
+    const restored = () => {
+        assert.equal(html.hasAttribute(splitAttr), false);
+        assert.equal(html.style.getPropertyValue(widthVar), '');
+    };
+    const root = document.createElement('div');
+    root.id = 'root';
+    root.append(document.querySelector('input'));
+    document.body.append(root);
+    window.innerWidth = 1000;
+    const synapse = synapseFixture(window);
+    entry.factory().apply(context);
+    const branch = branchView(document);
+    const pillLayout = branch.pill.querySelector('[data-action="toggle-layout"]');
+    const resize = t.mock.fn();
+    window.addEventListener('resize', resize);
+    assert.equal(pillLayout.hidden, true);
+    branch.workbench.click();
+    assert.equal(branch.overlay.dataset.layout, 'split');
+    assert.deepEqual([...document.querySelectorAll('[data-action="toggle-layout"]')], [pillLayout]);
+    assert.equal(pillLayout.hidden, false);
+    assert.notEqual(window.getComputedStyle(pillLayout).display, 'none');
+    assert.equal(pillLayout.textContent, '⤢ 全屏');
+    assert.equal(html.getAttribute(splitAttr), 'true');
+    assert.equal(html.style.getPropertyValue(widthVar), '620px');
+    assert.equal(resize.mock.callCount(), 1);
+    const hostRule = [...document.querySelector('style[data-bl-dsh-style]').sheet.cssRules]
+        .find(rule => rule.selectorText?.startsWith('html[data-bl-dsh-split'));
+    assert.match(hostRule.style.getPropertyValue('width'), /calc\(100% - var\(--bl-dsh-split-width, 62%\)\)/);
+    assert.deepEqual([...document.querySelectorAll(hostRule.selectorText)], [root]);
+    const frame = branch.overlay.querySelector('iframe');
+    const frameWindow = frame.contentWindow;
+    const messages = t.mock.method(frameWindow, 'postMessage', () => {});
+
+    pillLayout.click();
+    assert.equal(branch.overlay.dataset.layout, 'fullscreen');
+    assert.equal(pillLayout.textContent, '◧ 显示对话');
+    assert.equal(pillLayout.getAttribute('aria-pressed'), 'true');
+    assert.equal(readLayoutMode(localStorage), 'fullscreen');
+    restored();
+    assert.equal(resize.mock.callCount(), 2);
+    pillLayout.click();
+    assert.equal(branch.overlay.dataset.layout, 'split');
+    assert.equal(pillLayout.getAttribute('aria-pressed'), 'false');
+    assert.equal(readLayoutMode(localStorage), 'split');
+
+    window.innerWidth = 799;
+    window.dispatchEvent(new window.Event('resize'));
+    assert.equal(branch.overlay.dataset.layout, 'fullscreen');
+    assert.equal(localStorage.getItem(WORKBENCH_LAYOUT_KEY), 'split');
+    restored();
+    window.innerWidth = 800;
+    window.dispatchEvent(new window.Event('resize'));
+    assert.equal(branch.overlay.dataset.layout, 'split');
+    assert.equal(html.style.getPropertyValue(widthVar), '480px');
+    assert.equal(branch.overlay.querySelector('iframe'), frame);
+    assert.equal(frame.contentWindow, frameWindow);
+    assert.equal(frame.getAttribute('src'), 'branch-lens/?host=harness-page');
+    assert.deepEqual(messages.mock.calls.map(({ arguments: [data, origin] }) => [data.source, data.type, data.mode, origin]),
+        ['fullscreen', 'split', 'fullscreen', 'split'].map(mode => ['branch-lens-dsh', 'bl:layout-mode', mode, window.location.origin]));
+
+    branch.dialog.click();
+    restored();
+    const menu = contextMenu(window, branch.pill);
+    assert.equal(menu.querySelector('[data-layout-option="split"]').getAttribute('aria-checked'), 'true');
+    menu.querySelector('[data-layout-option="fullscreen"]').click();
+    branch.workbench.click();
+    assert.equal(branch.overlay.dataset.layout, 'fullscreen');
+    restored();
+    contextMenu(window, branch.pill).querySelector('[data-layout-option="split"]').click();
+    assert.equal(branch.overlay.dataset.layout, 'split');
+    const mapEntry = t.mock.fn(() => [html.hasAttribute(splitAttr), html.style.getPropertyValue(widthVar)]);
+    synapse.map.addEventListener('click', mapEntry);
+    synapse.map.click();
+    assert.deepEqual(mapEntry.mock.calls[0].result, [false, '']);
+    assert.equal(branch.overlay.hidden, true);
+    restored();
+    branch.workbench.click();
+    assert.equal(synapse.overlay.hidden, true);
+    assert.equal(html.getAttribute(splitAttr), 'true');
+    assert.equal(branch.overlay.querySelector('iframe'), frame);
+    disposers.at(-1)();
+    restored();
+});
+
+test('分割条拖动实时调宽，松手保存，取消自动还原，并支持双击和键盘复位', t => {
+    const { entry, window, context } = browser(t);
+    const { document, localStorage } = window;
+    window.innerWidth = 1000;
+    entry.factory().apply(context);
+    const branch = branchView(document);
+    branch.workbench.click();
+    const splitter = branch.overlay.querySelector('.bl-dsh-splitter');
+    assert.equal(splitter.getAttribute('role'), 'separator');
+    assert.equal(splitter.getAttribute('aria-orientation'), 'vertical');
+    assert.equal(splitter.getAttribute('aria-label'), '拖动调整枝镜分屏宽度');
+    const frame = branch.overlay.querySelector('iframe');
+    let capture;
+    splitter.setPointerCapture = id => { capture = id; };
+    splitter.hasPointerCapture = id => capture === id;
+    splitter.releasePointerCapture = () => { capture = undefined; };
+    const hostWidth = () => document.documentElement.style.getPropertyValue('--bl-dsh-split-width');
+
+    pointer(window, splitter, 'pointerdown', 382, 300);
+    assert.equal(capture, 1);
+    assert.equal(branch.overlay.dataset.resizing, 'true');
+    assert.equal(window.getComputedStyle(frame).pointerEvents, 'none');
+    pointer(window, document.querySelector('input'), 'pointermove', 332, 300);
+    assert.equal(hostWidth(), '670px', '按下位置到分界线的偏移不引起跳动');
+    assert.equal(splitter.getAttribute('aria-valuenow'), '670');
+    assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
+    pointer(window, window, 'pointermove', 200, 300);
+    assert.equal(hostWidth(), '680px', '左拖达到最小对话宽度后钳制');
+    capture = undefined;
+    pointer(window, splitter, 'lostpointercapture', 200, 300);
+    for (const [x, width] of [[352, '650px'], [402, '600px'], [502, '500px'], [552, '460px']]) {
+        pointer(window, frame, 'pointermove', x, 300);
+        assert.equal(hostWidth(), width);
+    }
+    pointer(window, window, 'pointermove', 332, 300);
+    pointer(window, window, 'pointerup', 332, 300);
+    assert.equal(capture, undefined);
+    assert.equal(branch.overlay.hasAttribute('data-resizing'), false);
+    assert.equal(window.getComputedStyle(frame).pointerEvents, 'auto');
+    assert.equal(readSplitRatio(localStorage), 0.67);
+
+    pointer(window, splitter, 'pointerdown', 330, 300);
+    pointer(window, window, 'pointermove', 500, 300);
+    assert.equal(hostWidth(), '500px');
+    pointer(window, window, 'pointercancel', 500, 300);
+    assert.equal(hostWidth(), '670px');
+    assert.equal(readSplitRatio(localStorage), 0.67);
+    splitter.dispatchEvent(new window.MouseEvent('dblclick'));
+    assert.equal(hostWidth(), '620px');
+    assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
+    for (const [key, expected] of [['ArrowLeft', '650px'], ['ArrowLeft', '680px'], ['ArrowRight', '650px'], ['Home', '620px']]) {
+        const event = new window.KeyboardEvent('keydown', { key, cancelable: true });
+        splitter.dispatchEvent(event);
+        assert.equal(event.defaultPrevented, true);
+        assert.equal(hostWidth(), expected);
+    }
+    assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
+    assert.equal(branch.overlay.querySelector('iframe'), frame);
+});
+
+test('上下文确认后向同源 iframe 推送会话和 Git 状态，并在 iframe load 后补发', async t => {
+    const { entry, window, context, sessions, workspaces } = browser(t);
+    const { document } = window;
+    const workspace = { workspaceId: 'default', path: '/default-workspace', title: '默认', sessionIds: ['first', 'next'] };
+    const active = (id, displayTitle) => ({ byId: { [id]: { id, displayTitle, retainedBy: { mainView: 1 } } } });
+    workspaces.set({ items: [workspace] });
+    sessions.set(active('first', '初始对话'));
+    const requested = t.mock.method(window, 'fetch', async () =>
+        Response.json({ ok: true, isGitRepo: false, hasGitCommits: false }));
+    entry.factory().apply(context);
+    const branch = branchView(document);
+    branch.workbench.click();
+    const frame = branch.overlay.querySelector('iframe');
+    const messages = t.mock.method(frame.contentWindow, 'postMessage', () => {});
+    const posted = () => messages.mock.calls.map(call => call.arguments).filter(([data]) => data.type === 'bl:dsh-context');
+    const expected = {
+        cwd: workspace.path, sessionId: 'first', sessionTitle: '初始对话',
+        workspaceId: 'default', workspaceTitle: '默认'
+    };
+    await nextTurn();
+    const [url, options] = requested.mock.calls[0].arguments;
+    assert.equal(url, 'branch-lens/dsh/sync-repo');
+    assert.deepEqual(JSON.parse(options.body), expected);
+    assert.equal(posted().length, 1);
+    const [data, origin] = posted()[0];
+    assert.equal(data.source, 'branch-lens-dsh');
+    assert.equal(origin, window.location.origin);
+    assert.deepEqual({ ...data.context }, { ...expected, isGitRepo: false, hasGitCommits: false });
+
+    frame.dispatchEvent(new window.Event('load'));
+    assert.equal(posted().length, 2);
+    assert.equal(posted()[1][0].context, data.context);
+    assert.ok(messages.mock.calls.some(({ arguments: [message] }) => message.type === 'bl:layout-mode' && message.mode === 'split'));
+    sessions.set(active('first', '初始对话'));
+    workspaces.set({ items: [{ ...workspace }] });
+    await nextTurn();
+    assert.equal(requested.mock.callCount(), 1);
+    sessions.set(active('next', '同目录的另一个对话'));
+    await nextTurn();
+    assert.equal(posted().at(-1)[0].context.sessionId, 'next');
+    workspaces.set({ items: [{ ...workspace, title: '工作区已重命名' }] });
+    await nextTurn();
+    assert.equal(requested.mock.callCount(), 3);
+    assert.equal(posted().at(-1)[0].context.workspaceTitle, '工作区已重命名');
 });
 
 test('极简单键 8px 防抖区分轻触与拖动，支持方向键微调，双击不再误复位', async t => {
@@ -826,7 +1080,7 @@ testSwitchStyles('DSH 深浅色主题（body[data-ds-dark-theme]）在初始化�
         for (const node of nodes) {
             if (node instanceof window.HTMLIFrameElement && node.contentWindow) {
                 t.mock.method(node.contentWindow, 'postMessage', (data, origin) => {
-                    initialMessages.push({ data: { ...data }, origin });
+                    if (data.type === 'bl:host-theme') initialMessages.push({ data: { ...data }, origin });
                 });
             }
         }
