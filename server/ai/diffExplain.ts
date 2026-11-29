@@ -163,7 +163,7 @@ async function collectEvidence(repo: string, base: string, target: string) {
     const diff = await getBranchDiff(repo, base, target);
     return mapLimit(diff.files, 4, async file => {
         const { patch } = diff.files.length === 1 && !diff.truncated ? diff : await getFilePatch(repo, base, target, file.path);
-        return { ...explainFile(file, patch), snippet: patch.slice(0, 3000) };
+        return { ...explainFile(file, patch), snippet: patch.slice(0, 3000), weight: file.additions + file.deletions };
     });
 }
 
@@ -237,12 +237,14 @@ function staticPlainSummary(evidence: Evidence): DiffPlainSummary {
     const highlights: DiffPlainHighlight[] = [];
     const attentionPoints: string[] = [];
     if (business.length) {
-        const touchesAccess = business.some(item => item.touchesAccess);
-        highlights.push(businessHighlight(business, touchesAccess));
+        const access = business.filter(item => item.touchesAccess);
+        const accessWeight = access.reduce((total, item) => total + item.weight, 0);
+        const otherWeight = business.reduce((total, item) => total + item.weight, 0) - accessWeight;
+        highlights.push(businessHighlight(business, access.length > 0 && accessWeight >= otherWeight));
         attentionPoints.push(business.some(item => item.risk)
             ? '用旧版已有的资料走一遍原来的办理流程，核对每一步和最终结果。'
             : '用一笔熟悉的业务资料走完流程，核对收到的内容和实际办理结果。');
-        if (touchesAccess) attentionPoints.push('分别使用有权限和无权限的账号操作，核对各自能看到和办理的内容。');
+        if (access.length) attentionPoints.push('分别使用有权限和无权限的账号操作，核对各自能看到和办理的内容。');
     }
     if (visual.length) {
         const stylesOnly = visual.every(file => /\.(?:css|scss|sass|less)$/i.test(file));
@@ -278,21 +280,27 @@ function staticPlainSummary(evidence: Evidence): DiffPlainSummary {
         });
         attentionPoints.push('运行新版的自动检查，核对关键业务仍有对应的检查结果。');
     }
-    const headline = (primary.length ? primary : highlights.map(card => card.title)).join('，') + '。';
+    const candidates = evidence.filter(({ explanation }) => explanation.category === 'backend' || explanation.category === 'frontend');
+    const ranked = candidates.length ? candidates : evidence;
+    const mainFiles = [...new Set(ranked.filter(item => item.weight * 2 >= ranked[0].weight)
+        .map(item => path.posix.basename(item.explanation.path)))].slice(0, 3);
+    const headline = (primary.length ? primary : highlights.map(card => card.title)).join('，') +
+        `（主要涉及 ${mainFiles.join('、')}）。`;
     return { headline, highlights, attentionPoints: attentionPoints.slice(0, 3) };
 }
 
 function staticExplanation(evidence: Evidence) {
-    const files = evidence.map(item => item.explanation);
-    const contractChanges = evidence.map(item => item.contract).filter(Boolean);
-    const risks = evidence.map(item => item.risk).filter(Boolean);
+    const ranked = [...evidence].sort((a, b) => b.weight - a.weight);
+    const files = ranked.map(item => item.explanation);
+    const contractChanges = ranked.map(item => item.contract).filter(Boolean);
+    const risks = ranked.map(item => item.risk).filter(Boolean);
     const counts = Object.keys(categories).map(key => {
         const category = key as FileCategory;
         const count = files.filter(file => file.category === category).length;
         return count ? `${categories[category].label} ${count} 个` : '';
     }).filter(Boolean);
-    const overview = files.length ? `共改动 ${files.length} 个文件（${counts.join('、')}）。${contractChanges[0] || files[0].summary}` : '两个版本之间没有文件差异。';
-    return { overview, contractChanges, risks, files, plainSummary: staticPlainSummary(evidence) };
+    const overview = files.length ? `共改动 ${files.length} 个文件（${counts.join('、')}）。${ranked[0].contract || files[0].summary}` : '两个版本之间没有文件差异。';
+    return { overview, contractChanges, risks, files, plainSummary: staticPlainSummary(ranked) };
 }
 
 function failureReason(error: unknown) {
@@ -355,7 +363,7 @@ export async function explainBranchDiff(repo: string, baseRef: string, targetRef
     const codex = ai.provider === 'codex-agent' && sourceMode !== 'agent-only' && (!report || report.stale)
         ? await codexExplainOptions(ai, store) : undefined;
     const cacheKey = createHash('sha256').update(JSON.stringify([
-        'v3', hash, baseSha, targetSha, ai.provider, ai.model || '', !!ai.apiKey, sourceMode,
+        'v4', hash, baseSha, targetSha, ai.provider, ai.model || '', !!ai.apiKey, sourceMode,
         ...(report ? [report.id] : []), ...(codex ? [codex.model, codex.effort] : [])
     ])).digest('hex').slice(0, 16);
     const cacheFile = path.join(dataHome(), 'diff-explain', hash, `${cacheKey}.json`);

@@ -12,6 +12,7 @@ import { lookupChronicleNodeCache, updateChronicleNodeCache } from '../store/chr
 import { ConfigStore } from '../store/configStore.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { ChronicleGranularity, ChronicleNode, ProjectChronicle } from '../types.js';
+import { chronicleTitleWithTag } from './chronicleHumanizer.js';
 import { buildProjectChronicle, type BuildChronicleOptions } from './projectChronicle.js';
 
 type InputNode = {
@@ -84,7 +85,7 @@ test('无密钥与仅 Agent 模式清洗 Git 标题，保留原文、标签和�
             const node = result.nodes.find(node => node.id === 'trunk:' + sha)!;
             assert.equal(node.rawTitle, subjects[i]);
             assert.match(node.title, [/分支树升级/, /^优化改动文件识别性能$/, /发布版本.*v0\.2\.0/][i]);
-            assert.equal(node.summary, '改动集中在前端界面，展开详情可查看具体文件。');
+            assert.equal(node.summary, '改动涉及 View.tsx。');
             assertFallbackSummary(node);
         }
         const bare = result.nodes.find(node => node.ref === 'dev/agent-integration')!;
@@ -97,6 +98,49 @@ test('无密钥与仅 Agent 模式清洗 Git 标题，保留原文、标签和�
         assert.deepEqual([result.aiPowered, result.aiEnriching, result.aiPendingCount], [false, false, 0]);
     }
     assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('本地历程清理需求编号和重复动词，按提交区分核心文件', async t => {
+    const f = await fixture(t);
+    const samples = [
+        ['feat(server): REQ-002 新增账单计算', '新增账单计算'],
+        ['style(web): [#123] 微调账单列表间距', '微调账单列表间距'],
+        ['REQ-014: fix(server): 防止税额重复舍入', '防止税额重复舍入'],
+        ['fix(server): 采用统一的金额精度', '采用统一的金额精度'],
+        ['chore(server): 开启本地审计', '开启本地审计'],
+        ['docs: 记录发票修订流程', '记录发票修订流程'],
+        ['feat(health): expose uptime and build revision in health endpoint (#208)', '新增健康检查'],
+        ['feat(api): add package endpoint', '新增接口']
+    ];
+    const shas: string[] = [];
+    for (const [index, [subject]] of samples.entries()) {
+        await f.write(index === 1 ? 'server/billing/ordersService.ts' : 'server/billing/billingEngine.ts',
+            `export const revision = ${index};\n`);
+        shas.push(await f.commit(subject));
+    }
+    const result = await f.build('commit');
+    assert.equal(result.aiPowered, false);
+    for (const [i, sha] of shas.entries()) {
+        const node = result.nodes.find(item => item.id === 'trunk:' + sha)!;
+        assert.equal(node.title, samples[i][1]);
+        assert.equal(node.rawTitle, samples[i][0]);
+        assert.equal(node.summary, '改动涉及 ' + (i === 1 ? 'ordersService.ts' : 'billingEngine.ts') + '。');
+        assertFallbackSummary(node);
+    }
+    const node = result.nodes.find(item => item.id === 'trunk:' + shas[0])!;
+    const tagged = { ...node, branchMeta: { commitCount: 1, tagNames: ['v0.2.0'] } };
+    assert.equal(chronicleTitleWithTag('修复账单 (#17 并更新默认流程', tagged, 22), '修复账单…（v0.2.0）');
+    assert.equal(chronicleTitleWithTag('调整 billingEngine.ts 的税率', tagged, 22), '调整…（v0.2.0）');
+    assert.equal(chronicleTitleWithTag('调整 server/billing/engine.ts 的税率', tagged, 22), '调整…（v0.2.0）');
+    assert.equal(chronicleTitleWithTag('修复账单 (#17…', tagged, 22), '修复账单（v0.2.0）');
+    assert.equal(chronicleTitleWithTag('修复账单......', tagged, 22), '修复账单…（v0.2.0）');
+    assert.equal(chronicleTitleWithTag('修复账单 (#17)', tagged, 22), '修复账单 (#17)（v0.2.0）');
+
+    await t.test('标题以不可分割的长英文词开头时保留可读前缀', () => {
+        const title = 'abcdefghijklmnopqrstuvwxyz';
+        assert.equal(chronicleTitleWithTag(title, node, 12), 'abcdefghijk…');
+        assert.equal(chronicleTitleWithTag(title, tagged, 22), 'abcdefghijklm…（v0.2.0）');
+    });
 });
 
 test('分支兜底摘要提炼两条次要改动，跳过合并和重复要点', async t => {
@@ -137,7 +181,7 @@ test('提交与工作区兜底摘要去重并列出最多三个具体模块', as
     const { nodes } = await f.build('commit');
     const commit = nodes.find(node => node.sha === sha)!;
     assert.equal(commit.title, '修复预览');
-    assert.equal(commit.summary, '主要改动集中在 dsh-plugin、billing、webhook 模块。');
+    assert.match(commit.summary, /^改动涉及 .+\.ts[、。]/);
     const working = nodes.find(node => node.ref === '__working__')!;
     assert.equal(working.summary, '本地工作区有未提交改动，涉及 dsh-plugin、billing、webhook 模块。');
     for (const node of [commit, working]) assertFallbackSummary(node);
@@ -163,7 +207,7 @@ test('三种粒度润色并只修改呈现字段，保留对话原文和一手�
     });
     await f.run('switch', '-q', 'main');
 
-    const userPrompt = '请运行 npm run typecheck 并修复影响发布的界面类型问题，保持用户已有的数据和操作路径。';
+    const userPrompt = 'REQ-014: feat/typecheck 请运行 npm run typecheck 并修复影响发布的界面类型问题，保持用户已有的数据和操作路径。';
     const codexDir = path.join(f.dir, 'codex', 'sessions');
     await mkdir(codexDir, { recursive: true });
     const timestamp = '2025-01-01T10:00:00.000Z';
@@ -173,6 +217,9 @@ test('三种粒度润色并只修改呈现字段，保留对话原文和一手�
     ].map(row => JSON.stringify(row)).join('\n') + '\n');
 
     const before = await f.build('requirement');
+    const original = before.nodes.find(node => node.requirementMeta?.userPrompt === userPrompt)!;
+    assert.doesNotMatch(original.title, /REQ-014|feat\/typecheck/);
+    assert.equal(original.requirementOrigin, userPrompt);
     await f.store.update({ ai: aiConfig });
     const seen: InputNode[][] = [];
     const enricher: BuildChronicleOptions['enricher'] = async prompt => {

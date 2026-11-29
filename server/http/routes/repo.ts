@@ -13,10 +13,17 @@ import { deleteStoredAgentChronicle, saveAgentChronicle } from '../../store/chro
 
 export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/repo/select', async (c) => {
-        const { repoPath } = await c.req.json();
+        const { repoPath } = await readJsonObjectBody(c.req);
         if (typeof repoPath !== 'string' || !repoPath)
-            throw new Error('请输入仓库路径');
-        const root = await git(path.resolve(repoPath), 'rev-parse', '--show-toplevel');
+            throw new HttpError(400, '请输入仓库路径');
+        let root: string;
+        try {
+            root = await git(path.resolve(repoPath), 'rev-parse', '--show-toplevel');
+        }
+        catch (error) {
+            if ((error as { code?: number }).code !== 128) throw error;
+            throw new HttpError(400, '指定路径不是有效的 Git 仓库');
+        }
         ctx.bumpRepoGeneration();
         await ctx.pool.stopAll();
         ctx.pool.instances.clear();

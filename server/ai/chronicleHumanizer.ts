@@ -6,6 +6,8 @@ const command = /(?:^|[\s`])(?:git\s+(?:diff|log|merge|status|commit)|npm\s+(?:r
 const han = /\p{Script=Han}/u;
 const mergeSubject = /^(?:merge(?:[:：]|\s+(?:branch|branches|pull request|remote|tag|commit)\b)|合(?:并|入)(?:分支|主干|远程|拉取请求))/i;
 const placeholderSubject = /^(?:(?:裸|普通|临时|空白)?提交|更新|修改|改动)(?:\s*#?[\d零一二三四五六七八九十]+)?$/u;
+const issuePrefix = /^(?:(?:REQ-\d+|\[#\d+\]|#\d+(?=[\s:：-]))[\s:：-]*)+/i;
+const chineseAction = /^(微调|防止|采用|编写|开启|记录|补齐|优化|清理|合并|重塑|梳理|对齐|引入|增强|放宽|限制|替换|校验|支持|提供|移除|禁用|启用|关闭|打开|切换|处理|拦截|兜底|同步|持久化|暴露|展示|隐藏|解决|改善|提升|降低|加速|重构|拆分|提取|整理|完善|补充|修改|更新|修复|新增|添加|增加|删除|去掉|调整|改用|改为|加入|升级|修正|维护|发布|撤回|完成|将|让)/;
 const actions: Record<string, string> = {
     feat: '新增', fix: '修复', perf: '优化', refactor: '重构', chore: '维护', build: '调整', ci: '调整',
     docs: '补充', test: '补充', release: '发布', style: '调整', revert: '撤回'
@@ -43,13 +45,14 @@ const namedChanges: [RegExp, string][] = [
     [/\b(?:settings|preferences)\b/i, '设置'],
     [/\b(?:readme|docs|documentation)\b/i, '使用文档'],
     [/\b(?:test|tests|smoke)\b/i, '自动化测试'],
-    [/\b(?:build|package|packaging|distribution)\b/i, '构建与打包'],
     [/\b(?:cache|caching)\b/i, '缓存'],
-    [/\b(?:route|routing)\b/i, '页面与接口路由'],
     [/\b(?:session|conversation)\b/i, '会话'],
     [/\btasks?\b/i, '任务流程'],
     [/\bagents?\b/i, 'Agent 协作'],
-    [/\b(?:api|endpoint)\b/i, '接口']
+    [/\b(?:health|uptime|status)\b/i, '健康检查'],
+    [/\b(?:routes?|routing)\b/i, '页面与接口路由'],
+    [/\b(?:api|endpoints?|handlers?)\b/i, '接口'],
+    [/\b(?:build|package|bundle|packaging|distribution)\b/i, '构建与打包']
 ];
 const genericDirectories = new Set([
     'src', 'server', 'web', 'packages', 'features', 'components', 'lib', 'utils', 'tests', 'test', '__tests__',
@@ -58,8 +61,21 @@ const genericDirectories = new Set([
 ]);
 
 const length = (text: string) => [...text].length;
+const tokenChar = /[\w./@#-]/;
+const incompleteGroup = /(?:\([^)]*|（[^）]*|\[[^\]]*|【[^】]*)$/u;
+const trailingEllipsis = /(?:\.{2,}|…)+$/u;
 function shorten(text: string, limit: number) {
-    return length(text) <= limit ? text : [...text].slice(0, limit - 1).join('').trimEnd() + '…';
+    const clean = text.trim().replace(trailingEllipsis, '…');
+    const chars = [...clean];
+    if (chars.length <= limit) return clean.replace(incompleteGroup, '').trimEnd();
+    const edge = limit - 1;
+    let end = edge;
+    if (tokenChar.test(chars[edge])) {
+        while (end > 0 && tokenChar.test(chars[end - 1])) end--;
+        if (end === 0) end = edge;
+    }
+    const core = chars.slice(0, end).join('').replace(incompleteGroup, '').replace(/[\s,，、:：;；.…-]+$/u, '');
+    return core + '…';
 }
 
 export function needsPlainTitle(title: string) {
@@ -83,9 +99,10 @@ export function chronicleTitleWithTag(title: string, node: ChronicleNode, limit:
 }
 
 function plainChange(subject: string, area?: string) {
+    subject = subject.replace(issuePrefix, '');
     const prefix = conventional.exec(subject);
     const kind = prefix?.[1].toLowerCase() ?? '';
-    const content = subject.slice(prefix?.[0].length ?? 0).trim();
+    const content = subject.slice(prefix?.[0].length ?? 0).trim().replace(issuePrefix, '');
     if (!area && (mergeSubject.test(content) || placeholderSubject.test(summaryKey(content)))) return;
     if (kind === 'release') {
         const version = /\bv?\d+(?:\.\d+)+(?:[-+][\w.-]+)?\b/i.exec(content)?.[0];
@@ -94,8 +111,7 @@ function plainChange(subject: string, area?: string) {
     if (han.test(content) && !command.test(content)) {
         const clean = content.replace(/^`+|`+$/g, '');
         const action = actions[kind] ?? '';
-        return !action || /^(新增|增加|添加|加入|支持|升级|调整|完善|优化|修复|修正|重构|维护|更新|补充|发布|移除|删除|撤回|合并|完成|将|让)/.test(clean)
-            ? clean : action + clean;
+        return !action || chineseAction.test(clean) ? clean : action + clean;
     }
     if (mergeSubject.test(content)) return '合并分支改动';
     if (/^initial (?:commit|version)|^init$/i.test(content)) return '建立项目初版';
@@ -133,6 +149,10 @@ function changedModules(files: string[]) {
     return [...modules.values()].join('、');
 }
 
+function changedFileNames(files: string[]) {
+    return [...new Set(files.map(file => file.slice(file.lastIndexOf('/') + 1)))].slice(0, 3).join('、');
+}
+
 function fallbackSummary(node: ChronicleNode, titles: string[], area: string, working: boolean) {
     if (!working) {
         const titleKeys = new Set(titles.map(summaryKey));
@@ -154,9 +174,20 @@ function fallbackSummary(node: ChronicleNode, titles: string[], area: string, wo
     const files = node.evidence.changedFiles ?? [];
     const modules = changedModules(files);
     if (working) return modules ? `本地工作区有未提交改动，涉及 ${modules} 模块。` : '本地有尚未提交的改动，可直接对比或继续调整。';
+    if (files.length && (node.evidence.commitShas.length === 1 || !modules)) {
+        return `改动涉及 ${changedFileNames(files)}。`;
+    }
     if (modules) return `主要改动集中在 ${modules} 模块。`;
-    if (files.length) return `改动集中在${area}，展开详情可查看具体文件。`;
     return `对应${area}的阶段调整，展开详情可查看提交记录。`;
+}
+
+function requirementTitle(title: string, ref: string) {
+    const text = title.replace(issuePrefix, '');
+    const first = /^[^\s:：]+/.exec(text)?.[0];
+    if (first === ref || first && /^(?:feat(?:ure)?|fix|chore|refactor|docs|release|dev|task|hotfix)\/\S+$/i.test(first)) {
+        return text.slice(first.length).replace(/^[\s:：]+/u, '').replace(issuePrefix, '');
+    }
+    return text;
 }
 
 export function humanizeChronicleNode(node: ChronicleNode, native?: { title: boolean; summary: boolean }) {
@@ -165,14 +196,15 @@ export function humanizeChronicleNode(node: ChronicleNode, native?: { title: boo
     node.hasRecordedRequirement = node.origin.conversationSource !== 'git-inferred' && !!requirement &&
         requirement !== '原始需求尚未记录';
     const area = areas[node.impactCategory];
-    const bareRef = node.status !== 'trunk' && originalTitle === node.ref;
-    const subject = !bareRef ? originalTitle : node.evidence.commitMessages?.find(message => {
+    const displayTitle = node.requirementMeta ? requirementTitle(originalTitle, node.ref) : originalTitle.trim().replace(issuePrefix, '');
+    const bareRef = (!displayTitle || node.status !== 'trunk' && displayTitle === node.ref);
+    const subject = !bareRef ? displayTitle : node.evidence.commitMessages?.find(message => {
         const text = message.trim();
         return text && !mergeSubject.test(text) && text !== node.ref;
     })?.trim();
-    const rewriteTitle = bareRef || !native?.title && needsPlainTitle(originalTitle);
-    const change = rewriteTitle ? (subject && plainChange(subject, area)) ||
-        '分支迭代：' + node.ref.split('/').slice(1).join('·').replace(/^$/, node.ref) : originalTitle;
+    const rewriteTitle = bareRef || !native?.title && needsPlainTitle(displayTitle);
+    const fallbackTitle = node.requirementMeta ? '需求讨论' : '分支迭代：' + node.ref.split('/').slice(1).join('·').replace(/^$/, node.ref);
+    const change = rewriteTitle ? (subject && plainChange(subject, area)) || fallbackTitle : displayTitle;
     const title = chronicleTitleWithTag(change, node, rewriteTitle ? 28 : Math.max(28, length(change)));
     if (title !== originalTitle) {
         node.rawTitle ??= originalTitle;
@@ -182,9 +214,10 @@ export function humanizeChronicleNode(node: ChronicleNode, native?: { title: boo
     const summary = node.summary.trim();
     if (summary && (native?.summary || node.requirementMeta?.outcomeSummary)) return;
     const working = node.ref === '__working__' || ['working', 'working-tree'].includes(node.status);
-    if (!summary || summary === originalTitle.trim() || summary === title.trim() || summary === '尚未记录改进结论' ||
+    const titles = [originalTitle, node.rawTitle ?? '', subject ?? '', change, title];
+    if (!summary || titles.some(candidate => summaryKey(candidate) === summaryKey(summary)) || summary === '尚未记录改进结论' ||
         working && summary === '当前工作区存在未提交的改动' ||
-        /^涉及 \d+ 个改动文件$/.test(summary) || node.evidence.commitMessages?.some(message => message.trim() === summary)) {
-        node.summary = fallbackSummary(node, [originalTitle, node.rawTitle ?? '', subject ?? '', change, title], area, working);
+        /^涉及 \d+ 个改动文件$/.test(summary) || node.evidence.commitMessages?.some(message => summaryKey(message) === summaryKey(summary))) {
+        node.summary = fallbackSummary(node, titles, area, working);
     }
 }

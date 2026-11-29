@@ -290,7 +290,7 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     ]);
     const chronicle = resolved?.chronicle;
     const fingerprint = createHash('sha256').update(JSON.stringify([
-        'humanized-v1', granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl, engineAvailable,
+        'humanized-v2', granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl, engineAvailable,
         chronicle && [chronicle.id, chronicle.createdAt, chronicle.updatedAt, chronicle.headSha, resolved.stale],
         reports.map(report => [report.id, report.headSha, report.stale]),
         tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,

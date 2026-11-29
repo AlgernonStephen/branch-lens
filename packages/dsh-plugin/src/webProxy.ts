@@ -157,9 +157,15 @@ function endToEndHeaders(incoming: IncomingHttpHeaders) {
     return headers;
 }
 
-function proxy(req: IncomingMessage, res: ServerResponse, port: number, target: string) {
+function proxy(req: IncomingMessage, res: ServerResponse, port: number, target: string, write: boolean) {
     const headers = endToEndHeaders(req.headers);
     delete headers.host;
+    delete headers.cookie;
+    if (write) {
+        // 入口已校验同源。受信任的 DSH 域名与环回上游使用不同的来源。
+        delete headers.origin;
+        delete headers['sec-fetch-site'];
+    }
     const onError = () => {
         if (res.headersSent) res.destroy();
         else json(res, 502, { error: '枝镜代理请求失败' });
@@ -212,12 +218,13 @@ export function* registerWebProxy(
             json(res, 405, { error: '此接口不支持该请求方法' });
             return;
         }
+        const write = req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
+        if (write && !sameOrigin(req.headers, webServer.protocol ?? 'http:')) {
+            json(res, 403, { error: sync ? '工作区同步仅允许同源请求' : '禁止跨站请求访问枝镜接口' });
+            return;
+        }
         let repoPath: string | undefined;
         if (sync) {
-            if (!sameOrigin(req.headers, webServer.protocol ?? 'http:')) {
-                json(res, 403, { error: '工作区同步仅允许同源请求' });
-                return;
-            }
             repoPath = await readRepoPath(req, res);
             if (repoPath === undefined) return;
         }
@@ -233,7 +240,7 @@ export function* registerWebProxy(
         const url = `http://127.0.0.1:${port}`;
         if (status) json(res, 200, { ok: true, port, url, activeRepoPath, version });
         else if (repoPath !== undefined) await syncRepo(res, url, health, repoPath);
-        else proxy(req, res, port, rest + search);
+        else proxy(req, res, port, rest + search, write);
     };
 
     yield webServer.register({ kind: 'exact', path: mount, handler });

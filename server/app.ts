@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { createAppContext, type AppContextOptions } from './context.js';
+import { registerWriteProtection } from './http/csrf.js';
 import { HttpError } from './http/errors.js';
 import { register as registerConfig } from './http/routes/config.js';
 import { register as registerDoctor } from './http/routes/doctor.js';
@@ -28,6 +29,7 @@ export function createApp(options: AppContextOptions) {
         return c.json({ error: e.message || '服务器发生错误' }, 400);
     });
 
+    registerWriteProtection(app, ctx.allowedParentOrigins);
     registerHealth(app, ctx);
     registerDoctor(app, ctx);
     registerConfig(app, ctx);

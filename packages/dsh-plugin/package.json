@@ -36,6 +36,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsup",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test",
     "pretest": "npm --prefix ../.. run build && npm run build",
     "test": "node --test --test-timeout=60000 tests/*.test.mjs"
   },

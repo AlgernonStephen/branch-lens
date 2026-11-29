@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
-import { git, localBranchExists, repoHash, validRef } from './tree.js';
+import { git, localBranchExists, mapLimit, repoHash, validRef } from './tree.js';
 import { buildDeletePlan, inspectLocalBranches, listMergedBranches } from './branchDeletePlan.js';
 import { removeWorktreeUnlocked } from './worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
@@ -473,31 +473,25 @@ export async function listStaleBranches(
     const { branches, baseBranch, currentBranch } = await inspectLocalBranches(root, opts.baseBranchOverride);
     const mergedSet = await listMergedBranches(root, baseBranch);
     const now = opts.now ?? Date.now();
-    const results: StaleBranchItem[] = [];
-
-    for (const branch of branches) {
-        if (branch.ref === baseBranch || branch.ref === currentBranch)
-            continue;
-
+    const candidates = branches.filter(branch => branch.ref !== baseBranch && branch.ref !== currentBranch);
+    const assessed = await mapLimit(candidates, 6, async (branch): Promise<StaleBranchItem | undefined> => {
         if (mergedSet.has(branch.ref)) {
-            results.push({
+            return {
                 ref: branch.ref,
                 reason: '已合并',
                 detail: `已合并进 ${baseBranch}，可安全清理`,
                 lastCommitDate: branch.date
-            });
-            continue;
+            };
         }
 
         const behindCount = Number(await git(root, 'rev-list', '--count', `${branch.ref}..${baseBranch}`)) || 0;
         if (behindCount >= behind) {
-            results.push({
+            return {
                 ref: branch.ref,
                 reason: '严重落后主干',
                 detail: `落后 ${baseBranch} ${behindCount} 个提交（阈值 ${behind}）`,
                 lastCommitDate: branch.date
-            });
-            continue;
+            };
         }
 
         const commitMs = Date.parse(branch.date);
@@ -505,14 +499,15 @@ export async function listStaleBranches(
             ? Math.floor((now - commitMs) / (24 * 60 * 60 * 1000))
             : 0;
         if (ageDays >= days) {
-            results.push({
+            return {
                 ref: branch.ref,
                 reason: '长期未更新',
                 detail: `已 ${ageDays} 天未更新（阈值 ${days} 天）`,
                 lastCommitDate: branch.date
-            });
+            };
         }
-    }
+    });
+    const results = assessed.filter(item => item !== undefined);
 
     const priority: Record<StaleBranchItem['reason'], number> = {
         已合并: 0,

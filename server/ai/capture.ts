@@ -30,7 +30,7 @@ interface ChromeOptions {
 export async function findChrome({
     platform = process.platform,
     env = process.env,
-    accessFn = fs.access,
+    accessFn,
     whichFn = async command => {
         try {
             return (await exec('which', [command], { env, timeout: 1500 })).stdout.trim().split(/\r?\n/, 1)[0] || null;
@@ -45,7 +45,11 @@ export async function findChrome({
     async function firstAccessible(files: string[]) {
         for (const file of files) {
             try {
-                await accessFn(file);
+                if (accessFn) await accessFn(file);
+                else {
+                    if (!(await fs.stat(file)).isFile()) continue;
+                    await fs.access(file, fs.constants.X_OK);
+                }
                 return file;
             }
             catch (error) {

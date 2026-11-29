@@ -307,6 +307,55 @@ function bridgeWindow(t: TestContext) {
     return { win, messages, send, reloadCount: () => reloads, install: () => win.Function('location', buildBridgeScript([origin]))(location) };
 }
 
+test('Spotlight 在视口与文档尺寸变化后用新坐标重绘，清除后保持为空', t => {
+    const { win, send, install } = bridgeWindow(t);
+    const observed: Element[] = [];
+    const frames: FrameRequestCallback[] = [];
+    let notifyResize!: () => void;
+    win.requestAnimationFrame = callback => frames.push(callback);
+    Object.defineProperty(win, 'ResizeObserver', { value: class {
+        constructor(callback: () => void) { notifyResize = callback; }
+        observe(target: Element) { observed.push(target); }
+    } });
+    const button = win.document.createElement('button');
+    button.setAttribute('aria-label', '确认');
+    button.style.opacity = '1';
+    let left = 20;
+    button.getBoundingClientRect = () => new win.DOMRect(left, 40, 60, 30);
+    win.document.body.append(button);
+
+    install();
+    assert.deepEqual(observed, [win.document.body, win.document.documentElement]);
+    send({ type: 'bl:scan-dom' });
+    const highlight = { type: 'bl:highlight', highlights: [{ idx: 0, id: 7 }], activeId: 7 };
+    send(highlight);
+    const root = win.document.getElementById('__bl_spotlight_root__')!;
+    const box = () => root.firstElementChild as HTMLElement;
+    assert.equal(box().style.left, '16px');
+    assert.match(box().style.animation, /blPulse/);
+
+    left = 270;
+    win.dispatchEvent(new win.Event('resize'));
+    notifyResize();
+    assert.equal(frames.length, 1);
+    frames.shift()!(0);
+    assert.equal(box().style.left, '266px');
+    left = 190;
+    notifyResize();
+    frames.shift()!(0);
+    assert.equal(box().style.left, '186px');
+
+    notifyResize();
+    send({ ...highlight, highlights: [] });
+    frames.shift()!(0);
+    assert.equal(root.childElementCount, 0);
+    send(highlight);
+    send({ type: 'bl:clear-highlights' });
+    notifyResize();
+    assert.equal(frames.length, 0);
+    assert.equal(root.childElementCount, 0);
+});
+
 test('桥接脚本先同步 Storage 再上报路由，识别登录跳转，接收同步时不回传凭证', async t => {
     const { win, messages, send, install, reloadCount } = bridgeWindow(t);
     install();
@@ -486,7 +535,7 @@ test('自动登录只向选定就绪实例 POST，Cookie 与嵌套 Token 同时�
     await store.select(root);
     const login = { url: '/api/test/login', bodyJson: JSON.stringify({ account: 'test', password: 'fixture' }), tokenPath: 'data.token', storageKey: 'jwt' };
     await store.update({ repoConfig: { auth: { autoLogin: login } } });
-    const post = (ref?: string) => app.request('/api/repo/session/auto-login', { method: 'POST', body: JSON.stringify({ ref }) });
+    const post = (ref?: string) => app.request('/api/repo/session/auto-login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref }) });
     assert.equal((await post()).status, 409);
     const instance = (ref: string, port: number): PreviewInstance => ({ id: ref, ref, label: ref, sha: '', status: 'ready',
         statusMessage: '', upstreamPort: port, proxyPort: null, previewUrl: null, worktreePath: null, startedAt: 0, lastUsedAt: 0, logs: [] });
@@ -521,7 +570,7 @@ test('自动登录只向选定就绪实例 POST，Cookie 与嵌套 Token 同时�
 
     for (const url of ['http://evil.com', '//outside.invalid', '/\\outside.invalid', '/a\r\nb', '/a?next=https://outside.invalid']) {
         const auth = { autoLogin: { ...login, url } };
-        const invalid = await app.request('/api/config', { method: 'PUT', body: JSON.stringify({ repoConfig: { auth } }) });
+        const invalid = await app.request('/api/config', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repoConfig: { auth } }) });
         assert.equal(invalid.status, 400);
         // 旧配置或手工修改的配置也必须在发请求前拒绝。
         const config = await store.read();

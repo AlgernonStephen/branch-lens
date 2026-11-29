@@ -48,6 +48,7 @@ export async function buildDoctorReport(
     });
     const { cwd, store } = ctx;
     const { activeRepoPath } = await store.read();
+    const configuredChrome = process.env.BRANCH_LENS_CHROME_PATH;
     const [gitVersion, chrome, codex, ai] = await Promise.all([
         commandVersion('git'),
         (probes.chrome ?? findChrome)(),
@@ -62,6 +63,9 @@ export async function buildDoctorReport(
     const managerVersion = await commandVersion(manager);
     const nodeSupported = Number(nodeVersion.split('.')[0]) >= 20;
     const aiReady = !!ai.apiKey || (ai.provider === 'codex-agent' && codex.installed);
+    const invalidChrome = !!configuredChrome && configuredChrome !== chrome;
+    const chromeDetail = chrome ? `已找到浏览器，路径为 ${chrome}`
+        : '未找到 Chrome 或 Chromium。代码差异、AI 总结、开发历程和双预览仍可使用。截图与视觉批注需要安装 Chrome 或 Chromium，也可设置 BRANCH_LENS_CHROME_PATH。';
     const checks: DoctorCheck[] = [
         { id: 'node', status: nodeSupported ? 'ok' : 'missing',
             detail: nodeSupported ? `Node.js ${nodeVersion}` : `当前 Node.js 为 ${nodeVersion}，请升级到 Node.js 20 或更新版本。`,
@@ -76,9 +80,8 @@ export async function buildDoctorReport(
                 docsUrl: { npm: 'https://nodejs.org/download', pnpm: 'https://pnpm.io/installation',
                     yarn: 'https://yarnpkg.com/getting-started/install', bun: 'https://bun.sh/docs/installation' }[manager]
             }) },
-        { id: 'chrome', status: chrome ? 'ok' : 'warn',
-            detail: chrome ? `已找到浏览器，路径为 ${chrome}`
-                : '未找到 Chrome 或 Chromium。代码差异、AI 总结、开发历程和双预览仍可使用。截图与视觉批注需要安装 Chrome 或 Chromium，也可设置 BRANCH_LENS_CHROME_PATH。',
+        { id: 'chrome', status: chrome && !invalidChrome ? 'ok' : 'warn',
+            detail: invalidChrome ? `环境变量 BRANCH_LENS_CHROME_PATH 指向的路径无效：${configuredChrome}。 ${chromeDetail}` : chromeDetail,
             ...(!chrome && { ...(platform === 'darwin' && { fixCommand: 'brew install --cask google-chrome' }),
                 docsUrl: 'https://www.google.com/chrome/' }) },
         { id: 'codex', status: codex.installed ? 'ok' : 'warn',

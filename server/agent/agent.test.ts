@@ -561,6 +561,7 @@ test('历史 sourceSha 固定任务工作区起点，采纳仍写回源分支当
         await store.select(fx.repoDir);
         const response = await app.request('/api/tasks', {
             method: 'POST',
+            headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ kind: 'code-change', instruction: '从历史节点继续', sourceRef: 'main',
                 sourceSha: ` ${sha1.slice(0, 12).toUpperCase()} ` })
         });
@@ -575,7 +576,7 @@ test('历史 sourceSha 固定任务工作区起点，采纳仍写回源分支当
         assert.equal(gitSync(fx.repoDir, ['rev-parse', 'main']), sha2);
 
         gitSync(fx.repoDir, ['switch', '-c', 'review']);
-        const accepted = await app.request(`/api/tasks/${created.id}/accept`, { method: 'POST', body: '{}' });
+        const accepted = await app.request(`/api/tasks/${created.id}/accept`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
         assert.equal(accepted.status, 200, await accepted.clone().text());
         assert.equal(gitSync(fx.repoDir, ['rev-parse', 'main^']), sha2);
         assert.equal(gitSync(fx.repoDir, ['show', 'main:README.md']), '主干新内容');
@@ -596,7 +597,7 @@ test('任务创建拒绝非法、缺失或解析成分支引用的 sourceSha', a
     for (const [sourceSha, status] of [['HEAD', 400], ['abcdef', 400], [42, 400], [null, 400], ['abcd1234', 404],
         ['0'.repeat(40), 404]] as const) {
         const response = await app.request('/api/tasks', {
-            method: 'POST', body: JSON.stringify({ kind: 'code-change', instruction: '校验起点', sourceRef: 'main', sourceSha })
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'code-change', instruction: '校验起点', sourceRef: 'main', sourceSha })
         });
         assert.equal(response.status, status, JSON.stringify(sourceSha));
         const { error } = await response.json() as { error: string };

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -22,6 +22,26 @@ async function fixture(t: TestContext, installed = true) {
         }
     });
 }
+
+test('环境自检报告不存在、不可执行或指向目录的自定义 Chrome 路径', async t => {
+    const ctx = await fixture(t);
+    const file = path.join(ctx.cwd, 'chromium');
+    testEnv(t, 'BRANCH_LENS_CHROME_PATH', file);
+    const probes: DoctorProbes = { commandVersion: async () => null };
+    const check = async () => (await buildDoctorReport(ctx, probes)).checks.find(item => item.id === 'chrome')!;
+    assert.equal((await check()).status, 'warn');
+    assert.ok((await check()).detail.startsWith(`环境变量 BRANCH_LENS_CHROME_PATH 指向的路径无效：${file}`));
+    process.env.BRANCH_LENS_CHROME_PATH = ctx.cwd;
+    assert.equal((await check()).status, 'warn');
+
+    if (process.platform !== 'win32') {
+        process.env.BRANCH_LENS_CHROME_PATH = file;
+        await writeFile(file, '', { mode: 0o600 });
+        assert.equal((await check()).status, 'warn');
+        await chmod(file, 0o700);
+        assert.deepEqual(await check(), { id: 'chrome', status: 'ok', detail: `已找到浏览器，路径为 ${file}` });
+    }
+});
 
 test('环境自检报告七项正常检查，并采用当前仓库的包管理器', async t => {
     const ctx = await fixture(t);

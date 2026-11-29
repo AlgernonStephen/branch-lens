@@ -21,11 +21,10 @@ extraResources:
     to: cli.js
   - from: ../../THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
-  - from: dist/runtime
-    to: .
-    filter:
-      - package.json
-      - node_modules/**/*
+  - from: dist/runtime/package.json
+    to: package.json
+  - from: dist/runtime/node_modules
+    to: node_modules
   - from: build
     to: .
     filter:

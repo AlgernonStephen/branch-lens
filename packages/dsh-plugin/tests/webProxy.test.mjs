@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
-import { createServer, request } from 'node:http';
+import http, { createServer, request } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { tsImport } from 'tsx/esm/api';
@@ -75,12 +76,12 @@ async function dispatchMock(route, url, { method = 'GET', headers, body } = {}) 
     const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), {
         url, method, headers: { host, ...headers }
     });
-    const res = {
+    const res = Object.assign(new EventEmitter(), {
         headers: {},
         setHeader(name, value) { this.headers[name] = value; },
         writeHead(code, headers) { this.code = code; Object.assign(this.headers, headers); return this; },
         end(body) { this.body = body; }
-    };
+    });
     await route(req, res);
     return { code: res.code, headers: res.headers, body: res.body && JSON.parse(res.body) };
 }
@@ -180,6 +181,40 @@ async function listen(t, server) {
     }
 }
 
+test('通用代理写操作在连接上游前拒绝跨站来源', async () => {
+    const { dispatch } = mountRoutes(() => hostPort, { connect() { assert.fail('不应连接上游'); } });
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+        const response = await dispatchMock(dispatch, '/branch-lens/api/repo/session/auto-login', {
+            method, headers: { origin: 'https://evil.example' }
+        });
+        assert.deepEqual([response.code, response.body], [403, { error: '禁止跨站请求访问枝镜接口' }]);
+    }
+    assert.equal((await dispatchMock(dispatch, '/branch-lens/api/tasks', {
+        method: 'POST', headers: { 'sec-fetch-site': 'same-site' }
+    })).code, 403);
+});
+
+test('请求转发时去掉 DSH Cookie，并只对已校验的写请求移除来源头', async t => {
+    const upstream = t.mock.method(http, 'request', () => new PassThrough());
+    syncBuiltinESMExports();
+    t.after(() => {
+        upstream.mock.restore();
+        syncBuiltinESMExports();
+    });
+    const trustedHost = 'workbench.example:8443';
+    const { dispatch } = mountRoutes(() => hostPort, { async connect() { return health; } }, [trustedHost]);
+    const headers = { host: trustedHost, origin: `https://${trustedHost}`, 'sec-fetch-site': 'same-origin', cookie: 'dsh=session' };
+    await dispatchMock(dispatch, '/branch-lens/api/repo/session/auto-login', {
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}'
+    });
+    await dispatchMock(dispatch, '/branch-lens/api/health', { headers });
+    assert.equal(upstream.mock.callCount(), 2);
+    const [write, read] = upstream.mock.calls.map(call => call.arguments[0]);
+    assert.equal(write.hostname, '127.0.0.1');
+    assert.deepEqual(write.headers, { 'content-type': 'application/json' });
+    assert.deepEqual(read.headers, { origin: headers.origin, 'sec-fetch-site': 'same-origin' });
+});
+
 function incoming(port, pathname, options = {}) {
     return new Promise((resolve, reject) => {
         const req = request({ hostname: '127.0.0.1', port, path: pathname, ...options }, resolve);
@@ -198,7 +233,10 @@ test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回�
             sseClosed = once(res, 'close');
             res.writeHead(200, { 'Content-Type': 'text/event-stream' });
             res.write('event: ready\ndata: 1\n\n');
-        } else if (req.url === '/api/echo?value=%E4%B8%AD') {
+        } else if (req.url === '/api/echo?value=%E4%B8%AD' || req.url === '/api/repo/session/auto-login') {
+            assert.equal(req.headers.cookie, undefined);
+            assert.equal(req.headers.origin, undefined);
+            assert.equal(req.headers['sec-fetch-site'], undefined);
             res.writeHead(201, { 'Content-Type': 'application/json', 'X-Trace': 'upstream' });
             res.end(JSON.stringify({ method: req.method, type: req.headers['content-type'], body: await text(req) }));
         } else if (req.url === '/api/repo/select') {
@@ -215,6 +253,7 @@ test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回�
             }
         } else {
             assert.equal(req.url, '/?host=harness-page');
+            assert.equal(req.headers.cookie, undefined);
             res.writeHead(200, {
                 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'DENY',
                 'Content-Security-Policy': "frame-ancestors 'none'"
@@ -225,9 +264,10 @@ test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回�
     const upstreamPort = await listen(t, upstream);
     if (upstreamPort === undefined) return;
     let proxyPort;
+    const trustedHost = 'workbench.example:8443';
     const { dispatch } = mountRoutes(() => proxyPort, {
         async connect() { return { ...health, port: upstreamPort, activeRepoPath }; }
-    });
+    }, [trustedHost]);
     proxyPort = await listen(t, createServer(dispatch));
     if (proxyPort === undefined) return;
 
@@ -235,7 +275,7 @@ test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回�
     assert.equal(redirect.statusCode, 302);
     assert.equal(redirect.headers.location, './branch-lens/');
     redirect.resume();
-    const html = await incoming(proxyPort, '/branch-lens/?host=harness-page');
+    const html = await incoming(proxyPort, '/branch-lens/?host=harness-page', { headers: { cookie: 'dsh=session' } });
     assert.equal(html.statusCode, 200);
     assert.equal(html.headers['content-security-policy'], "frame-ancestors 'self'");
     assert.equal(html.headers['x-frame-options'], undefined);
@@ -246,6 +286,14 @@ test('实际 HTTP 同源代理透传 HTML、方法、请求体和 SSE，并回�
     assert.equal(echo.statusCode, 201);
     assert.equal(echo.headers['x-trace'], 'upstream');
     assert.deepEqual(JSON.parse(await text(echo)), { method: 'POST', type: 'application/json', body: '{"x":1}' });
+    const autoLogin = await incoming(proxyPort, '/branch-lens/api/repo/session/auto-login', {
+        method: 'POST', headers: {
+            host: trustedHost, origin: `https://${trustedHost}`, 'sec-fetch-site': 'same-origin',
+            cookie: 'dsh=session', 'Content-Type': 'application/json'
+        }, body: '{"ref":"main"}'
+    });
+    assert.equal(autoLogin.statusCode, 201);
+    assert.deepEqual(JSON.parse(await text(autoLogin)), { method: 'POST', type: 'application/json', body: '{"ref":"main"}' });
     const mcp = await incoming(proxyPort, '/branch-lens/api/mcp/tasks');
     assert.equal(mcp.statusCode, 403);
     assert.deepEqual(JSON.parse(await text(mcp)), blocked);

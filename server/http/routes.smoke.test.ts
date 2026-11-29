@@ -13,6 +13,7 @@ import type { BusEvent } from '../events/bus.js';
 import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
+    { method: 'ALL', path: '/api/*' },
     { method: 'GET', path: '/api/health' },
     { method: 'GET', path: '/api/doctor' },
     { method: 'GET', path: '/api/config' },
@@ -83,6 +84,94 @@ test('路由表包含自动登录接口，兜底路由 /* 排在最后', () => {
     assert.deepEqual(actual[actual.length - 1], { method: 'GET', path: '/*' });
 });
 
+test('回环 API 写操作拒绝跨站和非 JSON 请求，兼容同源、白名单和 CLI', async t => {
+    const { repo } = await reportFixture(t);
+    const { app, store, taskRunner } = createApp({ serverPort: 14950, extraOrigins: 'http://localhost:14951' });
+    await taskRunner.ensureRecovered();
+    const select = '/api/repo/select';
+    const body = JSON.stringify({ repoPath: repo });
+    for (const [method, path] of [
+        ['POST', select], ['POST', '/api/repo/branch-reports'], ['POST', '/api/branches/delete'],
+        ['POST', '/api/tasks'], ['PUT', '/api/config'], ['PATCH', '/api/tasks'], ['DELETE', '/api/repo/chronicle']
+    ]) {
+        const res = await app.request(path, {
+            method, headers: { origin: 'https://evil.example', 'content-type': 'text/plain' }, body: '{}'
+        });
+        assert.equal(res.status, 403, `${method} ${path}`);
+        assert.deepEqual(await res.json(), { error: '拒绝跨站来源的写操作请求' });
+    }
+    assert.equal((await store.read()).activeRepoPath, null);
+
+    for (const contentType of ['text/plain', 'application/x-www-form-urlencoded', 'application/jsonp', '']) {
+        const res = await app.request(select, { method: 'POST', headers: { 'content-type': contentType }, body });
+        assert.equal(res.status, 415);
+        assert.deepEqual(await res.json(), { error: '写操作请求必须使用 application/json 格式' });
+    }
+    const missingType = await app.request(select, { method: 'POST', body: Buffer.from(body) });
+    assert.equal(missingType.status, 415);
+    for (const origin of ['http://127.0.0.1:14952', 'http://localhost:14952', 'https://localhost:14950', 'null', '']) {
+        assert.equal((await app.request(select, {
+            method: 'POST', headers: { origin, 'content-type': 'application/json' }, body
+        })).status, 403);
+    }
+    for (const site of ['cross-site', 'same-site']) {
+        assert.equal((await app.request(select, {
+            method: 'POST', headers: { 'sec-fetch-site': site, 'content-type': 'application/json' }, body
+        })).status, 403);
+    }
+    for (const headers of [
+        {}, { origin: 'http://127.0.0.1:14950', 'sec-fetch-site': 'same-origin' },
+        { origin: 'http://localhost:14950', 'sec-fetch-site': 'same-origin' },
+        { origin: 'http://localhost:14951', 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'none' }
+    ]) {
+        const res = await app.request(select, {
+            method: 'POST', headers: { ...headers, 'content-type': 'Application/JSON; charset=utf-8' } as HeadersInit, body
+        });
+        assert.equal(res.status, 200, await res.text());
+    }
+    const clean = '/api/worktrees/clean';
+    assert.equal((await app.request(clean, { method: 'POST' })).status, 200);
+    assert.equal((await app.request(clean, {
+        method: 'POST', headers: { 'content-length': '0', 'content-type': 'text/plain' }
+    })).status, 200);
+    assert.equal((await app.request(clean, {
+        method: 'POST', headers: { origin: 'http://127.0.0.1:14950', 'content-length': '0', 'content-type': 'text/plain' }
+    })).status, 415);
+    const autoLogin = await app.request('/api/repo/session/auto-login', {
+        method: 'POST', body: new Uint8Array()
+    });
+    assert.deepEqual([autoLogin.status, await autoLogin.json()], [400, { error: '请先配置测试账号的自动登录接口' }]);
+});
+
+test('选择非 Git 路径返回中文错误并保留当前项目', async t => {
+    const { dir, repo } = await reportFixture(t);
+    const { app, store, taskRunner } = createApp({ serverPort: 14950 });
+    await taskRunner.ensureRecovered();
+    await store.select(repo);
+    for (const repoPath of [dir, path.join(dir, '不存在')]) {
+        const res = await app.request('/api/repo/select', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repoPath })
+        });
+        assert.deepEqual([res.status, await res.json()], [400, { error: '指定路径不是有效的 Git 仓库' }]);
+    }
+    assert.equal((await store.read()).activeRepoPath, repo);
+});
+
+test('配置接口完整遮蔽不超过八个字符的 API Key', async t => {
+    await reportFixture(t);
+    testEnv(t, 'OPENAI_API_KEY', '');
+    const { app, store, taskRunner } = createApp({ serverPort: 14950 });
+    await taskRunner.ensureRecovered();
+    for (const [apiKey, masked] of [
+        ['', ''], ['a', '****'], ['abcde', '****'], ['abcdefgh', '****'], ['abcdefghi', 'abc****fghi']
+    ]) {
+        await store.update({ ai: { provider: 'openai', apiKey } });
+        const config = await (await app.request('/api/config')).json() as AppConfigResponse;
+        assert.equal(config.ai.hasApiKey, !!apiKey);
+        assert.equal(config.ai.apiKeyMasked, masked);
+    }
+});
+
 test('HTML 与 SPA 回退响应只允许明确配置的本机来源嵌入', async t => {
     const { dir } = await reportFixture(t);
     testEnv(t, 'BRANCH_LENS_EXTRA_ORIGINS', '');
@@ -125,7 +214,7 @@ test('项目历程 HTTP 支持提交、缓存刷新、删除及事件广播', as
         assert.equal(response.status, 200);
         return response.json() as Promise<ProjectChronicle>;
     };
-    const post = (payload: string) => app.request(route, { method: 'POST', body: payload });
+    const post = (payload: string) => app.request(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload });
     assert.equal((await post('[]')).status, 400);
     assert.equal((await post('{}')).status, 400);
     const before = await get();
@@ -154,12 +243,12 @@ test('分支说明 HTTP 增删查、配置迁移、树节点鲜度和本机 Code
     await store.select(f.repo);
     const events: BusEvent[] = [];
     t.after(bus.subscribe(e => events.push(e)));
-    const put = (body: unknown) => app.request('/api/config', { method: 'PUT', body: JSON.stringify(body) });
+    const put = (body: unknown) => app.request('/api/config', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const route = '/api/repo/branch-reports';
-    const post = (body: unknown) => app.request(route, { method: 'POST', body: JSON.stringify(body) });
+    const post = (body: unknown) => app.request(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     const treeNode = async () => ((await (await app.request('/api/repo/tree')).json()) as RepoTreeResponse).branches.find(b => b.ref === 'main')!;
     const analyze = async () => ((await (await app.request('/api/branches/analyze', {
-        method: 'POST', body: JSON.stringify({ refs: ['main'] })
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refs: ['main'] })
     })).json()) as BranchAnalysis[])[0];
     const byRef = async () => await (await app.request(route + '?ref=main')).json() as BranchChangeReport | null;
     const config = await store.read();
@@ -173,13 +262,13 @@ test('分支说明 HTTP 增删查、配置迁移、树节点鲜度和本机 Code
     assert.deepEqual([ai.explainSourceMode, ai.provider, ai.hasApiKey], ['agent-only', 'codex-agent', false]);
     assert.equal((await put({ ai: { explainSourceMode: 'unknown' } })).status, 400);
     assert.equal((await put({ ai: { model: '--invalid' } })).status, 400);
-    const connection = await app.request('/api/ai/test', { method: 'POST', body: '{}' });
+    const connection = await app.request('/api/ai/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     assert.equal(connection.status, 200);
     const probe = await connection.json() as { ok: boolean; provider: string; model: string; latencyMs: number };
     assert.deepEqual([probe.ok, probe.provider, probe.model], [true, 'codex-agent', 'test-local']);
     assert.ok(probe.latencyMs >= 0);
     process.env.BRANCH_LENS_CODEX_BIN = path.join(f.dir, 'missing');
-    const unavailable = await app.request('/api/ai/test', { method: 'POST', body: '{}' });
+    const unavailable = await app.request('/api/ai/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     assert.equal(unavailable.status, 400);
     assert.match((await unavailable.json() as { error: string }).error, /未检测到本地 Codex CLI，请先安装并登录 Codex/);
 
@@ -243,7 +332,7 @@ test('自动分析可无密钥启动本地 Codex，仅调度尚无新鲜报告�
     await store.select(f.repo);
     await store.update({ ai: { provider: 'codex-agent', explainSourceMode: 'agent-first' } });
     for (const ref of ['feature/covered', '__working__']) {
-        const res = await app.request('/api/repo/branch-reports', { method: 'POST', body: JSON.stringify({ ref, headline: '开发说明' }) });
+        const res = await app.request('/api/repo/branch-reports', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref, headline: '开发说明' }) });
         assert.equal(res.status, 201);
     }
     const started: string[] = [];
@@ -277,7 +366,7 @@ test('报告存储失败时保留任务的完成状态与实际提交', async t 
     await store.select(f.repo);
     await writeFile(path.join(f.home, 'branch-reports'), '此处无法创建目录');
     const errors = t.mock.method(console, 'error', () => {});
-    const res = await app.request('/api/tasks', { method: 'POST', body: JSON.stringify({
+    const res = await app.request('/api/tasks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         kind: 'code-change', sourceRef: 'main', title: '交付文本', instruction: '添加结果文件', mode: 'direct'
     }) });
     const { id } = await res.json() as { id: string };
@@ -433,7 +522,7 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal(updatedConfig.repoConfig.defaultRoute, '/');
             for (const repoConfig of [{ routeParams: ['id'] }, { routeParams: { id: 42 } },
                 { auth: { mockUserJson: '{' } }, { auth: { mockAuthEnabled: 'true' } }]) {
-                const invalid = await app.request('/api/config', { method: 'PUT', body: JSON.stringify({ repoConfig }) });
+                const invalid = await app.request('/api/config', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repoConfig }) });
                 assert.equal(invalid.status, 400);
             }
 
@@ -576,7 +665,7 @@ test('后端路由冒烟测试：在临时仓库与临时 BRANCH_LENS_HOME 下�
             assert.equal(cleanRes.status, 200);
             assert.deepEqual(await cleanRes.json(), { cleaned: 0 });
 
-            const post = (url: string, body: unknown) => app.request(url, { method: 'POST', body: JSON.stringify(body) });
+            const post = (url: string, body: unknown) => app.request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
             for (const [body, message] of [
                 [[], /JSON 对象/], [{}, /baseRef/], [{ baseRef: 'main', targetRef: '__working__', routes: ['bad'] }, /路由/]
             ] as const) {

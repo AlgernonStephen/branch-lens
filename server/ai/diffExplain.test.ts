@@ -147,6 +147,26 @@ test('原业务入口迁到另一个文件时，通俗总结仍将它视作已�
     assert.doesNotMatch(card.whatChanged + card.userImpact, /撤下|停用|新的办理入口/);
 });
 
+test('无 AI Key 时按改动行数突出计费核心文件，保留次要权限检查提示', async t => {
+    const f = await fixture(t);
+    f.git('restore', '--', f.api, f.ui);
+    f.git('switch', '-qc', 'fix/billing-tax-rounding');
+    const billing = 'server/billing/billingEngine.ts', security = 'server/auth/securityMiddleware.ts';
+    await f.write(security, 'export function requirePermission() {\n    return true;\n}\n\n');
+    await f.write(billing, Array.from({ length: 28 }, (_value, i) =>
+        `export const taxRoundingCase${i} = Math.round(${i} * 1.13 * 100) / 100;\n`).join(''));
+    f.git('add', '.');
+    f.git('-c', 'user.name=测试', '-c', 'user.email=test@example.com', 'commit', '-qm', '修复计费税额舍入');
+    const result = await explainBranchDiff(f.repo, 'main', 'fix/billing-tax-rounding', new ConfigStore());
+    assert.equal(result.aiPowered, false);
+    assert.equal(result.files[0].path, billing);
+    assert.match(result.overview, /billingEngine\.ts/);
+    assert.match(result.plainSummary!.headline, /billingEngine\.ts/);
+    assert.doesNotMatch(result.plainSummary!.headline, /权限|securityMiddleware/);
+    assert.deepEqual(result.plainSummary!.highlights[0].relatedFiles, [billing, security]);
+    assert.match(result.plainSummary!.attentionPoints.join(''), /核对各自能看到和办理的内容/);
+});
+
 test('未暂存内容继续编辑、同大小同时间戳的未跟踪文件改变都会使旧讲解失效', async t => {
     const f = await fixture(t);
     const untracked = 'scripts/seed.ts';
@@ -223,7 +243,7 @@ test('模拟 Anthropic 中文讲解，规范化字段、过滤多报文件、补
     assert.ok(prompt.length < 14500);
     t.diagnostic(`实测提示词长度 ${prompt.length} 字符`);
     assert.doesNotMatch(prompt, /片段末尾标记|文件 README\.md/);
-    const key = createHash('sha256').update(JSON.stringify(['v3', repoHash(f.repo), result.baseSha, result.targetSha, 'anthropic', 'fixture', true, 'agent-first'])).digest('hex').slice(0, 16);
+    const key = createHash('sha256').update(JSON.stringify(['v4', repoHash(f.repo), result.baseSha, result.targetSha, 'anthropic', 'fixture', true, 'agent-first'])).digest('hex').slice(0, 16);
     assert.equal(result.cacheKey, key);
     assert.deepEqual(await f.explain(), { ...result, cached: true });
     assert.equal(mock.mock.callCount(), 1);

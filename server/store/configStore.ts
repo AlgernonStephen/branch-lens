@@ -296,7 +296,7 @@ export class ConfigStore {
                 baseUrl: ai.baseUrl || '',
                 model: ai.model || '',
                 hasApiKey: !!key,
-                apiKeyMasked: key ? `${key.slice(0, 3)}****${key.slice(-4)}` : '',
+                apiKeyMasked: !key ? '' : key.length <= 8 ? '****' : `${key.slice(0, 3)}****${key.slice(-4)}`,
                 autoAnalyzeNewBranches: ai.autoAnalyzeNewBranches !== false
             },
             chromePath: await findChrome(),

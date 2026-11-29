@@ -270,22 +270,29 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     });
   };
 
-  const renderHighlights = (highlights, activeId) => {
-    const root = ensureOverlay();
+  let highlights = [];
+  let activeHighlightId = null;
+  let highlightFrame = 0;
+  const rememberHighlights = (items, activeId) => {
+    highlights = Array.isArray(items) ? items.map(h => ({ id: h.id, el: lastScannedNodes[h.idx] })) : [];
+    activeHighlightId = highlights.length ? activeId : null;
+  };
+  const renderHighlights = () => {
+    const root = document.getElementById(OVERLAY_ID) || (highlights.length && ensureOverlay());
+    if (!root) return;
     root.innerHTML = '';
-    if (!Array.isArray(highlights) || highlights.length === 0) return;
+    if (highlights.length === 0) return;
     if (!document.getElementById('__bl_spotlight_style__')) {
       const st = document.createElement('style');
       st.id = '__bl_spotlight_style__';
       st.textContent = '@keyframes blPulse{0%,100%{box-shadow:0 0 0 2px rgba(215,0,21,.75),0 0 0 6px rgba(215,0,21,.18)}50%{box-shadow:0 0 0 2.5px rgba(215,0,21,1),0 0 0 11px rgba(215,0,21,.06)}}';
       document.head && document.head.appendChild(st);
     }
-    for (const h of highlights) {
-      const el = lastScannedNodes[h.idx];
+    for (const { id, el } of highlights) {
       if (!el || !el.isConnected) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4) continue;
-      const isActive = h.id === activeId;
+      const isActive = id === activeHighlightId;
       const box = document.createElement('div');
       const pad = 4;
       box.style.cssText = [
@@ -301,12 +308,28 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
         isActive ? 'animation:blPulse 1.6s ease-in-out infinite;' : '',
       ].join(';');
       const tag = document.createElement('span');
-      tag.textContent = String(h.id);
+      tag.textContent = String(id);
       tag.style.cssText = 'position:absolute;top:-11px;left:-1px;background:#d70015;color:#fff;font:600 10px/16px ui-monospace,SFMono-Regular,Menlo,monospace;padding:0 5px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.22);';
       box.appendChild(tag);
       root.appendChild(box);
     }
   };
+  const scheduleHighlightRender = () => {
+    if (!highlights.length || highlightFrame) return;
+    highlightFrame = requestAnimationFrame(() => {
+      highlightFrame = 0;
+      renderHighlights();
+    });
+  };
+  window.addEventListener('resize', scheduleHighlightRender);
+  const observeHighlightLayout = () => {
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(scheduleHighlightRender);
+    observer.observe(document.body);
+    observer.observe(document.documentElement);
+  };
+  if (document.body) observeHighlightLayout();
+  else document.addEventListener('DOMContentLoaded', observeHighlightLayout, { once: true });
 
   // 5. Element picker mode (bl:pick:start / bl:pick:stop / bl:pick:selected / bl:pick:cancelled)
   let pickActive = false;
@@ -793,13 +816,18 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     } else if (d.type === 'bl:scan-dom') {
       scanDom();
     } else if (d.type === 'bl:highlight') {
-      renderHighlights(d.highlights || [], d.activeId ?? null);
+      rememberHighlights(d.highlights, d.activeId ?? null);
+      renderHighlights();
+    } else if (d.type === 'bl:clear-highlights') {
+      rememberHighlights([], null);
+      renderHighlights();
     } else if (d.type === 'bl:focus') {
       const el = lastScannedNodes[d.idx];
       if (el && el.isConnected) {
         suppressScrollUntil = Date.now() + 600;
         el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-        setTimeout(() => renderHighlights(d.highlights || [], d.activeId ?? null), 360);
+        rememberHighlights(d.highlights, d.activeId ?? null);
+        setTimeout(renderHighlights, 360);
       }
     } else if (d.type === 'bl:pick:start') {
       startPicking();
