@@ -1,0 +1,354 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { api } from '../../../api';
+import type { CompareSurface } from '../../../stores';
+import type { SpotlightExplainRequest, SpotlightExplainResponse } from '../../../types';
+import { toSpotlightElementSnapshot, type LiveDiffSpot } from '../lib/computeLiveDiffs';
+import {
+  parseSpotlightClickMessage,
+  parseSpotlightHoverMessage,
+  verifyFrameMessage,
+  type FrameSlot,
+} from '../lib/verifyFrameMessage';
+import type { HiddenSlots } from './useFrameBridge';
+
+export interface SpotlightAnchorRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface ActiveSpotlightExplain {
+  spot: LiveDiffSpot;
+  sideClicked: FrameSlot;
+  anchorRect: SpotlightAnchorRect;
+  loading: boolean;
+  error: string | null;
+  data: SpotlightExplainResponse | null;
+}
+
+interface UseSpotlightExplainOptions {
+  baseRef: string | null;
+  targetRef: string | null;
+  route: string;
+  reloadNonce: number;
+  compareSurface: CompareSurface;
+  liveDiffs: LiveDiffSpot[];
+  spotlightEnabled: boolean;
+  spotlightPaused: boolean;
+  picking: boolean;
+  iframeARef: RefObject<HTMLIFrameElement | null>;
+  iframeBRef: RefObject<HTMLIFrameElement | null>;
+  basePreviewUrl: string | null;
+  targetPreviewUrl: string | null;
+  hiddenSlots: HiddenSlots;
+  onEnableSpotlight: () => void;
+  onStopPicking: () => void;
+  onSelectDiffIdx: (idx: number) => void;
+}
+
+const MAX_CACHE_SIZE = 64;
+
+function buildCacheKey(req: SpotlightExplainRequest): string {
+  return JSON.stringify([
+    req.baseRef,
+    req.targetRef,
+    req.route,
+    req.spotId,
+    req.kind,
+    req.label,
+    req.elementA ?? null,
+    req.elementB ?? null,
+  ]);
+}
+
+function defaultAnchorRect(): SpotlightAnchorRect {
+  const vw = typeof window !== 'undefined' ? window.innerWidth || 1280 : 1280;
+  return {
+    left: Math.max(24, Math.round(vw * 0.42)),
+    top: 180,
+    width: 120,
+    height: 44,
+  };
+}
+
+export function useSpotlightExplain({
+  baseRef,
+  targetRef,
+  route,
+  reloadNonce,
+  compareSurface,
+  liveDiffs,
+  spotlightEnabled,
+  spotlightPaused,
+  picking,
+  iframeARef,
+  iframeBRef,
+  basePreviewUrl,
+  targetPreviewUrl,
+  hiddenSlots,
+  onEnableSpotlight,
+  onStopPicking,
+  onSelectDiffIdx,
+}: UseSpotlightExplainOptions) {
+  const [aiExplainMode, setAiExplainMode] = useState(false);
+  const [hoveredSpotId, setHoveredSpotId] = useState<number | null>(null);
+  const [activeExplain, setActiveExplain] = useState<ActiveSpotlightExplain | null>(null);
+
+  const cacheRef = useRef<Map<string, SpotlightExplainResponse>>(new Map());
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
+  const abortInFlight = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+  }, []);
+
+  const closeExplain = useCallback(() => {
+    abortInFlight();
+    setActiveExplain(null);
+  }, [abortInFlight]);
+
+  const disableAiExplainMode = useCallback(() => {
+    abortInFlight();
+    setAiExplainMode(false);
+    setHoveredSpotId(null);
+    setActiveExplain(null);
+  }, [abortInFlight]);
+
+  const toggleAiExplainMode = useCallback(() => {
+    if (aiExplainMode) {
+      abortInFlight();
+      setAiExplainMode(false);
+      setHoveredSpotId(null);
+      setActiveExplain(null);
+      return;
+    }
+    onEnableSpotlight();
+    onStopPicking();
+    setAiExplainMode(true);
+  }, [aiExplainMode, abortInFlight, onEnableSpotlight, onStopPicking]);
+
+  // 双向礼貌互斥：开启点选元素或关闭红框高亮时自动关闭 AI 讲解与浮窗
+  useEffect(() => {
+    if ((picking || !spotlightEnabled) && aiExplainMode) {
+      disableAiExplainMode();
+    }
+  }, [picking, spotlightEnabled, aiExplainMode, disableAiExplainMode]);
+
+  // 路由、分支、刷新、非视觉舞台或暂停高亮（blend / single / 按住对比原版）时自动关闭浮窗与 hover
+  useEffect(() => {
+    abortInFlight();
+    setHoveredSpotId(null);
+    setActiveExplain(null);
+  }, [route, baseRef, targetRef, reloadNonce, compareSurface, spotlightPaused, abortInFlight]);
+
+  useEffect(() => {
+    if (liveDiffs.length === 0) {
+      abortInFlight();
+      setHoveredSpotId(null);
+      setActiveExplain(null);
+    }
+  }, [liveDiffs.length, abortInFlight]);
+
+  const explainSpot = useCallback(
+    (
+      spot: LiveDiffSpot,
+      sideClicked: FrameSlot,
+      anchorRect: SpotlightAnchorRect,
+      refresh = false,
+    ) => {
+      if (!baseRef || !targetRef) return;
+
+      const payload: SpotlightExplainRequest = {
+        baseRef,
+        targetRef,
+        route: route.trim() || '/',
+        spotId: spot.id,
+        kind: spot.kind,
+        label: spot.label,
+        sideClicked,
+        elementA: toSpotlightElementSnapshot(spot.itemA),
+        elementB: toSpotlightElementSnapshot(spot.itemB),
+        ...(refresh ? { refresh: true } : {}),
+      };
+
+      const cacheKey = buildCacheKey(payload);
+      if (!refresh) {
+        const hit = cacheRef.current.get(cacheKey);
+        if (hit) {
+          abortInFlight();
+          setActiveExplain({
+            spot,
+            sideClicked,
+            anchorRect,
+            loading: false,
+            error: null,
+            data: { ...hit, cached: true },
+          });
+          return;
+        }
+      }
+
+      abortInFlight();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setActiveExplain({
+        spot,
+        sideClicked,
+        anchorRect,
+        loading: true,
+        error: null,
+        data: null,
+      });
+
+      void api
+        .explainSpotlightDiff(payload, controller.signal)
+        .then((res) => {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          if (cacheRef.current.size >= MAX_CACHE_SIZE) {
+            const oldestKey = cacheRef.current.keys().next().value;
+            if (oldestKey !== undefined) cacheRef.current.delete(oldestKey);
+          }
+          cacheRef.current.set(cacheKey, res);
+          setActiveExplain((prev) =>
+            prev && prev.spot.id === spot.id
+              ? { ...prev, loading: false, error: null, data: res }
+              : prev,
+          );
+        })
+        .catch((err: unknown) => {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          const msg = err instanceof Error ? err.message : '暂时无法获取 AI 差异讲解';
+          setActiveExplain((prev) =>
+            prev && prev.spot.id === spot.id
+              ? { ...prev, loading: false, error: msg }
+              : prev,
+          );
+        });
+    },
+    [abortInFlight, baseRef, route, targetRef],
+  );
+
+  const retryExplain = useCallback(
+    (refresh = false) => {
+      if (!activeExplain) return;
+      explainSpot(activeExplain.spot, activeExplain.sideClicked, activeExplain.anchorRect, refresh);
+    },
+    [activeExplain, explainSpot],
+  );
+
+  const explainSpotAt = useCallback(
+    (idx: number) => {
+      const nextSpot = liveDiffs[idx];
+      if (!nextSpot) return;
+      explainSpot(
+        nextSpot,
+        activeExplain?.sideClicked ?? 'b',
+        activeExplain?.anchorRect ?? defaultAnchorRect(),
+        false,
+      );
+    },
+    [activeExplain, explainSpot, liveDiffs],
+  );
+
+  const interactive =
+    aiExplainMode &&
+    compareSurface === 'visual' &&
+    spotlightEnabled &&
+    !spotlightPaused &&
+    !picking &&
+    liveDiffs.length > 0;
+
+  // 监听来自双侧预览 iframe 的 bl:spotlight-hover 与 bl:spotlight-click（经同源校验）
+  useEffect(() => {
+    if (!interactive) return;
+
+    const onMessage = (ev: MessageEvent) => {
+      const verified = verifyFrameMessage(ev, {
+        a: { iframeRef: iframeARef, previewUrl: basePreviewUrl },
+        b: { iframeRef: iframeBRef, previewUrl: targetPreviewUrl },
+      });
+      if (!verified) return;
+      if (hiddenSlots[verified.slot]) return;
+
+      const hover = parseSpotlightHoverMessage(verified.data);
+      if (hover) {
+        setHoveredSpotId(hover.id);
+        return;
+      }
+
+      const click = parseSpotlightClickMessage(verified.data);
+      if (click) {
+        const spotIdx = liveDiffs.findIndex((d) => d.id === click.id);
+        if (spotIdx < 0) return;
+        const spot = liveDiffs[spotIdx];
+        const iframeEl = verified.slot === 'a' ? iframeARef.current : iframeBRef.current;
+        const frameRect = iframeEl?.getBoundingClientRect();
+        let anchorRect: SpotlightAnchorRect = click.rect;
+        if (frameRect && frameRect.width > 0 && frameRect.height > 0) {
+          const rawLeft = frameRect.left + click.rect.left;
+          const rawTop = frameRect.top + click.rect.top;
+          const visLeft = Math.max(frameRect.left, Math.min(frameRect.right, rawLeft));
+          const visTop = Math.max(frameRect.top, Math.min(frameRect.bottom, rawTop));
+          const visRight = Math.max(visLeft, Math.min(frameRect.right, rawLeft + click.rect.width));
+          const visBottom = Math.max(visTop, Math.min(frameRect.bottom, rawTop + click.rect.height));
+          anchorRect = {
+            left: visLeft,
+            top: visTop,
+            width: visRight - visLeft,
+            height: visBottom - visTop,
+          };
+        } else if (frameRect) {
+          anchorRect = {
+            left: frameRect.left + click.rect.left,
+            top: frameRect.top + click.rect.top,
+            width: click.rect.width,
+            height: click.rect.height,
+          };
+        }
+
+        onSelectDiffIdx(spotIdx);
+        explainSpot(spot, verified.slot, anchorRect, false);
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [
+    interactive,
+    iframeARef,
+    iframeBRef,
+    basePreviewUrl,
+    targetPreviewUrl,
+    hiddenSlots,
+    liveDiffs,
+    onSelectDiffIdx,
+    explainSpot,
+  ]);
+
+  return {
+    aiExplainMode,
+    interactive,
+    hoveredSpotId,
+    activeExplain,
+    toggleAiExplainMode,
+    disableAiExplainMode,
+    closeExplain,
+    retryExplain,
+    explainSpotAt,
+  };
+}

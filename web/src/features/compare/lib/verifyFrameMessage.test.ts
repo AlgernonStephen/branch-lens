@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { extractFrameOrigin, verifyFrameMessage, type FrameSlotMap } from './verifyFrameMessage';
+import {
+  extractFrameOrigin,
+  parseSpotlightClickMessage,
+  parseSpotlightHoverMessage,
+  verifyFrameMessage,
+  type FrameSlotMap,
+} from './verifyFrameMessage';
 
 function makeSlotTarget(win: object | null, previewUrl: string | null) {
   return {
@@ -207,5 +213,83 @@ describe('verifyFrameMessage / extractFrameOrigin', () => {
       slots,
     );
     expect(mismatchedSlotCancel).toBeNull();
+  });
+
+  it('REQ-035：bl:spotlight-hover 与 bl:spotlight-click 消息经同源校验且严格校验负载结构', () => {
+    const okHover = verifyFrameMessage(
+      makeMessageEvent({
+        source: winA,
+        origin: 'http://127.0.0.1:4411',
+        data: { __bl: true, slot: 'a', type: 'bl:spotlight-hover', id: 2 },
+      }),
+      slots,
+    );
+    expect(okHover?.slot).toBe('a');
+    expect(parseSpotlightHoverMessage(okHover!.data)).toEqual({ id: 2 });
+
+    expect(parseSpotlightHoverMessage({ __bl: true, type: 'bl:spotlight-hover', id: null })).toEqual({
+      id: null,
+    });
+    expect(parseSpotlightHoverMessage({ __bl: true, type: 'bl:spotlight-hover', id: 0 })).toBeNull();
+    expect(parseSpotlightHoverMessage({ __bl: true, type: 'bl:spotlight-hover', id: 1.5 })).toBeNull();
+
+    const okClick = verifyFrameMessage(
+      makeMessageEvent({
+        source: winB,
+        origin: 'http://127.0.0.1:4412',
+        data: {
+          __bl: true,
+          slot: 'b',
+          type: 'bl:spotlight-click',
+          id: 3,
+          rect: { left: 40, top: 120, width: 180, height: 42 },
+          clientX: 110,
+          clientY: 140,
+        },
+      }),
+      slots,
+    );
+    expect(okClick?.slot).toBe('b');
+    expect(parseSpotlightClickMessage(okClick!.data)).toEqual({
+      id: 3,
+      rect: { left: 40, top: 120, width: 180, height: 42 },
+      clientX: 110,
+      clientY: 140,
+    });
+
+    // 非法 rect / 非正整数 id 一律丢弃
+    expect(
+      parseSpotlightClickMessage({
+        __bl: true,
+        type: 'bl:spotlight-click',
+        id: 0,
+        rect: { left: 0, top: 0, width: 10, height: 10 },
+      }),
+    ).toBeNull();
+    expect(
+      parseSpotlightClickMessage({
+        __bl: true,
+        type: 'bl:spotlight-click',
+        id: 1,
+        rect: { left: Number.NaN, top: 0, width: 10, height: 10 },
+      }),
+    ).toBeNull();
+
+    // 伪造 origin 的 bl:spotlight-click 被 verifyFrameMessage 拒绝
+    const badOriginClick = verifyFrameMessage(
+      makeMessageEvent({
+        source: winB,
+        origin: 'https://evil.example',
+        data: {
+          __bl: true,
+          slot: 'b',
+          type: 'bl:spotlight-click',
+          id: 1,
+          rect: { left: 10, top: 10, width: 50, height: 20 },
+        },
+      }),
+      slots,
+    );
+    expect(badOriginClick).toBeNull();
   });
 });

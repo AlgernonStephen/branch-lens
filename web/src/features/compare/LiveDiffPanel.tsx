@@ -1,5 +1,5 @@
 import React from 'react';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 import type { CompareTarget, DiscoveredPageRoute } from '../../types';
 import { RouteBar } from '../shell/RouteBar';
 import { RouteCatalogPopover } from './RouteCatalogPopover';
@@ -23,11 +23,13 @@ interface LiveDiffPanelProps {
   baseUrl: string | null;
   targetUrl: string | null;
   spotlightEnabled: boolean;
+  aiExplainMode?: boolean;
   syncEnabled: boolean;
   hasSavedSession: boolean;
   isOnLoginScreen: boolean;
   onFocusDiffSpot: (nextIndex: number) => void;
   onToggleSpotlight: () => void;
+  onToggleAiExplain?: () => void;
   onTriggerRescan: () => void;
   onToggleSync: () => void;
   onClearSession: () => void;
@@ -51,11 +53,13 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
   baseUrl,
   targetUrl,
   spotlightEnabled,
+  aiExplainMode = false,
   syncEnabled,
   hasSavedSession,
   isOnLoginScreen,
   onFocusDiffSpot,
   onToggleSpotlight,
+  onToggleAiExplain,
   onTriggerRescan,
   onToggleSync,
   onClearSession,
@@ -152,6 +156,24 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
                 >
                   定位差异 ({activeDiffIdx + 1}/{liveDiffs.length}) ↓
                 </button>
+                {onToggleAiExplain && (
+                  <button
+                    type="button"
+                    onClick={onToggleAiExplain}
+                    data-testid="live-diff-ai-explain-btn"
+                    aria-pressed={aiExplainMode}
+                    data-active={aiExplainMode ? 'true' : undefined}
+                    className="bl-ai-explain-toggle"
+                    title={
+                      aiExplainMode
+                        ? 'AI 讲解已开启：点击预览页中的任意红框查看差异解读（再次点击退出）'
+                        : '开启红框 AI 讲解模式：直接点击页面上的差异红框查看详细解读'
+                    }
+                  >
+                    <Sparkles size={11.5} className="shrink-0" />
+                    <span>{aiExplainMode ? 'AI 讲解 · 点红框' : 'AI 讲解'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onToggleSpotlight}

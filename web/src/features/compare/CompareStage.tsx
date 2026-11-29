@@ -29,12 +29,14 @@ const LazyResponsiveMatrixStage = React.lazy(() =>
 );
 import { LiveDiffPanel } from './LiveDiffPanel';
 import { PickedElementsTray } from './PickedElementsTray';
+import { SpotlightExplainPopover } from './SpotlightExplainPopover';
 import { ViewportRuler } from './ViewportRuler';
 import { useElementPicker, type PickedElementEntry } from './hooks/useElementPicker';
 import { useFrameBridge, type FrameSlot } from './hooks/useFrameBridge';
 import { useScrollSync } from './hooks/useScrollSync';
 import { useSessionCapture } from './hooks/useSessionCapture';
 import { useSpotlight } from './hooks/useSpotlight';
+import { useSpotlightExplain } from './hooks/useSpotlightExplain';
 import { buildFrameUrl } from './lib/buildFrameUrl';
 import { computeLiveDiffs } from './lib/computeLiveDiffs';
 import { resolveNonLoginTargetRoute } from './lib/loginRoute';
@@ -142,6 +144,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const [localCodeDiffMode, setLocalCodeDiffMode] = useState<CodeDiffDisplayMode | undefined>(
     undefined,
   );
+  const [preferredCodeFile, setPreferredCodeFile] = useState<string | null>(null);
+  const [spotlightEnabled, setSpotlightEnabled] = useState(true);
+  const [activeDiffIdx, setActiveDiffIdx] = useState(0);
   const effectiveCodeDiffMode = codeDiffMode ?? localCodeDiffMode;
 
   const stageBodyRef = useRef<HTMLDivElement>(null);
@@ -201,8 +206,15 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   // blend（像素差异）模式下暂停推送高亮红框，避免 mix-blend-mode: difference 反色产生青色噪框
   const spotlightPaused = anySlotHidden || viewMode === 'blend';
 
-  const { spotlightEnabled, activeDiffIdx, toggleSpotlight, resetActiveDiff, focusDiffSpot } =
-    useSpotlight(liveDiffs, postToFrame, spotlightPaused);
+  const toggleSpotlight = useCallback(() => {
+    setSpotlightEnabled((v) => !v);
+  }, []);
+  const enableSpotlight = useCallback(() => {
+    setSpotlightEnabled(true);
+  }, []);
+  const resetActiveDiff = useCallback(() => {
+    setActiveDiffIdx(0);
+  }, []);
 
   const scheduleLayoutRescan = useCallback(
     (clearFirst: boolean) => {
@@ -287,6 +299,60 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     postToFrame,
   });
 
+  const {
+    aiExplainMode,
+    interactive: spotlightInteractive,
+    hoveredSpotId,
+    activeExplain,
+    toggleAiExplainMode,
+    disableAiExplainMode,
+    closeExplain,
+    retryExplain,
+    explainSpotAt,
+  } = useSpotlightExplain({
+    baseRef,
+    targetRef,
+    route,
+    reloadNonce,
+    compareSurface,
+    liveDiffs,
+    spotlightEnabled,
+    spotlightPaused,
+    picking,
+    iframeARef,
+    iframeBRef,
+    basePreviewUrl: trustedBasePreviewUrl,
+    targetPreviewUrl: trustedTargetPreviewUrl,
+    hiddenSlots,
+    onEnableSpotlight: enableSpotlight,
+    onStopPicking: stopPicking,
+    onSelectDiffIdx: setActiveDiffIdx,
+  });
+
+  const { focusDiffSpot } = useSpotlight({
+    liveDiffs,
+    postToFrame,
+    paused: spotlightPaused,
+    spotlightEnabled,
+    activeDiffIdx,
+    onActiveDiffIdxChange: setActiveDiffIdx,
+    interactive: spotlightInteractive,
+    hoverId: hoveredSpotId,
+  });
+
+  const handleNavigateExplain = useCallback(
+    (delta: -1 | 1) => {
+      if (liveDiffs.length === 0) return;
+      const curIdx = activeExplain
+        ? Math.max(0, liveDiffs.findIndex((d) => d.id === activeExplain.spot.id))
+        : activeDiffIdx;
+      const nextIdx = ((curIdx + delta) % liveDiffs.length + liveDiffs.length) % liveDiffs.length;
+      focusDiffSpot(nextIdx);
+      explainSpotAt(nextIdx);
+    },
+    [activeDiffIdx, activeExplain, explainSpotAt, focusDiffSpot, liveDiffs],
+  );
+
   const handleSendPickedToCodex = useCallback(
     (entries: PickedElementEntry[]) => {
       if (entries.length === 0 || entries.some((e) => e.sourceVerifying)) return;
@@ -357,6 +423,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     resetSnapshotA();
     resetSnapshotB();
     resetActiveDiff();
+    setPreferredCodeFile(null);
   }, [route, baseRef, targetRef, reloadNonce, resetSnapshotA, resetSnapshotB, resetActiveDiff]);
 
   useEffect(() => {
@@ -450,6 +517,15 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       onCompareSurfaceChange?.('code');
     },
     [onOpenBackendDiff, handleCodeDiffModeChange, onCompareSurfaceChange],
+  );
+
+  const handleOpenCodeDiffFromExplain = useCallback(
+    (filePath?: string) => {
+      closeExplain();
+      setPreferredCodeFile(filePath ?? null);
+      handleJumpBackendDiff('code');
+    },
+    [closeExplain, handleJumpBackendDiff],
   );
 
   const backendFilesCount = changeSummary?.backendFiles ?? 0;
@@ -556,6 +632,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             targetLabel={targetLabel}
             changeSummary={changeSummary}
             displayMode={effectiveCodeDiffMode}
+            initialFilePath={preferredCodeFile}
             onDisplayModeChange={
               onCodeDiffModeChange || localCodeDiffMode !== undefined
                 ? handleCodeDiffModeChange
@@ -602,11 +679,13 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             baseUrl={baseUrl}
             targetUrl={targetUrl}
             spotlightEnabled={spotlightEnabled}
+            aiExplainMode={aiExplainMode}
             syncEnabled={syncEnabled}
             hasSavedSession={hasSavedSession}
             isOnLoginScreen={isOnLoginScreen}
             onFocusDiffSpot={focusDiffSpot}
             onToggleSpotlight={toggleSpotlight}
+            onToggleAiExplain={toggleAiExplainMode}
             onTriggerRescan={triggerDomRescan}
             onToggleSync={() => setSyncEnabled((v) => !v)}
             onClearSession={onClearSession}
@@ -657,35 +736,75 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             className="bl-compare-stage-body flex-1 min-h-0 relative overflow-hidden p-3 sm:p-4 flex flex-col"
             data-compare-view-mode={viewMode}
           >
-            <StageCanvas
-              viewMode={viewMode}
-              holdingOriginal={holdingOriginal}
-              sliderPos={sliderPos}
-              opacity={opacity}
-              draggingSlider={draggingSlider}
-              viewport={viewport}
-              branches={branches}
-              baseRef={baseRef}
-              targetRef={targetRef}
-              baseLabel={baseLabel}
-              targetLabel={targetLabel}
-              baseUrl={baseUrl}
-              targetUrl={targetUrl}
-              baseInst={baseInst}
-              targetInst={targetInst}
-              sliderContainerRef={sliderContainerRef}
-              iframeARef={iframeARef}
-              iframeBRef={iframeBRef}
-              onDragStart={() => setDraggingSlider(true)}
-              onBaseChange={onBaseChange}
-              onTargetChange={onTargetChange}
-              onRetryStart={onRetryStart}
-              onBackToTree={onBackToTree}
-              onOpenLogs={onOpenLogs}
-            />
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              <StageCanvas
+                viewMode={viewMode}
+                holdingOriginal={holdingOriginal}
+                sliderPos={sliderPos}
+                opacity={opacity}
+                draggingSlider={draggingSlider}
+                viewport={viewport}
+                branches={branches}
+                baseRef={baseRef}
+                targetRef={targetRef}
+                baseLabel={baseLabel}
+                targetLabel={targetLabel}
+                baseUrl={baseUrl}
+                targetUrl={targetUrl}
+                baseInst={baseInst}
+                targetInst={targetInst}
+                sliderContainerRef={sliderContainerRef}
+                iframeARef={iframeARef}
+                iframeBRef={iframeBRef}
+                onDragStart={() => setDraggingSlider(true)}
+                onBaseChange={onBaseChange}
+                onTargetChange={onTargetChange}
+                onRetryStart={onRetryStart}
+                onBackToTree={onBackToTree}
+                onOpenLogs={onOpenLogs}
+              />
+
+              {spotlightInteractive && !activeExplain && (
+                <div
+                  role="status"
+                  data-testid="spotlight-explain-guide"
+                  className="bl-spotlight-guide-pill"
+                >
+                  <span className="bl-picker-dot" aria-hidden="true" />
+                  <span>悬停并点击任意红框查看 AI 对比讲解</span>
+                  <button
+                    type="button"
+                    onClick={disableAiExplainMode}
+                    className="bl-spotlight-guide-exit"
+                  >
+                    退出
+                  </button>
+                </div>
+              )}
+            </div>
 
             <ViewportRuler route={route} viewport={viewport} onViewportChange={onViewportChange} />
           </div>
+
+          <SpotlightExplainPopover
+            activeExplain={activeExplain}
+            baseLabel={baseLabel}
+            targetLabel={targetLabel}
+            totalDiffs={liveDiffs.length}
+            currentIdx={
+              activeExplain
+                ? Math.max(0, liveDiffs.findIndex((d) => d.id === activeExplain.spot.id))
+                : activeDiffIdx
+            }
+            onClose={closeExplain}
+            onNavigate={handleNavigateExplain}
+            onRetry={retryExplain}
+            onOpenCodeDiff={
+              onCompareSurfaceChange || onOpenBackendDiff
+                ? handleOpenCodeDiffFromExplain
+                : undefined
+            }
+          />
         </>
       )}
     </div>

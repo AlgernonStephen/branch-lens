@@ -37,6 +37,7 @@ export interface CodeDiffStageProps {
   changeSummary?: CompareTargetsResponse['changeSummary'] | null;
   displayMode?: CodeDiffDisplayMode;
   onDisplayModeChange?: (mode: CodeDiffDisplayMode) => void;
+  initialFilePath?: string | null;
 }
 
 type FileGroupFilter = 'all' | 'backend' | 'frontend' | 'config-test';
@@ -96,6 +97,7 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   changeSummary,
   displayMode,
   onDisplayModeChange,
+  initialFilePath,
 }) => {
   const [localDisplayMode, setLocalDisplayMode] = useState<CodeDiffDisplayMode>(
     readStoredCodeDiffMode,
@@ -128,6 +130,8 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   const userPickedFileRef = useRef<string | null>(null);
   const preferBackendRef = useRef(changeSummary?.mode === 'code');
   preferBackendRef.current = changeSummary?.mode === 'code';
+  const initialFilePathRef = useRef(initialFilePath);
+  initialFilePathRef.current = initialFilePath;
 
   const handleDisplayModeChange = useCallback(
     (next: CodeDiffDisplayMode) => {
@@ -227,7 +231,12 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         if (userPickedFileRef.current) {
           return;
         }
+        const requestedPath =
+          initialFilePathRef.current && list.some((f) => f.path === initialFilePathRef.current)
+            ? initialFilePathRef.current
+            : undefined;
         const preferred =
+          requestedPath ||
           (preferBackendRef.current
             ? list.find((f) => classifyGroup(f) === 'backend')?.path
             : undefined) ||

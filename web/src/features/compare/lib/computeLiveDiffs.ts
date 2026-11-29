@@ -1,3 +1,5 @@
+import type { SpotlightElementSnapshot } from '../../../types';
+
 export interface DomItem {
   idx: number;
   tag: string;
@@ -8,6 +10,13 @@ export interface DomItem {
   h: number;
   bg: string;
   color: string;
+  fontSize?: string;
+  fontWeight?: string;
+  fontFamily?: string;
+  borderRadius?: string;
+  borderColor?: string;
+  padding?: string;
+  selector?: string;
 }
 
 export interface DomSnapshot {
@@ -23,7 +32,59 @@ export interface LiveDiffSpot {
   label: string;
   idxA?: number;
   idxB?: number;
+  itemA?: DomItem;
+  itemB?: DomItem;
   y: number;
+}
+
+const STYLE_KEYS = [
+  'bg',
+  'color',
+  'fontSize',
+  'fontWeight',
+  'fontFamily',
+  'borderRadius',
+  'borderColor',
+] as const;
+
+function normStyle(value?: string): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function hasVisualStyleChange(a: DomItem, b: DomItem): boolean {
+  for (const key of STYLE_KEYS) {
+    if (normStyle(a[key]) !== normStyle(b[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 严格按后端 z.strictObject 白名单提取 15 个允许字段，绝不透传 idx 等额外字段。
+ */
+export function toSpotlightElementSnapshot(
+  item?: DomItem | null,
+): SpotlightElementSnapshot | null {
+  if (!item) return null;
+  const snap: SpotlightElementSnapshot = {
+    tag: String(item.tag ?? ''),
+    text: String(item.text ?? ''),
+  };
+  if (typeof item.x === 'number' && Number.isFinite(item.x)) snap.x = item.x;
+  if (typeof item.y === 'number' && Number.isFinite(item.y)) snap.y = item.y;
+  if (typeof item.w === 'number' && Number.isFinite(item.w)) snap.w = item.w;
+  if (typeof item.h === 'number' && Number.isFinite(item.h)) snap.h = item.h;
+  if (typeof item.bg === 'string') snap.bg = item.bg;
+  if (typeof item.color === 'string') snap.color = item.color;
+  if (typeof item.fontSize === 'string') snap.fontSize = item.fontSize;
+  if (typeof item.fontWeight === 'string') snap.fontWeight = item.fontWeight;
+  if (typeof item.fontFamily === 'string') snap.fontFamily = item.fontFamily;
+  if (typeof item.borderRadius === 'string') snap.borderRadius = item.borderRadius;
+  if (typeof item.borderColor === 'string') snap.borderColor = item.borderColor;
+  if (typeof item.padding === 'string') snap.padding = item.padding;
+  if (typeof item.selector === 'string') snap.selector = item.selector;
+  return snap;
 }
 
 export function computeLiveDiffs(snapA: DomSnapshot | null, snapB: DomSnapshot | null): LiveDiffSpot[] {
@@ -47,7 +108,6 @@ export function computeLiveDiffs(snapA: DomSnapshot | null, snapB: DomSnapshot |
   }
 
   const rawSpots: Omit<LiveDiffSpot, 'id'>[] = [];
-  const usedB = new Set<number>();
 
   // 1. Items present in B but not A (added / changed text)
   for (const b of snapB.items) {
@@ -60,7 +120,6 @@ export function computeLiveDiffs(snapA: DomSnapshot | null, snapB: DomSnapshot |
           Math.abs(a.y - b.y) < 36 &&
           Math.abs(a.x - b.x) < 120,
       );
-      usedB.add(b.idx);
       rawSpots.push({
         kind: nearA ? 'changed' : 'added',
         label: nearA
@@ -68,18 +127,21 @@ export function computeLiveDiffs(snapA: DomSnapshot | null, snapB: DomSnapshot |
           : `新增「${b.text.slice(0, 16)}」`,
         idxA: nearA?.idx,
         idxB: b.idx,
+        ...(nearA ? { itemA: nearA } : {}),
+        itemB: b,
         y: b.y,
       });
     } else {
-      // Same text — check visual style change (bg or text color)
+      // Same text — check visual style change (bg / color / typography / radius / border)
       const matchA = mapA.get(k)![0];
-      if (matchA && (matchA.bg !== b.bg || matchA.color !== b.color)) {
-        usedB.add(b.idx);
+      if (matchA && hasVisualStyleChange(matchA, b)) {
         rawSpots.push({
           kind: 'style',
           label: `样式调整「${b.text.slice(0, 16)}」`,
           idxA: matchA.idx,
           idxB: b.idx,
+          itemA: matchA,
+          itemB: b,
           y: b.y,
         });
       }
@@ -96,13 +158,14 @@ export function computeLiveDiffs(snapA: DomSnapshot | null, snapB: DomSnapshot |
           kind: 'removed',
           label: `移除「${a.text.slice(0, 16)}」`,
           idxA: a.idx,
+          itemA: a,
           y: a.y,
         });
       }
     }
   }
 
-  // Deduplicate spatially close spots (keep most descriptive within 28px vertically)
+  // Deduplicate spatially close spots (keep most descriptive within 22px vertically)
   rawSpots.sort((x, y) => x.y - y.y);
   const compact: LiveDiffSpot[] = [];
   for (const spot of rawSpots) {

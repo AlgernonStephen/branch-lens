@@ -18,6 +18,68 @@ export interface VerifiedFrameMessage<T extends Record<string, unknown> = Record
   data: T & { __bl: true; type?: string; slot?: string };
 }
 
+export interface SpotlightHoverPayload {
+  id: number | null;
+}
+
+export interface SpotlightClickRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface SpotlightClickPayload {
+  id: number;
+  rect: SpotlightClickRect;
+  clientX: number;
+  clientY: number;
+}
+
+function isPositiveInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0;
+}
+
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+export function parseSpotlightHoverMessage(
+  data: Record<string, unknown>,
+): SpotlightHoverPayload | null {
+  if (data.type !== 'bl:spotlight-hover') return null;
+  if (data.id === null) return { id: null };
+  if (isPositiveInt(data.id)) return { id: data.id };
+  return null;
+}
+
+export function parseSpotlightClickMessage(
+  data: Record<string, unknown>,
+): SpotlightClickPayload | null {
+  if (data.type !== 'bl:spotlight-click') return null;
+  if (!isPositiveInt(data.id)) return null;
+  const rect = data.rect;
+  if (!rect || typeof rect !== 'object') return null;
+  const r = rect as Record<string, unknown>;
+  if (
+    !isFiniteNum(r.left) ||
+    !isFiniteNum(r.top) ||
+    !isFiniteNum(r.width) ||
+    !isFiniteNum(r.height) ||
+    r.width < 0 ||
+    r.height < 0
+  ) {
+    return null;
+  }
+  if (!isFiniteNum(data.clientX) || !isFiniteNum(data.clientY)) return null;
+  return {
+    id: data.id,
+    rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+    clientX: data.clientX,
+    clientY: data.clientY,
+  };
+}
+
 export function extractFrameOrigin(url: string | null | undefined): string | null {
   if (!url) return null;
   try {

@@ -6,6 +6,8 @@ import type {
   PickedElement,
   RepoSessionData,
   RepoTreeResponse,
+  SpotlightExplainRequest,
+  SpotlightExplainResponse,
 } from '../types';
 import { request } from './client';
 
@@ -33,6 +35,13 @@ export const repoApi = {
     request<DiffExplanationResult>('/api/repo/diff-explain', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  explainSpotlightDiff: (payload: SpotlightExplainRequest, signal?: AbortSignal) =>
+    request<SpotlightExplainResponse>('/api/repo/spotlight-explain', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
     }),
 
   getCompareTargets: (baseRef: string, targetRef: string) => {
