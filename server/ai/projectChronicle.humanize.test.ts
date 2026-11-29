@@ -267,6 +267,44 @@ test('三种粒度润色并只修改呈现字段，保留对话原文和一手�
     assert.equal(reported.requirementOrigin, '记录真实的服务接入任务。');
 });
 
+test('已删除的 PR 支线保留本地标题并进入两种粒度的 AI 润色', async t => {
+    const f = await fixture(t);
+    await f.run('switch', '-qc', 'feat/pr-demo');
+    await f.write('server/search.ts', 'export const searchable = true;\n');
+    const tip = await f.commit('支持搜索结果筛选');
+    await f.run('switch', '-q', 'main');
+    await f.run('merge', '--no-ff', '-qm', 'Merge pull request #42 from org/feat/pr-demo', 'feat/pr-demo');
+    const merge = await f.run('rev-parse', 'HEAD');
+    await f.run('branch', '-d', 'feat/pr-demo');
+    const id = 'merged:' + merge;
+
+    for (const granularity of ['branch', 'commit'] as const) {
+        const local = await f.build(granularity);
+        const node = local.nodes.find(node => node.id === id);
+        assert.ok(node);
+        assert.equal(node.title, 'PR #42 · feat/pr-demo');
+        assert.match(node.summary, /搜索结果筛选/);
+    }
+
+    await f.store.update({ ai: aiConfig });
+    for (const granularity of ['branch', 'commit'] as const) {
+        const candidates: InputNode[] = [];
+        const result = await f.build(granularity, { enricher: async prompt => {
+            const nodes = inputNodes(prompt);
+            candidates.push(...nodes);
+            return { nodes: aiRows(nodes) };
+        } });
+        const candidate = candidates.find(node => node.id === id);
+        assert.ok(candidate);
+        assert.deepEqual([candidate.status, candidate.rawTitle, candidate.commitMessages],
+            ['merged', 'PR #42 · feat/pr-demo', ['支持搜索结果筛选']]);
+        const node = result.nodes.find(node => node.id === id);
+        assert.ok(node);
+        assert.deepEqual([node.title, node.summary, node.origin.kind, node.phaseId], [aiTitle, aiSummary, 'ai-synthesis', 'git-branches']);
+        assert.deepEqual(node.evidence.comparePair, { baseRef: f.base, targetRef: tip });
+    }
+});
+
 test('每批 15 个且最多两批并发，忽略未知、重复和字段异常的单项', async t => {
     const f = await fixture(t);
     await f.store.update({ ai: aiConfig });

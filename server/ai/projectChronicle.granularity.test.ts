@@ -8,7 +8,7 @@ import { discoverCodexConversations } from '../agent/codexSessionTurns.js';
 import { repoConversationMatcher } from '../agent/conversationFiles.js';
 import { discoverDshConversations } from '../agent/dshSessions.js';
 import { createApp } from '../app.js';
-import { repoHash } from '../git/tree.js';
+import { getBranchDiff, repoHash } from '../git/tree.js';
 import { saveBranchReport } from '../store/branchReportStore.js';
 import { chronicleCacheFile, saveAgentChronicle } from '../store/chronicleStore.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
@@ -175,6 +175,75 @@ test('分支卡保留超过旧提交窗口的完整分支历史', async t => {
     assert.deepEqual(node?.evidence.commitShas, history);
     const commit = await f.get('commit');
     assert.equal(commit.nodes.find(node => node.ref === 'feat/long-history')?.evidence.commitShas.length, 120);
+});
+
+test('还原已删除分支并保留真实锚点和差异，需求视图沿用 Git 合入归并', async t => {
+    const f = await fixture(t);
+    const fork = await f.commit('06:05', '准备搜索索引');
+    await f.run('switch', '-qc', 'feat/x');
+    const first = await f.commit('06:10', '新增搜索结果筛选', 'web/Search.tsx');
+    const tip = await f.commit('06:15', '补齐搜索接口', 'server/search.ts');
+    await f.run('switch', '-q', 'main');
+    const mainOnly = await f.commit('06:20', '更新使用说明', 'docs/help.md');
+    f.gitAt('06:25', 'merge', '-q', '--no-ff', 'feat/x');
+    const merge = await f.run('rev-parse', 'HEAD');
+    await f.commit('06:30', '更新项目说明', 'README.md');
+
+    const withLocal = await f.get('branch');
+    assert.deepEqual(withLocal.nodes.filter(node => node.status === 'merged').map(node => node.id), ['branch:feat/x']);
+    await f.run('branch', '-d', 'feat/x');
+
+    // 另一条合并使用项目自定义标题，需求视图只能从 Git 归并证据推断。
+    await f.run('switch', '-qc', 'feat/toolbar');
+    const customTip = await f.commit('06:35', '新增顶部工具栏', 'web/Toolbar.tsx');
+    await f.run('switch', '-q', 'main');
+    f.gitAt('06:40', 'merge', '-q', '--no-ff', '-m', 'merge: integrate REQ-010 through REQ-018', 'feat/toolbar');
+    const customMerge = await f.run('rev-parse', 'HEAD');
+    await f.run('branch', '-d', 'feat/toolbar');
+
+    const id = 'merged:' + merge;
+    for (const granularity of ['branch', 'commit'] as const) {
+        const result = await f.get(granularity);
+        checkTopology(result);
+        assert.equal(result.stats.mergedCount, 2);
+        const restored = result.nodes.find(node => node.id === id);
+        assert.ok(restored);
+        assert.deepEqual([restored.phaseId, restored.status, restored.ref, restored.sha, restored.mergedIntoRef],
+            ['git-branches', 'merged', 'feat/x', tip, 'main']);
+        assert.equal(Date.parse(restored.timestamp), Date.parse(at('06:15')));
+        assert.equal(restored.mergeBaseSha, fork);
+        assert.equal(restored.title, '补齐搜索接口');
+        assert.match(restored.summary, /新增搜索结果筛选/);
+        assert.deepEqual(restored.evidence.commitShas, [tip, first]);
+        assert.deepEqual(restored.evidence.changedFiles, ['server/search.ts', 'web/Search.tsx']);
+        const pair = restored.evidence.comparePair;
+        assert.deepEqual(pair, { baseRef: fork, targetRef: tip });
+        const diff = await getBranchDiff(f.repo, pair!.baseRef, pair!.targetRef);
+        assert.deepEqual(diff.files.map(file => file.path), restored.evidence.changedFiles);
+        assert.match(diff.patch, /\+补齐搜索接口/);
+        assert.ok(result.edges.some(edge => edge.kind === 'fork' && edge.fromId === 'trunk:' + fork && edge.toId === id));
+        assert.ok(result.edges.some(edge => edge.kind === 'merge' && edge.fromId === id && edge.toId === 'trunk:' + merge));
+        const custom = result.nodes.find(node => node.id === 'merged:' + customMerge);
+        assert.ok(custom);
+        assert.equal(custom.ref, 'merged/' + customTip.slice(0, 7));
+        assert.match(custom.title, /REQ-010.*REQ-018/);
+        if (granularity === 'branch') {
+            assert.equal(restored.branchMeta?.commitCount, 2);
+            const mergeMilestone = result.nodes.find(node => node.id === 'trunk:' + merge);
+            assert.equal(mergeMilestone?.branchMeta?.absorbedTrunkCommits, 1);
+            assert.deepEqual(mergeMilestone.evidence.commitShas, [merge, mainOnly]);
+        }
+    }
+
+    const requirements = await f.get('requirement');
+    checkTopology(requirements);
+    assert.ok(requirements.nodes.every(node => !node.id.startsWith('merged:') &&
+        node.requirementMeta?.linkedRefs.every(ref => !ref.startsWith('merged/')) &&
+        node.requirementMeta.linkedCommitCount === node.evidence.commitShas.length));
+    const linked = requirements.nodes.flatMap(node => node.evidence.commitShas);
+    const all = (await f.run('rev-list', 'main')).split('\n');
+    assert.deepEqual(linked.sort(), all.sort());
+    assert.ok(requirements.nodes.some(node => node.requirementMeta?.linkedRefs.includes('feat/x')));
 });
 
 const dshHeader = (id: string, cwd: string, extra = {}) => ({ type: 'session', version: 4, id, cwd, createdAt: at('08:00'), ...extra });

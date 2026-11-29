@@ -204,8 +204,13 @@ export function humanizeChronicleNode(node: ChronicleNode, native?: { title: boo
     })?.trim();
     const rewriteTitle = bareRef || !native?.title && needsPlainTitle(displayTitle);
     const fallbackTitle = node.requirementMeta ? '需求讨论' : '分支迭代：' + node.ref.split('/').slice(1).join('·').replace(/^$/, node.ref);
-    const change = rewriteTitle ? (subject && plainChange(subject, area)) || fallbackTitle : displayTitle;
-    const title = chronicleTitleWithTag(change, node, rewriteTitle ? 28 : Math.max(28, length(change)));
+    const restoredMerge = node.id.startsWith('merged:');
+    const mergeTopic = restoredMerge && !bareRef && !native?.title && !conventional.test(displayTitle)
+        ? displayTitle.replace(/^merge[:：]\s*/i, '') : '';
+    const change = mergeTopic || (rewriteTitle
+        ? (subject && plainChange(subject, restoredMerge ? undefined : area)) || (restoredMerge && displayTitle) || fallbackTitle
+        : displayTitle);
+    const title = chronicleTitleWithTag(change, node, rewriteTitle && !mergeTopic ? 28 : Math.max(28, length(change)));
     if (title !== originalTitle) {
         node.rawTitle ??= originalTitle;
         node.title = title;

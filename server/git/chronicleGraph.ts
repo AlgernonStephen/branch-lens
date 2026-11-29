@@ -1,8 +1,9 @@
 import { classifyFile } from './fileClassifier.js';
-import { GitRefNotFoundError, git, mapLimit, resolveRefToSha } from './tree.js';
+import { GitRefNotFoundError, git, mapLimit, mergeBase, resolveRefToSha } from './tree.js';
 import type { AgentTask, ChronicleEdge, ChronicleImpactCategory, ChronicleNode, RepoTreeResponse } from '../types.js';
 
 const milestoneLimit = 120;
+const mergedLimit = 50;
 const phaseId = 'git-history';
 const idForTrunk = (sha: string) => 'trunk:' + sha;
 
@@ -59,6 +60,24 @@ function acceptedCommit(repo: string, task: AgentTask | undefined) {
     return sha ? resolveCommit(repo, sha) : undefined;
 }
 
+function mergedBranchLabel(subject: string) {
+    const ref = /^Merge branch ['"]([^'"]+)['"]/i.exec(subject)?.[1] ??
+        /^Merge remote-tracking branch ['"][^/'"]+\/([^'"]+)['"]/i.exec(subject)?.[1];
+    if (ref) return { ref, title: ref };
+    const pr = /^Merge pull request #(\d+)\b(?: from [^/\s]+\/(\S+))?/i.exec(subject);
+    if (pr) {
+        const [, number, branch] = pr;
+        return { ref: branch ?? `pr-${number}`, title: `PR #${number}` + (branch ? ` · ${branch}` : '') };
+    }
+}
+
+function syntheticMergedRef(tip: string, occupiedRefs: ReadonlySet<string>) {
+    const stem = 'merged/' + tip.slice(0, 7);
+    let ref = stem;
+    for (let number = 2; occupiedRefs.has(ref); number++) ref = `${stem}-${number}`;
+    return ref;
+}
+
 function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'parentRef' | 'status' | 'mergedIntoRef'>,
     head: ChronicleCommit, base: string, files: string[], history: ChronicleCommit[], comparePair?: ChronicleNode['evidence']['comparePair']): ChronicleNode {
     const working = identity.status === 'working';
@@ -78,7 +97,7 @@ function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'par
 }
 
 export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTask[], headSha: string, workingSha: string,
-    tags: string, now: string, compact = false) {
+    tags: string, now: string, compact = false, { includeMerged = true }: { includeMerged?: boolean } = {}) {
     const { repoPath: repo, baseBranch } = tree;
     const commits = (...args: string[]) => chronicleCommits(repo, ...(!compact ? [`-${milestoneLimit}`] : []), ...args);
     const trunkSha = tree.branches.find(branch => branch.isBase)!.sha;
@@ -134,7 +153,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         const parentRef = task?.sourceRef ?? (onTrunk ? baseBranch : nestedMerge?.ref ?? branch.parentBranch ?? baseBranch);
         // 已合并时，现时 merge-base 经常是分支自身。应回溯到合入前的主干。
         let fork = branch.mergeBaseSha ?? '';
-        if (merge?.parents[0]) fork = await git(repo, 'merge-base', merge.parents[0], branch.sha);
+        if (merge?.parents[0]) fork = await mergeBase(repo, merge.parents[0], branch.sha);
         const taskSource = task?.sourceSha ? await resolveCommit(repo, task.sourceSha) : undefined;
         if (taskSource && await contains(repo, taskSource, branch.sha)) fork = taskSource;
         const [files, history] = await Promise.all([
@@ -173,6 +192,35 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         return { node, fork: source, mergeSha: acceptedSha, task };
     });
     const graphBranches = [...branches, ...historicalTasks];
+
+    if (includeMerged) {
+        const coveredShas = new Set(graphBranches.map(({ node }) => node.sha));
+        const coveredMerges = new Set(graphBranches.map(({ mergeSha }) => mergeSha));
+        const occupiedRefs = new Set([baseBranch, ...graphBranches.map(({ node }) => node.ref)]);
+        const candidates = trunk.filter(commit => commit.parents.length >= 2).slice(-mergedLimit).reverse().flatMap(merge => {
+            if (coveredShas.has(merge.sha) || (merge.parents.length === 2 && coveredMerges.has(merge.sha))) return [];
+            return merge.parents.slice(1).flatMap((tip, index) =>
+                trunkBySha.has(tip) || coveredShas.has(tip) ? [] : [{ merge, tip, index }]);
+        });
+        const restored = await mapLimit(candidates, 6, async ({ merge, tip, index }) => {
+            const p1 = merge.parents[0];
+            const history = await commits('--topo-order', `${p1}..${tip}`);
+            if (!history.length) return;
+            const fork = await mergeBase(repo, p1, tip);
+            const files = fork ? await chronicleChangedPaths(repo, tip, fork) : await chronicleChangedPaths(repo, merge.sha, p1);
+            const [tipCommit] = history;
+            const head = { ...tipCommit, date: tipCommit.date || merge.date, subject: merge.subject || tipCommit.subject };
+            const label = merge.parents.length === 2 ? mergedBranchLabel(merge.subject) : undefined;
+            const id = 'merged:' + merge.sha + (index ? `:${index + 1}` : '');
+            const node = nodeFromGit({
+                id, ref: label?.ref ?? syntheticMergedRef(tip, occupiedRefs), title: label?.title ?? head.subject,
+                status: 'merged', parentRef: baseBranch, mergedIntoRef: baseBranch
+            }, head, fork, files, history, { baseRef: fork || p1, targetRef: tip });
+            if (label && tipCommit.subject) node.summary = tipCommit.subject;
+            return { node, fork: fork || undefined, mergeSha: merge.sha, task: undefined };
+        });
+        for (const branch of restored) if (branch) graphBranches.push(branch);
+    }
 
     const working = tree.branches.find(branch => branch.isWorkingTree)!;
     if (working.dirtyFilesCount) {

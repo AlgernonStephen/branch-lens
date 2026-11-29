@@ -13,6 +13,13 @@ export async function git(repo: string, ...args: string[]) {
     return (await gitRaw(repo, ...args)).trimEnd();
 }
 
+export function mergeBase(repo: string, left: string, right: string) {
+    return git(repo, 'merge-base', left, right).catch(error => {
+        if (error.code === 1) return '';
+        throw error;
+    });
+}
+
 export async function localBranchExists(repo: string, ref: string): Promise<boolean> {
     try {
         await git(repo, 'show-ref', '--verify', '--quiet', `refs/heads/${ref}`);
@@ -111,6 +118,18 @@ function diffArgs(base: string, target: string) {
     validRef(target);
     if (base === '__working__') return ['-R', target];
     return target === '__working__' ? [base] : [`${base}...${target}`];
+}
+
+const fullCommitSha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+async function readBranchDiff<T>(repo: string, base: string, target: string, read: (args: string[]) => Promise<T>) {
+    try {
+        return await read(diffArgs(base, target));
+    } catch (error) {
+        // 历史合并的两棵独立提交树没有三点比较所需的共同祖先。
+        if ((error as { code?: number }).code !== 128 || !fullCommitSha.test(base) || !fullCommitSha.test(target) ||
+            await mergeBase(repo, base, target)) throw error;
+        return read([base, target]);
+    }
 }
 
 async function untrackedPaths(repo: string, base: string, target: string, file?: string) {
@@ -221,16 +240,19 @@ async function readPatch(repo: string, args: string[], file: string | undefined,
 // 逐文件分析只读取指定路径的补丁，避免反复对全仓执行 numstat。
 export async function getFilePatch(repo: string, base: string, target: string, file: string, limit = filePatchLimit) {
     if (base === '__working__' && target === base) return { patch: '', truncated: false };
-    const args = diffArgs(base, target);
-    const untracked = await untrackedPaths(repo, base, target, file);
-    return readPatch(repo, args, file, untracked.includes(file), limit);
+    return readBranchDiff(repo, base, target, async args => {
+        const untracked = await untrackedPaths(repo, base, target, file);
+        return readPatch(repo, args, file, untracked.includes(file), limit);
+    });
 }
 
 export async function getBranchDiff(repo: string, baseRef: string, targetRef: string, filePath?: string): Promise<BranchDiffResponse> {
     const refs = { baseRef, targetRef, selectedFile: filePath };
     if (baseRef === '__working__' && targetRef === baseRef) return { ...refs, files: [], patch: '', truncated: false };
-    const args = diffArgs(baseRef, targetRef);
-    const [tracked, untracked] = await Promise.all([files(repo, args), untrackedPaths(repo, baseRef, targetRef)]);
+    const [{ args, tracked }, untracked] = await Promise.all([
+        readBranchDiff(repo, baseRef, targetRef, async args => ({ args, tracked: await files(repo, args) })),
+        untrackedPaths(repo, baseRef, targetRef)
+    ]);
     const added = (await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'))).filter(f => f !== null);
     const byPath = new Map([...tracked, ...added].map(f => [f.path, f]));
     const result = await readPatch(repo, args, filePath, !!filePath && untracked.includes(filePath), filePath ? filePatchLimit : fullPatchLimit);
@@ -312,10 +334,7 @@ export async function inspectRepo(
         const [mb, counts] = isBaseRef
             ? [sha, '0\t0']
             : await Promise.all([
-                git(root, 'merge-base', baseSha, sha).catch(error => {
-                    if (error.code === 1) return '';
-                    throw error;
-                }),
+                mergeBase(root, baseSha, sha),
                 git(root, 'rev-list', '--left-right', '--count', `${baseSha}...${sha}`)
             ]);
         const [behind, ahead] = counts.split(/\s+/).map(Number);

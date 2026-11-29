@@ -312,7 +312,7 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     ]);
     const chronicle = resolved?.chronicle;
     const fingerprint = createHash('sha256').update(JSON.stringify([
-        'humanized-v2', granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl, engineAvailable,
+        'humanized-v3', granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl, engineAvailable,
         chronicle && [chronicle.id, chronicle.createdAt, chronicle.updatedAt, chronicle.headSha, resolved.stale],
         reports.map(report => [report.id, report.headSha, report.stale]),
         tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
@@ -336,7 +336,9 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     }
 
     const generatedAt = new Date().toISOString();
-    let { nodes, edges, taskByNode } = await buildChronicleGraph(tree, tasks, headSha, workingSha, tags, generatedAt, granularity !== 'commit');
+    // 需求粒度直接遍历 Git 合入记录，无需再还原独立支线节点。
+    let { nodes, edges, taskByNode } = await buildChronicleGraph(tree, tasks, headSha, workingSha, tags, generatedAt,
+        granularity !== 'commit', { includeMerged: granularity !== 'requirement' });
     const matches = matchEntries(nodes, chronicle?.entries ?? [], tree.baseBranch, !!resolved?.stale);
     let phases = buildAgentPhases(chronicle, nodes, matches);
     const reportsByRef = new Map(reports.map(report => [report.ref, report]));
