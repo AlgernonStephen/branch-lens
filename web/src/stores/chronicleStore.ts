@@ -41,7 +41,7 @@ export interface ChronicleState {
   error: string | null;
   staleVersion: number;
 
-  setGranularity: (next: ChronicleGranularity) => void;
+  setGranularity: (next: ChronicleGranularity, options?: { persist?: boolean }) => void;
   loadChronicle: (
     refresh?: boolean,
     granularityOverride?: ChronicleGranularity,
@@ -63,9 +63,11 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
   error: null,
   staleVersion: 0,
 
-  setGranularity: (next) => {
+  setGranularity: (next, options) => {
     if (!isChronicleGranularity(next)) return;
-    persistStoredGranularity(next);
+    if (options?.persist !== false) {
+      persistStoredGranularity(next);
+    }
     if (get().granularity === next) return;
     requestSeq += 1;
     set({

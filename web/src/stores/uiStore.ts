@@ -37,6 +37,7 @@ export interface UiState {
   theme: 'light' | 'dark';
   visualStyle: VisualStyle;
   mode: WorkspaceMode;
+  userSelectedMode: boolean;
   logOpen: boolean;
   taskPanelOpen: boolean;
   staleBranchesOpen: boolean;
@@ -51,7 +52,7 @@ export interface UiState {
   toggleTheme: () => void;
   setVisualStyle: (visualStyle: VisualStyle) => void;
   toggleStyle: () => void;
-  setMode: (mode: WorkspaceMode) => void;
+  setMode: (mode: WorkspaceMode, options?: { userInitiated?: boolean }) => void;
   setLogOpen: (open: boolean) => void;
   toggleLogs: () => void;
   setTaskPanelOpen: (open: boolean) => void;
@@ -77,6 +78,7 @@ export const useUiStore = create<UiState>((set) => ({
   visualStyle: readInitialVisualStyle(),
   // 默认主界面就是全屏居中分支树
   mode: 'tree',
+  userSelectedMode: false,
   logOpen: false,
   taskPanelOpen: false,
   staleBranchesOpen: false,
@@ -120,7 +122,11 @@ export const useUiStore = create<UiState>((set) => ({
       return { visualStyle: next };
     }),
 
-  setMode: (mode) => set({ mode }),
+  setMode: (mode, options) =>
+    set((state) => ({
+      mode,
+      userSelectedMode: options?.userInitiated ? true : state.userSelectedMode,
+    })),
   setLogOpen: (logOpen) => set({ logOpen }),
   toggleLogs: () => set((state) => ({ logOpen: !state.logOpen })),
   setTaskPanelOpen: (taskPanelOpen) => set({ taskPanelOpen }),

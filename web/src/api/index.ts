@@ -7,9 +7,11 @@ import { instancesApi } from './instances';
 import { repoApi } from './repo';
 import { snapshotsApi } from './snapshots';
 import { tasksApi } from './tasks';
+import { traceApi } from './trace';
 
 export { ApiError, getAppBasePrefix, request, resolveApiUrl } from './client';
 export { subscribeEvents } from './events';
+export type { GetChronicleTraceQuery } from './trace';
 export {
   analysisApi,
   annotateApi,
@@ -20,6 +22,7 @@ export {
   repoApi,
   snapshotsApi,
   tasksApi,
+  traceApi,
 };
 
 export const api = {
@@ -32,4 +35,5 @@ export const api = {
   ...analysisApi,
   ...branchesApi,
   ...tasksApi,
+  ...traceApi,
 };

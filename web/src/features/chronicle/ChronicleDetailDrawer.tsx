@@ -123,6 +123,7 @@ interface ChronicleDetailDrawerProps {
   hasForkChildren?: boolean;
   isFocused?: boolean;
   onFocusNode?: (nodeId: string | null) => void;
+  onOpenTrace?: (node: ChronicleNode) => void;
   onClose: () => void;
 }
 
@@ -172,6 +173,7 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
   hasForkChildren = false,
   isFocused = false,
   onFocusNode,
+  onOpenTrace,
   onClose,
 }) => {
   const repoBranches = useRepoStore((s) => s.repo?.branches ?? EMPTY_BRANCHES);
@@ -456,6 +458,17 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenTrace && (
+            <button
+              type="button"
+              data-testid="chronicle-open-trace-btn"
+              onClick={() => onOpenTrace(node)}
+              className="bl-pill-action text-[11.5px] whitespace-nowrap"
+              title="在执行轨迹检查器中查看该节点的详细步骤与工具调用"
+            >
+              查看执行轨迹
+            </button>
+          )}
           {(hasForkChildren || isFocused) && onFocusNode && (
             <button
               type="button"

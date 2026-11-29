@@ -144,6 +144,25 @@ export const TopBar: React.FC = () => {
   const { host, isHarnessPanel, isDesktop, isMacDesktop, desktopPlatform, isDesktopBridgeAvailable } =
     useHost();
 
+  // REQ-027 Sub-item C: Collapse secondary Logs/Appearance into CompactMoreMenu at <= 860px split-pane widths
+  const [isNarrowSplit, setIsNarrowSplit] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.innerWidth === 'number'
+      ? window.innerWidth <= 860
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncWidth = () => {
+      setIsNarrowSplit(window.innerWidth <= 860);
+    };
+    syncWidth();
+    window.addEventListener('resize', syncWidth, { passive: true });
+    return () => window.removeEventListener('resize', syncWidth);
+  }, []);
+
+  const collapseSecondaryTools = isHarnessPanel || isNarrowSplit;
+
   const runningCount = Object.values(instances).filter(
     (i) =>
       i.status === 'ready' ||
@@ -244,7 +263,7 @@ export const TopBar: React.FC = () => {
           )}
         </button>
 
-        {!isHarnessPanel && (
+        {!collapseSecondaryTools && (
           <button
             type="button"
             onClick={toggleLogs}
@@ -273,7 +292,7 @@ export const TopBar: React.FC = () => {
           )}
         </button>
 
-        {isHarnessPanel ? (
+        {collapseSecondaryTools ? (
           <CompactMoreMenu
             logOpen={logOpen}
             runningCount={runningCount}

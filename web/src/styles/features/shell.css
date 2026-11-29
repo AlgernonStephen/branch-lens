@@ -953,7 +953,78 @@
   min-width: 0;
 }
 
-@media (max-width: 980px) {
+/* REQ-027 Sub-item C: 721px–980px 中等分屏宽度（含 DSH 60%-64% 分屏）保持优雅单行零挤压零溢出 */
+@media (max-width: 980px) and (min-width: 721px) {
+  .bl-topbar {
+    padding-left: 12px;
+    padding-right: 12px;
+    gap: 8px;
+  }
+
+  .bl-topbar-left {
+    gap: 6px;
+    max-width: 220px;
+  }
+
+  .bl-topbar-left .bl-pill-action {
+    max-width: 132px;
+  }
+
+  .bl-topbar .bl-nav-tabs {
+    gap: 2px;
+    padding: 3px;
+  }
+
+  .bl-topbar .bl-nav-tabs .sheet-tab,
+  [data-style="glass"] .bl-topbar .bl-nav-tabs .sheet-tab {
+    padding: 4px 9px;
+    font-size: 12.5px;
+  }
+
+  .bl-topbar-right {
+    gap: 4px;
+  }
+
+  .bl-topbar .bl-pill-action,
+  [data-style="glass"] .bl-topbar .bl-pill-action {
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .bl-topbar .bl-icon-pill,
+  [data-style="glass"] .bl-topbar .bl-icon-pill {
+    width: 29px;
+    height: 29px;
+    padding: 0;
+  }
+
+  .bl-topbar .bl-count-badge,
+  [data-style="glass"] .bl-topbar .bl-count-badge {
+    height: 16px;
+    min-width: 16px;
+    padding: 0 4px;
+    margin-left: 4px;
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 860px) and (min-width: 721px) {
+  .bl-topbar-left {
+    max-width: 156px;
+  }
+
+  .bl-topbar-left [data-testid="topbar-brand"],
+  .bl-topbar-left [data-testid="topbar-brand"] + span {
+    display: none;
+  }
+
+  .bl-topbar-left .bl-pill-action {
+    max-width: 124px;
+  }
+}
+
+/* REQ-010 & BL-P1-05: <= 720px 极窄屏 / harness-panel 双行自适应（彻底消除窄屏元素碰撞） */
+@media (max-width: 720px) {
   .bl-topbar,
   .bl-topbar[data-host="harness-panel"],
   [data-host="harness-panel"] .bl-topbar,

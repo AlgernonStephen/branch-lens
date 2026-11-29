@@ -332,3 +332,65 @@
   border-radius: 999px;
   padding: 2px 8px;
 }
+
+/* ==========================================================================
+   REQ-027 Sub-item B：TaskPanel 概览/执行轨迹两档切换与轨迹态抽屉加宽
+   ========================================================================== */
+.bl-task-drawer[data-trace-expanded="true"] {
+  width: min(760px, 94vw);
+  transition: width 0.22s var(--spring);
+}
+
+.bl-task-subtabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-task-subtabs {
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.055);
+  border-color: rgba(145, 164, 188, 0.32);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-task-subtabs {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.bl-task-subtab {
+  min-height: 22px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.bl-task-subtab[data-active="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+[data-style="glass"] .bl-task-subtab {
+  border-radius: 999px;
+}
+
+[data-style="glass"] .bl-task-subtab[data-active="true"] {
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-task-subtab[data-active="true"] {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}

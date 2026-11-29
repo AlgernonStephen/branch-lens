@@ -51,6 +51,8 @@ export interface ChronicleSwimlaneGraphProps {
   canvasHandleRef?: React.RefObject<ChronicleCanvasHandle | null>;
   /** Optional active search match node IDs for card highlighting (P1-6). */
   searchMatchIds?: ReadonlySet<string>;
+  /** Optional active DSH conversation sessionId (REQ-027 Sub-item D focus priority). */
+  activeDshSessionId?: string | null;
   onSelectNode: (nodeId: string) => void;
   onFocusNode?: (nodeId: string | null) => void;
   onToggleCollapseBranch?: (nodeId: string) => void;
@@ -223,6 +225,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
     arrangeSeq = 0,
     canvasHandleRef,
     searchMatchIds,
+    activeDshSessionId = null,
     onSelectNode,
     onFocusNode,
     onToggleCollapseBranch,
@@ -337,6 +340,14 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
         return best;
       };
 
+      // Priority 0 (REQ-027 Sub-item D): latest node belonging to active DSH conversation session
+      if (activeDshSessionId) {
+        const sessionNodes = layout.nodes.filter(
+          (ln) => ln.node.requirementMeta?.sessionId === activeDshSessionId,
+        );
+        if (sessionNodes.length > 0) return pickLatest(sessionNodes).id;
+      }
+
       // Priority 1: uncommitted working-tree node
       const workingNodes = layout.nodes.filter((ln) => ln.node.status === 'working');
       if (workingNodes.length > 0) return pickLatest(workingNodes).id;
@@ -347,7 +358,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
 
       // Priority 3: latest timestamp & rightmost terminal node
       return pickLatest(layout.nodes).id;
-    }, [layout.nodes]);
+    }, [layout.nodes, activeDshSessionId]);
 
     const {
       cameraRef,

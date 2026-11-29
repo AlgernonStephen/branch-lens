@@ -24,7 +24,7 @@ import {
 import { placeCards } from './canvas/placement';
 import { RegionIndex, type Point } from './canvas/regionIndex';
 
-export type ChronicleViewMode = 'swimlane' | 'timeline';
+export type ChronicleViewMode = 'swimlane' | 'timeline' | 'trace';
 export type ChronicleOriginFilter = 'all' | 'agent' | 'task' | 'ai-git';
 export type ChronicleStatusFilter = 'all' | 'merged' | 'active' | 'trunk' | 'working' | 'archived';
 export type ChronicleImpactFilter = 'all' | 'frontend' | 'backend' | 'fullstack' | 'config' | 'docs';
@@ -90,6 +90,24 @@ export const CONVERSATION_SOURCE_META: Record<
 };
 
 export const UNRECORDED_REQUIREMENT_PLACEHOLDER = '原始需求尚未记录';
+
+const AUTO_OVERVIEW_PREFIX_RE =
+  /^(?:按对话需求梳理|按分支梳理|按完整提交梳理|完整提交视图|完整提交粒度视图|共梳理|系统梳理)/;
+
+/**
+ * REQ-027 Sub-item A: Detect auto-generated statistical overview sentences that merely
+ * repeat the right-side stats pill. Keep only genuine human/agent-authored project overviews.
+ */
+export function isRedundantAutoOverview(chronicle: {
+  overview?: string | null;
+  primaryOrigin?: ChronicleOriginKind;
+}): boolean {
+  const text = chronicle.overview?.trim() ?? '';
+  if (!text) return true;
+  if (AUTO_OVERVIEW_PREFIX_RE.test(text)) return true;
+  if (chronicle.primaryOrigin !== 'agent-chronicle') return true;
+  return false;
+}
 
 export function hasRecordedNodeRequirement(node: ChronicleNode): boolean {
   if (typeof node.hasRecordedRequirement === 'boolean') {

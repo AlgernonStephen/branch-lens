@@ -111,23 +111,24 @@ export function applyDeepLink(params: DeepLinkParams, repo: RepoTreeResponse): v
   if (params.mode === 'chronicle') {
     if (params.base) compare.setCompareBaseRef(resolvedBase);
     if (resolvedTarget) compare.setCompareTargetRef(resolvedTarget);
-    ui.setMode('chronicle');
+    ui.setMode('chronicle', { userInitiated: true });
     return;
   }
 
   if (params.mode === 'tree') {
     if (params.base) compare.setCompareBaseRef(resolvedBase);
     if (resolvedTarget) compare.setCompareTargetRef(resolvedTarget);
-    ui.setMode('tree');
+    ui.setMode('tree', { userInitiated: true });
     return;
   }
 
   if (params.mode === 'annotate') {
     compare.setCompareBaseRef(resolvedBase);
     if (resolvedTarget) {
+      ui.setMode('annotate', { userInitiated: true });
       void storeBridge.enterAnnotate?.(resolvedBase, resolvedTarget, explicitRoute);
     } else {
-      ui.setMode('annotate');
+      ui.setMode('annotate', { userInitiated: true });
     }
     return;
   }
@@ -140,6 +141,7 @@ export function applyDeepLink(params: DeepLinkParams, repo: RepoTreeResponse): v
 
     if (params.surface === 'code') {
       compare.openBackendDiff(params.codeDiffMode);
+      ui.setMode('compare', { userInitiated: true });
       if (resolvedTarget) {
         void compare.resolveTargetsForPair(resolvedBase, resolvedTarget, !explicitRoute);
       }
@@ -148,7 +150,7 @@ export function applyDeepLink(params: DeepLinkParams, repo: RepoTreeResponse): v
 
     if (params.surface === 'matrix') {
       compare.setCompareSurface('matrix');
-      ui.setMode('compare');
+      ui.setMode('compare', { userInitiated: true });
       if (resolvedTarget) {
         void compare.resolveTargetsForPair(resolvedBase, resolvedTarget, !explicitRoute);
       }
@@ -156,6 +158,7 @@ export function applyDeepLink(params: DeepLinkParams, repo: RepoTreeResponse): v
     }
 
     if (resolvedTarget) {
+      ui.setMode('compare', { userInitiated: true });
       void compare.enterCompare(
         resolvedBase,
         resolvedTarget,
@@ -163,7 +166,7 @@ export function applyDeepLink(params: DeepLinkParams, repo: RepoTreeResponse): v
         params.surface === 'visual',
       );
     } else {
-      ui.setMode('compare');
+      ui.setMode('compare', { userInitiated: true });
     }
     return;
   }

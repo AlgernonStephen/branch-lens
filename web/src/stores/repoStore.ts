@@ -6,12 +6,20 @@ import type {
   AnnotationResult,
   AppConfigResponse,
   BranchAnalysis,
+  DshActiveContext,
   PreviewInstance,
   RepoOverrideConfig,
   RepoTreeResponse,
 } from '../types';
 import { registerStoreBridge, storeBridge } from './shared';
 import { useUiStore } from './uiStore';
+
+export type DshLayoutMode = 'split' | 'fullscreen';
+
+export function isNoGitCommitsRepo(repo: RepoTreeResponse | null | undefined): boolean {
+  if (!repo) return false;
+  return repo.hasGitCommits === false || repo.isGitRepo === false;
+}
 
 export interface RepoState {
   config: AppConfigResponse | null;
@@ -20,8 +28,12 @@ export interface RepoState {
   instances: Record<string, PreviewInstance>;
   refreshing: boolean;
   cleaning: boolean;
+  dshContext: DshActiveContext | null;
+  dshLayoutMode: DshLayoutMode | null;
 
   setConfig: (config: AppConfigResponse | null) => void;
+  setDshContext: (context: DshActiveContext | null) => void;
+  setDshLayoutMode: (mode: DshLayoutMode | null) => void;
   applyRepoTreeSnapshot: (tree: RepoTreeResponse) => void;
   upsertInstance: (inst: PreviewInstance) => void;
   appendInstanceLog: (ref: string, line: string) => void;
@@ -51,8 +63,26 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   instances: {},
   refreshing: false,
   cleaning: false,
+  dshContext: null,
+  dshLayoutMode: null,
 
   setConfig: (config) => set({ config }),
+
+  setDshContext: (context) =>
+    set((state) => ({
+      dshContext: context,
+      repo:
+        state.repo && context
+          ? {
+              ...state.repo,
+              ...(context.sessionId ? { activeDshSessionId: context.sessionId } : {}),
+              ...(context.sessionTitle ? { activeDshSessionTitle: context.sessionTitle } : {}),
+              ...(context.workspaceTitle ? { dshWorkspaceTitle: context.workspaceTitle } : {}),
+            }
+          : state.repo,
+    })),
+
+  setDshLayoutMode: (dshLayoutMode) => set({ dshLayoutMode }),
 
   applyRepoTreeSnapshot: (tree) =>
     set({

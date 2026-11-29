@@ -272,12 +272,13 @@ export const useCompareStore = create<CompareState>((set, get) => ({
 
   changeMode: (next) => {
     if (next === 'chronicle') {
-      useUiStore.getState().setMode('chronicle');
+      useUiStore.getState().setMode('chronicle', { userInitiated: true });
       return;
     }
     if (next === 'compare') {
       const { compareBaseRef, compareTargetRef } = get();
       if (compareBaseRef && compareTargetRef) {
+        useUiStore.getState().setMode('compare', { userInitiated: true });
         void get().enterCompare(compareBaseRef, compareTargetRef);
         return;
       }
@@ -285,7 +286,7 @@ export const useCompareStore = create<CompareState>((set, get) => ({
         void useRepoStore.getState().ensureStart(compareBaseRef);
       }
     }
-    useUiStore.getState().setMode(next);
+    useUiStore.getState().setMode(next, { userInitiated: true });
   },
 
   applyRoute: (nextRoute) => {

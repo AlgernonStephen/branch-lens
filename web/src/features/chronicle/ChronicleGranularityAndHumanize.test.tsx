@@ -367,7 +367,9 @@ describe('REQ-015-WEB + REQ-017-WEB 三粒度切换、卡片人话展示、抽�
     await flush();
     expect(useChronicleStore.getState().granularity).toBe('commit');
     expect(useChronicleStore.getState().chronicle?.granularity).toBe('commit');
-    expect(container.textContent).toContain('完整提交粒度视图');
+    expect(container.querySelector('[data-testid="chronicle-trunk-collapse-toggle"]')).not.toBeNull();
+    // REQ-027 Sub-item A: redundant auto-generated overview sentence is not rendered in header
+    expect(container.querySelector('[data-testid="chronicle-overview-inline"]')).toBeNull();
   });
 
   it('按分支展示聚合提交数与吸收历史提交；按对话需求展示 #turnIndex、多来源徽标、关联提交与抽屉完整需求原文', async () => {

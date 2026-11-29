@@ -2357,8 +2357,50 @@
     justify-content: flex-start;
   }
 
+  .bl-ch-stat-sep,
   .bl-ch-stats-sources-inline {
     display: none;
+  }
+}
+
+/* REQ-027 Sub-item C: 760px–960px 分屏中等宽度下开发历程双行顶栏整洁不挤压、零水平溢出 */
+@media (max-width: 960px) {
+  .bl-ch-header {
+    padding: 8px 14px;
+    gap: 6px;
+  }
+
+  .bl-ch-header-identity {
+    overflow: hidden;
+  }
+
+  .bl-ch-engine-pill {
+    display: none;
+  }
+
+  .bl-ch-toolbar {
+    row-gap: 6px;
+    column-gap: 6px;
+  }
+
+  .bl-ch-toolbar-mid {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .bl-ch-search-box {
+    min-width: 140px;
+    flex: 1 1 160px;
+    width: auto;
+  }
+
+  .bl-ch-filters {
+    flex-wrap: wrap;
+  }
+
+  .bl-ch-filter-select {
+    max-width: 126px;
   }
 }
 

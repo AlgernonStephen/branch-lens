@@ -13,8 +13,10 @@ const LazyWelcomeDoctorView = React.lazy(() =>
   import('../features/doctor/WelcomeDoctorView').then((m) => ({ default: m.WelcomeDoctorView })),
 );
 import {
+  isNoGitCommitsRepo,
   useAnalysisStore,
   useAnnotationStore,
+  useChronicleStore,
   useCompareStore,
   useDiffStore,
   useRepoStore,
@@ -22,6 +24,51 @@ import {
   useTaskStore,
   useUiStore,
 } from '../stores';
+
+const NoGitCommitsNotice: React.FC<{
+  workspaceLabel: string;
+  viewLabel: string;
+}> = ({ workspaceLabel, viewLabel }) => {
+  const setMode = useUiStore((s) => s.setMode);
+  const setGranularity = useChronicleStore((s) => s.setGranularity);
+
+  return (
+    <div
+      className="flex-1 flex flex-col items-center justify-center p-8 text-center"
+      data-testid="no-git-commits-notice"
+    >
+      <div
+        className="max-w-md w-full px-6 py-7 space-y-3"
+        style={{
+          border: '1px solid var(--hair-strong)',
+          borderRadius: 16,
+          background: 'var(--surface)',
+        }}
+      >
+        <div className="caps">{workspaceLabel} · {viewLabel}</div>
+        <div className="text-[15px] font-semibold leading-snug" style={{ color: 'var(--ink)' }}>
+          当前工作区尚未产生 Git 提交，首次提交后自动解锁分支树、实时对比与红框批注
+        </div>
+        <p className="text-[12.5px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+          你现在可以直接查看「开发历程 → 按对话需求」与「执行轨迹」，实时追踪当前会话的演进脉络与模型/工具调用。
+        </p>
+        <div className="pt-1 flex items-center justify-center">
+          <button
+            type="button"
+            data-testid="no-git-go-chronicle-btn"
+            onClick={() => {
+              setGranularity('requirement', { persist: false });
+              setMode('chronicle', { userInitiated: true });
+            }}
+            className="sheet-btn sheet-btn-primary"
+          >
+            查看对话历程
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const EmptyRepoView: React.FC = () => (
   <Suspense
@@ -161,6 +208,14 @@ export const BranchTreeContainer: React.FC = () => {
   }, [cleanWorktrees]);
 
   if (!repo) return null;
+  if (isNoGitCommitsRepo(repo)) {
+    return (
+      <NoGitCommitsNotice
+        workspaceLabel={repo.dshWorkspaceTitle || repo.repoName}
+        viewLabel="分支树"
+      />
+    );
+  }
 
   return (
     <BranchTree
@@ -284,6 +339,14 @@ export const CompareStageContainer: React.FC = () => {
   );
 
   if (!repo) return null;
+  if (isNoGitCommitsRepo(repo)) {
+    return (
+      <NoGitCommitsNotice
+        workspaceLabel={repo.dshWorkspaceTitle || repo.repoName}
+        viewLabel="实时对比"
+      />
+    );
+  }
 
   const canAutoLogin = Boolean(config?.repoConfig?.auth?.autoLogin?.url?.trim());
 
@@ -371,6 +434,14 @@ export const AiAnnotatorContainer: React.FC = () => {
   const openPrDraft = useTaskStore((s) => s.openPrDraft);
 
   if (!repo) return null;
+  if (isNoGitCommitsRepo(repo)) {
+    return (
+      <NoGitCommitsNotice
+        workspaceLabel={repo.dshWorkspaceTitle || repo.repoName}
+        viewLabel="红框批注"
+      />
+    );
+  }
 
   return (
     <Suspense

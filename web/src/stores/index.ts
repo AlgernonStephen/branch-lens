@@ -6,7 +6,7 @@ export {
   type WorkspaceMode,
 } from './shared';
 export { STYLE_STORAGE_KEY, THEME_STORAGE_KEY, useUiStore, type ToastItem } from './uiStore';
-export { useRepoStore } from './repoStore';
+export { isNoGitCommitsRepo, useRepoStore, type DshLayoutMode } from './repoStore';
 export {
   CODE_DIFF_MODE_STORAGE_KEY,
   readStoredCodeDiffMode,

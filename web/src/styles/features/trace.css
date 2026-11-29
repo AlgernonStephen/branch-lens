@@ -1,0 +1,752 @@
+/* ==========================================================================
+   REQ-027 · 原生「执行轨迹（Execution Trace）」三段式检查器
+   独立懒加载 CSS chunk，完整适配 glass / sheet × light / dark 四套主题
+   ========================================================================== */
+
+.bl-tr-root {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  container-type: inline-size;
+  container-name: trace-view;
+}
+
+[data-style="glass"] .bl-tr-root {
+  background: transparent;
+}
+
+/* ---------- 顶部控制栏与三轨瀑布 ---------- */
+.bl-tr-top {
+  flex-shrink: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hair);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-tr-top {
+  background: linear-gradient(180deg, rgba(250, 252, 255, 0.88) 0%, rgba(240, 246, 254, 0.76) 100%);
+  border-bottom-color: rgba(145, 164, 188, 0.26);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-top {
+  background: linear-gradient(180deg, rgba(26, 31, 43, 0.92) 0%, rgba(19, 23, 33, 0.86) 100%);
+  border-bottom-color: rgba(188, 210, 243, 0.14);
+}
+
+.bl-tr-root[data-compact="true"] .bl-tr-top {
+  padding: 8px 12px;
+  gap: 6px;
+}
+
+.bl-tr-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bl-tr-controls-left,
+.bl-tr-controls-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bl-tr-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.bl-tr-session-select {
+  height: 28px;
+  min-height: 28px;
+  font-size: 11.5px;
+  max-width: 240px;
+}
+
+.bl-tr-mode-switch,
+.bl-tr-tab-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+[data-style="glass"] .bl-tr-mode-switch,
+[data-style="glass"] .bl-tr-tab-switch {
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.055);
+  border-color: rgba(145, 164, 188, 0.32);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-mode-switch,
+[data-style="glass"][data-theme="dark"] .bl-tr-tab-switch {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.bl-tr-switch-btn {
+  min-height: 22px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.bl-tr-switch-btn[data-active="true"] {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+[data-style="glass"] .bl-tr-switch-btn {
+  border-radius: 999px;
+}
+
+[data-style="glass"] .bl-tr-switch-btn[data-active="true"] {
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-switch-btn[data-active="true"] {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.bl-tr-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  width: clamp(148px, 20vw, 220px);
+  padding: 0 8px;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.bl-tr-search:focus-within,
+.bl-tr-search[data-active="true"] {
+  border-color: var(--accent);
+}
+
+[data-style="glass"] .bl-tr-search {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(145, 164, 188, 0.34);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-search {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(188, 210, 243, 0.18);
+}
+
+.bl-tr-search-icon {
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.bl-tr-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.bl-tr-search-input::placeholder {
+  color: var(--faint);
+}
+
+.bl-tr-search-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 2px;
+  cursor: pointer;
+  display: inline-flex;
+}
+
+.bl-tr-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.bl-tr-metrics [data-tone="error"] {
+  color: var(--redline, #dc2626);
+  font-weight: 600;
+}
+
+.bl-tr-sep {
+  opacity: 0.45;
+  margin: 0 2px;
+}
+
+.bl-tr-notice {
+  font-size: 11.5px;
+  line-height: 1.4;
+  padding: 5px 10px;
+  border-left: 2px solid var(--hair-strong);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+[data-style="glass"] .bl-tr-notice {
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.036);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-notice {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+/* ---------- 三轨彩色瀑布时间条 ---------- */
+.bl-tr-waterfall {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+}
+
+[data-style="glass"] .bl-tr-waterfall {
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.62);
+  border-color: rgba(145, 164, 188, 0.28);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-waterfall {
+  background: rgba(30, 35, 48, 0.64);
+  border-color: rgba(188, 210, 243, 0.14);
+}
+
+.bl-tr-waterfall-hint {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.bl-tr-waterfall-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bl-tr-lane-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.bl-tr-lane-label {
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+
+.bl-tr-lane-track {
+  position: relative;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  overflow: hidden;
+}
+
+[data-theme="dark"] .bl-tr-lane-track {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.bl-tr-turn-slot-bg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-right: 1px dashed var(--hair);
+  pointer-events: none;
+}
+
+.bl-tr-wf-block {
+  position: absolute;
+  top: 2px;
+  height: 12px;
+  min-width: 5px;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0.84;
+  transition: opacity 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.bl-tr-wf-block:hover {
+  opacity: 1;
+  transform: scaleY(1.12);
+}
+
+.bl-tr-wf-block[data-lane="input"] {
+  background: #64748b;
+}
+
+[data-theme="dark"] .bl-tr-wf-block[data-lane="input"] {
+  background: #94a3b8;
+}
+
+.bl-tr-wf-block[data-lane="model"] {
+  background: var(--accent);
+}
+
+.bl-tr-wf-block[data-lane="tool"] {
+  background: #d97706;
+}
+
+[data-theme="dark"] .bl-tr-wf-block[data-lane="tool"] {
+  background: #f59e0b;
+}
+
+.bl-tr-wf-block[data-status="error"] {
+  background: var(--redline, #dc2626);
+}
+
+.bl-tr-wf-block[data-dimmed="true"] {
+  opacity: 0.18;
+}
+
+.bl-tr-wf-block[data-selected="true"] {
+  opacity: 1;
+  z-index: 2;
+  box-shadow: 0 0 0 1.5px var(--bg), 0 0 0 3px var(--ink);
+}
+
+/* ---------- 主体左右分栏 ---------- */
+.bl-tr-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.bl-tr-step-list {
+  width: 288px;
+  min-width: 200px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--hair);
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  outline: none;
+}
+
+.bl-tr-step-list:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.bl-tr-turn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bl-tr-turn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--faint);
+}
+
+.bl-tr-turn-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bl-tr-step-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+[data-style="glass"] .bl-tr-step-item {
+  border-radius: 9px;
+}
+
+.bl-tr-step-item:hover {
+  background: var(--surface);
+}
+
+.bl-tr-step-item[data-selected="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+.bl-tr-step-icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.bl-tr-step-item[data-lane="model"] .bl-tr-step-icon {
+  color: var(--accent);
+}
+
+.bl-tr-step-item[data-lane="tool"] .bl-tr-step-icon {
+  color: #d97706;
+}
+
+[data-theme="dark"] .bl-tr-step-item[data-lane="tool"] .bl-tr-step-icon {
+  color: #fbbf24;
+}
+
+.bl-tr-step-item[data-status="error"] .bl-tr-step-icon {
+  color: var(--redline, #dc2626);
+}
+
+.bl-tr-step-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.bl-tr-step-item[data-selected="true"] .bl-tr-step-title {
+  font-weight: 600;
+}
+
+.bl-tr-step-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.bl-tr-err-tag {
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--redline, #dc2626);
+  background: color-mix(in srgb, var(--redline, #dc2626) 14%, transparent);
+}
+
+.bl-tr-list-empty {
+  padding: 20px 10px;
+  font-size: 12px;
+  color: var(--faint);
+  text-align: center;
+}
+
+/* ---------- 右侧单步检查器 ---------- */
+.bl-tr-inspector {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.bl-tr-inspector-head {
+  flex-shrink: 0;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hair);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.bl-tr-inspector-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 3px;
+  min-width: 0;
+}
+
+.bl-tr-lane-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--faint);
+}
+
+.bl-tr-lane-dot[data-lane="input"] {
+  background: #64748b;
+}
+
+.bl-tr-lane-dot[data-lane="model"] {
+  background: var(--accent);
+}
+
+.bl-tr-lane-dot[data-lane="tool"] {
+  background: #d97706;
+}
+
+.bl-tr-inspector-title {
+  font-size: 14px;
+  font-weight: 640;
+  line-height: 1.35;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.bl-tr-inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 18px;
+}
+
+.bl-tr-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bl-tr-card {
+  padding: 10px 12px;
+  border: 1px solid var(--hair);
+  background: var(--surface);
+}
+
+[data-style="glass"] .bl-tr-card {
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.028);
+  border-color: rgba(145, 164, 188, 0.24);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-card {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(188, 210, 243, 0.12);
+}
+
+.bl-tr-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+
+.bl-tr-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bl-tr-kv dt {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.bl-tr-kv dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.bl-tr-kv dd[data-status="error"] {
+  color: var(--redline, #dc2626);
+}
+
+.bl-tr-kv dd[data-status="ok"] {
+  color: var(--diff-add-ink, #16a34a);
+}
+
+.bl-tr-thinking-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.bl-tr-thinking-teaser {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.bl-tr-thinking-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hair);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.bl-tr-code-box {
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+[data-style="glass"] .bl-tr-code-box {
+  border-radius: 10px;
+}
+
+.bl-tr-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+
+.bl-tr-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  padding: 1px 4px;
+}
+
+.bl-tr-copy-btn:hover {
+  color: var(--accent);
+}
+
+.bl-tr-pre {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
+}
+
+.bl-tr-pre-tall {
+  max-height: 460px;
+}
+
+.bl-tr-markdown-wrap {
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.bl-tr-empty {
+  flex: 1;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.bl-tr-muted-empty {
+  padding: 18px 8px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+/* ---------- 中等分屏（760px–920px）与 TaskPanel 紧凑容器适配 ---------- */
+@container trace-view (max-width: 820px) {
+  .bl-tr-step-list {
+    width: 224px;
+    min-width: 180px;
+  }
+
+  .bl-tr-inspector-head {
+    flex-wrap: wrap;
+    padding: 9px 12px;
+  }
+
+  .bl-tr-inspector-body {
+    padding: 10px 12px 16px;
+  }
+}
+
+@container trace-view (max-width: 580px) {
+  .bl-tr-body {
+    flex-direction: column;
+  }
+
+  .bl-tr-step-list {
+    width: 100%;
+    min-width: 0;
+    max-height: 38%;
+    border-right: 0;
+    border-bottom: 1px solid var(--hair);
+  }
+
+  .bl-tr-session-select {
+    max-width: 100%;
+  }
+
+  .bl-tr-search {
+    width: 100%;
+  }
+}

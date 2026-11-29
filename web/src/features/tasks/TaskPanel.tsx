@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -15,6 +15,10 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+
+const LazyExecutionTraceView = React.lazy(() =>
+  import('../trace/ExecutionTraceView').then((m) => ({ default: m.ExecutionTraceView })),
+);
 import { ApiError } from '../../api';
 import {
   MAX_TASK_EVENTS,
@@ -113,6 +117,7 @@ export const TaskPanel: React.FC = () => {
   const [cleaningId, setCleaningId] = useState<string | null>(null);
   const [cleanupConflict, setCleanupConflict] = useState<{ taskId: string; reason: string } | null>(null);
   const [forceConfirmTask, setForceConfirmTask] = useState<AgentTask | null>(null);
+  const [detailTab, setDetailTab] = useState<'overview' | 'trace'>('overview');
   const [copyResumeStatus, setCopyResumeStatus] = useState<{
     taskId: string;
     state: 'copied' | 'failed';
@@ -309,6 +314,7 @@ export const TaskPanel: React.FC = () => {
       <aside
         role="complementary"
         aria-label="Codex 任务面板"
+        data-trace-expanded={detailTab === 'trace' && selectedTask ? 'true' : 'false'}
         className="bl-task-drawer fixed right-0 bottom-0 z-40 w-[480px] max-w-[94vw] flex flex-col"
       >
         {/* 顶栏 */}
@@ -443,10 +449,58 @@ export const TaskPanel: React.FC = () => {
           )}
         </div>
 
-        {/* 下半区：选中任务详情、方案卡片、验收卡片、结果操作栏与实时事件流 */}
+        {/* 下半区：两档切换（概览与事件 | 执行轨迹） */}
         {selectedTask ? (
-          <div ref={detailScrollRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col">
-            <div className="px-4 py-2.5 space-y-2.5 text-xs">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div
+              className="px-4 py-1.5 flex items-center justify-between gap-2 shrink-0"
+              style={{ borderBottom: '1px solid var(--hair)', background: 'var(--surface)' }}
+            >
+              <div className="bl-task-subtabs" role="tablist" aria-label="任务详情视图">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'overview'}
+                  data-testid="task-view-overview-tab"
+                  data-active={detailTab === 'overview' ? 'true' : 'false'}
+                  onClick={() => setDetailTab('overview')}
+                  className="bl-task-subtab"
+                >
+                  概览与事件
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'trace'}
+                  data-testid="task-view-trace-tab"
+                  data-active={detailTab === 'trace' ? 'true' : 'false'}
+                  onClick={() => setDetailTab('trace')}
+                  className="bl-task-subtab"
+                >
+                  执行轨迹
+                </button>
+              </div>
+              <span className="mono text-[10.5px] truncate" style={{ color: 'var(--faint)' }}>
+                #{selectedTask.id}
+              </span>
+            </div>
+
+            {detailTab === 'trace' ? (
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex flex-col items-center justify-center gap-2.5 p-6">
+                    <div className="bl-spinner" />
+                    <span className="text-xs" style={{ color: 'var(--muted)' }}>
+                      正在加载任务执行轨迹…
+                    </span>
+                  </div>
+                }
+              >
+                <LazyExecutionTraceView mode="task" taskId={selectedTask.id} compact />
+              </Suspense>
+            ) : (
+            <div ref={detailScrollRef} className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+              <div className="px-4 py-2.5 space-y-2.5 text-xs">
               {/* 多方案赛马同组对比条 */}
               {selectedTask.raceId && selectedRaceTasks.length > 0 && (
                 <RaceComparisonStrip
@@ -825,6 +879,8 @@ export const TaskPanel: React.FC = () => {
                 )}
               </div>
             </div>
+          </div>
+            )}
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center p-6 text-xs" style={{ color: 'var(--faint)' }}>

@@ -1,10 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../../styles/features/chronicle.css';
 import { useHost } from '../../hooks/useHost';
-import { useChronicleStore, useRepoStore } from '../../stores';
-import type { AgentChronicleInput, ChronicleGranularity, ChronicleNode } from '../../types';
+import { isNoGitCommitsRepo, useChronicleStore, useRepoStore } from '../../stores';
+import type {
+  AgentChronicleInput,
+  ChronicleGranularity,
+  ChronicleNode,
+  TraceSource,
+} from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
 import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
+import type { ChronicleTraceTarget } from '../trace/ExecutionTraceView';
 import type { CameraState } from './canvas/camera';
 import {
   collapseTrunkMilestones,
@@ -18,6 +24,7 @@ import {
   filterChronicleNodes,
   formatChronicleDate,
   hasActiveFilters,
+  isRedundantAutoOverview,
   type ChronicleImpactFilter,
   type ChronicleOriginFilter,
   type ChronicleStatusFilter,
@@ -33,6 +40,10 @@ import {
   setCachedChronicle,
   useChronicleViewStore,
 } from './chronicleViewStore';
+
+const LazyExecutionTraceView = React.lazy(() =>
+  import('../trace/ExecutionTraceView').then((m) => ({ default: m.ExecutionTraceView })),
+);
 
 const EMPTY_POSITIONS = {};
 const EMPTY_STRING_ARRAY: string[] = [];
@@ -109,8 +120,11 @@ const GRANULARITY_OPTIONS: ReadonlyArray<{
 
 export const ChronicleStage: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
+  const dshContext = useRepoStore((s) => s.dshContext);
   const granularity = useChronicleStore((s) => s.granularity);
   const setGranularity = useChronicleStore((s) => s.setGranularity);
+  const noGitCommits = isNoGitCommitsRepo(repo);
+  const activeDshSessionId = dshContext?.sessionId || repo?.activeDshSessionId || null;
   const storeChronicle = useChronicleStore((s) => s.chronicle);
   const loading = useChronicleStore((s) => s.loading);
   const submitting = useChronicleStore((s) => s.submitting);
@@ -197,6 +211,14 @@ export const ChronicleStage: React.FC = () => {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatchIndex, setSearchMatchIndex] = useState(0);
+  const [traceTarget, setTraceTarget] = useState<ChronicleTraceTarget | null>(null);
+
+  // REQ-027 Sub-item D: Non-Git or zero-commit workspace defaults cleanly to 'requirement' granularity
+  useEffect(() => {
+    if (noGitCommits && granularity !== 'requirement') {
+      setGranularity('requirement', { persist: false });
+    }
+  }, [noGitCommits, granularity, setGranularity]);
 
   const canvasHandleRef = useRef<ChronicleCanvasHandle | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -227,6 +249,7 @@ export const ChronicleStage: React.FC = () => {
       invalidateChronicleCache(prev.repoPath);
       setSubmitOpen(false);
       setMoreMenuOpen(false);
+      setTraceTarget(null);
       for (const g of ['branch', 'requirement', 'commit'] as const) {
         const oldKey = chronicleCanvasKey(prev.repoKey, g);
         const newKey = chronicleCanvasKey(repoKey, g);
@@ -743,9 +766,15 @@ export const ChronicleStage: React.FC = () => {
                 仅展示最近 120 条主干提交
               </span>
             )}
-            <p className="bl-ch-overview-inline" title={chronicle.overview}>
-              {chronicle.overview}
-            </p>
+            {!isRedundantAutoOverview(chronicle) && (
+              <p
+                className="bl-ch-overview-inline"
+                data-testid="chronicle-overview-inline"
+                title={chronicle.overview}
+              >
+                {chronicle.overview}
+              </p>
+            )}
           </div>
 
           <div
@@ -826,21 +855,31 @@ export const ChronicleStage: React.FC = () => {
               aria-label="开发历程聚合粒度"
               data-testid="chronicle-granularity-switch"
             >
-              {GRANULARITY_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={granularity === opt.id}
-                  data-testid={`chronicle-granularity-${opt.id}`}
-                  data-active={granularity === opt.id ? 'true' : 'false'}
-                  onClick={() => setGranularity(opt.id)}
-                  className="bl-ch-switch-btn"
-                  title={opt.title}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              {GRANULARITY_OPTIONS.map((opt) => {
+                const disabledByNoGit = noGitCommits && opt.id !== 'requirement';
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={granularity === opt.id}
+                    disabled={disabledByNoGit}
+                    data-testid={`chronicle-granularity-${opt.id}`}
+                    data-active={granularity === opt.id ? 'true' : 'false'}
+                    onClick={() => {
+                      if (!disabledByNoGit) setGranularity(opt.id);
+                    }}
+                    className="bl-ch-switch-btn disabled:opacity-40 disabled:cursor-not-allowed"
+                    title={
+                      disabledByNoGit
+                        ? '当前工作区尚未产生 Git 提交，首次提交后解锁'
+                        : opt.title
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="bl-ch-view-switch" role="tablist" aria-label="历程视图切换">
@@ -868,9 +907,22 @@ export const ChronicleStage: React.FC = () => {
               >
                 编年
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'trace'}
+                data-testid="chronicle-view-trace"
+                onClick={() => setRepoViewMode(repoKey, 'trace', true)}
+                className="bl-ch-switch-btn"
+                data-active={viewMode === 'trace' ? 'true' : 'false'}
+                title="执行轨迹检查器（三轨时间轴与单步明细）"
+              >
+                轨迹
+              </button>
             </div>
           </div>
 
+          {viewMode !== 'trace' && (
           <div className="bl-ch-toolbar-mid">
             {/* P1-6 节点快速搜索定位 */}
             <div className="bl-ch-search-box" data-active={trimmedSearch ? 'true' : 'false'}>
@@ -1006,6 +1058,7 @@ export const ChronicleStage: React.FC = () => {
               )}
             </div>
           </div>
+          )}
 
           {/* 右侧操作组：完整提交主干精简开关 + ⋯ 更多下拉菜单 */}
           <div className="bl-ch-actions">
@@ -1188,7 +1241,29 @@ export const ChronicleStage: React.FC = () => {
             </div>
           )}
 
-          {filteredNodes.length === 0 ? (
+          {viewMode === 'trace' ? (
+            <Suspense
+              fallback={
+                <div className="flex-1 flex flex-col items-center justify-center gap-3">
+                  <div className="bl-spinner" />
+                  <span className="text-xs" style={{ color: 'var(--muted)' }}>
+                    正在加载执行轨迹检查器…
+                  </span>
+                </div>
+              }
+            >
+              <LazyExecutionTraceView
+                mode="chronicle"
+                repoKey={repoKey}
+                target={
+                  traceTarget ??
+                  (activeDshSessionId ? { source: 'dsh', sessionId: activeDshSessionId } : null)
+                }
+                onTargetChange={setTraceTarget}
+                onBackToCanvas={() => setRepoViewMode(repoKey, 'swimlane', true)}
+              />
+            </Suspense>
+          ) : filteredNodes.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-center">
               <div className="text-[14px] font-medium">当前筛选条件下暂无匹配节点</div>
               <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
@@ -1222,6 +1297,7 @@ export const ChronicleStage: React.FC = () => {
               arrangeSeq={arrangeSeq}
               canvasHandleRef={canvasHandleRef}
               searchMatchIds={searchMatchIds}
+              activeDshSessionId={activeDshSessionId}
               onSelectNode={handleSelectNode}
               onFocusNode={handleFocusNode}
               onToggleCollapseBranch={handleToggleCollapseBranch}
@@ -1239,7 +1315,7 @@ export const ChronicleStage: React.FC = () => {
           )}
         </div>
 
-        {selectedNode && !isShowingPreviousGranularity && (
+        {viewMode !== 'trace' && selectedNode && !isShowingPreviousGranularity && (
           <ChronicleDetailDrawer
             key={selectedNode.id}
             node={selectedNode}
@@ -1248,6 +1324,25 @@ export const ChronicleStage: React.FC = () => {
             hasForkChildren={selectedNodeHasForkChildren}
             isFocused={focusedNodeId === selectedNode.id}
             onFocusNode={handleFocusNode}
+            onOpenTrace={(node) => {
+              const source: TraceSource = node.evidence.taskId
+                ? 'branch-lens-task'
+                : node.requirementMeta?.conversationSource === 'dsh' ||
+                    node.origin.conversationSource === 'dsh'
+                  ? 'dsh'
+                  : node.requirementMeta?.conversationSource === 'codex' ||
+                      node.origin.conversationSource === 'codex'
+                    ? 'codex'
+                    : 'git';
+              setTraceTarget({
+                source,
+                sessionId: node.requirementMeta?.sessionId,
+                taskId: node.evidence.taskId,
+                nodeId: node.id,
+                turnIndex: node.requirementMeta?.turnIndex,
+              });
+              setRepoViewMode(repoKey, 'trace', true);
+            }}
             onClose={handleCloseDrawer}
           />
         )}

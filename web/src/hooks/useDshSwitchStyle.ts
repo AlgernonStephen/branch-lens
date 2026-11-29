@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRepoStore, useUiStore } from '../stores';
+import { useRepoStore, useUiStore, type DshLayoutMode } from '../stores';
+import { storeBridge } from '../stores/shared';
+import type { DshActiveContext } from '../types';
 import { useHost } from './useHost';
 
 export const DSH_SWITCH_STYLE_KEY = 'branch-lens:dsh-switch-style';
@@ -137,6 +139,28 @@ export function isDshHostThemeMode(value: unknown): value is DshHostThemeMode {
   return value === 'light' || value === 'dark';
 }
 
+export function isDshLayoutMode(value: unknown): value is DshLayoutMode {
+  return value === 'split' || value === 'fullscreen';
+}
+
+function parseDshActiveContext(raw: unknown): DshActiveContext | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const pickStr = (v: unknown): string | undefined =>
+    typeof v === 'string' && v.trim() ? v.trim() : undefined;
+  const ctx: DshActiveContext = {
+    cwd: pickStr(obj.cwd),
+    sessionId: pickStr(obj.sessionId),
+    sessionTitle: pickStr(obj.sessionTitle),
+    workspaceId: pickStr(obj.workspaceId),
+    workspaceTitle: pickStr(obj.workspaceTitle),
+  };
+  if (!ctx.cwd && !ctx.sessionId && !ctx.sessionTitle && !ctx.workspaceId && !ctx.workspaceTitle) {
+    return null;
+  }
+  return ctx;
+}
+
 function readSameOriginDshHostTheme(): DshHostThemeMode | null {
   if (typeof window === 'undefined') return null;
   const parentWin = window.parent;
@@ -208,7 +232,7 @@ export function useHarnessPageBridge(): void {
       applyDshHostTheme(initialHostTheme);
     }
 
-    const handleHostThemeMessage = (event: MessageEvent) => {
+    const handleHostMessage = (event: MessageEvent) => {
       const expectedOrigin = window.location?.origin;
       if (!expectedOrigin || expectedOrigin === 'null' || event.origin !== expectedOrigin) {
         return;
@@ -224,20 +248,42 @@ export function useHarnessPageBridge(): void {
         return;
       }
       const data = event.data as Record<string, unknown> | null | undefined;
-      if (
-        !data ||
-        data.source !== 'branch-lens-dsh' ||
-        data.type !== 'bl:host-theme' ||
-        !isDshHostThemeMode(data.mode)
-      ) {
+      if (!data || data.source !== 'branch-lens-dsh') {
         return;
       }
-      applyDshHostTheme(data.mode);
+
+      if (data.type === 'bl:host-theme' && isDshHostThemeMode(data.mode)) {
+        applyDshHostTheme(data.mode);
+        return;
+      }
+
+      if (data.type === 'bl:layout-mode' && isDshLayoutMode(data.mode)) {
+        useRepoStore.getState().setDshLayoutMode(data.mode);
+        if (typeof document !== 'undefined') {
+          document.documentElement.dataset.dshLayout = data.mode;
+        }
+        return;
+      }
+
+      if (data.type === 'bl:dsh-context') {
+        const ctx = parseDshActiveContext(data.context);
+        if (!ctx) return;
+        const repoStore = useRepoStore.getState();
+        const prevSessionId = repoStore.dshContext?.sessionId || repoStore.repo?.activeDshSessionId;
+        const prevRepoPath = repoStore.repo?.repoPath;
+        repoStore.setDshContext(ctx);
+        if (ctx.cwd && prevRepoPath && ctx.cwd !== prevRepoPath) {
+          storeBridge.markChronicleStale?.();
+          void repoStore.loadRepoTree(true);
+        } else if (ctx.sessionId && ctx.sessionId !== prevSessionId) {
+          storeBridge.markChronicleStale?.();
+        }
+      }
     };
 
-    window.addEventListener('message', handleHostThemeMessage);
+    window.addEventListener('message', handleHostMessage);
     return () => {
-      window.removeEventListener('message', handleHostThemeMessage);
+      window.removeEventListener('message', handleHostMessage);
     };
   }, [isHarnessPage]);
 }
