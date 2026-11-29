@@ -96,6 +96,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
           data-status={node.status}
           data-origin-tone={originTone}
           data-dragging="false"
+          data-locked={item.positionLocked ? 'true' : 'false'}
           aria-pressed={selected}
           onPointerDown={handlePointerDown}
           onClick={handleCardClick}

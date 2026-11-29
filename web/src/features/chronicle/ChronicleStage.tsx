@@ -26,7 +26,13 @@ import {
 import { ChronicleSubmitForm } from './ChronicleSubmitForm';
 import { ChronicleSwimlaneGraph, type ChronicleCanvasHandle } from './ChronicleSwimlaneGraph';
 import { ChronicleTimelineView } from './ChronicleTimelineView';
-import { chronicleCanvasKey, useChronicleViewStore } from './chronicleViewStore';
+import {
+  chronicleCanvasKey,
+  getCachedChronicle,
+  invalidateChronicleCache,
+  setCachedChronicle,
+  useChronicleViewStore,
+} from './chronicleViewStore';
 
 const EMPTY_POSITIONS = {};
 const EMPTY_STRING_ARRAY: string[] = [];
@@ -105,7 +111,7 @@ export const ChronicleStage: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
   const granularity = useChronicleStore((s) => s.granularity);
   const setGranularity = useChronicleStore((s) => s.setGranularity);
-  const chronicle = useChronicleStore((s) => s.chronicle);
+  const storeChronicle = useChronicleStore((s) => s.chronicle);
   const loading = useChronicleStore((s) => s.loading);
   const submitting = useChronicleStore((s) => s.submitting);
   const error = useChronicleStore((s) => s.error);
@@ -115,9 +121,37 @@ export const ChronicleStage: React.FC = () => {
   const clearChronicle = useChronicleStore((s) => s.clearChronicle);
 
   const { isHarnessPanel } = useHost();
-  const repoKey = repo?.repoHash || chronicle?.repoPath || '__default__';
+  const repoKey = repo?.repoHash || storeChronicle?.repoPath || '__default__';
   const canvasKey = chronicleCanvasKey(repoKey, granularity);
   const defaultViewMode: ChronicleViewMode = isHarnessPanel ? 'timeline' : 'swimlane';
+
+  const chronicleMismatch = Boolean(
+    repo && storeChronicle && storeChronicle.repoPath !== repo.repoPath,
+  );
+  const granularityMismatch = Boolean(
+    storeChronicle && storeChronicle.granularity && storeChronicle.granularity !== granularity,
+  );
+
+  // BL-P2-16: Lightweight in-memory cache by (repoPath, granularity).
+  // - Cache hit on granularity switch -> display target granularity immediately (0ms).
+  // - Cache miss on granularity switch -> keep previous granularity canvas visible + subtle top loading bar (zero white flash).
+  const cachedForTarget =
+    repo && storeChronicle && !chronicleMismatch && granularityMismatch
+      ? getCachedChronicle(repo.repoPath, granularity)
+      : null;
+  const isShowingPreviousGranularity = Boolean(
+    storeChronicle && !chronicleMismatch && granularityMismatch && !cachedForTarget,
+  );
+  const chronicle =
+    !storeChronicle || chronicleMismatch
+      ? null
+      : granularityMismatch
+        ? (cachedForTarget ?? storeChronicle)
+        : storeChronicle;
+  const effectiveDisplayGranularity: ChronicleGranularity = isShowingPreviousGranularity
+    ? (storeChronicle?.granularity ?? granularity)
+    : granularity;
+  const displayCanvasKey = chronicleCanvasKey(repoKey, effectiveDisplayGranularity);
 
   // 跨粒度共享 viewMode；画布镜头、锁位、筛选与选中态按 `${repoKey}::${granularity}` 隔离
   // 细粒度订阅非镜头字段，避免相机边界写回触发 ChronicleStage 重渲染
@@ -126,26 +160,26 @@ export const ChronicleStage: React.FC = () => {
   const viewMode = useChronicleViewStore((s) => s.byRepo[repoKey]?.viewMode ?? defaultViewMode);
   const userPickedView = useChronicleViewStore((s) => s.byRepo[repoKey]?.userPickedView ?? false);
   const filters = useChronicleViewStore(
-    (s) => s.byRepo[canvasKey]?.filters ?? DEFAULT_CHRONICLE_FILTERS,
+    (s) => s.byRepo[displayCanvasKey]?.filters ?? DEFAULT_CHRONICLE_FILTERS,
   );
   const selectedNodeId = useChronicleViewStore(
-    (s) => s.byRepo[canvasKey]?.selectedNodeId ?? null,
+    (s) => s.byRepo[displayCanvasKey]?.selectedNodeId ?? null,
   );
   const focusedNodeId = useChronicleViewStore(
-    (s) => s.byRepo[canvasKey]?.focusedNodeId ?? null,
+    (s) => s.byRepo[displayCanvasKey]?.focusedNodeId ?? null,
   );
   const trunkCollapseEnabled = useChronicleViewStore(
-    (s) => s.byRepo[canvasKey]?.trunkCollapseEnabled ?? true,
+    (s) => s.byRepo[displayCanvasKey]?.trunkCollapseEnabled ?? true,
   );
   const expandedTrunkSegmentIds = useChronicleViewStore(
-    (s) => s.byRepo[canvasKey]?.expandedTrunkSegmentIds ?? EMPTY_STRING_ARRAY,
+    (s) => s.byRepo[displayCanvasKey]?.expandedTrunkSegmentIds ?? EMPTY_STRING_ARRAY,
   );
   const collapsedBranchIds = useChronicleViewStore(
-    (s) => s.byRepo[canvasKey]?.collapsedBranchIds ?? EMPTY_STRING_ARRAY,
+    (s) => s.byRepo[displayCanvasKey]?.collapsedBranchIds ?? EMPTY_STRING_ARRAY,
   );
-  const arrangeSeq = useChronicleViewStore((s) => s.byRepo[canvasKey]?.arrangeSeq ?? 0);
+  const arrangeSeq = useChronicleViewStore((s) => s.byRepo[displayCanvasKey]?.arrangeSeq ?? 0);
   const lockedPositions = useChronicleViewStore(
-    (s) => s.lockedPositionsByRepo[canvasKey] ?? EMPTY_POSITIONS,
+    (s) => s.lockedPositionsByRepo[displayCanvasKey] ?? EMPTY_POSITIONS,
   );
   const setRepoViewMode = useChronicleViewStore((s) => s.setViewMode);
   const setRepoFilters = useChronicleViewStore((s) => s.setFilters);
@@ -169,6 +203,51 @@ export const ChronicleStage: React.FC = () => {
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const preSearchCameraRef = useRef<CameraState | null>(null);
   const hasJumpedSearchRef = useRef(false);
+  const prevRepoRef = useRef<{ repoPath: string; repoKey: string } | null>(null);
+
+  // BL-P2-16: Populate per-(repoPath, granularity) memory cache on fresh server responses
+  useEffect(() => {
+    if (!storeChronicle || chronicleMismatch || granularityMismatch) return;
+    if (storeChronicle.repoPath) {
+      setCachedChronicle(
+        storeChronicle.repoPath,
+        storeChronicle.granularity ?? granularity,
+        storeChronicle,
+      );
+    }
+  }, [storeChronicle, chronicleMismatch, granularityMismatch, granularity]);
+
+  // BL-P2-16: When staying on Chronicle across a repo switch, clear old repo cache,
+  // transient forms, and stale drawer selection so the newly selected repo loads cleanly.
+  useEffect(() => {
+    const nextPath = repo?.repoPath;
+    if (!nextPath) return;
+    const prev = prevRepoRef.current;
+    if (prev && prev.repoPath !== nextPath) {
+      invalidateChronicleCache(prev.repoPath);
+      setSubmitOpen(false);
+      setMoreMenuOpen(false);
+      for (const g of ['branch', 'requirement', 'commit'] as const) {
+        const oldKey = chronicleCanvasKey(prev.repoKey, g);
+        const newKey = chronicleCanvasKey(repoKey, g);
+        if (useChronicleViewStore.getState().byRepo[oldKey]?.selectedNodeId) {
+          setRepoSelectedNodeId(oldKey, null);
+        }
+        if (useChronicleViewStore.getState().byRepo[newKey]?.selectedNodeId) {
+          setRepoSelectedNodeId(newKey, null);
+        }
+      }
+    }
+    prevRepoRef.current = { repoPath: nextPath, repoKey };
+  }, [repo?.repoPath, repoKey, setRepoSelectedNodeId]);
+
+  // Invalidate cached data for this repo when marked stale via SSE or reset to null
+  useEffect(() => {
+    if (!repo?.repoPath) return;
+    if (staleVersion > 0) {
+      invalidateChronicleCache(repo.repoPath, granularity);
+    }
+  }, [repo?.repoPath, granularity, staleVersion]);
 
   // Reset transient search / menu state when switching repo or granularity
   useEffect(() => {
@@ -202,11 +281,11 @@ export const ChronicleStage: React.FC = () => {
     };
   }, [moreMenuOpen]);
 
-  // P1-6: Global "/" shortcut to focus quick search (respecting editable elements & IME)
+  // P1-6: Global "/" shortcut to focus quick search (respecting editable elements, IME, and Shift+/ for "?")
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       if (e.key !== '/') return;
       if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) return;
       const input = searchInputRef.current;
@@ -236,24 +315,19 @@ export const ChronicleStage: React.FC = () => {
   );
   const collapsedBranchSet = useMemo(() => new Set(collapsedBranchIds), [collapsedBranchIds]);
 
-  const chronicleMismatch = Boolean(repo && chronicle && chronicle.repoPath !== repo.repoPath);
-  const granularityMismatch = Boolean(
-    chronicle && chronicle.granularity && chronicle.granularity !== granularity,
-  );
-
   // 初次进入、切换仓库或切换粒度发现未对齐、或收到 SSE chronicle:update 标记过期时自动拉取；
   // 首次报错后不再无限重试，由用户点击「重新加载」、切换粒度或切仓清除 error 后恢复。
   useEffect(() => {
     if (!repo) return;
     if (
       !loading &&
-      ((!chronicle && !error) || chronicleMismatch || granularityMismatch || staleVersion > 0)
+      ((!storeChronicle && !error) || chronicleMismatch || granularityMismatch || staleVersion > 0)
     ) {
       void loadChronicle(false, granularity);
     }
   }, [
     repo,
-    chronicle,
+    storeChronicle,
     chronicleMismatch,
     granularityMismatch,
     error,
@@ -265,15 +339,15 @@ export const ChronicleStage: React.FC = () => {
 
   // 节点列表变化时，若当前选中/聚焦节点不存在则自动清理（粒度不匹配过渡期不误清）
   useEffect(() => {
-    if (!chronicle || chronicleMismatch || granularityMismatch) return;
-    if (selectedNodeId && !chronicle.nodes.some((n) => n.id === selectedNodeId)) {
+    if (!storeChronicle || chronicleMismatch || granularityMismatch) return;
+    if (selectedNodeId && !storeChronicle.nodes.some((n) => n.id === selectedNodeId)) {
       setRepoSelectedNodeId(canvasKey, null);
     }
-    if (focusedNodeId && !chronicle.nodes.some((n) => n.id === focusedNodeId)) {
+    if (focusedNodeId && !storeChronicle.nodes.some((n) => n.id === focusedNodeId)) {
       setRepoFocusedNodeId(canvasKey, null);
     }
   }, [
-    chronicle,
+    storeChronicle,
     chronicleMismatch,
     granularityMismatch,
     focusedNodeId,
@@ -316,7 +390,14 @@ export const ChronicleStage: React.FC = () => {
     searchMatches.length > 0 ? Math.min(searchMatchIndex, searchMatches.length - 1) : 0;
 
   // 仅在「完整提交」粒度启用主干里程碑折叠，避免「按分支 / 按对话需求」被误折叠
-  const effectiveTrunkCollapseEnabled = granularity === 'commit' && trunkCollapseEnabled;
+  const effectiveTrunkCollapseEnabled =
+    effectiveDisplayGranularity === 'commit' && trunkCollapseEnabled;
+
+  const trunkNodeCount = useMemo(
+    () => (chronicle ? chronicle.nodes.filter((n) => n.status === 'trunk').length : 0),
+    [chronicle],
+  );
+  const showTrunkLimitHint = effectiveDisplayGranularity === 'commit' && trunkNodeCount >= 120;
 
   // 与画布 computeSwimlaneLayout 共享同一次主干折叠计算，消除首屏重复计算
   const sharedTrunkFold = useMemo(
@@ -470,56 +551,56 @@ export const ChronicleStage: React.FC = () => {
 
   const handlePersistCamera = useCallback(
     (cam: CameraState, initialized = true) => {
-      setRepoCamera(canvasKey, cam, initialized);
+      setRepoCamera(displayCanvasKey, cam, initialized);
     },
-    [canvasKey, setRepoCamera],
+    [displayCanvasKey, setRepoCamera],
   );
 
   const handleCommitCardDrag = useCallback(
     (nodeId: string, pos: { x: number; y: number }) => {
-      setLockedPosition(canvasKey, nodeId, pos);
+      setLockedPosition(displayCanvasKey, nodeId, pos);
     },
-    [canvasKey, setLockedPosition],
+    [displayCanvasKey, setLockedPosition],
   );
 
   const handleSelectNode = useCallback(
     (id: string) => {
-      const current = useChronicleViewStore.getState().byRepo[canvasKey]?.selectedNodeId ?? null;
-      setRepoSelectedNodeId(canvasKey, current === id ? null : id);
+      const current = useChronicleViewStore.getState().byRepo[displayCanvasKey]?.selectedNodeId ?? null;
+      setRepoSelectedNodeId(displayCanvasKey, current === id ? null : id);
     },
-    [canvasKey, setRepoSelectedNodeId],
+    [displayCanvasKey, setRepoSelectedNodeId],
   );
 
   const handleFocusNode = useCallback(
     (id: string | null) => {
-      setRepoFocusedNodeId(canvasKey, id);
+      setRepoFocusedNodeId(displayCanvasKey, id);
     },
-    [canvasKey, setRepoFocusedNodeId],
+    [displayCanvasKey, setRepoFocusedNodeId],
   );
 
   const handleToggleCollapseBranch = useCallback(
     (id: string) => {
-      toggleCollapseBranch(canvasKey, id);
+      toggleCollapseBranch(displayCanvasKey, id);
     },
-    [canvasKey, toggleCollapseBranch],
+    [displayCanvasKey, toggleCollapseBranch],
   );
 
   const handleExpandTrunkSegment = useCallback(
     (segId: string) => {
-      toggleExpandTrunkSegment(canvasKey, segId);
+      toggleExpandTrunkSegment(displayCanvasKey, segId);
     },
-    [canvasKey, toggleExpandTrunkSegment],
+    [displayCanvasKey, toggleExpandTrunkSegment],
   );
 
   const handleCloseDrawer = useCallback(() => {
-    setRepoSelectedNodeId(canvasKey, null);
-  }, [canvasKey, setRepoSelectedNodeId]);
+    setRepoSelectedNodeId(displayCanvasKey, null);
+  }, [displayCanvasKey, setRepoSelectedNodeId]);
 
   const handleSelectTimelineNode = useCallback(
     (id: string) => {
-      setRepoSelectedNodeId(canvasKey, id);
+      setRepoSelectedNodeId(displayCanvasKey, id);
     },
-    [canvasKey, setRepoSelectedNodeId],
+    [displayCanvasKey, setRepoSelectedNodeId],
   );
 
   const handleCopyMarkdown = async () => {
@@ -543,11 +624,13 @@ export const ChronicleStage: React.FC = () => {
   };
 
   const handleSubmitChronicle = async (payload: AgentChronicleInput): Promise<boolean> => {
+    if (repo?.repoPath) invalidateChronicleCache(repo.repoPath);
     const saved = await submitChronicle(payload);
     return Boolean(saved);
   };
 
   const handleClearChronicle = async () => {
+    if (repo?.repoPath) invalidateChronicleCache(repo.repoPath);
     await clearChronicle();
     setSubmitOpen(false);
   };
@@ -649,6 +732,15 @@ export const ChronicleStage: React.FC = () => {
                 title="来自仓库内 .branch-lens/chronicle.* 文件，只读不可在界面直接删除"
               >
                 仓内只读
+              </span>
+            )}
+            {showTrunkLimitHint && (
+              <span
+                className="bl-ch-engine-pill bl-ch-trunk-limit-pill shrink-0"
+                data-testid="chronicle-trunk-limit-hint"
+                title="完整提交模式默认仅展示最近 120 条主干提交，以保证大仓库画布 60fps 流畅交互"
+              >
+                仅展示最近 120 条主干提交
               </span>
             )}
             <p className="bl-ch-overview-inline" title={chronicle.overview}>
@@ -988,6 +1080,7 @@ export const ChronicleStage: React.FC = () => {
                     disabled={loading}
                     onClick={() => {
                       setMoreMenuOpen(false);
+                      if (repo?.repoPath) invalidateChronicleCache(repo.repoPath, granularity);
                       void loadChronicle(true, granularity);
                     }}
                     data-testid="chronicle-refresh-btn"
@@ -1077,18 +1170,25 @@ export const ChronicleStage: React.FC = () => {
 
       {/* 主内容分栏：交互式画布 / 纵向编年 + 节点溯源详情抽屉 */}
       <div className="bl-ch-workspace">
-        <div className="bl-ch-main-pane">
-          {granularityMismatch && loading ? (
+        <div
+          className="bl-ch-main-pane"
+          data-granularity-switching={isShowingPreviousGranularity ? 'true' : 'false'}
+        >
+          {granularityMismatch && loading && (
             <div
-              className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-center"
+              className="bl-ch-granularity-loading-bar"
               data-testid="chronicle-granularity-loading"
+              role="status"
+              aria-live="polite"
             >
-              <div className="bl-spinner" />
-              <span className="text-[13px]" style={{ color: 'var(--muted)' }}>
-                正在切换并聚合当前粒度历程…
+              <span className="bl-ch-granularity-spinner" aria-hidden="true" />
+              <span>
+                {cachedForTarget ? '正在后台同步最新粒度数据…' : '正在切换并聚合当前粒度历程…'}
               </span>
             </div>
-          ) : filteredNodes.length === 0 ? (
+          )}
+
+          {filteredNodes.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-center">
               <div className="text-[14px] font-medium">当前筛选条件下暂无匹配节点</div>
               <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
@@ -1097,7 +1197,7 @@ export const ChronicleStage: React.FC = () => {
               {filtersActive && (
                 <button
                   type="button"
-                  onClick={() => setRepoFilters(canvasKey, DEFAULT_CHRONICLE_FILTERS)}
+                  onClick={() => setRepoFilters(displayCanvasKey, DEFAULT_CHRONICLE_FILTERS)}
                   className="sheet-btn"
                 >
                   重置全部筛选
@@ -1106,13 +1206,13 @@ export const ChronicleStage: React.FC = () => {
             </div>
           ) : viewMode === 'swimlane' ? (
             <ChronicleSwimlaneGraph
-              repoKey={canvasKey}
+              repoKey={displayCanvasKey}
               baseBranch={chronicle.baseBranch}
               phases={chronicle.phases}
               nodes={chronicle.nodes}
               edges={chronicle.edges}
               filters={filters}
-              selectedNodeId={selectedNodeId}
+              selectedNodeId={isShowingPreviousGranularity ? null : selectedNodeId}
               focusedNodeId={focusedNodeId}
               trunkCollapseEnabled={effectiveTrunkCollapseEnabled}
               expandedTrunkSegmentIds={expandedTrunkSet}
@@ -1133,13 +1233,13 @@ export const ChronicleStage: React.FC = () => {
             <ChronicleTimelineView
               phases={chronicle.phases}
               nodes={filteredNodes}
-              selectedNodeId={selectedNodeId}
+              selectedNodeId={isShowingPreviousGranularity ? null : selectedNodeId}
               onSelectNode={handleSelectTimelineNode}
             />
           )}
         </div>
 
-        {selectedNode && !granularityMismatch && (
+        {selectedNode && !isShowingPreviousGranularity && (
           <ChronicleDetailDrawer
             key={selectedNode.id}
             node={selectedNode}

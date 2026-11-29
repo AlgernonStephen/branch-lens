@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ChronicleGranularity } from '../../types';
+import type { ChronicleGranularity, ProjectChronicle } from '../../types';
 import type { CameraState } from './canvas/camera';
 import type { Point } from './canvas/regionIndex';
 import {
@@ -10,6 +10,66 @@ import {
 
 const POSITIONS_KEY_PREFIX = 'branch-lens:chronicle-positions:v1:';
 const QUICK_PHRASES_KEY = 'branch-lens:chronicle-quick-phrases:v1';
+const MAX_CHRONICLE_CACHE_ENTRIES = 18;
+
+const chronicleDataCache = new Map<string, ProjectChronicle>();
+
+function chronicleDataCacheKey(repoPath: string, granularity: ChronicleGranularity): string {
+  return `${repoPath}::${granularity}`;
+}
+
+export function getCachedChronicle(
+  repoPath: string | undefined,
+  granularity: ChronicleGranularity,
+): ProjectChronicle | null {
+  if (!repoPath) return null;
+  const key = chronicleDataCacheKey(repoPath, granularity);
+  const hit = chronicleDataCache.get(key) ?? null;
+  if (hit) {
+    // Refresh LRU order
+    chronicleDataCache.delete(key);
+    chronicleDataCache.set(key, hit);
+  }
+  return hit;
+}
+
+export function setCachedChronicle(
+  repoPath: string,
+  granularity: ChronicleGranularity,
+  data: ProjectChronicle,
+): void {
+  if (!repoPath) return;
+  const key = chronicleDataCacheKey(repoPath, granularity);
+  if (chronicleDataCache.has(key)) {
+    chronicleDataCache.delete(key);
+  }
+  chronicleDataCache.set(key, data);
+  while (chronicleDataCache.size > MAX_CHRONICLE_CACHE_ENTRIES) {
+    const oldestKey = chronicleDataCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    chronicleDataCache.delete(oldestKey);
+  }
+}
+
+export function invalidateChronicleCache(
+  repoPath?: string,
+  granularity?: ChronicleGranularity,
+): void {
+  if (!repoPath) {
+    chronicleDataCache.clear();
+    return;
+  }
+  if (granularity) {
+    chronicleDataCache.delete(chronicleDataCacheKey(repoPath, granularity));
+    return;
+  }
+  const prefix = `${repoPath}::`;
+  for (const key of Array.from(chronicleDataCache.keys())) {
+    if (key.startsWith(prefix)) {
+      chronicleDataCache.delete(key);
+    }
+  }
+}
 
 export function chronicleCanvasKey(
   repoKey: string,
@@ -346,10 +406,12 @@ export const useChronicleViewStore = create<ChronicleViewStoreState>((set) => ({
       return { quickPhrases: next };
     }),
 
-  resetAll: () =>
+  resetAll: () => {
+    chronicleDataCache.clear();
     set({
       byRepo: {},
       lockedPositionsByRepo: {},
       quickPhrases: loadQuickPhrases(),
-    }),
+    });
+  },
 }));

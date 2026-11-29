@@ -86,19 +86,28 @@ export function placeCards<T extends PlaceableCard>(
 ): Array<PlacedCard<T>> {
   const minY = dims.minY ?? 0;
   const occupied = new RegionIndex<{ id: string; position: Point }>(1024, dims.width, dims.height);
-  const placed: Array<PlacedCard<T>> = [];
+  const placed: Array<PlacedCard<T> | undefined> = new Array(cards.length);
 
-  for (const card of cards) {
+  // Pass 1: honor all user-locked coordinates first and register them in `occupied`
+  // so unlocked cards (regardless of order) never overlap manually dragged cards.
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i];
     const saved = lookupLockedPosition(lockedPositions, card.id, card.positionKey);
     if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      placed.push({
+      const position: Point = { x: saved.x, y: saved.y };
+      occupied.set({ id: card.id, position });
+      placed[i] = {
         ...card,
-        position: { x: saved.x, y: saved.y },
+        position,
         positionLocked: true,
-      });
-      continue;
+      };
     }
+  }
 
+  // Pass 2: place unlocked cards while avoiding collisions with both locked and prior unlocked cards.
+  for (let i = 0; i < cards.length; i += 1) {
+    if (placed[i]) continue;
+    const card = cards[i];
     const candidate: Point = {
       x: Math.round(card.naturalPosition.x),
       y: Math.max(minY, Math.round(card.naturalPosition.y)),
@@ -125,8 +134,8 @@ export function placeCards<T extends PlaceableCard>(
       positionLocked: false,
     };
     occupied.set({ id: card.id, position: candidate });
-    placed.push(result);
+    placed[i] = result;
   }
 
-  return placed;
+  return placed as Array<PlacedCard<T>>;
 }

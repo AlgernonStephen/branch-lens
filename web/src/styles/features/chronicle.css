@@ -576,12 +576,68 @@
 }
 
 .bl-ch-main-pane {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.bl-ch-main-pane[data-granularity-switching="true"] .bl-ch-canvas-wrap,
+.bl-ch-main-pane[data-granularity-switching="true"] .bl-ch-timeline-wrap {
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
+/* BL-P2-16：粒度切换期间保留画布，顶部展示非阻塞轻量加载条 */
+.bl-ch-granularity-loading-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--hair-strong);
+  box-shadow: 0 8px 22px -10px rgba(15, 23, 42, 0.22);
+  white-space: nowrap;
+}
+
+[data-style="glass"] .bl-ch-granularity-loading-bar {
+  border-radius: 999px;
+  background: var(--glass-bg-strong);
+  border-color: var(--glass-border);
+  box-shadow: 0 10px 26px -10px rgba(15, 23, 42, 0.24);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-granularity-loading-bar {
+  background: rgba(24, 29, 41, 0.92);
+  border-color: rgba(188, 210, 243, 0.2);
+}
+
+@keyframes bl-ch-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.bl-ch-granularity-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--hair-strong);
+  border-top-color: var(--accent);
+  animation: bl-ch-spin 0.75s linear infinite;
+  flex-shrink: 0;
 }
 
 /* ---------- 视图 1：交互式 SVG 演进泳道画布（REQ-012） ---------- */
@@ -1637,12 +1693,20 @@
   z-index: 5;
 }
 
-/* 选区带入任务浮动条 */
+/* BL-P1-07：选区带入任务浮动条停靠在底栏正上方，确保 .bl-ch-drawer-body 顶部 0px 零位移 */
 .bl-ch-selection-bar {
   flex-shrink: 0;
   padding: 9px 14px;
-  border-bottom: 1px solid var(--hair);
+  border-top: 1px solid color-mix(in srgb, var(--accent) 28%, var(--hair));
   background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-ch-selection-bar {
+  background: color-mix(in srgb, var(--accent-soft) 78%, rgba(255, 255, 255, 0.72));
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ch-selection-bar {
+  background: color-mix(in srgb, var(--accent-soft) 72%, rgba(24, 29, 41, 0.88));
 }
 
 .bl-ch-phrase-chip {

@@ -176,7 +176,10 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     storeBridge.resetChronicleState?.();
     storeBridge.resetCompareSelection?.(tree.baseBranch);
     storeBridge.clearAnnotation?.();
-    useUiStore.getState().setMode('tree');
+    // BL-P2-16: 跨仓库切换时若当前已在「开发历程」模式，保留在 chronicle 视图并由 ChronicleStage 自动拉取新仓历程
+    if (useUiStore.getState().mode !== 'chronicle') {
+      useUiStore.getState().setMode('tree');
+    }
     const cfg = await api.getConfig();
     set({ config: cfg });
     storeBridge.syncMockAuthEnabled?.(!!cfg.repoConfig?.auth?.mockAuthEnabled);

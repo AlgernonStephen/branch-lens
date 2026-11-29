@@ -57,4 +57,30 @@ describe('placement (ported from dsh-synapse conversation-cards)', () => {
     );
     expect(pos).toEqual({ x: 100, y: 270 });
   });
+
+  it('BL-P2-17: registers locked cards in occupied spatial index so unlocked cards never overlap them', () => {
+    // c2 (later in array) is dragged/locked onto c1's natural position, and c3 (after c2) is also colliding.
+    const placed = placeCards(
+      [
+        { id: 'c1', naturalPosition: { x: 420, y: 90 } },
+        { id: 'c2', naturalPosition: { x: 100, y: 90 } },
+        { id: 'c3', naturalPosition: { x: 440, y: 110 } },
+      ],
+      { c2: { x: 420, y: 90 } },
+      dims,
+    );
+
+    expect(placed[1].position).toEqual({ x: 420, y: 90 });
+    expect(placed[1].positionLocked).toBe(true);
+    // Both unlocked cards (before AND after c2) must be pushed down with zero overlap against locked c2
+    expect(placed[0].position.y).toBe(90 + 152 + 28);
+    expect(placed[2].position.y).toBe(placed[0].position.y + 152 + 28);
+    for (let i = 0; i < placed.length; i += 1) {
+      for (let j = i + 1; j < placed.length; j += 1) {
+        expect(overlapsCard(placed[i].position, placed[j].position, dims.width, dims.height)).toBe(
+          false,
+        );
+      }
+    }
+  });
 });

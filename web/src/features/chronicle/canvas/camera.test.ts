@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FIT_SELECTED_MAX_ZOOM,
+  FIT_SELECTED_MIN_ZOOM,
+  INITIAL_LARGE_GRAPH_FOCUS_ZOOM,
   MAX_ZOOM,
   MIN_ZOOM,
+  READABLE_NODE_MAX_ZOOM,
+  READABLE_NODE_MIN_ZOOM,
   centerOn,
+  computeInitialCanvasCamera,
+  computeResetZoom100Camera,
   createZoomAnchor,
   fitBounds,
+  fitSelectionBounds,
   multiplicativeZoomTarget,
+  resolveReadableNodeZoom,
   screenToWorld,
   stepZoom,
   wheelPanDelta,
@@ -142,5 +151,119 @@ describe('camera math (ported from dsh-synapse canvas-runtime & conversation-foc
       top: 100 - 360,
       bottom: 1500 + 360,
     });
+  });
+
+  it('BL-P1-10: fitSelectionBounds clamps single-card zoom to [0.75, 1.15] instead of 330% giant cards', () => {
+    const card = { x: 800, y: 120, width: 268, height: 152 };
+
+    // Wide desktop viewport: uncapped fitBounds would exceed 3.3x, fitSelectionBounds caps at 1.15
+    const desktop = fitSelectionBounds([card], { width: 1200, height: 700 });
+    expect(desktop).not.toBeNull();
+    expect(desktop!.zoom).toBe(FIT_SELECTED_MAX_ZOOM);
+    expect(desktop!.zoom).toBeLessThanOrEqual(1.15);
+
+    // Drawer-aware safe area centers card inside safe bounds
+    const withDrawer = fitSelectionBounds([card], { width: 1200, height: 700 }, {
+      safeArea: { left: 24, right: 720, top: 24, bottom: 636 },
+    });
+    expect(withDrawer).not.toBeNull();
+    expect(withDrawer!.zoom).toBe(FIT_SELECTED_MAX_ZOOM);
+    const cardCenterScreenX = withDrawer!.x + (card.x + card.width / 2) * withDrawer!.zoom;
+    expect(cardCenterScreenX).toBeCloseTo((24 + 720) / 2, 6);
+
+    // Narrow viewport clamps gracefully down to >= 0.75
+    const narrow = fitSelectionBounds([card], { width: 240, height: 240 });
+    expect(narrow).not.toBeNull();
+    expect(narrow!.zoom).toBe(FIT_SELECTED_MIN_ZOOM);
+  });
+
+  it('BL-P1-10: resolveReadableNodeZoom gently brings extreme zoom into [0.85, 1.15]', () => {
+    expect(resolveReadableNodeZoom(0.2)).toBe(0.95);
+    expect(resolveReadableNodeZoom(0.45)).toBe(0.95);
+    expect(resolveReadableNodeZoom(0.84)).toBe(0.95);
+    expect(resolveReadableNodeZoom(0.85)).toBe(0.85);
+    expect(resolveReadableNodeZoom(1.0)).toBe(1.0);
+    expect(resolveReadableNodeZoom(1.15)).toBe(1.15);
+    expect(resolveReadableNodeZoom(1.2)).toBe(1.15);
+    expect(resolveReadableNodeZoom(1.3)).toBe(1.05);
+    expect(resolveReadableNodeZoom(3.1)).toBe(1.05);
+
+    for (const z of [0.2, 0.5, 0.9, 1.0, 1.2, 2.5, 3.8]) {
+      const out = resolveReadableNodeZoom(z);
+      expect(out).toBeGreaterThanOrEqual(READABLE_NODE_MIN_ZOOM);
+      expect(out).toBeLessThanOrEqual(READABLE_NODE_MAX_ZOOM);
+    }
+  });
+
+  it('BL-P1-10: computeResetZoom100Camera prevents blank white screens on L-shaped graphs & centers selection', () => {
+    const vp = { width: 1000, height: 640 };
+    // L-shaped graph: top horizontal trunk + left vertical branch, huge empty void in bottom-right
+    const cards = [
+      { id: 'c-left-top', rect: { x: 140, y: 90, width: 268, height: 152 } },
+      { id: 'c-mid-top', rect: { x: 5000, y: 90, width: 268, height: 152 } },
+      { id: 'c-right-top', rect: { x: 10000, y: 90, width: 268, height: 152 } },
+      { id: 'c-left-deep', rect: { x: 140, y: 3600, width: 268, height: 152 } },
+    ];
+
+    // 1. From overview centered over empty void (5000, 2000) -> must snap to nearest card (c-mid-top) at 100%!
+    const voidOverview: CameraState = {
+      x: vp.width / 2 - 5134 * 0.2,
+      y: vp.height / 2 - 2000 * 0.2,
+      zoom: 0.2,
+    };
+    const snapped = computeResetZoom100Camera(voidOverview, vp, cards, null);
+    expect(snapped.zoom).toBe(1);
+    const snappedBounds = worldBounds(snapped, vp, 0)!;
+    const visibleCards = cards.filter(
+      ({ rect: r }) =>
+        r.x + r.width > snappedBounds.left &&
+        r.x < snappedBounds.right &&
+        r.y + r.height > snappedBounds.top &&
+        r.y < snappedBounds.bottom,
+    );
+    expect(visibleCards.map((c) => c.id)).toContain('c-mid-top');
+
+    // 2. When a node is selected -> always centers selected node at 100%
+    const withSel = computeResetZoom100Camera(voidOverview, vp, cards, 'c-right-top');
+    expect(withSel.zoom).toBe(1);
+    expect(withSel.x + (10000 + 134)).toBeCloseTo(vp.width / 2, 6);
+
+    // 3. When viewport center already views a card -> zooms smoothly at center without jumping away
+    const nearLeftTop: CameraState = { x: 200, y: 150, zoom: 1.4 };
+    const normalReset = computeResetZoom100Camera(nearLeftTop, vp, cards, null);
+    expect(normalReset.zoom).toBe(1);
+    const anchorBefore = screenToWorld(nearLeftTop, vp.width / 2, vp.height / 2);
+    const anchorAfter = screenToWorld(normalReset, vp.width / 2, vp.height / 2);
+    expect(anchorAfter.x).toBeCloseTo(anchorBefore.x, 6);
+    expect(anchorAfter.y).toBeCloseTo(anchorBefore.y, 6);
+  });
+
+  it('BL-P1-10: computeInitialCanvasCamera lands at 0.80 zoom on recent active region for large graphs (< 0.45 fitAll)', () => {
+    const vp = { width: 1000, height: 640 };
+    const largeCards = Array.from({ length: 120 }, (_, i) => ({
+      id: `trunk:${i}`,
+      rect: { x: 134 + i * 320, y: 90, width: 268, height: 152 },
+    }));
+    const railRect = { x: 0, y: 0, width: 114, height: 300 };
+
+    const fullFit = fitBounds([...largeCards.map((c) => c.rect), railRect], vp, 96)!;
+    expect(fullFit.zoom).toBeLessThan(0.45);
+
+    const landing = computeInitialCanvasCamera(largeCards, [railRect], vp, {
+      focusNodeId: 'trunk:119',
+    });
+    expect(landing).not.toBeNull();
+    expect(landing!.zoom).toBe(INITIAL_LARGE_GRAPH_FOCUS_ZOOM);
+
+    // Latest node (trunk:119) must sit cleanly inside the visible viewport at 0.80 zoom
+    const latest = largeCards[119].rect;
+    const screenLeft = landing!.x + latest.x * landing!.zoom;
+    const screenRight = landing!.x + (latest.x + latest.width) * landing!.zoom;
+    const screenTop = landing!.y + latest.y * landing!.zoom;
+    const screenBottom = landing!.y + (latest.y + latest.height) * landing!.zoom;
+    expect(screenLeft).toBeGreaterThanOrEqual(0);
+    expect(screenRight).toBeLessThanOrEqual(vp.width);
+    expect(screenTop).toBeGreaterThanOrEqual(0);
+    expect(screenBottom).toBeLessThanOrEqual(vp.height);
   });
 });

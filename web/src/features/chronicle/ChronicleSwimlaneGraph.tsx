@@ -11,8 +11,10 @@ import {
 } from './ChronicleCanvasContent';
 import type { EdgeDragUpdater } from './ChronicleCanvasItems';
 import {
+  SWIMLANE_LEFT_RAIL,
   SWIMLANE_NODE_H,
   SWIMLANE_NODE_W,
+  SWIMLANE_PHASE_HEADER_H,
   computeConnectedLineage,
   computeSwimlaneLayout,
   type ChronicleFilters,
@@ -62,8 +64,17 @@ const SHORTCUT_ITEMS: ReadonlyArray<{ label: string; keys: string }> = [
   { label: '缩放画布', keys: '⌘/Ctrl+滚轮 · + / − · 0(100%)' },
   { label: '适配视角', keys: 'Shift+1 全部 · Shift+2 选中 · F 居中' },
   { label: '快速搜索定位', keys: '/ 搜索 · Enter 定位 · Esc 复原' },
+  { label: '快捷键帮助', keys: '? 打开 / 切换 · Esc 关闭' },
   { label: '关闭与取消', keys: 'Esc 关抽屉 / 取消拖卡' },
 ];
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest('input, textarea, select') !== null ||
+    target.closest('[contenteditable]:not([contenteditable="false"])') !== null
+  );
+}
 
 const EMPTY_SET = new Set<string>();
 const EMPTY_POSITIONS: Record<string, Point> = {};
@@ -76,12 +87,55 @@ const NOOP_EXPAND_SEGMENT = (_segmentId: string): void => {};
 const ShortcutsHelpButton: React.FC = React.memo(() => {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const restorePreviousFocus = useCallback(() => {
+    const prev = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (prev && prev !== document.body && prev.isConnected) {
+      prev.focus({ preventScroll: true });
+      return;
+    }
+    buttonRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  // BL-P1-08: Listen for "?" (and Shift+/) outside editable inputs to toggle shortcuts help
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const isQuestionKey = e.key === '?' || (e.shiftKey && (e.code === 'Slash' || e.key === '/'));
+      if (!isQuestionKey) return;
+      if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) return;
+      if (
+        e.target instanceof Element &&
+        e.target.closest('[role="dialog"]') !== null &&
+        !anchorRef.current?.contains(e.target)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setOpen((prev) => {
+        if (!prev) {
+          previousFocusRef.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          return true;
+        }
+        window.setTimeout(() => restorePreviousFocus(), 0);
+        return false;
+      });
+    };
+    document.addEventListener('keydown', onGlobalKeyDown);
+    return () => document.removeEventListener('keydown', onGlobalKeyDown);
+  }, [restorePreviousFocus]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       if (anchorRef.current && e.target instanceof Node && !anchorRef.current.contains(e.target)) {
         setOpen(false);
+        previousFocusRef.current = null;
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -89,6 +143,7 @@ const ShortcutsHelpButton: React.FC = React.memo(() => {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);
+        restorePreviousFocus();
       }
     };
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -97,16 +152,27 @@ const ShortcutsHelpButton: React.FC = React.memo(() => {
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [open]);
+  }, [open, restorePreviousFocus]);
+
+  const handleToggleClick = () => {
+    setOpen((prev) => {
+      if (!prev) {
+        previousFocusRef.current = buttonRef.current;
+        return true;
+      }
+      return false;
+    });
+  };
 
   return (
     <div ref={anchorRef} className="relative inline-flex items-center">
       <button
+        ref={buttonRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={handleToggleClick}
         aria-expanded={open}
         aria-label="画布快捷键帮助"
-        title="画布快捷键帮助"
+        title="画布快捷键帮助 (?)"
         data-testid="chronicle-shortcuts-btn"
         data-active={open ? 'true' : 'false'}
         className="bl-ch-zoom-btn bl-ch-shortcuts-btn mono"
@@ -229,16 +295,47 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
       [layout.nodes],
     );
 
-    const fitExtraRects = useMemo(
-      () =>
-        layout.collapsedSegments.map((cs) => ({
-          x: cs.x - 72,
-          y: cs.y - 20,
-          width: 144,
-          height: 40,
-        })),
-      [layout.collapsedSegments],
-    );
+    const fitExtraRects = useMemo(() => {
+      const rects = layout.collapsedSegments.map((cs) => ({
+        x: cs.x - 72,
+        y: cs.y - 20,
+        width: 144,
+        height: 40,
+      }));
+      // BL-P2-17: Include the left swimlane rail (0..SWIMLANE_LEFT_RAIL) & phase header top
+      // so fitAll never clips the leftmost `main` / `01` / `02` lane labels.
+      if (layout.nodes.length > 0) {
+        let maxBottom = SWIMLANE_PHASE_HEADER_H + 20 + SWIMLANE_NODE_H;
+        for (const ln of layout.nodes) {
+          maxBottom = Math.max(maxBottom, ln.y + SWIMLANE_NODE_H);
+        }
+        rects.push({
+          x: 0,
+          y: 0,
+          width: SWIMLANE_LEFT_RAIL,
+          height: maxBottom,
+        });
+      }
+      return rects;
+    }, [layout.collapsedSegments, layout.nodes]);
+
+    const recentFocusNodeId = useMemo(() => {
+      if (layout.nodes.length === 0) return null;
+      const workingNode = layout.nodes.find((ln) => ln.node.status === 'working');
+      if (workingNode) return workingNode.id;
+      let best = layout.nodes[layout.nodes.length - 1];
+      let bestTs = Date.parse(best.node.timestamp);
+      if (Number.isNaN(bestTs)) bestTs = -Infinity;
+      for (const ln of layout.nodes) {
+        const ts = Date.parse(ln.node.timestamp);
+        const validTs = Number.isNaN(ts) ? -Infinity : ts;
+        if (validTs > bestTs || (validTs === bestTs && ln.x >= best.x)) {
+          best = ln;
+          bestTs = validTs;
+        }
+      }
+      return best.id;
+    }, [layout.nodes]);
 
     const {
       cameraRef,
@@ -271,6 +368,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
       arrangeSeq,
       allCardRects,
       fitExtraRects,
+      recentFocusNodeId,
       selectedNodeId,
       onPersistCamera,
       onCommitCardDrag,

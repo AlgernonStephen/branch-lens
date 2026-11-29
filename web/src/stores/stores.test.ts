@@ -7,6 +7,7 @@ import {
   THEME_STORAGE_KEY,
   useAnalysisStore,
   useAnnotationStore,
+  useChronicleStore,
   useCompareStore,
   useDiffStore,
   useRepoStore,
@@ -609,5 +610,57 @@ describe('R2 domain stores & SSE dispatch', () => {
     useCompareStore.setState({ route: '/other-stale' });
     await useRepoStore.getState().selectRepo('/tmp/repo-b');
     expect(useCompareStore.getState().route).toBe('/workspace');
+  });
+
+  it('BL-P2-16: 跨仓库切换时若当前在 chronicle 模式则保持留在 chronicle 并清空旧历程数据', async () => {
+    const treeB = makeTree([makeBranch({ ref: 'main' })]);
+    vi.spyOn(api, 'selectRepo').mockResolvedValueOnce({
+      ...treeB,
+      repoPath: '/tmp/repo-b',
+      repoHash: 'hash-b',
+      repoName: 'repo-b',
+    });
+    vi.spyOn(api, 'getConfig').mockResolvedValueOnce(
+      makeConfig({ activeRepoPath: '/tmp/repo-b', repoConfig: {} }),
+    );
+    vi.spyOn(api, 'listTasks').mockResolvedValue([]);
+    vi.spyOn(api, 'getAgentStatus').mockResolvedValue({
+      codex: { installed: true, model: 'gpt-6.2-astra' },
+    });
+
+    useUiStore.setState({ mode: 'chronicle' });
+    useChronicleStore.setState({
+      chronicle: {
+        repoPath: '/tmp/repo-a',
+        repoName: 'repo-a',
+        baseBranch: 'main',
+        fingerprint: 'fp-a',
+        generatedAt: '2026-11-28T00:00:00Z',
+        cached: false,
+        sourceMode: 'agent-first',
+        primaryOrigin: 'git-static',
+        aiPowered: false,
+        overview: 'old',
+        stats: {
+          totalPhases: 0,
+          totalNodes: 0,
+          mergedCount: 0,
+          activeCount: 0,
+          agentNativeCount: 0,
+          branchLensTaskCount: 0,
+          aiOrStaticCount: 0,
+        },
+        phases: [],
+        nodes: [],
+        edges: [],
+        fullMarkdown: '',
+      },
+    });
+
+    await useRepoStore.getState().selectRepo('/tmp/repo-b');
+
+    expect(useUiStore.getState().mode).toBe('chronicle');
+    expect(useRepoStore.getState().repo?.repoPath).toBe('/tmp/repo-b');
+    expect(useChronicleStore.getState().chronicle).toBeNull();
   });
 });

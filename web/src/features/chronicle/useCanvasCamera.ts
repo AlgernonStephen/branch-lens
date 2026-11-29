@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import {
   DEFAULT_FIT_PADDING,
-  centerOn,
+  centerOnSafeArea,
   clampZoom,
+  computeInitialCanvasCamera,
+  computeResetZoom100Camera,
   createZoomAnchor,
   fitBounds,
+  fitSelectionBounds,
   multiplicativeZoomTarget,
+  resolveReadableNodeZoom,
   stepZoom,
   wheelPanDelta,
   wheelZoomDelta,
@@ -48,28 +52,6 @@ function sameCamera(a: CameraState | null, b: CameraState | null): boolean {
   );
 }
 
-function computeInitialFit(
-  allCardRects: ReadonlyArray<{ id: string; rect: WorldRect }>,
-  fitExtraRects: ReadonlyArray<WorldRect>,
-  vp: ViewportSize,
-  arranged: boolean,
-): CameraState | null {
-  if (allCardRects.length === 0) return null;
-  const rects = [...allCardRects.map((item) => item.rect), ...fitExtraRects];
-  const fitted = fitBounds(rects, vp, DEFAULT_FIT_PADDING);
-  if (!fitted) return null;
-  if (!arranged && fitted.zoom > 1) {
-    let minX = Infinity;
-    let minY = Infinity;
-    for (const r of rects) {
-      minX = Math.min(minX, r.x);
-      minY = Math.min(minY, r.y);
-    }
-    return { x: Math.round(48 - minX), y: Math.round(32 - minY), zoom: 1 };
-  }
-  return fitted;
-}
-
 export interface UseCanvasCameraOptions {
   viewportRef: RefObject<HTMLDivElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
@@ -85,8 +67,10 @@ export interface UseCanvasCameraOptions {
   externalCamera?: CameraState | null;
   arrangeSeq: number;
   allCardRects: ReadonlyArray<{ id: string; rect: WorldRect }>;
-  /** Extra world rects (e.g. leading/trailing collapsed trunk pills) framed by initial fit and fitAll. */
+  /** Extra world rects (e.g. left lane rail & leading/trailing collapsed trunk pills) framed by initial fit and fitAll. */
   fitExtraRects?: ReadonlyArray<WorldRect>;
+  /** Optional preferred recent active node (e.g. working tree / latest node) for large-graph initial landing & centerCurrent. */
+  recentFocusNodeId?: string | null;
   selectedNodeId: string | null;
   onPersistCamera: (camera: CameraState, initialized?: boolean) => void;
   onCommitCardDrag: (nodeId: string, position: Point) => void;
@@ -138,6 +122,7 @@ export function useCanvasCamera({
   arrangeSeq,
   allCardRects,
   fitExtraRects = [],
+  recentFocusNodeId = null,
   selectedNodeId,
   onPersistCamera,
   onCommitCardDrag,
@@ -148,6 +133,7 @@ export function useCanvasCamera({
   const viewportOriginRef = useRef<{ left: number; top: number } | null>(null);
   const allRectsRef = useRef(allCardRects);
   const fitExtraRectsRef = useRef(fitExtraRects);
+  const recentFocusNodeIdRef = useRef(recentFocusNodeId);
   const selectedIdRef = useRef(selectedNodeId);
   const onPersistCameraRef = useRef(onPersistCamera);
   const onCommitCardDragRef = useRef(onCommitCardDrag);
@@ -194,6 +180,7 @@ export function useCanvasCamera({
 
   allRectsRef.current = allCardRects;
   fitExtraRectsRef.current = fitExtraRects;
+  recentFocusNodeIdRef.current = recentFocusNodeId;
   selectedIdRef.current = selectedNodeId;
   onPersistCameraRef.current = onPersistCamera;
   onCommitCardDragRef.current = onCommitCardDrag;
@@ -399,29 +386,33 @@ export function useCanvasCamera({
     };
   }, [schedulerRef, viewportRef]);
 
-  // P0-2 / P1-6: reveal node cleanly inside drawer-aware safe area while preserving zoom
+  // P0-2 / P1-6 / BL-P1-10:
+  // - Card-click auto-pan (centerInSafeArea = false): minimum pan while strictly preserving zoom.
+  // - Search focus jump (centerInSafeArea = true): centers in safe area and pulls zoom into readable [0.85, 1.15].
   const ensureNodeVisibleInSafeArea = useCallback(
     (nodeId: string, centerInSafeArea = false): boolean => {
       const target = allRectsRef.current.find((item) => item.id === nodeId);
       if (!target) return false;
       const { safeLeft, safeRight, safeTop, safeBottom } = computeSafeViewportBounds();
       const cam = cameraRef.current;
-      const z = clampZoom(cam.zoom);
       const r = target.rect;
 
       if (centerInSafeArea) {
+        const readableZoom = resolveReadableNodeZoom(cam.zoom);
         const targetCx = (safeLeft + safeRight) / 2;
         const targetCy = (safeTop + safeBottom) / 2;
         setCameraDirect(
           {
-            x: targetCx - (r.x + r.width / 2) * z,
-            y: targetCy - (r.y + r.height / 2) * z,
-            zoom: z,
+            x: targetCx - (r.x + r.width / 2) * readableZoom,
+            y: targetCy - (r.y + r.height / 2) * readableZoom,
+            zoom: readableZoom,
           },
           { persist: true, immediateRegion: true },
         );
         return true;
       }
+
+      const z = clampZoom(cam.zoom);
 
       const screenLeft = cam.x + r.x * z;
       const screenRight = cam.x + (r.x + r.width) * z;
@@ -599,11 +590,14 @@ export function useCanvasCamera({
       }
     }
 
-    const fitted = computeInitialFit(
+    const fitted = computeInitialCanvasCamera(
       allCardRects,
       fitExtraRectsRef.current,
       viewportSizeRef.current,
-      arranged,
+      {
+        arranged,
+        focusNodeId: recentFocusNodeIdRef.current,
+      },
     );
     if (!fitted) return;
     setCameraDirect(fitted, { persist: true, immediateRegion: true });
@@ -667,8 +661,30 @@ export function useCanvasCamera({
   }, [setZoomAtCenter]);
 
   const resetZoom100 = useCallback(() => {
-    setZoomAtCenter(1);
-  }, [setZoomAtCenter]);
+    cancelAnimations();
+    markUserMovedIfDrawerOpen();
+    const bounds = computeSafeViewportBounds();
+    const vp = { width: bounds.vpW, height: bounds.vpH };
+    const safeArea = selectedIdRef.current
+      ? {
+          left: bounds.safeLeft,
+          right: bounds.safeRight,
+          top: bounds.safeTop,
+          bottom: bounds.safeBottom,
+        }
+      : undefined;
+    const next = computeResetZoom100Camera(
+      cameraRef.current,
+      vp,
+      allRectsRef.current,
+      selectedIdRef.current,
+      {
+        safeArea,
+        fallbackFocusNodeId: recentFocusNodeIdRef.current,
+      },
+    );
+    setCameraDirect(next, { persist: true, immediateRegion: true });
+  }, [cancelAnimations, computeSafeViewportBounds, markUserMovedIfDrawerOpen, setCameraDirect]);
 
   const fitAll = useCallback(() => {
     cancelAnimations();
@@ -688,9 +704,19 @@ export function useCanvasCamera({
     if (!sel) return;
     const target = allRectsRef.current.find((item) => item.id === sel);
     if (!target) return;
-    const fitted = fitBounds([target.rect], viewportSizeRef.current, DEFAULT_FIT_PADDING);
+    const bounds = computeSafeViewportBounds();
+    const vp = { width: bounds.vpW, height: bounds.vpH };
+    const fitted = fitSelectionBounds([target.rect], vp, {
+      pad: DEFAULT_FIT_PADDING,
+      safeArea: {
+        left: bounds.safeLeft,
+        right: bounds.safeRight,
+        top: bounds.safeTop,
+        bottom: bounds.safeBottom,
+      },
+    });
     if (fitted) setCameraDirect(fitted, { persist: true, immediateRegion: true });
-  }, [cancelAnimations, markUserMovedIfDrawerOpen, setCameraDirect]);
+  }, [cancelAnimations, computeSafeViewportBounds, markUserMovedIfDrawerOpen, setCameraDirect]);
 
   const centerCurrent = useCallback(() => {
     cancelAnimations();
@@ -698,14 +724,28 @@ export function useCanvasCamera({
     const rects = allRectsRef.current;
     if (rects.length === 0) return;
     const sel = selectedIdRef.current;
+    const focusFallback = recentFocusNodeIdRef.current;
     const target =
-      (sel ? rects.find((item) => item.id === sel) : undefined) ?? rects[rects.length - 1];
+      (sel ? rects.find((item) => item.id === sel) : undefined) ??
+      (focusFallback ? rects.find((item) => item.id === focusFallback) : undefined) ??
+      rects[rects.length - 1];
     if (!target) return;
-    setCameraDirect(centerOn(target.rect, viewportSizeRef.current, cameraRef.current.zoom), {
+    const bounds = computeSafeViewportBounds();
+    const vp = { width: bounds.vpW, height: bounds.vpH };
+    const safeArea = sel
+      ? {
+          left: bounds.safeLeft,
+          right: bounds.safeRight,
+          top: bounds.safeTop,
+          bottom: bounds.safeBottom,
+        }
+      : undefined;
+    const readableZoom = resolveReadableNodeZoom(cameraRef.current.zoom);
+    setCameraDirect(centerOnSafeArea(target.rect, vp, readableZoom, safeArea), {
       persist: true,
       immediateRegion: true,
     });
-  }, [cancelAnimations, markUserMovedIfDrawerOpen, setCameraDirect]);
+  }, [cancelAnimations, computeSafeViewportBounds, markUserMovedIfDrawerOpen, setCameraDirect]);
 
   const focusNodeInView = useCallback(
     (nodeId: string) => {
