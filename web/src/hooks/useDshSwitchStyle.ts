@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRepoStore } from '../stores';
+import { useRepoStore, useUiStore } from '../stores';
 import { useHost } from './useHost';
 
 export const DSH_SWITCH_STYLE_KEY = 'branch-lens:dsh-switch-style';
@@ -131,10 +131,43 @@ export function useDshSwitchStyle(): {
   return { switchStyle, setSwitchStyle };
 }
 
+export type DshHostThemeMode = 'light' | 'dark';
+
+export function isDshHostThemeMode(value: unknown): value is DshHostThemeMode {
+  return value === 'light' || value === 'dark';
+}
+
+function readSameOriginDshHostTheme(): DshHostThemeMode | null {
+  if (typeof window === 'undefined') return null;
+  const parentWin = window.parent;
+  if (!parentWin || parentWin === window) return null;
+  try {
+    const parentDoc = parentWin.document;
+    const body = parentDoc?.body;
+    if (!body) return null;
+    if (body.hasAttribute('data-ds-dark-theme')) return 'dark';
+    if (parentDoc.querySelector('.bl-dsh-host, .bl-dsh-overlay')) return 'light';
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function applyDshHostTheme(mode: DshHostThemeMode): void {
+  const ui = useUiStore.getState();
+  if (ui.theme !== mode) {
+    ui.setTheme(mode);
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.setAttribute('data-theme', mode);
+  }
+}
+
 /**
  * Harness 全屏工作台宿主桥接（仅在 host === 'harness-page' 时激活）：
  * - 在仓库启动就绪后及后续分支刷新时，向同源 DSH 父窗口推送实时分支数量 bl:branch-count
  * - booting 阶段绝不提前推送 0，同值自动去重避免刷屏
+ * - 接收同源 DSH 宿主同步的 bl:host-theme（light / dark），保留当前材质（glass / sheet）切换明暗模式
  */
 export function useHarnessPageBridge(): void {
   const { isHarnessPage } = useHost();
@@ -164,4 +197,47 @@ export function useHarnessPageBridge(): void {
       lastSentCountRef.current = count;
     }
   }, [isHarnessPage, booting, branchCount]);
+
+  useEffect(() => {
+    if (!isHarnessPage || typeof window === 'undefined') {
+      return;
+    }
+
+    const initialHostTheme = readSameOriginDshHostTheme();
+    if (initialHostTheme) {
+      applyDshHostTheme(initialHostTheme);
+    }
+
+    const handleHostThemeMessage = (event: MessageEvent) => {
+      const expectedOrigin = window.location?.origin;
+      if (!expectedOrigin || expectedOrigin === 'null' || event.origin !== expectedOrigin) {
+        return;
+      }
+      const parentWin = window.parent;
+      if (
+        event.source &&
+        parentWin &&
+        parentWin !== window &&
+        event.source !== parentWin &&
+        event.source !== window
+      ) {
+        return;
+      }
+      const data = event.data as Record<string, unknown> | null | undefined;
+      if (
+        !data ||
+        data.source !== 'branch-lens-dsh' ||
+        data.type !== 'bl:host-theme' ||
+        !isDshHostThemeMode(data.mode)
+      ) {
+        return;
+      }
+      applyDshHostTheme(data.mode);
+    };
+
+    window.addEventListener('message', handleHostThemeMessage);
+    return () => {
+      window.removeEventListener('message', handleHostThemeMessage);
+    };
+  }, [isHarnessPage]);
 }

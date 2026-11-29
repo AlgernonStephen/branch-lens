@@ -1,6 +1,6 @@
 import {
     clampSwitchPosition, clearSwitchPosition, computeAvoidancePosition, extractActiveWorkspacePath,
-    isSwitchStyle, readSwitchPosition, readSwitchStyle, writeSwitchPosition, writeSwitchStyle,
+    formatShortcutHint, isSwitchStyle, readSwitchPosition, readSwitchStyle, writeSwitchPosition, writeSwitchStyle,
     type Position, type SessionsSnapshot, type SwitchStyle, type WorkspacesSnapshot
 } from './switchLayout.js';
 
@@ -18,6 +18,7 @@ const synapseSwitch = '.dsh-synapse-switch';
 const synapseOverlay = '.dsh-synapse-overlay';
 const visibleSynapseOverlay = `${synapseOverlay}:not([hidden])`;
 const disposeEvent = 'bl-dsh-dispose';
+const dragThreshold = 8;
 const branchSvg = '<svg class="bl-dsh-branch-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="4" r="1.6"/><circle cx="4" cy="12" r="1.6"/><path d="M4 5.6v4.8M12 5.6c0 3-4 2.2-8 4.8"/></svg>';
 const styleText = `
     .bl-dsh-switch {
@@ -147,19 +148,20 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     const style = document.createElement('style');
     style.dataset.blDshStyle = '';
     style.textContent = styleText;
+    const shortcutHint = formatShortcutHint(window.navigator);
     const host = document.createElement('div');
     host.className = 'bl-dsh-host';
     host.innerHTML = `
         <div class="bl-dsh-switch" role="group" aria-label="枝镜视图切换" data-active="chat">
-            <button type="button" class="bl-dsh-compact-btn" data-action="toggle" aria-pressed="false" aria-keyshortcuts="Alt+Shift+B" title="点击切换枝镜工作台（按住拖动位置，双击复位，右键切换样式）">
-                <span class="bl-dsh-compact-icon">${branchSvg}</span><span class="bl-dsh-compact-label">打开枝镜</span><span class="bl-dsh-compact-kbd" aria-hidden="true">⌥⇧B</span>
+            <button type="button" class="bl-dsh-compact-btn" data-action="toggle" aria-pressed="false" aria-keyshortcuts="Alt+Shift+B" title="点击切换枝镜工作台（${shortcutHint}；按住拖动位置，右键切换样式或复位位置）">
+                <span class="bl-dsh-compact-icon">${branchSvg}</span><span class="bl-dsh-compact-label">打开枝镜</span><span class="bl-dsh-compact-kbd" aria-hidden="true">${shortcutHint}</span>
             </button>
             <div class="bl-dsh-segmented" hidden>
                 <button class="bl-dsh-grip" type="button" aria-label="移动切换入口" title="拖动位置（双击复位，方向键微调，右键切换样式）">
                     <svg width="8" height="12" viewBox="0 0 8 12" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1"/><circle cx="6" cy="2" r="1"/><circle cx="2" cy="6" r="1"/><circle cx="6" cy="6" r="1"/><circle cx="2" cy="10" r="1"/><circle cx="6" cy="10" r="1"/></svg>
                 </button>
-                <button type="button" class="bl-dsh-seg-btn" data-view="dialog" aria-pressed="true">对话</button>
-                <button type="button" class="bl-dsh-seg-btn" data-view="branch-lens" aria-pressed="false">${branchSvg}<span>枝镜</span><span class="bl-dsh-count" hidden></span></button>
+                <button type="button" class="bl-dsh-seg-btn" data-view="dialog" aria-pressed="true" title="返回对话视图（${shortcutHint} / 右键切换样式与复位位置）">对话</button>
+                <button type="button" class="bl-dsh-seg-btn" data-view="branch-lens" aria-pressed="false" aria-keyshortcuts="Alt+Shift+B" title="切换枝镜工作台（${shortcutHint} / 右键切换样式与复位位置）">${branchSvg}<span>枝镜</span><span class="bl-dsh-count" hidden></span></button>
             </div>
         </div>
         <div class="bl-dsh-menu" role="menu" aria-label="枝镜切换入口设置">
@@ -249,7 +251,7 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         if (!drag || event.pointerId !== drag.pointer) return;
         const dx = event.clientX - drag.x;
         const dy = event.clientY - drag.y;
-        if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+        if (!drag.moved && Math.hypot(dx, dy) < dragThreshold) return;
         drag.moved = true;
         pill.dataset.dragging = '';
         place(clamp({ left: drag.start.left + dx, top: drag.start.top + dy }));
@@ -293,8 +295,8 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         const { left, top } = pill.getBoundingClientRect();
         commitPosition({ left: left + step[0], top: top + step[1] });
     }
+    grip.addEventListener('dblclick', resetPosition, { signal });
     for (const handle of [compactBtn, grip]) {
-        handle.addEventListener('dblclick', resetPosition, { signal });
         handle.addEventListener('keydown', nudgePosition, { signal });
     }
 
@@ -421,6 +423,17 @@ export function mountWorkbench(ctx: WorkbenchContext) {
             } catch { /* 自动同步保持静默 */ }
         });
     }
+    function readHostTheme(): 'dark' | 'light' {
+        return document.body?.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light';
+    }
+    let lastHostTheme = readHostTheme();
+    function syncHostTheme(targetFrame = frame) {
+        const mode = readHostTheme();
+        lastHostTheme = mode;
+        targetFrame?.contentWindow?.postMessage({
+            source: 'branch-lens-dsh', type: 'bl:host-theme', mode
+        }, window.location.origin);
+    }
     function setView(open: boolean) {
         overlay.hidden = !open;
         pill.dataset.active = open ? 'branch-lens' : 'chat';
@@ -434,8 +447,12 @@ export function mountWorkbench(ctx: WorkbenchContext) {
             frame = document.createElement('iframe');
             frame.title = '枝镜 · BranchLens';
             frame.src = 'branch-lens/?host=harness-page';
-            frame.addEventListener('load', () => bindFrameShortcut(frame), { signal });
+            frame.addEventListener('load', () => {
+                bindFrameShortcut(frame);
+                syncHostTheme(frame);
+            }, { signal });
             overlay.append(frame);
+            syncHostTheme(frame);
         }
         syncWorkspace(true);
     }
@@ -459,14 +476,13 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         if (document.querySelector(visibleSynapseOverlay)) dismissSynapse();
     }
     function bindFrameShortcut(iframe: HTMLIFrameElement | null | undefined) {
-        iframe?.contentDocument?.defaultView?.addEventListener('keydown', onShortcut, { signal });
+        iframe?.contentDocument?.defaultView?.addEventListener('keydown', onShortcut, { signal, capture: true });
     }
     function onShortcut(event: KeyboardEvent) {
-        const target = event.target as Element | null;
         if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.metaKey ||
-            !event.altKey || !event.shiftKey || event.code !== 'KeyB' ||
-            target?.closest?.('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])')) return;
+            !event.altKey || !event.shiftKey || event.code !== 'KeyB') return;
         event.preventDefault();
+        event.stopPropagation();
         toggleWorkbench();
     }
 
@@ -480,7 +496,7 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     compactBtn.addEventListener('click', toggleWorkbench, { signal });
     dialog.addEventListener('click', showDialog, { signal });
     workbench.addEventListener('click', openWorkbench, { signal });
-    window.addEventListener('keydown', onShortcut, { signal });
+    window.addEventListener('keydown', onShortcut, { signal, capture: true });
     window.addEventListener('resize', scheduleLayout, { signal });
     window.addEventListener('message', event => {
         if (event.origin !== window.location.origin || event.data?.source !== 'branch-lens-web') return;
@@ -508,6 +524,11 @@ export function mountWorkbench(ctx: WorkbenchContext) {
 
     const observer = new MutationObserver(records => {
         if (!overlay.hidden && document.querySelector(visibleSynapseOverlay)) setView(false);
+        if (records.some(record => record.type === 'attributes' &&
+            record.target === document.body && record.attributeName === 'data-ds-dark-theme')) {
+            const nextTheme = readHostTheme();
+            if (nextTheme !== lastHostTheme) syncHostTheme();
+        }
         const isSynapse = (node: Node) => node instanceof Element &&
             (node.matches(synapseSwitch) || node.querySelector(synapseSwitch) !== null);
         if (records.some(record => record.type === 'childList'
@@ -517,7 +538,8 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         }
     });
     observer.observe(document.documentElement, {
-        subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-fullscreen']
+        subtree: true, childList: true, attributes: true,
+        attributeFilter: ['class', 'style', 'hidden', 'data-fullscreen', 'data-ds-dark-theme']
     });
     renderStyle();
     arrange();

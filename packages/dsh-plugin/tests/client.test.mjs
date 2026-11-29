@@ -7,8 +7,8 @@ import { tsImport } from 'tsx/esm/api';
 
 const {
     DEFAULT_SWITCH_STYLE, SWITCH_POSITION_KEY, SWITCH_STYLE_KEY, clampSwitchPosition, clearSwitchPosition,
-    computeAvoidancePosition, extractActiveWorkspacePath, isSwitchStyle, readSwitchPosition, readSwitchStyle,
-    writeSwitchPosition, writeSwitchStyle
+    computeAvoidancePosition, extractActiveWorkspacePath, formatShortcutHint, isSwitchStyle, readSwitchPosition,
+    readSwitchStyle, writeSwitchPosition, writeSwitchStyle
 } = await tsImport('../src/client/switchLayout.ts', import.meta.url);
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const script = new Script(await readFile(new URL('../dist/client.js', import.meta.url), 'utf8'));
@@ -243,9 +243,46 @@ test('浏览器脚本和包清单符合 DSH 客户端加载协议', t => {
     assert.equal(pill.querySelector('.bl-dsh-compact-btn').hidden, false);
     assert.equal(pill.querySelector('.bl-dsh-segmented').hidden, true);
     assert.equal(pill.querySelector('.bl-dsh-compact-label').textContent, '打开枝镜');
-    assert.equal(pill.querySelector('.bl-dsh-compact-kbd').textContent, '⌥⇧B');
+    const expectedShortcut = process.platform === 'darwin' ? '⌥⇧B' : 'Alt+Shift+B';
+    assert.equal(pill.querySelector('.bl-dsh-compact-kbd').textContent, expectedShortcut);
+    assert.equal(pill.querySelector('.bl-dsh-compact-btn').title.includes('双击复位'), false);
+    assert.equal(pill.querySelector('.bl-dsh-compact-btn').title.includes(expectedShortcut), true);
+    assert.equal(pill.querySelector('[data-view="dialog"]').title.includes(expectedShortcut), true);
+    assert.equal(pill.querySelector('[data-view="branch-lens"]').title.includes(expectedShortcut), true);
     assert.equal(window.getComputedStyle(pill.querySelector('.bl-dsh-segmented')).display, 'none');
     assert.ok(window.document.querySelector('.bl-dsh-overlay').hidden);
+});
+
+test('按平台动态显示快捷键提示文案，并为内凹白键补齐 title 提示', t => {
+    assert.equal(formatShortcutHint({ platform: 'MacIntel', userAgent: '' }), '⌥⇧B');
+    assert.equal(formatShortcutHint({ platform: 'Win32', userAgent: 'Mozilla/5.0 (darwin)' }), 'Alt+Shift+B');
+    assert.equal(formatShortcutHint({ platform: 'Linux x86_64', userAgent: 'Mozilla/5.0 (darwin)' }), 'Alt+Shift+B');
+    assert.equal(formatShortcutHint({ platform: '', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }), '⌥⇧B');
+    assert.equal(formatShortcutHint({ platform: '', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }), 'Alt+Shift+B');
+    assert.equal(formatShortcutHint({ platform: '', userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 'Alt+Shift+B');
+
+    for (const [platform, userAgent, expected] of [
+        ['MacIntel', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', '⌥⇧B'],
+        ['Win32', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Alt+Shift+B'],
+        ['Linux x86_64', 'Mozilla/5.0 (X11; Linux x86_64)', 'Alt+Shift+B']
+    ]) {
+        const { entry, window, context } = browser(t);
+        Object.defineProperty(window.navigator, 'platform', { value: platform, configurable: true });
+        Object.defineProperty(window.navigator, 'userAgent', { value: userAgent, configurable: true });
+        entry.factory().apply(context);
+        const pill = window.document.querySelector('.bl-dsh-switch');
+        const compactBtn = pill.querySelector('.bl-dsh-compact-btn');
+        const dialogBtn = pill.querySelector('[data-view="dialog"]');
+        const branchBtn = pill.querySelector('[data-view="branch-lens"]');
+        assert.equal(pill.querySelector('.bl-dsh-compact-kbd').textContent, expected);
+        assert.equal(compactBtn.title.includes(expected), true);
+        assert.equal(compactBtn.title.includes('右键'), true);
+        assert.equal(compactBtn.title.includes('双击复位'), false);
+        assert.equal(dialogBtn.title.includes(expected), true);
+        assert.equal(dialogBtn.title.includes('右键'), true);
+        assert.equal(branchBtn.title.includes(expected), true);
+        assert.equal(branchBtn.title.includes('右键'), true);
+    }
 });
 
 test('Client 只在有侧栏时注册动作并打开本机面板', t => {
@@ -315,10 +352,10 @@ test('胶囊热重载、避让、复位与卸载清理', async t => {
     const track = pill.querySelector('.bl-dsh-segmented');
     track.setPointerCapture = id => { captured = id; };
     pointer(window, track, 'pointerdown', 373, 25);
-    pointer(window, track, 'pointermove', 373, 28);
-    pointer(window, track, 'lostpointercapture', 373, 28);
+    pointer(window, track, 'pointermove', 373, 33);
+    pointer(window, track, 'lostpointercapture', 373, 33);
     assert.equal(captured, 1);
-    assert.deepEqual(readSwitchPosition(window.localStorage), { left: 372, top: 27 });
+    assert.deepEqual(readSwitchPosition(window.localStorage), { left: 372, top: 32 });
     assert.equal(document.querySelector('.bl-dsh-overlay').hidden, true);
 
     const extra = document.createElement('div');
@@ -377,10 +414,12 @@ test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最
     await nextTurn();
     assert.equal(requested.at(-1), '/latest');
 
-    assert.equal(shortcut(document.querySelector('input')), false);
     assert.equal(shortcut(window, { isComposing: true }), false);
+    assert.equal(shortcut(window, { repeat: true }), false);
+    assert.equal(shortcut(window, { ctrlKey: true }), false);
+    assert.equal(shortcut(window, { metaKey: true }), false);
     assert.equal(overlay.hidden, true);
-    assert.equal(shortcut(window), true);
+    assert.equal(shortcut(document.querySelector('input'), { key: 'ı' }), true);
     assert.equal(overlay.hidden, false);
     assert.equal(overlay.querySelector('iframe'), frame);
     await nextTurn();
@@ -390,7 +429,7 @@ test('无 Synapse 时胶囊与快捷键正常开关，保留 iframe 并同步最
     assert.equal(overlay.querySelector('iframe'), frame);
 });
 
-test('极简单键区分轻触与拖动，位置支持方向键和双击复位', async t => {
+test('极简单键 8px 防抖区分轻触与拖动，支持方向键微调，双击不再误复位', async t => {
     const { entry, window, context } = browser(t);
     entry.factory().apply(context);
     const { pill, workbench: compact, overlay } = branchView(window.document);
@@ -400,23 +439,32 @@ test('极简单键区分轻触与拖动，位置支持方向键和双击复位',
     const capture = t.mock.fn();
     compact.setPointerCapture = capture;
 
+    // 轻微手抖移动 4px（< 8px）：不进入拖拽、不写入 manual 位置、正常触发点击切换
     pointer(window, label, 'pointerdown', 200, 30);
-    pointer(window, compact, 'pointermove', 202, 32);
+    pointer(window, compact, 'pointermove', 204, 30);
     assert.equal(pill.hasAttribute('data-dragging'), false);
-    pointer(window, compact, 'pointerup', 202, 32);
+    pointer(window, compact, 'pointerup', 204, 30);
     compact.click();
     assert.equal(overlay.hidden, false);
     assert.equal(readSwitchPosition(localStorage), null);
 
+    // 移动 7px（仍 < 8px）不触发拖拽
     pointer(window, label, 'pointerdown', 200, 30);
-    pointer(window, compact, 'pointermove', 200, 33);
+    pointer(window, compact, 'pointermove', 200, 37);
+    assert.equal(pill.hasAttribute('data-dragging'), false);
+    pointer(window, compact, 'pointerup', 200, 37);
+    assert.equal(readSwitchPosition(localStorage), null);
+
+    // 移动 ≥ 8px 才进入拖拽并拦截紧随的一次 click
+    pointer(window, label, 'pointerdown', 200, 30);
+    pointer(window, compact, 'pointermove', 200, 38);
     assert.equal(pill.hasAttribute('data-dragging'), true);
-    pointer(window, compact, 'pointerup', 200, 33);
+    pointer(window, compact, 'pointerup', 200, 38);
     compact.click();
     assert.equal(overlay.hidden, false, '打开时拖动不会关闭工作台');
     assert.equal(pill.hasAttribute('data-dragging'), false);
-    assert.deepEqual(readSwitchPosition(localStorage), { left: 190, top: 27 });
-    assert.deepEqual(capture.mock.calls.map(call => call.arguments[0]), [1, 1]);
+    assert.deepEqual(readSwitchPosition(localStorage), { left: 190, top: 32 });
+    assert.deepEqual(capture.mock.calls.map(call => call.arguments[0]), [1, 1, 1]);
     const frame = overlay.querySelector('iframe');
     compact.click();
     assert.equal(overlay.hidden, true, '拖动只拦截紧接着的一次 click');
@@ -426,11 +474,11 @@ test('极简单键区分轻触与拖动，位置支持方向键和双击复位',
     pointer(window, compact, 'pointercancel', 210, 30);
     compact.click();
     assert.equal(overlay.hidden, true, '关闭时拖动不会打开工作台');
-    assert.deepEqual(readSwitchPosition(localStorage), { left: 200, top: 27 });
+    assert.deepEqual(readSwitchPosition(localStorage), { left: 200, top: 32 });
 
     pointer(window, label, 'pointerdown', 210, 30);
-    pointer(window, compact, 'pointermove', 213, 30);
-    pointer(window, compact, 'pointerup', 213, 30);
+    pointer(window, compact, 'pointermove', 218, 30);
+    pointer(window, compact, 'pointerup', 218, 30);
     await Promise.resolve();
     compact.click();
     assert.equal(overlay.hidden, false, '没有后续指针点击时，微任务会清除临时拦截');
@@ -438,17 +486,23 @@ test('极简单键区分轻触与拖动，位置支持方向键和双击复位',
 
     compact.focus();
     for (const [key, left, top] of [
-        ['ArrowLeft', 195, 27], ['ArrowUp', 195, 19], ['ArrowRight', 203, 19], ['ArrowDown', 203, 27]
+        ['ArrowLeft', 200, 32], ['ArrowUp', 200, 24], ['ArrowRight', 208, 24], ['ArrowDown', 208, 32]
     ]) {
         const event = new window.KeyboardEvent('keydown', { key, cancelable: true });
         compact.dispatchEvent(event);
         assert.equal(event.defaultPrevented, true);
         assert.deepEqual(readSwitchPosition(localStorage), { left, top });
     }
+    // compactBtn 已移除 dblclick 复位监听，双击不会清除 manual 位置
     compact.dispatchEvent(new window.MouseEvent('dblclick'));
+    assert.deepEqual(readSwitchPosition(localStorage), { left: 208, top: 32 });
+    assert.equal(pill.style.left, '208px');
+    assert.equal(overlay.querySelector('iframe'), frame);
+
+    // 通过右键菜单「复位位置」正常复位
+    contextMenu(window, compact).querySelector('[data-action="reset-position"]').click();
     assert.equal(readSwitchPosition(localStorage), null);
     assert.equal(pill.style.left, '');
-    assert.equal(overlay.querySelector('iframe'), frame);
 });
 
 test('右键菜单选样式后同步 iframe、重算避让，支持复位及多种退场方式', async t => {
@@ -717,4 +771,107 @@ testSwitchStyles('Synapse 在没有点击的情况下去掉 hidden，枝镜在�
     assertActiveView(branch, synapse, '会话地图');
     assert.equal(branch.overlay.querySelector('iframe'), branchFrame);
     assert.equal(synapse.overlay.querySelector('iframe'), synapse.frame);
+});
+
+testSwitchStyles('聊天输入框聚焦时按 Alt+Shift+B（含 macOS ı）阻止默认输入与冒泡并切换枝镜', (t, style) => {
+    const { entry, window, context } = browser(t, style);
+    const { document } = window;
+    entry.factory().apply(context);
+    const branch = branchView(document);
+
+    const textarea = document.createElement('textarea');
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    const textbox = document.createElement('div');
+    textbox.setAttribute('role', 'textbox');
+    textbox.tabIndex = 0;
+    document.body.append(textarea, editable, textbox);
+
+    const receivedOnTarget = [];
+    for (const el of [textarea, editable, textbox]) {
+        el.addEventListener('keydown', () => receivedOnTarget.push(el.tagName));
+    }
+
+    textarea.focus();
+    assert.equal(shortcut(textarea, { key: 'ı' }), true);
+    assert.equal(branch.overlay.hidden, false);
+    assert.equal(receivedOnTarget.length, 0, '捕获阶段 stopPropagation 防止输入框误消费按键');
+
+    assert.equal(shortcut(textarea, { key: 'ı' }), true);
+    assert.equal(branch.overlay.hidden, true);
+    assert.equal(receivedOnTarget.length, 0);
+
+    editable.focus();
+    assert.equal(shortcut(editable, { key: 'ı' }), true);
+    assert.equal(branch.overlay.hidden, false);
+
+    textbox.focus();
+    assert.equal(shortcut(textbox, { key: 'B' }), true);
+    assert.equal(branch.overlay.hidden, true);
+    assert.equal(receivedOnTarget.length, 0);
+});
+
+testSwitchStyles('DSH 深浅色主题（body[data-ds-dark-theme]）在初始化、load 与动态切换时同步至同源 iframe', async (t, style) => {
+    const { entry, window, context } = browser(t, style);
+    const { document } = window;
+    document.body.setAttribute('data-ds-dark-theme', '');
+    entry.factory().apply(context);
+    const branch = branchView(document);
+
+    // 打开枝镜创建 iframe，随后监听 iframe postMessage，验证 load 同步与动态切换同步
+    const initialMessages = [];
+    const origAppend = branch.overlay.append.bind(branch.overlay);
+    branch.overlay.append = (...nodes) => {
+        const result = origAppend(...nodes);
+        for (const node of nodes) {
+            if (node instanceof window.HTMLIFrameElement && node.contentWindow) {
+                t.mock.method(node.contentWindow, 'postMessage', (data, origin) => {
+                    initialMessages.push({ data: { ...data }, origin });
+                });
+            }
+        }
+        return result;
+    };
+
+    branch.workbench.click();
+    const frame = branch.overlay.querySelector('iframe');
+    assert.ok(frame);
+    assert.deepEqual(initialMessages, [
+        { data: { source: 'branch-lens-dsh', type: 'bl:host-theme', mode: 'dark' }, origin: window.location.origin }
+    ]);
+
+    // iframe load 完成时再同步一次当前主题
+    frame.dispatchEvent(new window.Event('load'));
+    assert.equal(initialMessages.length, 2);
+    assert.deepEqual(initialMessages.at(-1), {
+        data: { source: 'branch-lens-dsh', type: 'bl:host-theme', mode: 'dark' },
+        origin: window.location.origin
+    });
+
+    // 动态切回浅色
+    document.body.removeAttribute('data-ds-dark-theme');
+    await Promise.resolve();
+    assert.equal(initialMessages.length, 3);
+    assert.deepEqual(initialMessages.at(-1), {
+        data: { source: 'branch-lens-dsh', type: 'bl:host-theme', mode: 'light' },
+        origin: window.location.origin
+    });
+
+    // 非 body 节点设置 data-ds-dark-theme 不应触发同步
+    const decoy = document.createElement('div');
+    document.body.append(decoy);
+    decoy.setAttribute('data-ds-dark-theme', '');
+    await Promise.resolve();
+    assert.equal(initialMessages.length, 3);
+
+    // 切回对话（iframe 隐藏但保活）后切换深色，仍实时同步进 iframe
+    branch.dialog.click();
+    assert.equal(branch.overlay.hidden, true);
+    document.body.setAttribute('data-ds-dark-theme', '');
+    await Promise.resolve();
+    assert.equal(initialMessages.length, 4);
+    assert.deepEqual(initialMessages.at(-1), {
+        data: { source: 'branch-lens-dsh', type: 'bl:host-theme', mode: 'dark' },
+        origin: window.location.origin
+    });
 });

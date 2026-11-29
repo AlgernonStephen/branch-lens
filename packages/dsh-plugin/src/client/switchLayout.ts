@@ -13,6 +13,16 @@ export function isSwitchStyle(value: unknown): value is SwitchStyle {
     return value === 'compact-badge' || value === 'recessed-segmented';
 }
 
+export function formatShortcutHint(
+    nav: { platform?: string; userAgent?: string; userAgentData?: { platform?: string } } | undefined =
+        typeof navigator !== 'undefined' ? navigator : undefined
+): '⌥⇧B' | 'Alt+Shift+B' {
+    const platform = (nav?.platform ?? '').trim() || (nav?.userAgentData?.platform ?? '').trim();
+    if (platform) return /mac|darwin|iphone|ipad|ipod/i.test(platform) ? '⌥⇧B' : 'Alt+Shift+B';
+    const userAgent = nav?.userAgent ?? '';
+    return /mac|darwin|iphone|ipad|ipod/i.test(userAgent) ? '⌥⇧B' : 'Alt+Shift+B';
+}
+
 export function readSwitchStyle(storage: Pick<Storage, 'getItem'>): SwitchStyle {
     try {
         const value = storage.getItem(SWITCH_STYLE_KEY);
