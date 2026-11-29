@@ -33,8 +33,8 @@ export const SubModeSwitch: React.FC<SubModeSwitchProps> = ({
   onToggleDrawMode,
   onHoldingOriginalChange,
 }) => (
-  <div className="flex items-center gap-4 text-[13px] font-medium flex-wrap">
-    <div className="flex items-center gap-4">
+  <div className="flex items-center gap-2.5 xl:gap-3 text-[13px] font-medium flex-wrap">
+    <div className="flex items-center gap-3">
       {SUB_MODE_ITEMS.map((item) => (
         <button
           key={item.id}

@@ -187,9 +187,9 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
       : null;
 
   return (
-  <div className="flex-1 min-w-0 overflow-auto p-6 flex flex-col items-center justify-center">
+  <div className="relative z-0 flex-1 min-w-0 h-full overflow-auto p-4 md:p-6 flex flex-col items-center">
     {loading ? (
-      <div className="bl-empty-card max-w-md w-full text-center flex flex-col items-center">
+      <div className="bl-empty-card max-w-md w-full my-auto text-center flex flex-col items-center">
         <div className="bl-spinner mb-4" />
         <div className="caps mb-1.5" style={{ color: 'var(--accent)' }}>
           ANALYZING
@@ -200,7 +200,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
         </p>
       </div>
     ) : error ? (
-      <div className="bl-empty-card max-w-md w-full">
+      <div className="bl-empty-card max-w-md w-full my-auto">
         <div className="caps mb-2" style={{ color: 'var(--redline, var(--accent))' }}>
           ■ 分析失败
         </div>
@@ -222,7 +222,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
         </div>
       </div>
     ) : !result ? (
-      <div className="bl-empty-card max-w-lg w-full">
+      <div className="bl-empty-card max-w-lg w-full my-auto">
         <div className="caps mb-2">REDLINE VISUAL DIFF</div>
         <h2 className="text-[28px] font-semibold tracking-tight leading-tight">红框视觉校图</h2>
         <p className="text-[13.5px] leading-relaxed mt-3 mb-5" style={{ color: 'var(--muted)' }}>
@@ -286,7 +286,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
         )}
       </div>
     ) : (
-      <div className="w-full max-w-[1080px] flex flex-col">
+      <div className="w-full max-w-[1280px] my-auto flex flex-col">
         {/* 画布顶部极简标尺 */}
         <div className="w-full flex items-baseline justify-between mb-2.5 text-[11px] flex-wrap gap-2">
           <span className="mono" style={{ color: effectiveMode === 'original' ? 'var(--accent)' : 'var(--muted)' }}>

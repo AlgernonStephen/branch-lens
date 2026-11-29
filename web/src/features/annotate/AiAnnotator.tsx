@@ -16,7 +16,12 @@ import type {
   PrDraftRequest,
 } from '../../types';
 import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
-import { RouteBar } from '../shell/RouteBar';
+import {
+  AnnotateRouteBar,
+  CollapsedRouteBarPill,
+  readRouteBarCollapsed,
+  writeRouteBarCollapsed,
+} from './AnnotateRouteBar';
 import { AnnotatorCanvas } from './AnnotatorCanvas';
 import { AnnotatorSidebar } from './AnnotatorSidebar';
 import type { VerificationOverlayConfig } from './RegionOverlay';
@@ -82,9 +87,17 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   const [sliderPos, setSliderPos] = useState(50);
   const [draggingSlider, setDraggingSlider] = useState(false);
   const [rightTab, setRightTab] = useState<'regions' | 'files'>('regions');
+  const [routeBarCollapsed, setRouteBarCollapsed] = useState<boolean>(readRouteBarCollapsed);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+
+  const handleSetRouteBarCollapsed = useCallback((collapsed: boolean) => {
+    setRouteBarCollapsed(collapsed);
+    writeRouteBarCollapsed(collapsed);
+  }, []);
 
   const cacheKey = result?.cacheKey ?? '';
   const manualRegionsByKey = useAnnotationStore((s) => s.manualRegionsByKey);
@@ -150,6 +163,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
       setShowBoxes(true);
       setSelectedId(nextId);
       setRightTab('regions');
+      setInspectorCollapsed(false);
       setCheckedIds((prev) => (prev.includes(nextId) ? prev : [...prev, nextId]));
     },
     [effectiveResult, cacheKey, verificationOverlay, addManualRegion],
@@ -245,17 +259,17 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   return (
     <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
       {/* 次级批注工具栏 */}
-      <div className="bl-subbar min-h-12 py-2 px-6 shrink-0 flex items-center justify-between gap-4 flex-wrap z-10">
+      <div className="bl-subbar bl-annotate-subbar min-h-11 py-1.5 px-4 xl:px-5 shrink-0 flex items-center justify-between gap-x-3 gap-y-2 flex-wrap z-10">
         {verificationHeader ? (
           <div className="flex items-center gap-2.5 text-[13px] min-w-0 flex-1">
             {verificationHeader}
           </div>
         ) : (
-        <div className="flex items-center gap-2.5 text-[13.5px]">
+        <div className="flex items-center gap-2 text-[13px] flex-wrap">
           <button
             type="button"
             onClick={onBackToTree}
-            className="hover:underline underline-offset-4 mr-1.5 font-medium"
+            className="hover:underline underline-offset-4 font-medium shrink-0"
             style={{ color: 'var(--ink)' }}
           >
             ← 分支树
@@ -265,7 +279,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             value={baseRef || ''}
             onChange={(e) => onBaseChange(e.target.value)}
             aria-label="原版分支"
-            className="sheet-select text-[13px] font-medium py-0.5 max-w-[160px]"
+            className="sheet-select text-[12.5px] font-medium py-0.5 max-w-[132px]"
           >
             <option value="" disabled>
               原版
@@ -286,7 +300,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             value={targetRef || ''}
             onChange={(e) => onTargetChange(e.target.value)}
             aria-label="目标分支"
-            className="sheet-select text-[13px] font-medium py-0.5 max-w-[160px]"
+            className="sheet-select text-[12.5px] font-medium py-0.5 max-w-[132px]"
           >
             <option value="" disabled>
               目标版
@@ -323,11 +337,24 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
               ↻
             </button>
           )}
+
+          {routeBarCollapsed && (
+            <>
+              <span style={{ color: 'var(--hair-strong)' }} aria-hidden="true">
+                |
+              </span>
+              <CollapsedRouteBarPill
+                route={route}
+                changedPagesCount={compareTargets.length}
+                onExpand={() => handleSetRouteBarCollapsed(false)}
+              />
+            </>
+          )}
         </div>
         )}
 
         {(result || onOpenPrDraft) && (
-          <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
             {result && (
               <SubModeSwitch
                 effectiveMode={effectiveMode}
@@ -413,60 +440,22 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         </div>
       )}
 
-      {/* 路由输入与改动页面直达切换条 */}
-      {!verificationHeader && (
-        <div
-          className="px-6 py-2 shrink-0 flex items-center gap-2.5 flex-wrap text-xs z-10"
-          style={{
-            borderBottom: '1px solid var(--hair)',
-            background: 'var(--surface)',
-          }}
-        >
-          <RouteBar route={route} onRouteApply={onRouteChange} />
-          {compareTargets.length > 0 && (
-            <>
-              <span
-                className="h-4 w-px shrink-0"
-                style={{ background: 'var(--hair-strong)' }}
-                aria-hidden="true"
-              />
-              <span className="caps shrink-0">改动页面</span>
-            </>
-          )}
-          {compareTargets.slice(0, 6).map((t) => {
-            const active = route === t.route;
-            return (
-              <button
-                key={t.route}
-                type="button"
-                onClick={() => onRouteChange(t.route)}
-                title={`${t.route} · ${t.reason}`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full transition-colors text-[12px]"
-                style={{
-                  background: active ? 'var(--accent-soft)' : 'transparent',
-                  color: active ? 'var(--accent)' : 'var(--ink)',
-                  border: `1px solid ${active ? 'var(--accent)' : 'var(--hair-strong)'}`,
-                  fontWeight: active ? 600 : 480,
-                }}
-              >
-                <span>{t.label}</span>
-                <span className="mono text-[10.5px] opacity-70">{t.route}</span>
-                {t.noLogin && /\/design-review\//i.test(t.route) && (
-                  <span
-                    className="text-[10px] px-1 rounded"
-                    style={{ background: 'var(--accent)', color: '#fff' }}
-                  >
-                    免登录
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+      {/* 路由输入与改动页面直达切换条（默认严格单行 + 展开全部 + 支持一键收起） */}
+      {!verificationHeader && !routeBarCollapsed && (
+        <AnnotateRouteBar
+          route={route}
+          compareTargets={compareTargets}
+          onRouteChange={onRouteChange}
+          onCollapse={() => handleSetRouteBarCollapsed(true)}
+        />
       )}
 
-      {/* 主体：左校图画布 + 右编号索引栏 */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      {/* 主体：100% 全宽红框校图画布 + 可拖拽、可收起悬浮批注检查器 */}
+      <div
+        ref={viewportRef}
+        data-testid="annotator-viewport"
+        className="flex-1 min-h-0 relative flex overflow-hidden z-10"
+      >
         <AnnotatorCanvas
           branches={branches}
           baseRef={baseRef}
@@ -490,6 +479,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           onSelectRegion={(id) => {
             setSelectedId(id);
             setRightTab('regions');
+            setInspectorCollapsed(false);
           }}
           onHoverRegion={setHoveredId}
           onTargetChange={onTargetChange}
@@ -499,22 +489,27 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
           onBackToTree={onBackToTree}
         />
 
-        <AnnotatorSidebar
-          result={effectiveResult}
-          verificationOverlay={verificationOverlay}
-          rightTab={rightTab}
-          selectedId={selectedId}
-          checkedIds={checkedIds}
-          onToggleCheck={onDispatchToCodex ? handleToggleCheck : undefined}
-          onDispatchToCodex={onDispatchToCodex ? handleDispatch : undefined}
-          onUpdateManualRegion={!verificationOverlay ? handleUpdateManualRegion : undefined}
-          onDeleteManualRegion={!verificationOverlay ? handleDeleteManualRegion : undefined}
-          onRightTabChange={setRightTab}
-          onToggleSelect={(id) => setSelectedId(selectedId === id ? null : id)}
-          onHoverRegion={setHoveredId}
-          onOpenFileDiff={onOpenFileDiff}
-          onHoldingOriginalChange={setHoldingOriginal}
-        />
+        {!loading && !error && Boolean(effectiveResult || verificationOverlay) && (
+          <AnnotatorSidebar
+            result={effectiveResult}
+            verificationOverlay={verificationOverlay}
+            viewportRef={viewportRef}
+            collapsed={inspectorCollapsed}
+            onCollapsedChange={setInspectorCollapsed}
+            rightTab={rightTab}
+            selectedId={selectedId}
+            checkedIds={checkedIds}
+            onToggleCheck={onDispatchToCodex ? handleToggleCheck : undefined}
+            onDispatchToCodex={onDispatchToCodex ? handleDispatch : undefined}
+            onUpdateManualRegion={!verificationOverlay ? handleUpdateManualRegion : undefined}
+            onDeleteManualRegion={!verificationOverlay ? handleDeleteManualRegion : undefined}
+            onRightTabChange={setRightTab}
+            onToggleSelect={(id) => setSelectedId(selectedId === id ? null : id)}
+            onHoverRegion={setHoveredId}
+            onOpenFileDiff={onOpenFileDiff}
+            onHoldingOriginalChange={setHoldingOriginal}
+          />
+        )}
       </div>
     </div>
   );
