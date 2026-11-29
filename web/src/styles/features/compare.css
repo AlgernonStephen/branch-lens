@@ -541,10 +541,50 @@
 }
 
 /* ==========================================================================
-   REQ-010 & REQ-033：实时对比并排双栏与固定双行工具栏（按视口宽度决定左右/上下）
+   REQ-010 & REQ-033 & REQ-034：实时对比并排双栏与对称三栏双行工具栏
    ========================================================================== */
+@media (min-width: 1320px) {
+  .bl-compare-toolbar-primary[data-has-surface-tabs="true"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
+  }
+
+  .bl-compare-toolbar-primary[data-has-surface-tabs="true"] > .bl-compare-refs {
+    justify-self: start;
+  }
+
+  .bl-compare-toolbar-primary[data-has-surface-tabs="true"] > .bl-surface-tabs {
+    justify-self: center;
+  }
+
+  .bl-compare-toolbar-primary[data-has-surface-tabs="true"] > .bl-compare-pr-btn {
+    justify-self: end;
+  }
+}
+
 .bl-compare-toolbar-secondary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 6px;
   border-top: 1px solid var(--hair);
+}
+
+.bl-compare-secondary-left {
+  justify-self: start;
+  min-width: 0;
+}
+
+.bl-compare-viewmodes {
+  justify-self: center;
+}
+
+.bl-compare-actions {
+  justify-self: end;
+  min-width: 0;
 }
 
 [data-style="glass"] .bl-compare-toolbar .sheet-btn {
@@ -590,6 +630,35 @@
 @media (max-width: 1023px) {
   .bl-split-grid {
     gap: 10px;
+  }
+}
+
+@media (max-width: 959px) {
+  .bl-compare-toolbar-secondary {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+
+  .bl-compare-viewmodes {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .bl-compare-secondary-left {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .bl-compare-onion-opacity {
+    padding-left: 10px;
+    border-left: 1px solid var(--hair-strong);
+  }
+
+  .bl-compare-actions {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
   }
 }
 
@@ -676,6 +745,35 @@
 
   .bl-codediff-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .bl-compare-toolbar-secondary {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .bl-compare-viewmodes {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: center;
+  }
+
+  .bl-compare-secondary-left {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .bl-compare-onion-opacity {
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .bl-compare-actions {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
   }
 }
 

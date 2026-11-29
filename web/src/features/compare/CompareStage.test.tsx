@@ -816,7 +816,7 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     expect(media560Block).toMatch(/\.bl-split-slot\s*\{[\s\S]*?min-height:\s*240px;/);
   });
 
-  it('REQ-033 Sub-item B: CompareToolbar 固定双行语义结构，切换 5 种对比模式时 viewmodes 永远锚定第二行左侧首位且切到代码/矩阵舞台自动收起第二行', async () => {
+  it('REQ-033 Sub-item B & REQ-034: CompareToolbar 对称三栏固定双行结构，宽屏中轴正居中、5 模式切换 0px 位移且非视觉舞台收起第二行', async () => {
     const instances: Record<string, PreviewInstance> = {
       main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
       'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
@@ -840,37 +840,61 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     const secondaryRow = container.querySelector('.bl-compare-toolbar-secondary') as HTMLElement;
     expect(primaryRow).not.toBeNull();
     expect(secondaryRow).not.toBeNull();
+    expect(primaryRow.getAttribute('data-has-surface-tabs')).toBe('true');
 
-    // 「生成 PR 描述」稳定留在第一行，不再孤立掉行
-    const prBtn = Array.from(primaryRow.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('生成 PR 描述'),
-    );
-    expect(prBtn).toBeDefined();
+    // 「生成 PR 描述」稳定留在第一行右槽
+    const prBtn = primaryRow.querySelector('.bl-compare-pr-btn') as HTMLButtonElement;
+    expect(prBtn).not.toBeNull();
+    expect(prBtn.textContent).toContain('生成 PR 描述');
 
-    // 依次切换 并排 → 卷帘 → 差异 → 叠图 → 独览：.bl-compare-viewmodes 始终是第二行左侧 .bl-compare-mode-cluster 的第一个子元素
+    // 依次切换 并排 → 卷帘 → 差异 → 叠图 → 独览：第二行始终保持三槽直系结构 [left, viewmodes, actions]
     for (const label of ['并排', '卷帘', '差异', '叠图', '独览']) {
       await act(async () => {
         findButton(container, label).click();
       });
 
-      const modeCluster = secondaryRow.querySelector('.bl-compare-mode-cluster') as HTMLElement;
+      const leftSlot = secondaryRow.querySelector('.bl-compare-secondary-left') as HTMLElement;
       const viewModes = secondaryRow.querySelector('.bl-compare-viewmodes') as HTMLElement;
       const actions = secondaryRow.querySelector('.bl-compare-actions') as HTMLElement;
 
-      expect(secondaryRow.firstElementChild).toBe(modeCluster);
-      expect(modeCluster.firstElementChild).toBe(viewModes);
+      expect(Array.from(secondaryRow.children)).toEqual([leftSlot, viewModes, actions]);
 
       const onionControl = container.querySelector('[data-testid="compare-onion-opacity"]');
       if (label === '叠图') {
         expect(onionControl).not.toBeNull();
-        // 透叠滑块紧跟在 .bl-compare-viewmodes 之后的同左组内，不在 .bl-compare-actions 内
-        expect(modeCluster.contains(onionControl)).toBe(true);
-        expect(viewModes.nextElementSibling).toBe(onionControl);
+        // 透叠滑块位于独立左槽 .bl-compare-secondary-left 内，不在 .bl-compare-actions 内
+        expect(leftSlot.contains(onionControl)).toBe(true);
         expect(actions.contains(onionControl)).toBe(false);
       } else {
         expect(onionControl).toBeNull();
+        // 非叠图模式下左槽仍以空占位保留，绝不改变中槽列索引
+        expect(leftSlot.children).toHaveLength(0);
       }
     }
+
+    // 静态 CSS 契约断言：对称三栏居中（>= 960px & >= 1320px）+ 800px 窄分屏兼容（<= 959px）+ 极窄屏回落（<= 680px）
+    const cssPath = path.resolve(__dirname, '../../styles/features/compare.css');
+    const cssText = fs.readFileSync(cssPath, 'utf8');
+
+    expect(cssText).toMatch(
+      /\.bl-compare-toolbar-secondary\s*\{[\s\S]*?display:\s*grid;[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+minmax\(0,\s*1fr\);/,
+    );
+    expect(cssText).toMatch(/\.bl-compare-viewmodes\s*\{[\s\S]*?justify-self:\s*center;/);
+
+    const media1320Block = cssText.match(/@media\s*\(min-width:\s*1320px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(media1320Block).toMatch(
+      /\.bl-compare-toolbar-primary\[data-has-surface-tabs="true"\]\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+minmax\(0,\s*1fr\);/,
+    );
+    expect(media1320Block).toMatch(/\.bl-surface-tabs\s*\{[\s\S]*?justify-self:\s*center;/);
+
+    const media959Block = cssText.match(/@media\s*\(max-width:\s*959px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(media959Block).toMatch(
+      /\.bl-compare-toolbar-secondary\s*\{[\s\S]*?grid-template-columns:\s*auto\s+auto\s+minmax\(0,\s*1fr\);/,
+    );
+    expect(media959Block).toMatch(/\.bl-compare-viewmodes\s*\{[\s\S]*?grid-column:\s*1;/);
+
+    const media680Block = cssText.match(/@media\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(media680Block).toMatch(/\.bl-compare-viewmodes\s*\{[\s\S]*?grid-column:\s*1\s*\/\s*-1;[\s\S]*?justify-self:\s*center;/);
 
     // 切至代码对比 / 响应式矩阵舞台时第二行完全收起，第一行保持干净单行
     for (const surface of ['code', 'matrix'] as const) {

@@ -95,7 +95,10 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   return (
     <div className="bl-subbar bl-compare-toolbar py-1.5 px-4 shrink-0 flex flex-col gap-1.5 z-10">
       {/* 第一行：分支选择 + 主舞台切换 + 生成 PR 描述 */}
-      <div className="bl-compare-toolbar-primary flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap min-w-0">
+      <div
+        data-has-surface-tabs={onCompareSurfaceChange ? 'true' : undefined}
+        className="bl-compare-toolbar-primary flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap min-w-0"
+      >
         {/* 返回分支树 + A ⇄ B */}
         <div className="bl-compare-refs flex items-center gap-2 text-[13px] flex-wrap min-w-0 max-w-full">
           <button
@@ -195,7 +198,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
             type="button"
             onClick={onOpenPrDraft}
             disabled={!baseRef || !targetRef}
-            className="sheet-btn text-xs py-1 px-2.5 shrink-0 disabled:opacity-35"
+            className="bl-compare-pr-btn sheet-btn text-xs py-1 px-2.5 shrink-0 disabled:opacity-35"
             title="基于当前对比分支生成 PR 描述草稿"
           >
             <FileText size={12} />
@@ -204,40 +207,16 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
         )}
       </div>
 
-      {/* 第二行：视觉对比模式切换（固定锚定左端 0px 位移）+ 视觉快捷操作（仅界面对比舞台展示） */}
+      {/* 第二行：对称三槽结构（左透叠占位 / 中视觉模式正中轴 / 右快捷操作，仅界面对比舞台展示） */}
       {isVisualSurface && (
-        <div className="bl-compare-toolbar-secondary flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap min-w-0 pt-1.5">
-          <div className="bl-compare-mode-cluster flex items-center gap-3 flex-wrap min-w-0">
-            <div className="bl-compare-viewmodes flex items-center gap-3 shrink-0">
-              {VIEW_MODE_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onViewModeChange(item.id)}
-                  className="text-[13px] pb-0.5 transition-colors whitespace-nowrap"
-                  style={{
-                    color: viewMode === item.id ? 'var(--ink)' : 'var(--muted)',
-                    fontWeight: viewMode === item.id ? 600 : 480,
-                    borderBottom:
-                      viewMode === item.id ? '2px solid var(--accent)' : '2px solid transparent',
-                  }}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
+        <div className="bl-compare-toolbar-secondary min-w-0 pt-1.5">
+          <div className="bl-compare-secondary-left flex items-center min-w-0">
             {viewMode === 'onion' && (
               <label
                 data-testid="compare-onion-opacity"
-                className="flex items-center gap-1.5 text-xs shrink-0"
+                className="bl-compare-onion-opacity flex items-center gap-1.5 text-xs shrink-0"
                 style={{ color: 'var(--muted)' }}
               >
-                <span
-                  className="h-3.5 w-px mr-0.5"
-                  style={{ background: 'var(--hair-strong)' }}
-                  aria-hidden="true"
-                />
                 <span>透叠</span>
                 <input
                   type="range"
@@ -251,6 +230,25 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
                 <span className="mono w-8 text-right">{opacity}%</span>
               </label>
             )}
+          </div>
+
+          <div className="bl-compare-viewmodes flex items-center gap-3 shrink-0">
+            {VIEW_MODE_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onViewModeChange(item.id)}
+                className="text-[13px] pb-0.5 transition-colors whitespace-nowrap"
+                style={{
+                  color: viewMode === item.id ? 'var(--ink)' : 'var(--muted)',
+                  fontWeight: viewMode === item.id ? 600 : 480,
+                  borderBottom:
+                    viewMode === item.id ? '2px solid var(--accent)' : '2px solid transparent',
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
 
           <div className="bl-compare-actions flex items-center gap-2.5 text-[12.5px] font-medium flex-wrap min-w-0">
