@@ -122,31 +122,100 @@ async function untrackedPaths(repo: string, base: string, target: string, file?:
 const filePatchLimit = 512 * 1024;
 const fullPatchLimit = 60 * 1024;
 
+function decodePatch(bytes: Buffer, truncated: boolean) {
+    return { patch: new TextDecoder().decode(bytes, { stream: truncated }), truncated };
+}
+
 function readGitDiff(repo: string, args: string[], limit: number, noIndex = false): Promise<{ patch: string; truncated: boolean }> {
     const cmd = ['-C', repo, '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', ...args];
     return new Promise((resolve, reject) => {
-        execFile('git', cmd, { encoding: 'buffer', maxBuffer: limit }, (error, stdout) => {
+        execFile('git', cmd, { encoding: 'buffer', maxBuffer: limit }, (error, stdout, stderr) => {
             const truncated = error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && stdout.length === limit;
-            // --no-index 以 1 表示存在差异。仅保留完整的 UTF-8 字符。
-            if (error && !truncated && !(noIndex && error.code === 1 && stdout.length > 0)) return reject(error);
-            resolve({ patch: new TextDecoder().decode(stdout, { stream: truncated }), truncated });
+            // --no-index 以 1 表示存在差异，空输出时仍须区分 Git 报错。
+            const differs = noIndex && error?.code === 1 && (stdout.length > 0 || stderr.length === 0);
+            if (error && !truncated && !differs) return reject(error);
+            resolve(decodePatch(stdout, truncated));
         });
     });
 }
 
-function newFileArgs(file: string, reverse: boolean) {
-    return ['--no-index', ...(reverse ? ['-R'] : []), '--', '/dev/null', file === '-' ? './-' : file];
+async function withUntrackedFile<T>(repo: string, file: string, regular: (fullPath: string) => Promise<T>, symlink: (target: string) => T) {
+    const fullPath = path.join(repo, file);
+    try {
+        const stat = await fs.lstat(fullPath);
+        if (stat.isSymbolicLink()) return symlink(await fs.readlink(fullPath));
+        if (stat.isFile()) return await regular(fullPath);
+        return null;
+    }
+    catch (error) {
+        const { code, path: failedPath } = error as NodeJS.ErrnoException;
+        if ((code === 'ENOENT' || code === 'ENOTDIR') && failedPath === fullPath) return null;
+        throw error;
+    }
+}
+
+async function countUntrackedLines(fullPath: string) {
+    let lines = 0;
+    // 与 Git 的二进制探测窗口一致（8000 字节）。
+    let probeBytes = 8000;
+    let lastByte = 0x0a;
+    for await (const chunk of createReadStream(fullPath)) {
+        if (probeBytes > 0) {
+            const probe = chunk.subarray(0, probeBytes);
+            if (probe.includes(0)) return 0;
+            probeBytes -= probe.length;
+        }
+        for (let i = 0; i < chunk.length; i++) {
+            if (chunk[i] === 0x0a) lines++;
+        }
+        lastByte = chunk[chunk.length - 1];
+    }
+    return lines + Number(lastByte !== 0x0a);
 }
 
 async function untrackedStat(repo: string, p: string, reverse: boolean) {
-    const { patch } = await readGitDiff(repo, ['--numstat', ...newFileArgs(p, reverse)], fullPatchLimit, true);
-    const [added, deleted] = patch.split('\t', 2);
-    return fileStat(p, 'A', Number(added) || 0, Number(deleted) || 0);
+    const lines = await withUntrackedFile(repo, p, countUntrackedLines, () => 1);
+    return lines === null ? null : fileStat(p, 'A', reverse ? 0 : lines, reverse ? lines : 0);
 }
 
-function readPatch(repo: string, args: string[], file: string | undefined, untracked: boolean, limit: number) {
-    const patchArgs = untracked ? newFileArgs(file!, args[0] === '-R') : [...args, '--', ...(file ? [file] : [])];
-    return readGitDiff(repo, patchArgs, limit, untracked);
+function quotePatchPath(file: string) {
+    const escapes: Record<string, string> = { '\x07': 'a', '\b': 'b', '\t': 't', '\n': 'n', '\v': 'v', '\f': 'f', '\r': 'r', '"': '"', '\\': '\\' };
+    const escaped = file.replace(/[\x00-\x1f\x7f"\\]/g, char => `\\${escapes[char] ?? char.charCodeAt(0).toString(8).padStart(3, '0')}`);
+    return escaped === file ? file : `"${escaped}"`;
+}
+
+function symlinkPatch(file: string, target: string, reverse: boolean, limit: number) {
+    const oldPath = quotePatchPath(`a/${file}`);
+    const newPath = quotePatchPath(`b/${file}`);
+    const lines = target.split('\n');
+    const hasFinalNewline = target.endsWith('\n');
+    if (hasFinalNewline) lines.pop();
+    const range = lines.length === 1 ? '1' : `1,${lines.length}`;
+    const patch = Buffer.from([
+        `diff --git ${oldPath} ${newPath}`,
+        reverse ? 'deleted file mode 120000' : 'new file mode 120000',
+        `--- ${reverse ? oldPath : '/dev/null'}`,
+        `+++ ${reverse ? '/dev/null' : newPath}`,
+        reverse ? `@@ -${range} +0,0 @@` : `@@ -0,0 +${range} @@`,
+        ...lines.map(line => `${reverse ? '-' : '+'}${line}`),
+        ...(hasFinalNewline ? [] : ['\\ No newline at end of file']),
+        ''
+    ].join('\n'));
+    return decodePatch(patch.subarray(0, limit), patch.length > limit);
+}
+
+async function readPatch(repo: string, args: string[], file: string | undefined, untracked: boolean, limit: number) {
+    if (!file || !untracked) return readGitDiff(repo, [...args, '--', ...(file ? [file] : [])], limit);
+    const reverse = args[0] === '-R';
+    const result = await withUntrackedFile(repo, file, fullPath => {
+        const patchArgs = ['--no-index', ...(reverse ? ['-R'] : []), '--', '/dev/null', file === '-' ? './-' : file];
+        return readGitDiff(repo, patchArgs, limit, true).catch(async error => {
+            // Git 可能在 lstat 之后才打开文件。路径仍存在时保留原始 Git 错误。
+            await fs.lstat(fullPath);
+            throw error;
+        });
+    }, target => symlinkPatch(file, target, reverse, limit));
+    return result ?? { patch: '', truncated: false };
 }
 
 // 逐文件分析只读取指定路径的补丁，避免反复对全仓执行 numstat。
@@ -162,11 +231,11 @@ export async function getBranchDiff(repo: string, baseRef: string, targetRef: st
     if (baseRef === '__working__' && targetRef === baseRef) return { ...refs, files: [], patch: '', truncated: false };
     const args = diffArgs(baseRef, targetRef);
     const [tracked, untracked] = await Promise.all([files(repo, args), untrackedPaths(repo, baseRef, targetRef)]);
-    const added = await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'));
+    const added = (await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'))).filter(f => f !== null);
     const byPath = new Map([...tracked, ...added].map(f => [f.path, f]));
     const result = await readPatch(repo, args, filePath, !!filePath && untracked.includes(filePath), filePath ? filePatchLimit : fullPatchLimit);
     if (!filePath) {
-        for (const p of untracked) {
+        for (const { path: p } of added) {
             const remaining = fullPatchLimit - Buffer.byteLength(result.patch);
             if (result.truncated || !remaining) { result.truncated = true; break; }
             const next = await readPatch(repo, args, p, true, remaining);
