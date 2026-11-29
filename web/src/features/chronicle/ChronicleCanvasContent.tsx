@@ -198,6 +198,7 @@ function buildSnapshot(
 export interface ChronicleCanvasContentProps {
   layout: SwimlaneLayout;
   selectedNodeId: string | null;
+  latestNodeId?: string | null;
   focusedNodeId: string | null;
   collapsedBranchIds: ReadonlySet<string>;
   searchMatchIds?: ReadonlySet<string>;
@@ -241,6 +242,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
   ({
     layout,
     selectedNodeId,
+    latestNodeId = null,
     focusedNodeId,
     collapsedBranchIds,
     searchMatchIds,
@@ -592,7 +594,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
                     x2={guideX2}
                     y2={y}
                     className="bl-ch-svg-lane-guide"
-                    data-trunk={idx === 0 ? 'true' : 'false'}
+                    data-trunk={layout.hasTrunkLane && idx === 0 ? 'true' : 'false'}
                   />
                 );
               })}
@@ -642,7 +644,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
                   <div
                     key={label}
                     className="bl-ch-lane-label"
-                    data-trunk={idx === 0 ? 'true' : 'false'}
+                    data-trunk={layout.hasTrunkLane && idx === 0 ? 'true' : 'false'}
                     style={{ top: `${top + SWIMLANE_NODE_H / 2 - 14}px` }}
                     title={label}
                   >
@@ -704,6 +706,7 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
                 item={ln}
                 overview={plan.overview}
                 selected={selected}
+                isLatest={latestNodeId === id}
                 dimmed={dimmed}
                 searchMatch={searchMatchIds ? searchMatchIds.has(id) : false}
                 childCount={layout.childCounts.get(id) ?? 0}

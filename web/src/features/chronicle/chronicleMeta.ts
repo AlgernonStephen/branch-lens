@@ -237,6 +237,8 @@ export interface SwimlaneLayout {
   height: number;
   laneCount: number;
   laneLabels: string[];
+  /** True when Lane 0 (`主干 · baseBranch`) has visible nodes or collapsed trunk segments; false when compacted away. */
+  hasTrunkLane: boolean;
   phaseBands: LayoutPhaseBand[];
   nodes: LayoutNode[];
   allStructuralNodes: LayoutNode[];
@@ -277,6 +279,7 @@ export function computeSwimlaneLayout(
       height: 260,
       laneCount: 1,
       laneLabels: [`主干 · ${baseBranch}`],
+      hasTrunkLane: true,
       phaseBands: [],
       nodes: [],
       allStructuralNodes: [],
@@ -494,60 +497,8 @@ export function computeSwimlaneLayout(
     currentX = bandX + bandWidth + SWIMLANE_PHASE_GAP;
   }
 
-  // 3. Place all structural nodes with RegionIndex collision resolution + locked user positions
-  const naturalItems = phaseSpans.flatMap((span) =>
-    span.nodes.map((node) => {
-      const col = nodeCol.get(node.id) ?? 0;
-      const lane = nodeLane.get(node.id) ?? 0;
-      const x = colX.get(col) ?? SWIMLANE_LEFT_RAIL;
-      const y = SWIMLANE_PHASE_HEADER_H + 20 + lane * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
-      return {
-        id: node.id,
-        node,
-        col,
-        lane,
-        naturalPosition: { x, y },
-      };
-    }),
-  );
-
-  const placed = placeCards(naturalItems, options.lockedPositions ?? {}, {
-    width: SWIMLANE_NODE_W,
-    height: SWIMLANE_NODE_H,
-    gapY: SWIMLANE_ROW_GAP,
-    minY: SWIMLANE_PHASE_HEADER_H + 20,
-  });
-
-  const allStructuralLayoutNodes: LayoutNode[] = [];
-  const structuralLayoutById = new Map<string, LayoutNode>();
-  let maxRight = currentX + 12;
-  let maxBottom =
-    SWIMLANE_PHASE_HEADER_H +
-    20 +
-    (maxLane + 1) * SWIMLANE_NODE_H +
-    Math.max(0, maxLane) * SWIMLANE_ROW_GAP +
-    SWIMLANE_PAD_BOTTOM;
-
-  for (const item of placed) {
-    const layoutNode: LayoutNode = {
-      id: item.id,
-      node: item.node,
-      col: item.col,
-      lane: item.lane,
-      x: item.position.x,
-      y: item.position.y,
-      cx: item.position.x + SWIMLANE_NODE_W / 2,
-      cy: item.position.y + SWIMLANE_NODE_H / 2,
-      position: item.position,
-      positionLocked: item.positionLocked,
-    };
-    allStructuralLayoutNodes.push(layoutNode);
-    structuralLayoutById.set(item.id, layoutNode);
-    maxRight = Math.max(maxRight, item.position.x + SWIMLANE_NODE_W + 48);
-    maxBottom = Math.max(maxBottom, item.position.y + SWIMLANE_NODE_H + SWIMLANE_PAD_BOTTOM);
-  }
-
-  // 4. Visibility masks (Focus scope + Branch collapse + Multi-dim filters) — NEVER alters coordinates!
+  // 3. Evaluate visibility masks FIRST (depends strictly on graph structure/options, never on coordinates)
+  //    so empty Lane 0 (主干) can be compacted cleanly BEFORE placeCards resolves locked positions.
   const focusScope = computeFocusScope(
     structuralNodes,
     structuralEdges,
@@ -563,17 +514,117 @@ export function computeSwimlaneLayout(
       ? new Set(filterChronicleNodes(structuralNodes, options.filters).map((n) => n.id))
       : null;
 
-  const visibleNodes: LayoutNode[] = [];
   const visibleIdSet = new Set<string>();
+  let hasVisibleLane0Node = false;
+  let minVisibleLane = Infinity;
+  let maxVisibleRawLane = 0;
+
+  for (const node of structuralNodes) {
+    if (focusScope !== null && !focusScope.has(node.id)) continue;
+    if (branchCollapse.hiddenIds.has(node.id)) continue;
+    if (filteredSet !== null && !filteredSet.has(node.id)) continue;
+    visibleIdSet.add(node.id);
+    const lane = nodeLane.get(node.id) ?? 0;
+    if (lane === 0) hasVisibleLane0Node = true;
+    if (lane < minVisibleLane) minVisibleLane = lane;
+    if (lane > maxVisibleRawLane) maxVisibleRawLane = lane;
+  }
+
+  const hasVisibleTrunkSegment = trunkFold.segments.some((seg) => {
+    const hasFrom = Boolean(seg.fromNodeId && visibleIdSet.has(seg.fromNodeId));
+    const hasTo = Boolean(seg.toNodeId && visibleIdSet.has(seg.toNodeId));
+    if (seg.fromNodeId && seg.toNodeId) return hasFrom && hasTo;
+    if (!seg.fromNodeId && seg.toNodeId) return hasTo;
+    if (seg.fromNodeId && !seg.toNodeId) return hasFrom;
+    return false;
+  });
+
+  // REQ-024: When Lane 0 has zero visible content (nodes or collapsed trunk segments) and
+  // other lanes (lane >= 1) are visible, compact empty leading lane(s) upward so no blank
+  // `主干 · baseBranch` row or label remains at the top.
+  const compactEmptyTrunk =
+    visibleIdSet.size > 0 && !hasVisibleLane0Node && !hasVisibleTrunkSegment && minVisibleLane >= 1;
+  const laneShift = compactEmptyTrunk ? minVisibleLane : 0;
+  const hasTrunkLane = !compactEmptyTrunk;
+
+  // 4. Place nodes with RegionIndex collision resolution + locked user positions.
+  //    When empty Lane 0 is compacted away, place only visible items so hidden Lane 0 nodes
+  //    never collide with the compacted top iteration row.
+  const naturalItems = phaseSpans.flatMap((span) =>
+    span.nodes.map((node) => {
+      const col = nodeCol.get(node.id) ?? 0;
+      const rawLane = nodeLane.get(node.id) ?? 0;
+      const effectiveLane = compactEmptyTrunk ? Math.max(0, rawLane - laneShift) : rawLane;
+      const x = colX.get(col) ?? SWIMLANE_LEFT_RAIL;
+      const y =
+        SWIMLANE_PHASE_HEADER_H + 20 + effectiveLane * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
+      return {
+        id: node.id,
+        node,
+        col,
+        lane: effectiveLane,
+        rawLane,
+        naturalPosition: { x, y },
+      };
+    }),
+  );
+
+  const itemsForPlacement = compactEmptyTrunk
+    ? naturalItems.filter((item) => visibleIdSet.has(item.id))
+    : naturalItems;
+
+  const placed = placeCards(itemsForPlacement, options.lockedPositions ?? {}, {
+    width: SWIMLANE_NODE_W,
+    height: SWIMLANE_NODE_H,
+    gapY: SWIMLANE_ROW_GAP,
+    minY: SWIMLANE_PHASE_HEADER_H + 20,
+  });
+  const placedById = new Map(placed.map((item) => [item.id, item]));
+
+  const effectiveMaxLane = compactEmptyTrunk
+    ? Math.max(0, maxVisibleRawLane - laneShift)
+    : maxLane;
+
+  const allStructuralLayoutNodes: LayoutNode[] = [];
+  const structuralLayoutById = new Map<string, LayoutNode>();
+  const visibleNodes: LayoutNode[] = [];
   const regionIndex = new RegionIndex<LayoutNode>(1024, SWIMLANE_NODE_W, SWIMLANE_NODE_H);
 
-  for (const ln of allStructuralLayoutNodes) {
-    if (focusScope !== null && !focusScope.has(ln.id)) continue;
-    if (branchCollapse.hiddenIds.has(ln.id)) continue;
-    if (filteredSet !== null && !filteredSet.has(ln.id)) continue;
-    visibleNodes.push(ln);
-    visibleIdSet.add(ln.id);
-    regionIndex.set(ln);
+  let maxRight = currentX + 12;
+  let maxBottom =
+    SWIMLANE_PHASE_HEADER_H +
+    20 +
+    (effectiveMaxLane + 1) * SWIMLANE_NODE_H +
+    Math.max(0, effectiveMaxLane) * SWIMLANE_ROW_GAP +
+    SWIMLANE_PAD_BOTTOM;
+
+  for (const natural of naturalItems) {
+    const resolved = placedById.get(natural.id);
+    const position = resolved ? resolved.position : natural.naturalPosition;
+    const positionLocked = resolved ? resolved.positionLocked : false;
+    const layoutNode: LayoutNode = {
+      id: natural.id,
+      node: natural.node,
+      col: natural.col,
+      lane: natural.lane,
+      x: position.x,
+      y: position.y,
+      cx: position.x + SWIMLANE_NODE_W / 2,
+      cy: position.y + SWIMLANE_NODE_H / 2,
+      position,
+      positionLocked,
+    };
+    allStructuralLayoutNodes.push(layoutNode);
+    structuralLayoutById.set(natural.id, layoutNode);
+    if (visibleIdSet.has(natural.id)) {
+      visibleNodes.push(layoutNode);
+      regionIndex.set(layoutNode);
+      maxRight = Math.max(maxRight, position.x + SWIMLANE_NODE_W + 48);
+      maxBottom = Math.max(maxBottom, position.y + SWIMLANE_NODE_H + SWIMLANE_PAD_BOTTOM);
+    } else if (!compactEmptyTrunk) {
+      maxRight = Math.max(maxRight, position.x + SWIMLANE_NODE_W + 48);
+      maxBottom = Math.max(maxBottom, position.y + SWIMLANE_NODE_H + SWIMLANE_PAD_BOTTOM);
+    }
   }
 
   // 5. Spanning edges across hidden intermediate nodes + canonical connectorPath
@@ -635,16 +686,18 @@ export function computeSwimlaneLayout(
     }
   }
 
-  const laneCount = maxLane + 1;
+  const laneCount = effectiveMaxLane + 1;
   const laneLabels: string[] = Array.from({ length: laneCount }, (_, idx) => {
-    if (idx === 0) return `主干 · ${baseBranch}`;
-    const hasWorking = allStructuralLayoutNodes.some(
-      (n) => n.lane === idx && n.node.status === 'working',
+    const rawLaneIdx = idx + laneShift;
+    if (hasTrunkLane && rawLaneIdx === 0) return `主干 · ${baseBranch}`;
+    const laneNodes = (compactEmptyTrunk ? visibleNodes : allStructuralLayoutNodes).filter(
+      (n) => n.lane === idx,
     );
-    if (hasWorking && allStructuralLayoutNodes.filter((n) => n.lane === idx).length === 1) {
+    const hasWorking = laneNodes.some((n) => n.node.status === 'working');
+    if (hasWorking && laneNodes.length === 1) {
       return '当前工作区';
     }
-    return `迭代轨 ${String(idx).padStart(2, '0')}`;
+    return `迭代轨 ${String(rawLaneIdx).padStart(2, '0')}`;
   });
 
   const adjacency = buildGraphAdjacency(
@@ -657,6 +710,7 @@ export function computeSwimlaneLayout(
     height: maxBottom,
     laneCount,
     laneLabels,
+    hasTrunkLane,
     phaseBands,
     nodes: visibleNodes,
     allStructuralNodes: allStructuralLayoutNodes,

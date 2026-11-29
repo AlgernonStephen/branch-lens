@@ -499,10 +499,10 @@ describe('BranchLens v0.3.0 Chronicle 精修回归（BL-P1-07/08/10 & BL-P2-13/1
       '[data-testid="chronicle-canvas-transform"]',
     ) as HTMLElement;
 
-    // BL-P1-10 (4): Initial landing on 146-node graph is comfortable 80% zoom (NOT 20% unreadable overview!)
+    // REQ-024: Initial landing on 146-node graph is strictly 100% zoom focused on latest node (NOT 20% overview!)
     const initialCam = parseTransformCamera(transformEl.style.transform);
-    expect(initialCam.zoom).toBeCloseTo(0.8, 2);
-    expect(container.querySelector('[data-testid="chronicle-zoom-pct"]')?.textContent).toBe('80%');
+    expect(initialCam.zoom).toBeCloseTo(1, 2);
+    expect(container.querySelector('[data-testid="chronicle-zoom-pct"]')?.textContent).toBe('100%');
     expect(container.querySelectorAll('[data-chronicle-node-id]').length).toBeGreaterThan(0);
 
     // Clicking "适配全部" zooms out to full overview

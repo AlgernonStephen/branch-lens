@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FIT_SELECTED_MAX_ZOOM,
   FIT_SELECTED_MIN_ZOOM,
-  INITIAL_LARGE_GRAPH_FOCUS_ZOOM,
+  INITIAL_DEFAULT_ZOOM,
   MAX_ZOOM,
   MIN_ZOOM,
   READABLE_NODE_MAX_ZOOM,
@@ -238,32 +238,69 @@ describe('camera math (ported from dsh-synapse canvas-runtime & conversation-foc
     expect(anchorAfter.y).toBeCloseTo(anchorBefore.y, 6);
   });
 
-  it('BL-P1-10: computeInitialCanvasCamera lands at 0.80 zoom on recent active region for large graphs (< 0.45 fitAll)', () => {
-    const vp = { width: 1000, height: 640 };
-    const largeCards = Array.from({ length: 120 }, (_, i) => ({
-      id: `trunk:${i}`,
+  it('REQ-024: computeInitialCanvasCamera strictly lands at 100% zoom focusing latest node for small (2), medium (12), and large (80 / 120) graphs', () => {
+    const vp = { width: 1280, height: 720 };
+    const assertAnchorVisibleAt100 = (
+      cards: ReadonlyArray<{ id: string; rect: { x: number; y: number; width: number; height: number } }>,
+      extra: ReadonlyArray<{ x: number; y: number; width: number; height: number }>,
+      focusNodeId: string,
+    ) => {
+      const landing = computeInitialCanvasCamera(cards, extra, vp, { focusNodeId });
+      expect(landing).not.toBeNull();
+      expect(landing!.zoom).toBe(INITIAL_DEFAULT_ZOOM);
+      expect(landing!.zoom).toBe(1);
+
+      const anchor = cards.find((c) => c.id === focusNodeId)!.rect;
+      const screenLeft = landing!.x + anchor.x * landing!.zoom;
+      const screenRight = landing!.x + (anchor.x + anchor.width) * landing!.zoom;
+      const screenTop = landing!.y + anchor.y * landing!.zoom;
+      const screenBottom = landing!.y + (anchor.y + anchor.height) * landing!.zoom;
+      expect(screenLeft).toBeGreaterThanOrEqual(0);
+      expect(screenRight).toBeLessThanOrEqual(vp.width);
+      expect(screenTop).toBeGreaterThanOrEqual(0);
+      expect(screenBottom).toBeLessThanOrEqual(vp.height);
+      return landing!;
+    };
+
+    const railRect = { x: 0, y: 0, width: 114, height: 320 };
+
+    // 1. Small graph (2 nodes): fits cleanly at 100% with left rail visible and latest node centered vertically
+    const smallCards = Array.from({ length: 2 }, (_, i) => ({
+      id: `small:${i}`,
       rect: { x: 134 + i * 320, y: 90, width: 268, height: 152 },
     }));
-    const railRect = { x: 0, y: 0, width: 114, height: 300 };
+    const smallCam = assertAnchorVisibleAt100(smallCards, [railRect], 'small:1');
+    // Left rail stays cleanly visible (>= 0)
+    expect(smallCam.x).toBeGreaterThanOrEqual(0);
 
-    const fullFit = fitBounds([...largeCards.map((c) => c.rect), railRect], vp, 96)!;
-    expect(fullFit.zoom).toBeLessThan(0.45);
+    // 2. Medium graph (12 nodes): wider than viewport -> strictly 100%, latest node framed cleanly on right half
+    const mediumCards = Array.from({ length: 12 }, (_, i) => ({
+      id: `med:${i}`,
+      rect: { x: 134 + i * 320, y: i === 11 ? 270 : 90, width: 268, height: 152 },
+    }));
+    const mediumFit = fitBounds([...mediumCards.map((c) => c.rect), railRect], vp, 96)!;
+    expect(mediumFit.zoom).toBeLessThan(0.75);
+    const medCam = assertAnchorVisibleAt100(mediumCards, [railRect], 'med:11');
+    // Preceding card (med:10) should also be visible in the 100% reading window
+    const medPrevRight = medCam.x + mediumCards[10].rect.x + mediumCards[10].rect.width;
+    expect(medPrevRight).toBeGreaterThan(0);
 
-    const landing = computeInitialCanvasCamera(largeCards, [railRect], vp, {
-      focusNodeId: 'trunk:119',
+    // 3. Large graph (80 nodes & 120 nodes): fitAll < 0.45 -> still strictly 100% focused on latest node
+    for (const count of [80, 120]) {
+      const largeCards = Array.from({ length: count }, (_, i) => ({
+        id: `trunk:${i}`,
+        rect: { x: 134 + i * 320, y: 90 + (i % 3) * 180, width: 268, height: 152 },
+      }));
+      const fullFit = fitBounds([...largeCards.map((c) => c.rect), railRect], vp, 96)!;
+      expect(fullFit.zoom).toBeLessThan(0.45);
+      assertAnchorVisibleAt100(largeCards, [railRect], `trunk:${count - 1}`);
+    }
+
+    // 4. Explicit zoom override is still respected when supplied
+    const overridden = computeInitialCanvasCamera(smallCards, [railRect], vp, {
+      focusNodeId: 'small:1',
+      zoom: 0.75,
     });
-    expect(landing).not.toBeNull();
-    expect(landing!.zoom).toBe(INITIAL_LARGE_GRAPH_FOCUS_ZOOM);
-
-    // Latest node (trunk:119) must sit cleanly inside the visible viewport at 0.80 zoom
-    const latest = largeCards[119].rect;
-    const screenLeft = landing!.x + latest.x * landing!.zoom;
-    const screenRight = landing!.x + (latest.x + latest.width) * landing!.zoom;
-    const screenTop = landing!.y + latest.y * landing!.zoom;
-    const screenBottom = landing!.y + (latest.y + latest.height) * landing!.zoom;
-    expect(screenLeft).toBeGreaterThanOrEqual(0);
-    expect(screenRight).toBeLessThanOrEqual(vp.width);
-    expect(screenTop).toBeGreaterThanOrEqual(0);
-    expect(screenBottom).toBeLessThanOrEqual(vp.height);
+    expect(overridden!.zoom).toBe(0.75);
   });
 });

@@ -18,8 +18,9 @@ export const READABLE_NODE_MAX_ZOOM = 1.15;
 export const READABLE_NODE_ZOOM_UP_TARGET = 0.95;
 export const READABLE_NODE_ZOOM_DOWN_THRESHOLD = 1.25;
 export const READABLE_NODE_ZOOM_DOWN_TARGET = 1.05;
+export const INITIAL_DEFAULT_ZOOM = 1;
 export const INITIAL_LARGE_GRAPH_ZOOM_THRESHOLD = 0.45;
-export const INITIAL_LARGE_GRAPH_FOCUS_ZOOM = 0.8;
+export const INITIAL_LARGE_GRAPH_FOCUS_ZOOM = INITIAL_DEFAULT_ZOOM;
 
 export const ZOOM_SPEED_FACTORS = Object.freeze({
   slow: 0.6,
@@ -413,11 +414,14 @@ export function computeResetZoom100Camera(
 }
 
 /**
- * Computes initial landing camera for the canvas:
- * - For large repos where `fitAll` would shrink below 0.45 (unreadable 20% overview),
- *   opens at a comfortable 0.80 zoom framed on the recent active region (working tree /
- *   latest commits). Users can still press Shift+1 / "适配全部" anytime for bird's-eye view.
- * - For compact repos where `fitAll` exceeds 100%, caps at 100% aligned top-left.
+ * Computes initial landing camera for the canvas (REQ-024):
+ * - Always lands at crisp 100% (`zoom = 1`, unless an explicit `opts.zoom` override is passed)
+ *   across small, medium, and large graphs so users can immediately read cards at native scale.
+ * - Focuses on `opts.focusNodeId` (working tree > latest active branch > latest rightmost node),
+ *   framing compact graphs cleanly inside the viewport with the left rail visible, and framing
+ *   wider graphs with the latest node vertically centered on the right half so its preceding
+ *   1-2 context cards are also immediately visible.
+ * - Users can still press Shift+1 / "适配全部" anytime for bird's-eye overview.
  */
 export function computeInitialCanvasCamera(
   allCardRects: ReadonlyArray<NamedWorldRect>,
@@ -426,56 +430,80 @@ export function computeInitialCanvasCamera(
   opts: {
     arranged?: boolean;
     focusNodeId?: string | null;
+    zoom?: number;
   } = {},
 ): CameraState | null {
   if (allCardRects.length === 0 || viewport.width <= 0 || viewport.height <= 0) return null;
-  const rects = [...allCardRects.map((item) => item.rect), ...fitExtraRects];
-  const fitted = fitBounds(rects, viewport, DEFAULT_FIT_PADDING);
-  if (!fitted) return null;
 
-  if (fitted.zoom < INITIAL_LARGE_GRAPH_ZOOM_THRESHOLD) {
-    const zoom = INITIAL_LARGE_GRAPH_FOCUS_ZOOM;
-    let anchor = opts.focusNodeId
-      ? allCardRects.find((item) => item.id === opts.focusNodeId)
-      : undefined;
-    if (!anchor) {
-      anchor = allCardRects[allCardRects.length - 1];
-      for (const item of allCardRects) {
-        if (item.rect.x + item.rect.width >= anchor.rect.x + anchor.rect.width) {
-          anchor = item;
-        }
+  const zoom = clampZoom(opts.zoom ?? INITIAL_DEFAULT_ZOOM);
+  const rects = [...allCardRects.map((item) => item.rect), ...fitExtraRects];
+
+  let anchor = opts.focusNodeId
+    ? allCardRects.find((item) => item.id === opts.focusNodeId)
+    : undefined;
+  if (!anchor) {
+    anchor = allCardRects[allCardRects.length - 1];
+    for (const item of allCardRects) {
+      if (item.rect.x + item.rect.width >= anchor.rect.x + anchor.rect.width) {
+        anchor = item;
       }
     }
+  }
 
-    let minX = Infinity;
-    let minY = Infinity;
-    for (const r of rects) {
-      minX = Math.min(minX, r.x);
-      minY = Math.min(minY, r.y);
-    }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const r of rects) {
+    minX = Math.min(minX, r.x);
+    minY = Math.min(minY, r.y);
+    maxX = Math.max(maxX, r.x + r.width);
+    maxY = Math.max(maxY, r.y + r.height);
+  }
 
-    const rightMargin = Math.min(72, Math.max(24, viewport.width * 0.08));
+  const totalWidth = Math.max(1, (maxX - minX) * zoom);
+  const totalHeight = Math.max(1, (maxY - minY) * zoom);
+  const anchorW = anchor.rect.width * zoom;
+  const anchorH = anchor.rect.height * zoom;
+
+  // Horizontal framing at 100%:
+  // - Small graph (fits comfortably within viewport - 96px): keep left rail & whole graph in view
+  // - Medium / large graph: place latest node near right edge with comfortable margin so preceding cards stay legible
+  let x: number;
+  if (totalWidth <= viewport.width - 96) {
+    x = Math.round(48 - minX * zoom);
+  } else {
+    const rightMargin = Math.min(96, Math.max(40, viewport.width * 0.1));
     const preferredX = viewport.width - rightMargin - (anchor.rect.x + anchor.rect.width) * zoom;
-    const maxX = 48 - minX * zoom;
-    const x = Math.round(Math.min(preferredX, maxX));
-
-    const anchorCy = anchor.rect.y + anchor.rect.height / 2;
-    const centeredY = viewport.height / 2 - anchorCy * zoom;
-    const maxY = 32 - minY * zoom;
-    const y = Math.round(Math.min(centeredY, maxY));
-
-    return { x, y, zoom };
+    const maxXBound = 48 - minX * zoom;
+    x = Math.round(Math.min(preferredX, maxXBound));
   }
 
-  if (!opts.arranged && fitted.zoom > 1) {
-    let minX = Infinity;
-    let minY = Infinity;
-    for (const r of rects) {
-      minX = Math.min(minX, r.x);
-      minY = Math.min(minY, r.y);
-    }
-    return { x: Math.round(48 - minX), y: Math.round(32 - minY), zoom: 1 };
+  // Guarantee anchor horizontally inside visible viewport (even on narrow viewports or left-anchored focus)
+  const safePadX = Math.min(16, Math.max(0, (viewport.width - anchorW) / 2));
+  if (x + anchor.rect.x * zoom < safePadX) {
+    x = Math.round(safePadX - anchor.rect.x * zoom);
+  } else if (x + (anchor.rect.x + anchor.rect.width) * zoom > viewport.width - safePadX) {
+    x = Math.round(viewport.width - safePadX - (anchor.rect.x + anchor.rect.width) * zoom);
   }
 
-  return fitted;
+  // Vertical framing at 100%: center anchor comfortably above the bottom control bar
+  const anchorCy = anchor.rect.y + anchor.rect.height / 2;
+  const targetCy = viewport.height > 260 ? (viewport.height - 44) / 2 : viewport.height / 2;
+  const centeredY = Math.round(targetCy - anchorCy * zoom);
+  let y =
+    totalHeight <= viewport.height - 96
+      ? centeredY
+      : Math.round(Math.min(centeredY, 32 - minY * zoom));
+
+  const safeTop = Math.min(24, Math.max(0, (viewport.height - anchorH) / 2));
+  const bottomReserve = Math.min(56, Math.max(0, viewport.height - anchorH - safeTop));
+  const safeBottom = Math.max(safeTop + anchorH, viewport.height - bottomReserve);
+  if (y + anchor.rect.y * zoom < safeTop) {
+    y = Math.round(safeTop - anchor.rect.y * zoom);
+  } else if (y + (anchor.rect.y + anchor.rect.height) * zoom > safeBottom) {
+    y = Math.round(safeBottom - (anchor.rect.y + anchor.rect.height) * zoom);
+  }
+
+  return { x, y, zoom };
 }

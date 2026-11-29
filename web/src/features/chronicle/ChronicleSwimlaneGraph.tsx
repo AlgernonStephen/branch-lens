@@ -321,20 +321,31 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
 
     const recentFocusNodeId = useMemo(() => {
       if (layout.nodes.length === 0) return null;
-      const workingNode = layout.nodes.find((ln) => ln.node.status === 'working');
-      if (workingNode) return workingNode.id;
-      let best = layout.nodes[layout.nodes.length - 1];
-      let bestTs = Date.parse(best.node.timestamp);
-      if (Number.isNaN(bestTs)) bestTs = -Infinity;
-      for (const ln of layout.nodes) {
-        const ts = Date.parse(ln.node.timestamp);
-        const validTs = Number.isNaN(ts) ? -Infinity : ts;
-        if (validTs > bestTs || (validTs === bestTs && ln.x >= best.x)) {
-          best = ln;
-          bestTs = validTs;
+      const pickLatest = (candidates: typeof layout.nodes) => {
+        let best = candidates[candidates.length - 1];
+        let bestTs = Date.parse(best.node.timestamp);
+        if (Number.isNaN(bestTs)) bestTs = -Infinity;
+        for (const ln of candidates) {
+          const ts = Date.parse(ln.node.timestamp);
+          const validTs = Number.isNaN(ts) ? -Infinity : ts;
+          if (validTs > bestTs || (validTs === bestTs && ln.x >= best.x)) {
+            best = ln;
+            bestTs = validTs;
+          }
         }
-      }
-      return best.id;
+        return best;
+      };
+
+      // Priority 1: uncommitted working-tree node
+      const workingNodes = layout.nodes.filter((ln) => ln.node.status === 'working');
+      if (workingNodes.length > 0) return pickLatest(workingNodes).id;
+
+      // Priority 2: latest active in-progress branch node
+      const activeNodes = layout.nodes.filter((ln) => ln.node.status === 'active');
+      if (activeNodes.length > 0) return pickLatest(activeNodes).id;
+
+      // Priority 3: latest timestamp & rightmost terminal node
+      return pickLatest(layout.nodes).id;
     }, [layout.nodes]);
 
     const {
@@ -446,6 +457,7 @@ export const ChronicleSwimlaneGraph: React.FC<ChronicleSwimlaneGraphProps> = Rea
           <ChronicleCanvasContent
             layout={layout}
             selectedNodeId={selectedNodeId}
+            latestNodeId={recentFocusNodeId}
             focusedNodeId={focusedNodeId}
             collapsedBranchIds={collapsedBranchIds}
             searchMatchIds={searchMatchIds}

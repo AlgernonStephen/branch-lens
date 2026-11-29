@@ -21,6 +21,7 @@ export interface ChronicleCardProps {
   item: LayoutNode;
   overview: boolean;
   selected: boolean;
+  isLatest?: boolean;
   dimmed: boolean;
   searchMatch?: boolean;
   childCount: number;
@@ -45,6 +46,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
     item,
     overview,
     selected,
+    isLatest = false,
     dimmed,
     searchMatch = false,
     childCount,
@@ -91,6 +93,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
           data-chronicle-node-id={node.id}
           data-overview-card="true"
           data-selected={selected ? 'true' : 'false'}
+          data-latest-node={isLatest ? 'true' : 'false'}
           data-dimmed={dimmed ? 'true' : 'false'}
           data-search-match={searchMatch ? 'true' : 'false'}
           data-status={node.status}
@@ -147,6 +150,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
         data-chronicle-node-id={node.id}
         data-overview-card="false"
         data-selected={selected ? 'true' : 'false'}
+        data-latest-node={isLatest ? 'true' : 'false'}
         data-dimmed={dimmed ? 'true' : 'false'}
         data-search-match={searchMatch ? 'true' : 'false'}
         data-status={node.status}
@@ -196,9 +200,20 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
                 </span>
               )}
             </div>
-            <span className="bl-ch-status shrink-0" data-tone={statusMeta.tone}>
-              {statusMeta.label}
-            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              {isLatest && (
+                <span
+                  className="bl-ch-latest-pill shrink-0"
+                  data-testid="chronicle-latest-badge"
+                  title="当前最新演进节点"
+                >
+                  最新
+                </span>
+              )}
+              <span className="bl-ch-status shrink-0" data-tone={statusMeta.tone}>
+                {statusMeta.label}
+              </span>
+            </div>
           </div>
 
           {/* 行 2：人话标题 + Git 技术坐标（附分支聚合提交数 / 需求关联提交数） */}

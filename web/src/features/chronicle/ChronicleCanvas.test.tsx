@@ -16,7 +16,12 @@ import { TaskComposer } from '../tasks/TaskComposer';
 import { ChronicleStage } from './ChronicleStage';
 import { CHRONICLE_MARKDOWN_PLACEHOLDER } from './ChronicleSubmitForm';
 import { ChronicleSwimlaneGraph } from './ChronicleSwimlaneGraph';
-import { computeSwimlaneLayout, type ChronicleFilters } from './chronicleMeta';
+import {
+  SWIMLANE_NODE_H,
+  SWIMLANE_ROW_GAP,
+  computeSwimlaneLayout,
+  type ChronicleFilters,
+} from './chronicleMeta';
 import {
   chronicleCanvasKey,
   chroniclePositionsStorageKey,
@@ -543,8 +548,16 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
         'main',
         { filters, trunkCollapseEnabled: false },
       );
+      const expectedYShift = filteredLayout.hasTrunkLane
+        ? 0
+        : -(SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
+      if (!filteredLayout.hasTrunkLane) {
+        expect(filteredLayout.laneLabels).not.toContain('主干 · main');
+      }
       for (const ln of filteredLayout.nodes) {
-        expect({ x: ln.x, y: ln.y }).toEqual(coordMap.get(ln.id));
+        const basePos = coordMap.get(ln.id)!;
+        expect(ln.x).toBe(basePos.x);
+        expect(ln.y).toBe(basePos.y + expectedYShift);
       }
     }
 
