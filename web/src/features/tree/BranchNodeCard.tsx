@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Clock, MoreHorizontal, Server, Sparkles, Trash2 } from 'lucide-react';
 import { resolveApiUrl } from '../../api';
 import { TiltGlass } from '../../ui/TiltGlass';
@@ -69,24 +70,74 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   onRequestDeleteBranch,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number; placement: 'bottom' | 'top' } | null>(null);
   const [timelineOpen, setTimelineOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuPortalRef = useRef<HTMLDivElement>(null);
+
+  const computeMenuPosition = useCallback(() => {
+    const trigger = menuTriggerRef.current;
+    if (!trigger) return null;
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth || 1440;
+    const vh = window.innerHeight || 900;
+    const gap = 6;
+    const edge = 10;
+    const menuEl = menuPortalRef.current;
+    const menuW = menuEl && menuEl.offsetWidth > 0 ? Math.max(136, Math.ceil(menuEl.offsetWidth)) : 136;
+    const menuH = menuEl && menuEl.offsetHeight > 0 ? Math.ceil(menuEl.offsetHeight) : 40;
+
+    let left = rect.right - menuW;
+    left = Math.max(edge, Math.min(left, vw - menuW - edge));
+
+    const spaceBelow = vh - rect.bottom - gap - edge;
+    const spaceAbove = rect.top - gap - edge;
+    const openUpward = spaceBelow < menuH && spaceAbove > spaceBelow;
+    const top = openUpward
+      ? Math.max(edge, rect.top - gap - menuH)
+      : Math.max(edge, rect.bottom + gap);
+
+    return {
+      left: Math.round(left),
+      top: Math.round(top),
+      placement: (openUpward ? 'top' : 'bottom') as 'bottom' | 'top',
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    const next = computeMenuPosition();
+    if (next) setMenuPos(next);
+  }, [menuOpen, computeMenuPosition]);
 
   useEffect(() => {
     if (!menuOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
+    const onOutside = (e: Event) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (menuTriggerRef.current?.contains(target) || menuPortalRef.current?.contains(target)) return;
+      setMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        menuTriggerRef.current?.focus();
+      }
     };
-    document.addEventListener('mousedown', onDocClick);
-    window.addEventListener('keydown', onKey);
+    const onScrollOrResize = () => setMenuOpen(false);
+    document.addEventListener('mousedown', onOutside, true);
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScrollOrResize, { passive: true, capture: true });
+    window.addEventListener('resize', onScrollOrResize, { passive: true });
     return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onOutside, true);
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
     };
   }, [menuOpen]);
 
@@ -435,15 +486,21 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             </button>
           )}
           {canDelete && (
-            <div ref={menuRef} className="relative">
+            <div className="relative">
               <button
+                ref={menuTriggerRef}
                 type="button"
                 aria-label={`更多操作：${branch.label}`}
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMenuOpen((v) => !v);
+                  if (menuOpen) {
+                    setMenuOpen(false);
+                  } else {
+                    setMenuPos(computeMenuPosition());
+                    setMenuOpen(true);
+                  }
                 }}
                 className="bl-card-action inline-flex items-center justify-center"
                 style={{ color: 'var(--muted)' }}
@@ -451,27 +508,42 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               >
                 <MoreHorizontal size={13} />
               </button>
-              {menuOpen && (
-                <div
-                  role="menu"
-                  className="bl-popover absolute right-0 bottom-full mb-1.5 min-w-[128px] py-1 z-30"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onRequestDeleteBranch(branch.ref);
+              {menuOpen &&
+                menuPos &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                  <div
+                    ref={menuPortalRef}
+                    role="menu"
+                    aria-label={`更多操作：${branch.label}`}
+                    data-testid="branch-card-more-menu"
+                    data-placement={menuPos.placement}
+                    className="bl-popover fixed min-w-[136px] max-w-[calc(100vw-20px)] py-1"
+                    style={{
+                      left: `${menuPos.left}px`,
+                      top: `${menuPos.top}px`,
+                      zIndex: 200,
                     }}
-                    className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:opacity-100 opacity-90"
-                    style={{ color: 'var(--redline, var(--accent))' }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <Trash2 size={12} />
-                    <span>删除分支…</span>
-                  </button>
-                </div>
-              )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRequestDeleteBranch(branch.ref);
+                      }}
+                      className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:opacity-100 opacity-90"
+                      style={{ color: 'var(--redline, var(--accent))' }}
+                    >
+                      <Trash2 size={12} />
+                      <span>删除分支…</span>
+                    </button>
+                  </div>,
+                  document.body,
+                )}
             </div>
           )}
         </div>

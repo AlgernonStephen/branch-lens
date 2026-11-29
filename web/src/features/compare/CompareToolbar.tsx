@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Code2, Crosshair, FileText, LayoutGrid, LayoutPanelLeft } from 'lucide-react';
 import type { CompareSurface } from '../../stores';
 import type { BranchNode, CompareTargetsResponse } from '../../types';
+import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
 
 export type CompareViewMode = 'split' | 'slider' | 'blend' | 'onion' | 'single';
 
@@ -69,6 +70,28 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   const isMatrixSurface = compareSurface === 'matrix';
   const backendFiles = changeSummary?.backendFiles ?? 0;
 
+  const baseOptions = useMemo<LiquidSelectOption[]>(() => {
+    const list: LiquidSelectOption[] = [];
+    if (baseRef && !branches.some((b) => b.ref === baseRef)) {
+      list.push({ value: baseRef, label: `历史提交 ${baseRef.slice(0, 7)}` });
+    }
+    for (const b of branches) {
+      list.push({ value: b.ref, label: b.label });
+    }
+    return list;
+  }, [branches, baseRef]);
+
+  const targetOptions = useMemo<LiquidSelectOption[]>(() => {
+    const list: LiquidSelectOption[] = [];
+    if (targetRef && !branches.some((b) => b.ref === targetRef)) {
+      list.push({ value: targetRef, label: `历史提交 ${targetRef.slice(0, 7)}` });
+    }
+    for (const b of branches) {
+      list.push({ value: b.ref, label: b.label });
+    }
+    return list;
+  }, [branches, targetRef]);
+
   return (
     <div className="bl-subbar bl-compare-toolbar min-h-10 py-1.5 px-4 shrink-0 flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap z-10">
       {/* 返回分支树 + A ⇄ B */}
@@ -83,24 +106,16 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
         </button>
         <span style={{ color: 'var(--hair-strong)' }}>|</span>
         <span className="caps shrink-0">A 原版</span>
-        <select
+        <LiquidSelect
           value={baseRef || ''}
-          onChange={(e) => onBaseChange(e.target.value)}
-          aria-label="选择原版分支"
-          className="sheet-select bl-compare-ref-select text-[12.5px] font-medium py-0.5 max-w-[148px] min-w-0"
-        >
-          <option value="" disabled>
-            选择原版
-          </option>
-          {baseRef && !branches.some((b) => b.ref === baseRef) && (
-            <option value={baseRef}>历史提交 {baseRef.slice(0, 7)}</option>
-          )}
-          {branches.map((b) => (
-            <option key={b.ref} value={b.ref}>
-              {b.label}
-            </option>
-          ))}
-        </select>
+          options={baseOptions}
+          onChange={onBaseChange}
+          ariaLabel="选择原版分支"
+          placeholder="选择原版"
+          size="sm"
+          minMenuWidth={184}
+          className="bl-compare-ref-select text-[12.5px] font-medium max-w-[148px] min-w-0"
+        />
 
         <button
           type="button"
@@ -114,24 +129,16 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
         <span className="caps shrink-0" style={{ color: 'var(--accent)' }}>
           B 对比
         </span>
-        <select
+        <LiquidSelect
           value={targetRef || ''}
-          onChange={(e) => onTargetChange(e.target.value)}
-          aria-label="选择对比分支"
-          className="sheet-select bl-compare-ref-select text-[12.5px] font-medium py-0.5 max-w-[148px] min-w-0"
-        >
-          <option value="" disabled>
-            选择分支
-          </option>
-          {targetRef && !branches.some((b) => b.ref === targetRef) && (
-            <option value={targetRef}>历史提交 {targetRef.slice(0, 7)}</option>
-          )}
-          {branches.map((b) => (
-            <option key={b.ref} value={b.ref}>
-              {b.label}
-            </option>
-          ))}
-        </select>
+          options={targetOptions}
+          onChange={onTargetChange}
+          ariaLabel="选择对比分支"
+          placeholder="选择分支"
+          size="sm"
+          minMenuWidth={184}
+          className="bl-compare-ref-select text-[12.5px] font-medium max-w-[148px] min-w-0"
+        />
       </div>
 
       {/* 主舞台切换 Tab：界面对比 vs 代码对比 + AI 讲解 vs 响应式矩阵 */}

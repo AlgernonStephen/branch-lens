@@ -11,18 +11,35 @@ import { TaskPanel } from './TaskPanel';
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function setInputValue(
-  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  el: HTMLInputElement | HTMLTextAreaElement,
   value: string,
 ): void {
   const proto =
-    el instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : el instanceof HTMLSelectElement
-        ? HTMLSelectElement.prototype
-        : HTMLInputElement.prototype;
+    el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, value);
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function pickLiquidOption(
+  container: HTMLElement,
+  ariaLabel: string,
+  value: string,
+): Promise<void> {
+  const trigger = container.querySelector(
+    `[role="combobox"][aria-label="${ariaLabel}"]`,
+  ) as HTMLButtonElement;
+  expect(trigger).not.toBeNull();
+  await act(async () => {
+    trigger.click();
+  });
+  const option = document.body.querySelector(
+    `[role="listbox"][aria-label="${ariaLabel}"] [role="option"][data-option-value="${value}"]`,
+  ) as HTMLButtonElement;
+  expect(option).not.toBeNull();
+  await act(async () => {
+    option.click();
+  });
 }
 
 function makeTask(id: string, status: TaskStatus, overrides: Partial<AgentTask> = {}): AgentTask {
@@ -165,11 +182,10 @@ describe('M4-1 多方案赛马 UI（TaskComposer + TaskPanel + RaceComparisonStr
     });
 
     const singleModel = container.querySelector('input[aria-label="本次模型覆盖"]') as HTMLInputElement;
-    const singleEffort = container.querySelector('select[aria-label="本次推理强度覆盖"]') as HTMLSelectElement;
     await act(async () => {
       setInputValue(singleModel, 'gpt-6.2-astra');
-      setInputValue(singleEffort, 'max');
     });
+    await pickLiquidOption(container, '本次推理强度覆盖', 'max');
 
     const submitSingle = container.querySelector('button[type="submit"]') as HTMLButtonElement;
     await act(async () => {
@@ -228,18 +244,18 @@ describe('M4-1 多方案赛马 UI（TaskComposer + TaskPanel + RaceComparisonStr
     await act(async () => {
       setInputValue(container.querySelector('input[aria-label="方案 1 名称"]') as HTMLInputElement, '保守修复');
       setInputValue(container.querySelector('input[aria-label="方案 1 模型覆盖"]') as HTMLInputElement, 'gpt-6.2-astra');
-      setInputValue(container.querySelector('select[aria-label="方案 1 推理强度覆盖"]') as HTMLSelectElement, 'xhigh');
       setInputValue(
         container.querySelector('input[aria-label="方案 1 方向补充"]') as HTMLInputElement,
         '最小改动不改公开接口',
       );
       setInputValue(container.querySelector('input[aria-label="方案 2 名称"]') as HTMLInputElement, '重构版');
-      setInputValue(container.querySelector('select[aria-label="方案 2 推理强度覆盖"]') as HTMLSelectElement, 'max');
       setInputValue(
         container.querySelector('input[aria-label="方案 2 方向补充"]') as HTMLInputElement,
         '拆分子模块并补充测试',
       );
     });
+    await pickLiquidOption(container, '方案 1 推理强度覆盖', 'xhigh');
+    await pickLiquidOption(container, '方案 2 推理强度覆盖', 'max');
 
     await act(async () => {
       (container.querySelector('button[type="submit"]') as HTMLButtonElement).click();

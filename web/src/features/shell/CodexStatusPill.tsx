@@ -96,7 +96,7 @@ export const CodexStatusPill: React.FC<CodexStatusPillProps> = ({
 
         {popoverOpen && (
           <div
-            className="bl-popover absolute right-0 top-full mt-2 w-72 p-3.5 text-xs space-y-2 z-50"
+            className="bl-popover absolute right-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] p-3.5 text-xs space-y-2 z-50"
             role="dialog"
             aria-label="Codex 安装指引"
           >
@@ -196,7 +196,7 @@ export const CodexStatusPill: React.FC<CodexStatusPillProps> = ({
 
       {codexInstalled && popoverOpen && (
         <div
-          className="bl-popover absolute right-0 top-full mt-2 w-64 p-3.5 text-xs space-y-2.5 z-50"
+          className="bl-popover absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] p-3.5 text-xs space-y-2.5 z-50"
           role="dialog"
           aria-label="Codex 状态详情"
         >

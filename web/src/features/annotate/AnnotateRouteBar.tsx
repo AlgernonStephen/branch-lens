@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import type { CompareTarget } from '../../types';
 import { RouteBar } from '../shell/RouteBar';
@@ -26,6 +27,18 @@ function isNoLoginDesignReview(target: CompareTarget): boolean {
   return Boolean(target.noLogin && /\/design-review\//i.test(target.route));
 }
 
+interface PopoverGeometry {
+  left: number;
+  top: number;
+  width: number;
+  maxListHeight: number;
+  placement: 'bottom' | 'top';
+  originX: number;
+}
+
+const POPOVER_GAP_PX = 6;
+const VIEWPORT_EDGE_PX = 10;
+
 interface AnnotateRouteBarProps {
   route: string;
   compareTargets: CompareTarget[];
@@ -40,7 +53,7 @@ export const AnnotateRouteBar: React.FC<AnnotateRouteBarProps> = ({
   onCollapse,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
+  const [geometry, setGeometry] = useState<PopoverGeometry | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -53,38 +66,71 @@ export const AnnotateRouteBar: React.FC<AnnotateRouteBarProps> = ({
     }
   }, [compareTargets.length, menuOpen]);
 
-  // 定位下拉浮层并严格限制在路由栏左右安全边距内（800px 窄分屏不溢出）
+  const computeGeometry = useCallback((): PopoverGeometry | null => {
+    const trigger = triggerRef.current;
+    if (!trigger) return null;
+    const triggerRect = trigger.getBoundingClientRect();
+    const barRect = barRef.current?.getBoundingClientRect();
+    const vw =
+      barRect && barRect.width > 0
+        ? Math.min(window.innerWidth || barRect.width, barRect.width)
+        : window.innerWidth || 1440;
+    const vh = window.innerHeight || 900;
+    const width = Math.max(240, Math.min(440, vw - VIEWPORT_EDGE_PX * 2));
+    const popEl = popoverRef.current;
+    const fallbackH = Math.min(360, compareTargets.length * 60 + 42);
+    const estimatedH = popEl && popEl.offsetHeight > 0 ? Math.ceil(popEl.offsetHeight) : fallbackH;
+
+    const minLeft = barRect && barRect.width > 0 ? Math.max(VIEWPORT_EDGE_PX, barRect.left + VIEWPORT_EDGE_PX) : VIEWPORT_EDGE_PX;
+    const maxRight =
+      barRect && barRect.width > 0
+        ? Math.min(window.innerWidth || barRect.right, barRect.right) - VIEWPORT_EDGE_PX
+        : vw - VIEWPORT_EDGE_PX;
+
+    let left = triggerRect.left;
+    if (left + width > maxRight) {
+      left = maxRight - width;
+    }
+    left = Math.max(minLeft, left);
+
+    const spaceBelow = vh - triggerRect.bottom - POPOVER_GAP_PX - VIEWPORT_EDGE_PX;
+    const spaceAbove = triggerRect.top - POPOVER_GAP_PX - VIEWPORT_EDGE_PX;
+    const openUpward = spaceBelow < estimatedH && spaceAbove > spaceBelow;
+    const maxTotalH = Math.max(160, Math.min(372, openUpward ? spaceAbove : spaceBelow));
+    const effectiveH = Math.min(estimatedH, maxTotalH);
+    const top = openUpward
+      ? Math.max(VIEWPORT_EDGE_PX, triggerRect.top - POPOVER_GAP_PX - effectiveH)
+      : Math.max(VIEWPORT_EDGE_PX, triggerRect.bottom + POPOVER_GAP_PX);
+    const triggerCenterX = triggerRect.left + triggerRect.width / 2;
+    const originX = Math.max(20, Math.min(width - 20, Math.round(triggerCenterX - left)));
+
+    return {
+      left: Math.round(left),
+      top: Math.round(top),
+      width: Math.round(width),
+      maxListHeight: Math.max(120, Math.min(320, Math.round(maxTotalH - 40))),
+      placement: openUpward ? 'top' : 'bottom',
+      originX,
+    };
+  }, [compareTargets.length]);
+
+  // 定位 Portal 浮层并严格限制在视口安全边距内（800px 窄分屏与底部边界绝不溢出）
   useLayoutEffect(() => {
     if (!menuOpen) return;
     const updatePosition = () => {
-      const bar = barRef.current;
-      const trigger = triggerRef.current;
-      if (!bar || !trigger) return;
-      const barRect = bar.getBoundingClientRect();
-      const triggerRect = trigger.getBoundingClientRect();
-      if (barRect.width <= 0) {
-        setPopoverStyle({ left: 16, width: 'min(440px, calc(100% - 24px))' });
-        return;
-      }
-      const margin = 12;
-      const maxWidth = Math.max(240, Math.min(440, barRect.width - margin * 2));
-      const desiredLeft = triggerRect.left - barRect.left;
-      const clampedLeft = Math.max(margin, Math.min(desiredLeft, barRect.width - maxWidth - margin));
-      setPopoverStyle({
-        left: `${Math.round(clampedLeft)}px`,
-        width: `${Math.round(maxWidth)}px`,
-      });
+      const next = computeGeometry();
+      if (next) setGeometry(next);
     };
 
     updatePosition();
-    window.addEventListener('resize', updatePosition);
+    window.addEventListener('resize', updatePosition, { passive: true });
     return () => window.removeEventListener('resize', updatePosition);
-  }, [menuOpen]);
+  }, [menuOpen, computeGeometry]);
 
-  // 点击外部或按 Escape 关闭下拉浮层
+  // 点击外部、按 Escape 或外层滚动时关闭下拉浮层
   useEffect(() => {
     if (!menuOpen) return;
-    const onMouseDown = (e: MouseEvent) => {
+    const onOutside = (e: Event) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
@@ -92,18 +138,124 @@ export const AnnotateRouteBar: React.FC<AnnotateRouteBarProps> = ({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         setMenuOpen(false);
         triggerRef.current?.focus();
       }
     };
-    document.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('keydown', onKeyDown);
+    const onOuterScroll = (e: Event) => {
+      if (e.target instanceof Node && popoverRef.current?.contains(e.target)) return;
+      setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside, true);
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('scroll', onOuterScroll, { passive: true, capture: true });
     return () => {
-      document.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onOutside, true);
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('scroll', onOuterScroll, true);
     };
   }, [menuOpen]);
+
+  const popoverPortal =
+    menuOpen && geometry && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            data-testid="annotate-changed-pages-popover"
+            data-placement={geometry.placement}
+            className="bl-annotate-pages-popover"
+            style={{
+              left: `${geometry.left}px`,
+              top: `${geometry.top}px`,
+              width: `${geometry.width}px`,
+              transformOrigin: `${geometry.originX}px ${geometry.placement === 'top' ? 'bottom' : 'top'}`,
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+              style={{ borderBottom: '1px solid var(--hair)' }}
+            >
+              <span className="caps">改动页面列表</span>
+              <span className="mono" style={{ color: 'var(--faint)' }}>
+                共 {compareTargets.length} 项
+              </span>
+            </div>
+
+            <div
+              role="listbox"
+              aria-label="全部改动页面"
+              className="overflow-y-auto p-1.5 space-y-0.5"
+              style={{ maxHeight: `${geometry.maxListHeight}px` }}
+            >
+              {compareTargets.map((t) => {
+                const active = route === t.route;
+                const noLoginBadge = isNoLoginDesignReview(t);
+                return (
+                  <button
+                    key={t.route}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-testid="annotate-changed-page-option"
+                    data-active={active ? 'true' : undefined}
+                    onClick={() => {
+                      onRouteChange(t.route);
+                      setMenuOpen(false);
+                    }}
+                    className="bl-annotate-page-option w-full text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-[12.5px] font-medium truncate">{t.label}</span>
+                        {noLoginBadge && (
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded shrink-0 font-medium leading-none"
+                            style={{ background: 'var(--accent)', color: '#fff' }}
+                          >
+                            免登录
+                          </span>
+                        )}
+                      </div>
+                      {active && (
+                        <Check
+                          size={13}
+                          className="shrink-0"
+                          style={{ color: 'var(--accent)' }}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <div
+                      className="mono text-[11px] truncate mt-0.5"
+                      style={{ color: active ? 'var(--accent)' : 'var(--muted)' }}
+                      title={t.route}
+                    >
+                      {t.route}
+                    </div>
+                    {t.reason && (
+                      <div
+                        className="text-[11px] truncate mt-0.5"
+                        style={{ color: 'var(--faint)' }}
+                        title={t.reason}
+                      >
+                        {t.reason}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
 
   return (
     <div
@@ -128,7 +280,14 @@ export const AnnotateRouteBar: React.FC<AnnotateRouteBarProps> = ({
             aria-expanded={menuOpen}
             aria-haspopup="listbox"
             data-open={menuOpen ? 'true' : undefined}
-            onClick={() => setMenuOpen((prev) => !prev)}
+            onClick={() => {
+              if (menuOpen) {
+                setMenuOpen(false);
+              } else {
+                setGeometry(computeGeometry());
+                setMenuOpen(true);
+              }
+            }}
             title={
               activeTarget
                 ? `当前：${activeTarget.label} (${activeTarget.route}) · 点击查看全部 ${compareTargets.length} 个改动页面`
@@ -155,88 +314,7 @@ export const AnnotateRouteBar: React.FC<AnnotateRouteBarProps> = ({
             />
           </button>
 
-          {menuOpen && (
-            <div
-              ref={popoverRef}
-              data-testid="annotate-changed-pages-popover"
-              className="bl-annotate-pages-popover"
-              style={popoverStyle}
-            >
-              <div
-                className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
-                style={{ borderBottom: '1px solid var(--hair)' }}
-              >
-                <span className="caps">改动页面列表</span>
-                <span className="mono" style={{ color: 'var(--faint)' }}>
-                  共 {compareTargets.length} 项
-                </span>
-              </div>
-
-              <div
-                role="listbox"
-                aria-label="全部改动页面"
-                className="max-h-[320px] overflow-y-auto p-1.5 space-y-0.5"
-              >
-                {compareTargets.map((t) => {
-                  const active = route === t.route;
-                  const noLoginBadge = isNoLoginDesignReview(t);
-                  return (
-                    <button
-                      key={t.route}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      data-testid="annotate-changed-page-option"
-                      data-active={active ? 'true' : undefined}
-                      onClick={() => {
-                        onRouteChange(t.route);
-                        setMenuOpen(false);
-                      }}
-                      className="bl-annotate-page-option w-full text-left"
-                    >
-                      <div className="flex items-center justify-between gap-2 min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-[12.5px] font-medium truncate">{t.label}</span>
-                          {noLoginBadge && (
-                            <span
-                              className="text-[10px] px-1.5 py-0.5 rounded shrink-0 font-medium leading-none"
-                              style={{ background: 'var(--accent)', color: '#fff' }}
-                            >
-                              免登录
-                            </span>
-                          )}
-                        </div>
-                        {active && (
-                          <Check
-                            size={13}
-                            className="shrink-0"
-                            style={{ color: 'var(--accent)' }}
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
-                      <div
-                        className="mono text-[11px] truncate mt-0.5"
-                        style={{ color: active ? 'var(--accent)' : 'var(--muted)' }}
-                        title={t.route}
-                      >
-                        {t.route}
-                      </div>
-                      {t.reason && (
-                        <div
-                          className="text-[11px] truncate mt-0.5"
-                          style={{ color: 'var(--faint)' }}
-                          title={t.reason}
-                        >
-                          {t.reason}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+          {popoverPortal}
         </>
       )}
 

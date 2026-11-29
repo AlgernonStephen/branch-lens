@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Flame, GitCompare } from 'lucide-react';
 import { normalizeVerification, type AgentTask } from '../../types';
+import { LiquidSelect } from '../../ui/LiquidSelect';
 import { getTaskStatusMeta } from './taskStatusMeta';
 
 export interface RaceComparisonStripProps {
@@ -91,42 +92,39 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
           <div className="flex items-center gap-1.5 flex-wrap">
             {comparable.length >= 3 && (
               <>
-                <select
-                  aria-label="对比方案 A"
+                <LiquidSelect
+                  ariaLabel="对比方案 A"
+                  size="xs"
+                  minMenuWidth={128}
                   value={taskA.id}
-                  onChange={(e) => {
-                    const nextA = e.target.value;
+                  options={comparable.map((t, idx) => ({
+                    value: t.id,
+                    label: formatRaceLabel(t, idx),
+                  }))}
+                  onChange={(nextA) => {
                     setPairAId(nextA);
                     if (nextA === pairBId) {
                       const fallback = comparable.find((t) => t.id !== nextA);
                       if (fallback) setPairBId(fallback.id);
                     }
                   }}
-                  className="sheet-select h-6 text-[11px] py-0"
-                >
-                  {comparable.map((t, idx) => (
-                    <option key={t.id} value={t.id}>
-                      {formatRaceLabel(t, idx)}
-                    </option>
-                  ))}
-                </select>
+                />
                 <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
                   vs
                 </span>
-                <select
-                  aria-label="对比方案 B"
+                <LiquidSelect
+                  ariaLabel="对比方案 B"
+                  size="xs"
+                  minMenuWidth={128}
                   value={taskB.id}
-                  onChange={(e) => setPairBId(e.target.value)}
-                  className="sheet-select h-6 text-[11px] py-0"
-                >
-                  {comparable
+                  options={comparable
                     .filter((t) => t.id !== taskA.id)
-                    .map((t, idx) => (
-                      <option key={t.id} value={t.id}>
-                        {formatRaceLabel(t, idx)}
-                      </option>
-                    ))}
-                </select>
+                    .map((t, idx) => ({
+                      value: t.id,
+                      label: formatRaceLabel(t, idx),
+                    }))}
+                  onChange={setPairBId}
+                />
               </>
             )}
             <button

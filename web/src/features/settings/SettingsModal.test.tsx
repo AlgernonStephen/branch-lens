@@ -623,12 +623,18 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(agentSection.textContent).not.toContain('codex exec fork');
 
     const sessionSelect = agentSection.querySelector(
-      'select[aria-label="关联 Codex 对话"]',
-    ) as HTMLSelectElement;
+      '[role="combobox"][aria-label="关联 Codex 对话"]',
+    ) as HTMLButtonElement;
     expect(sessionSelect).not.toBeNull();
     await act(async () => {
-      sessionSelect.value = 'sess-history-1';
-      sessionSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      sessionSelect.click();
+    });
+    const sessionOption = document.body.querySelector(
+      '[role="listbox"][aria-label="关联 Codex 对话"] [role="option"][data-option-value="sess-history-1"]',
+    ) as HTMLButtonElement;
+    expect(sessionOption).not.toBeNull();
+    await act(async () => {
+      sessionOption.click();
     });
 
     // 切到「直接续接」并提交保存

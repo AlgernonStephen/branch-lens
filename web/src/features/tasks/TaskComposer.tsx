@@ -11,6 +11,7 @@ import type {
   RaceAttemptInput,
   TaskKind,
 } from '../../types';
+import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
 import { Modal } from '../../ui/Modal';
 import { formatPickedSourceLocation } from '../compare/lib/pickedElement';
 import {
@@ -310,6 +311,21 @@ export const TaskComposer: React.FC = () => {
     .filter(Boolean)
     .join(' · ');
 
+  const sourceBranchOptions: LiquidSelectOption[] = [
+    ...(sourceRef && !branchOptions.some((b) => b.ref === sourceRef)
+      ? [{ value: sourceRef, label: sourceRef }]
+      : []),
+    ...branchOptions.map((b) => ({ value: b.ref, label: b.label })),
+  ];
+  const singleEffortOptions: LiquidSelectOption<'' | CodexReasoningEffort>[] = [
+    { value: '', label: `沿用全局 (${globalEffort})` },
+    ...CODEX_REASONING_EFFORT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label })),
+  ];
+  const raceEffortOptions: LiquidSelectOption<'' | CodexReasoningEffort>[] = [
+    { value: '', label: `全局 (${globalEffort})` },
+    ...CODEX_REASONING_EFFORT_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label })),
+  ];
+
   return (
     <Modal
       open
@@ -479,26 +495,16 @@ export const TaskComposer: React.FC = () => {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="caps block mb-1">基准源分支</label>
-            <select
+            <LiquidSelect
               value={sourceRef}
-              onChange={(e) => setSourceRef(e.target.value)}
-              aria-label="基准源分支"
-              className="sheet-select w-full h-8 text-xs mono"
-            >
-              {!sourceRef && (
-                <option value="" disabled>
-                  请选择源分支
-                </option>
-              )}
-              {sourceRef && !branchOptions.some((b) => b.ref === sourceRef) && (
-                <option value={sourceRef}>{sourceRef}</option>
-              )}
-              {branchOptions.map((b) => (
-                <option key={b.ref} value={b.ref}>
-                  {b.label}
-                </option>
-              ))}
-            </select>
+              options={sourceBranchOptions}
+              onChange={setSourceRef}
+              ariaLabel="基准源分支"
+              placeholder="请选择源分支"
+              size="md"
+              fullWidth
+              className="text-xs mono"
+            />
             {sourceSha && (
               <div
                 className="flex items-center justify-between gap-2 mt-1.5 px-2 py-0.5 rounded-lg text-[10.5px] mono"
@@ -648,19 +654,15 @@ export const TaskComposer: React.FC = () => {
                 <label className="block text-[11px] mb-1" style={{ color: 'var(--muted)' }}>
                   本次推理强度（可选）
                 </label>
-                <select
-                  aria-label="本次推理强度覆盖"
+                <LiquidSelect
+                  ariaLabel="本次推理强度覆盖"
                   value={singleEffort}
-                  onChange={(e) => setSingleEffort(e.target.value as '' | CodexReasoningEffort)}
-                  className="sheet-select w-full h-7 text-[11.5px] mono"
-                >
-                  <option value="">沿用全局 ({globalEffort})</option>
-                  {CODEX_REASONING_EFFORT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  options={singleEffortOptions}
+                  onChange={setSingleEffort}
+                  size="sm"
+                  fullWidth
+                  className="text-[11.5px] mono"
+                />
               </div>
             </div>
           ) : (
@@ -731,23 +733,20 @@ export const TaskComposer: React.FC = () => {
                         <label className="block text-[10.5px] mb-0.5" style={{ color: 'var(--muted)' }}>
                           推理强度
                         </label>
-                        <select
-                          aria-label={`方案 ${idx + 1} 推理强度覆盖`}
+                        <LiquidSelect
+                          ariaLabel={`方案 ${idx + 1} 推理强度覆盖`}
                           value={attempt.reasoningEffort}
-                          onChange={(e) =>
+                          options={raceEffortOptions}
+                          onChange={(nextEffort) =>
                             updateAttempt(idx, {
-                              reasoningEffort: e.target.value as '' | CodexReasoningEffort,
+                              reasoningEffort: nextEffort,
                             })
                           }
-                          className="sheet-select w-full h-7 text-[11px] mono"
-                        >
-                          <option value="">全局 ({globalEffort})</option>
-                          {CODEX_REASONING_EFFORT_OPTIONS.map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          size="sm"
+                          fullWidth
+                          minMenuWidth={140}
+                          className="text-[11px] mono"
+                        />
                       </div>
                     </div>
 

@@ -69,9 +69,9 @@
 }
 
 .bl-annotate-pages-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  z-index: 40;
+  position: fixed;
+  z-index: 200;
+  max-width: calc(100vw - 20px);
   overflow: hidden;
   background: var(--bg);
   color: var(--ink);
@@ -82,19 +82,19 @@
 }
 
 [data-style="sheet"][data-theme="dark"] .bl-annotate-pages-popover {
-  border-color: var(--hair-strong);
+  border-color: rgba(236, 235, 230, 0.34);
   box-shadow:
     0 16px 40px -6px rgba(0, 0, 0, 0.72),
     0 0 0 1px rgba(236, 235, 230, 0.08);
 }
 
 [data-style="glass"] .bl-annotate-pages-popover {
-  border-radius: 16px;
+  border-radius: 18px;
   border: 1px solid rgba(15, 23, 42, 0.10);
   background: linear-gradient(
     155deg,
     rgba(255, 255, 255, 0.98) 0%,
-    rgba(248, 251, 255, 0.97) 60%,
+    rgba(248, 251, 255, 0.96) 58%,
     rgba(244, 248, 255, 0.98) 100%
   );
   backdrop-filter: blur(28px) saturate(180%);
@@ -104,7 +104,11 @@
     0 12px 30px -4px rgba(15, 23, 42, 0.16),
     0 26px 56px -12px rgba(20, 42, 86, 0.22),
     inset 0 1.5px 0.5px rgba(255, 255, 255, 1);
-  animation: bl-modal-in 0.22s var(--spring) both;
+  animation: bl-lselect-pop-bottom 0.22s var(--spring) both;
+}
+
+[data-style="glass"] .bl-annotate-pages-popover[data-placement="top"] {
+  animation: bl-lselect-pop-top 0.22s var(--spring) both;
 }
 
 [data-style="glass"][data-theme="dark"] .bl-annotate-pages-popover {
@@ -112,7 +116,7 @@
   background: linear-gradient(
     155deg,
     rgba(28, 32, 44, 0.98) 0%,
-    rgba(20, 23, 32, 0.98) 60%,
+    rgba(20, 23, 32, 0.97) 58%,
     rgba(24, 28, 39, 0.98) 100%
   );
   box-shadow:

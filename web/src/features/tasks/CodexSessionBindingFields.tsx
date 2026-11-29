@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { CodexSessionMode, CodexSessionsResponse } from '../../types';
+import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
 
 export interface CodexSessionBindingFieldsProps {
   data: CodexSessionsResponse | null;
@@ -81,6 +82,44 @@ export const CodexSessionBindingFields: React.FC<CodexSessionBindingFieldsProps>
     SESSION_MODE_OPTIONS.find((item) => item.id === sessionMode)?.hint ??
     SESSION_MODE_OPTIONS[0].hint;
   const showRaceResumeNotice = isRace && sessionMode === 'resume';
+
+  const projectOptions = useMemo<LiquidSelectOption[]>(() => {
+    return [
+      {
+        value: '',
+        label: `自动匹配当前仓库${matchedLabel ? `（${matchedLabel}）` : ''}`,
+      },
+      ...projects.map((p) => ({
+        value: p.id,
+        label: `${p.name}${p.matchedCurrentRepo ? ' · 当前仓库' : ''}`,
+      })),
+    ];
+  }, [matchedLabel, projects]);
+
+  const sessionOptions = useMemo<LiquidSelectOption[]>(() => {
+    const placeholderLabel = loading
+      ? '正在读取本地 Codex 对话…'
+      : sessions.length === 0
+        ? '暂无匹配的历史对话（可切换项目或手动输入 ID）'
+        : '请选择要关联的 Codex 历史对话…';
+    const list: LiquidSelectOption[] = [{ value: '', label: placeholderLabel }];
+    if (sessionId && !selectedSessionInList) {
+      list.push({
+        value: sessionId,
+        label: sessionTitle ? `${sessionTitle} (${sessionId.slice(0, 8)})` : sessionId,
+      });
+    }
+    for (const s of sessions) {
+      const timeText = formatShortTime(s.updatedAt);
+      const branchText = s.gitBranch ? ` [${s.gitBranch}]` : '';
+      list.push({
+        value: s.id,
+        label: `${s.title}${branchText}`,
+        hint: timeText || undefined,
+      });
+    }
+    return list;
+  }, [loading, selectedSessionInList, sessionId, sessionTitle, sessions]);
 
   return (
     <div
@@ -165,60 +204,34 @@ export const CodexSessionBindingFields: React.FC<CodexSessionBindingFieldsProps>
         <div className="space-y-2 pt-0.5">
           <div>
             <label className="caps block mb-1">Codex 项目范围</label>
-            <select
+            <LiquidSelect
               value={projectId}
-              onChange={(e) => onProjectIdChange(e.target.value)}
-              aria-label="关联 Codex 项目"
-              className="sheet-select w-full h-8 text-xs"
-            >
-              <option value="">
-                自动匹配当前仓库{matchedLabel ? `（${matchedLabel}）` : ''}
-              </option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.matchedCurrentRepo ? ' · 当前仓库' : ''}
-                </option>
-              ))}
-            </select>
+              options={projectOptions}
+              onChange={onProjectIdChange}
+              ariaLabel="关联 Codex 项目"
+              size="md"
+              fullWidth
+              maxMenuWidth={460}
+              className="text-xs"
+            />
           </div>
 
           <div>
             <label className="caps block mb-1">选择历史对话</label>
-            <select
+            <LiquidSelect
               value={sessionId}
-              onChange={(e) => {
-                const val = e.target.value;
+              options={sessionOptions}
+              onChange={(val) => {
                 const matched = sessions.find((s) => s.id === val);
                 onSelectSession(val, matched?.title || '');
               }}
-              aria-label="关联 Codex 对话"
-              className="sheet-select w-full h-8 text-xs"
-            >
-              <option value="">
-                {loading
-                  ? '正在读取本地 Codex 对话…'
-                  : sessions.length === 0
-                    ? '暂无匹配的历史对话（可切换项目或手动输入 ID）'
-                    : '请选择要关联的 Codex 历史对话…'}
-              </option>
-              {sessionId && !selectedSessionInList && (
-                <option value={sessionId}>
-                  {sessionTitle ? `${sessionTitle} (${sessionId.slice(0, 8)})` : sessionId}
-                </option>
-              )}
-              {sessions.map((s) => {
-                const timeText = formatShortTime(s.updatedAt);
-                const branchText = s.gitBranch ? ` [${s.gitBranch}]` : '';
-                return (
-                  <option key={s.id} value={s.id}>
-                    {s.title}
-                    {branchText}
-                    {timeText ? ` · ${timeText}` : ''}
-                  </option>
-                );
-              })}
-            </select>
+              ariaLabel="关联 Codex 对话"
+              size="md"
+              fullWidth
+              disabled={loading}
+              maxMenuWidth={460}
+              className="text-xs"
+            />
           </div>
 
           <div>

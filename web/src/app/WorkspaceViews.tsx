@@ -1,8 +1,10 @@
 import React, { Suspense, useCallback, useMemo } from 'react';
 import { api } from '../api';
 import { BranchTree } from '../features/tree/BranchTree';
-import { CompareStage } from '../features/compare/CompareStage';
 
+const LazyCompareStage = React.lazy(() =>
+  import('../features/compare/CompareStage').then((m) => ({ default: m.CompareStage })),
+);
 const LazyAiAnnotator = React.lazy(() =>
   import('../features/annotate/AiAnnotator').then((m) => ({ default: m.AiAnnotator })),
 );
@@ -351,58 +353,69 @@ export const CompareStageContainer: React.FC = () => {
   const canAutoLogin = Boolean(config?.repoConfig?.auth?.autoLogin?.url?.trim());
 
   return (
-    <CompareStage
-      branches={repo.branches}
-      instances={instances}
-      baseRef={compareBaseRef}
-      targetRef={compareTargetRef}
-      compareSurface={compareSurface}
-      codeDiffMode={codeDiffMode}
-      changeSummary={changeSummary}
-      onCompareSurfaceChange={setCompareSurface}
-      onCodeDiffModeChange={setCodeDiffMode}
-      onOpenBackendDiff={openBackendDiff}
-      route={route}
-      onRouteChange={applyRoute}
-      compareTargets={compareTargets}
-      allRoutes={allRoutes}
-      routeParams={config?.repoConfig?.routeParams}
-      onSaveRouteParams={handleSaveRouteParams}
-      mockAuthEnabled={mockAuthEnabled}
-      onToggleMockAuth={handleToggleMockAuth}
-      canAutoLogin={canAutoLogin}
-      onAutoLogin={handleAutoLogin}
-      sessionSyncVersion={sessionSyncVersion}
-      hasSavedSession={hasSavedSession}
-      onSessionSaved={() => setHasSavedSession(true)}
-      onClearSession={() => void clearSession()}
-      viewport={viewport}
-      onViewportChange={setViewport}
-      onBaseChange={(ref) => void selectBase(ref)}
-      onTargetChange={(ref) => void selectTarget(ref)}
-      onSwap={swapSelection}
-      onRetryStart={(ref) => void ensureStart(ref)}
-      onGoAnnotate={() => {
-        if (compareBaseRef && compareTargetRef) {
-          void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
-        }
-      }}
-      onOpenPrDraft={() => {
-        if (!compareBaseRef || !compareTargetRef) return;
-        const ann = useAnnotationStore.getState().annotation;
-        const matchingCacheKey =
-          ann && ann.baseRef === compareBaseRef && ann.targetRef === compareTargetRef
-            ? ann.cacheKey
-            : undefined;
-        openPrDraft({
-          baseRef: compareBaseRef,
-          targetRef: compareTargetRef,
-          ...(matchingCacheKey ? { annotationCacheKey: matchingCacheKey } : {}),
-        });
-      }}
-      onBackToTree={() => setMode('tree')}
-      onOpenLogs={() => setLogOpen(true)}
-    />
+    <Suspense
+      fallback={
+        <div className="flex-1 flex flex-col items-center justify-center gap-3">
+          <div className="bl-spinner" />
+          <span className="text-xs" style={{ color: 'var(--muted)' }}>
+            正在加载实时对比视图…
+          </span>
+        </div>
+      }
+    >
+      <LazyCompareStage
+        branches={repo.branches}
+        instances={instances}
+        baseRef={compareBaseRef}
+        targetRef={compareTargetRef}
+        compareSurface={compareSurface}
+        codeDiffMode={codeDiffMode}
+        changeSummary={changeSummary}
+        onCompareSurfaceChange={setCompareSurface}
+        onCodeDiffModeChange={setCodeDiffMode}
+        onOpenBackendDiff={openBackendDiff}
+        route={route}
+        onRouteChange={applyRoute}
+        compareTargets={compareTargets}
+        allRoutes={allRoutes}
+        routeParams={config?.repoConfig?.routeParams}
+        onSaveRouteParams={handleSaveRouteParams}
+        mockAuthEnabled={mockAuthEnabled}
+        onToggleMockAuth={handleToggleMockAuth}
+        canAutoLogin={canAutoLogin}
+        onAutoLogin={handleAutoLogin}
+        sessionSyncVersion={sessionSyncVersion}
+        hasSavedSession={hasSavedSession}
+        onSessionSaved={() => setHasSavedSession(true)}
+        onClearSession={() => void clearSession()}
+        viewport={viewport}
+        onViewportChange={setViewport}
+        onBaseChange={(ref) => void selectBase(ref)}
+        onTargetChange={(ref) => void selectTarget(ref)}
+        onSwap={swapSelection}
+        onRetryStart={(ref) => void ensureStart(ref)}
+        onGoAnnotate={() => {
+          if (compareBaseRef && compareTargetRef) {
+            void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
+          }
+        }}
+        onOpenPrDraft={() => {
+          if (!compareBaseRef || !compareTargetRef) return;
+          const ann = useAnnotationStore.getState().annotation;
+          const matchingCacheKey =
+            ann && ann.baseRef === compareBaseRef && ann.targetRef === compareTargetRef
+              ? ann.cacheKey
+              : undefined;
+          openPrDraft({
+            baseRef: compareBaseRef,
+            targetRef: compareTargetRef,
+            ...(matchingCacheKey ? { annotationCacheKey: matchingCacheKey } : {}),
+          });
+        }}
+        onBackToTree={() => setMode('tree')}
+        onOpenLogs={() => setLogOpen(true)}
+      />
+    </Suspense>
   );
 };
 

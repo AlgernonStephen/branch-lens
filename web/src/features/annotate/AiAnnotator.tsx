@@ -16,6 +16,7 @@ import type {
   PrDraftRequest,
 } from '../../types';
 import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
+import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
 import {
   AnnotateRouteBar,
   CollapsedRouteBarPill,
@@ -244,6 +245,27 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   }, [draggingSlider]);
 
   const effectiveMode: CanvasSubMode = holdingOriginal ? 'original' : subMode;
+  const baseBranchOptions = useMemo<LiquidSelectOption[]>(() => {
+    const list: LiquidSelectOption[] = [];
+    if (baseRef && !branches.some((b) => b.ref === baseRef)) {
+      list.push({ value: baseRef, label: `历史提交 ${baseRef.slice(0, 7)}` });
+    }
+    for (const b of branches) {
+      list.push({ value: b.ref, label: b.label });
+    }
+    return list;
+  }, [branches, baseRef]);
+
+  const targetBranchOptions = useMemo<LiquidSelectOption[]>(() => {
+    const list: LiquidSelectOption[] = [];
+    if (targetRef && !branches.some((b) => b.ref === targetRef)) {
+      list.push({ value: targetRef, label: `历史提交 ${targetRef.slice(0, 7)}` });
+    }
+    for (const b of branches) {
+      list.push({ value: b.ref, label: b.label });
+    }
+    return list;
+  }, [branches, targetRef]);
   const backendFilesCount = result
     ? Math.max(
         changeSummary?.backendFiles ?? 0,
@@ -275,45 +297,29 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
             ← 分支树
           </button>
           <span style={{ color: 'var(--hair-strong)' }}>|</span>
-          <select
+          <LiquidSelect
             value={baseRef || ''}
-            onChange={(e) => onBaseChange(e.target.value)}
-            aria-label="原版分支"
-            className="sheet-select text-[12.5px] font-medium py-0.5 max-w-[132px]"
-          >
-            <option value="" disabled>
-              原版
-            </option>
-            {baseRef && !branches.some((b) => b.ref === baseRef) && (
-              <option value={baseRef}>历史提交 {baseRef.slice(0, 7)}</option>
-            )}
-            {branches.map((b) => (
-              <option key={b.ref} value={b.ref}>
-                {b.label}
-              </option>
-            ))}
-          </select>
+            options={baseBranchOptions}
+            onChange={onBaseChange}
+            ariaLabel="原版分支"
+            placeholder="原版"
+            size="sm"
+            minMenuWidth={184}
+            className="text-[12.5px] font-medium max-w-[132px]"
+          />
           <span className="mono" style={{ color: 'var(--faint)' }}>
             →
           </span>
-          <select
+          <LiquidSelect
             value={targetRef || ''}
-            onChange={(e) => onTargetChange(e.target.value)}
-            aria-label="目标分支"
-            className="sheet-select text-[12.5px] font-medium py-0.5 max-w-[132px]"
-          >
-            <option value="" disabled>
-              目标版
-            </option>
-            {targetRef && !branches.some((b) => b.ref === targetRef) && (
-              <option value={targetRef}>历史提交 {targetRef.slice(0, 7)}</option>
-            )}
-            {branches.map((b) => (
-              <option key={b.ref} value={b.ref}>
-                {b.label}
-              </option>
-            ))}
-          </select>
+            options={targetBranchOptions}
+            onChange={onTargetChange}
+            ariaLabel="目标分支"
+            placeholder="目标版"
+            size="sm"
+            minMenuWidth={184}
+            className="text-[12.5px] font-medium max-w-[132px]"
+          />
 
           <button
             type="button"

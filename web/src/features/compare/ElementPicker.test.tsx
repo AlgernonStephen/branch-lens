@@ -759,8 +759,8 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
     });
     expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('');
     expect(useTaskStore.getState().composerDraft?.requireExplicitSourceRef).toBe(true);
-    const branchSelect = container.querySelector('select[aria-label="基准源分支"]') as HTMLSelectElement;
-    expect(branchSelect.value).toBe('');
+    const branchSelect = container.querySelector('[role="combobox"][aria-label="基准源分支"]') as HTMLButtonElement;
+    expect(branchSelect.getAttribute('data-value')).toBe('');
     expect(branchSelect.textContent).toContain('请选择源分支');
   });
 
@@ -1042,8 +1042,8 @@ describe('M3-BF 元素点选定位源码（CompareStage + PickedElementsTray + T
 
     expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('');
     expect(useTaskStore.getState().composerDraft?.requireExplicitSourceRef).toBe(true);
-    const branchSelect = container.querySelector('select[aria-label="基准源分支"]') as HTMLSelectElement;
-    expect(branchSelect.value).toBe('');
+    const branchSelect = container.querySelector('[role="combobox"][aria-label="基准源分支"]') as HTMLButtonElement;
+    expect(branchSelect.getAttribute('data-value')).toBe('');
     expect(branchSelect.textContent).toContain('请选择源分支');
   });
 

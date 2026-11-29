@@ -211,6 +211,9 @@ describe('REQ-029 红框批注界面重构：单行可收起路由栏 + 全幅�
     expect(routeBar.querySelector('input[aria-label="同步路由路径"]')).not.toBeNull();
 
     // 模拟 800px 窄宽（DSH 62% 分屏）
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+
     const toggle = container.querySelector(
       '[data-testid="annotate-changed-pages-toggle"]',
     ) as HTMLButtonElement;
@@ -219,23 +222,26 @@ describe('REQ-029 红框批注界面重构：单行可收起路由栏 + 全幅�
     expect(toggle.textContent).toContain('改动页面（8）');
     expect(toggle.textContent).toContain('管理后台');
 
-    vi.spyOn(routeBar, 'getBoundingClientRect').mockReturnValue(makeRect(0, 0, 800, 40));
-    vi.spyOn(toggle, 'getBoundingClientRect').mockReturnValue(makeRect(520, 6, 180, 28));
+    vi.spyOn(routeBar, 'getBoundingClientRect').mockReturnValue(makeRect(0, 64, 800, 40));
+    vi.spyOn(toggle, 'getBoundingClientRect').mockReturnValue(makeRect(520, 70, 180, 28));
 
-    // 点击展开全部 8 条改动页
+    // 点击展开全部 8 条改动页（Portal 固定锚定在触发按钮正下方 6px 且不溢出 800px 视口）
     await act(async () => {
       toggle.click();
     });
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
 
-    const popover = container.querySelector(
+    const popover = document.body.querySelector(
       '[data-testid="annotate-changed-pages-popover"]',
     ) as HTMLDivElement;
     expect(popover).not.toBeNull();
     const popLeft = parseFloat(popover.style.left);
+    const popTop = parseFloat(popover.style.top);
     const popWidth = parseFloat(popover.style.width);
-    expect(popLeft).toBeGreaterThanOrEqual(12);
-    expect(popLeft + popWidth).toBeLessThanOrEqual(800 - 12);
+    expect(popLeft).toBeGreaterThanOrEqual(10);
+    expect(popLeft + popWidth).toBeLessThanOrEqual(800 - 10);
+    expect(popTop).toBe(104); // bottom 98 + 6px gap
+    expect(popover.getAttribute('data-placement')).toBe('bottom');
 
     const options = Array.from(
       popover.querySelectorAll('[data-testid="annotate-changed-page-option"]'),
@@ -253,27 +259,29 @@ describe('REQ-029 红框批注界面重构：单行可收起路由栏 + 全幅�
       options[7].click();
     });
     expect(props.onRouteChange).toHaveBeenCalledWith('/settings/security');
-    expect(container.querySelector('[data-testid="annotate-changed-pages-popover"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="annotate-changed-pages-popover"]')).toBeNull();
 
     // 重新展开后按 Escape 关闭
     await act(async () => {
       toggle.click();
     });
-    expect(container.querySelector('[data-testid="annotate-changed-pages-popover"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="annotate-changed-pages-popover"]')).not.toBeNull();
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(container.querySelector('[data-testid="annotate-changed-pages-popover"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="annotate-changed-pages-popover"]')).toBeNull();
 
     // 再次展开后点击外部区域关闭
     await act(async () => {
       toggle.click();
     });
-    expect(container.querySelector('[data-testid="annotate-changed-pages-popover"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="annotate-changed-pages-popover"]')).not.toBeNull();
     await act(async () => {
       document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
-    expect(container.querySelector('[data-testid="annotate-changed-pages-popover"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="annotate-changed-pages-popover"]')).toBeNull();
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
 
     // 点击「收起」隐藏路由栏，写入 localStorage，并在 .bl-subbar 内显示展开胶囊
     const collapseBtn = container.querySelector(

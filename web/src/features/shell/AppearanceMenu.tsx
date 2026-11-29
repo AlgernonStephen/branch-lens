@@ -151,7 +151,7 @@ export const AppearanceMenu: React.FC = () => {
 
       {open && (
         <div
-          className="bl-popover absolute right-0 top-full mt-2 w-60 p-3.5 text-xs z-50"
+          className="bl-popover absolute right-0 top-full mt-1.5 w-60 max-w-[calc(100vw-24px)] p-3.5 text-xs z-50"
           role="menu"
           aria-label="外观与主题设置"
         >

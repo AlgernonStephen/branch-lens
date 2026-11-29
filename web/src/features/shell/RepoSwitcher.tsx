@@ -81,7 +81,7 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
       </button>
 
       {repoMenuOpen && (
-        <div className="bl-popover absolute left-0 top-10 w-[420px] max-w-[calc(100vw-32px)] p-4 z-50">
+        <div className="bl-popover absolute left-0 top-full mt-1.5 w-[420px] max-w-[calc(100vw-24px)] p-4 z-50">
           <div className="flex items-center justify-between gap-2 mb-3">
             <span className="caps">切换本地仓库</span>
             <div className="flex items-center gap-2">

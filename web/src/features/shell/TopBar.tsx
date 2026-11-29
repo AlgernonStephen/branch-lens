@@ -80,7 +80,7 @@ const CompactMoreMenu: React.FC<CompactMoreMenuProps> = ({
 
       {open && (
         <div
-          className="bl-popover absolute right-0 top-full mt-2 w-60 max-w-[calc(100vw-24px)] p-3.5 text-xs space-y-3 z-50"
+          className="bl-popover absolute right-0 top-full mt-1.5 w-60 max-w-[calc(100vw-24px)] p-3.5 text-xs space-y-3 z-50"
           role="menu"
           aria-label="更多工具与外观设置"
         >
