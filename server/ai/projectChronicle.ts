@@ -296,7 +296,7 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
         tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
             ...(granularity === 'commit' ? [] : [task.version])]),
         [...analyses].filter(([, analysis]) => targetShas.has(analysis.sha)).sort(([a], [b]) => a.localeCompare(b)), diffs,
-        ...(conversations ? [conversations.map(source => source.signature),
+        ...(conversations ? ['req-trunk-v2', conversations.map(source => source.signature),
             agentChronicles.map(({ chronicle }) => [chronicle.id, chronicle.createdAt, chronicle.updatedAt]),
             storedReports.map(report => report.id).sort()] : [])
     ])).digest('hex');

@@ -193,7 +193,10 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     const legacy = await f.commit('06:20', 'fix: REQ-001 历史导航');
     const legacy2 = await f.commit('06:40', 'test: REQ-001 旧测试');
     const dshSha = await f.commit('08:15', 'feat: REQ-040 实现 DSH 搜索', 'src/dsh.ts');
+    const dshForkSha = await f.commit('09:05', '试验 DSH 搜索方案', 'src/dsh-fork.ts');
+    const dshForkFollowUpSha = await f.commit('09:25', '调整 DSH 搜索试验', 'src/dsh-fork.ts');
     const codexSha = await f.commit('10:15', 'fix: 修正设置页', 'src/codex.ts');
+    const codexForkSha = await f.commit('10:24', '试验 Codex 设置方案', 'src/codex-fork.ts');
     const docSha = await f.commit('10:30', 'docs: 项目说明', 'docs/manual.md');
     await f.run('switch', '-qc', 'feat/report');
     const reportSha = await f.commit('10:31', 'feat: 外部分支交付', 'src/reported.ts');
@@ -207,14 +210,15 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
         dshEvent('assistant/message', 'DSH 搜索已交付', '08:20')
     ];
     await writeSession(f.dsh, 'repo/parent/session.v4.jsonl.zstd', zstdCompressSync(jsonl([
-        dshHeader('dsh-parent', f.repo), ...original,
+        dshHeader('dsh-parent', f.repo, { gitBranch: 'main' }), ...original,
         dshEvent('user/message', '父会话后续输入', '08:30', 'desktop'),
         dshEvent('assistant/message', '父会话后续回复', '08:31')
     ])));
     const child = await writeSession(f.dsh, 'worktree/child/session.jsonl', jsonl([
-        dshHeader('dsh-child', worktree, { parentSession: { id: 'dsh-parent' }, inheritedEventCount: original.length }),
+        dshHeader('dsh-child', worktree, { gitBranch: 'main', parentSession: { id: 'dsh-parent' }, inheritedEventCount: original.length }),
         ...original, dshEvent('user/message', '子会话追问', '09:00', 'web'),
-        dshEvent('assistant/message', '已记录子会话结论', '09:01')
+        dshEvent('assistant/message', '已记录子会话结论', '09:01'),
+        dshEvent('user/message', '子会话再次追问', '09:15', 'web')
     ]));
     await writeSession(f.dsh, 'other/ignore.jsonl', jsonl([
         dshHeader('unrelated', f.dir), dshEvent('user/message', '无关临时仓库', '09:01')
@@ -300,6 +304,7 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     assert.deepEqual([dsh.origin.conversationSource, dsh.evidence.commitShas, dsh.summary], ['dsh', [dshSha], 'DSH 搜索已交付']);
     assert.deepEqual(dsh.evidence.comparePair, { baseRef: legacy2, targetRef: dshSha });
     const dshChild = byPrompt('子会话追问');
+    const dshChildFollowUp = byPrompt('子会话再次追问');
     assert.equal(dshChild.requirementMeta?.parentSessionId, 'dsh-parent');
     assert.ok(result.edges.some(edge => edge.kind === 'fork' && edge.fromId === dsh.id && edge.toId === dshChild.id));
 
@@ -307,8 +312,10 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     assert.equal(codex.summary, 'Codex 最终结论');
     assert.equal(codex.origin.sourceChannel, 'codex-session');
     assert.ok(codex.evidence.commitShas.includes(codexSha));
-    assert.equal(byPrompt('只有索引保留的提问').requirementMeta?.sessionTitle, 'metadata-only 标题');
-    assert.ok(result.edges.some(edge => edge.kind === 'fork' && edge.fromId === codex.id && edge.toId === byPrompt('Codex 派生需求').id));
+    const chat = byPrompt('只有索引保留的提问');
+    assert.equal(chat.requirementMeta?.sessionTitle, 'metadata-only 标题');
+    const codexChild = byPrompt('Codex 派生需求');
+    assert.ok(result.edges.some(edge => edge.kind === 'fork' && edge.fromId === codex.id && edge.toId === codexChild.id));
     const taskTurn = byPrompt('BranchLens 搜索任务'), followUp = byPrompt('BranchLens 搜索追问');
     assert.deepEqual([taskTurn.origin.conversationSource, taskTurn.evidence.taskId, taskTurn.evidence.previewThumbnails, taskTurn.ref],
         ['codex', task.id, [thumbnail], 'bl/task-search']);
@@ -316,7 +323,9 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     assert.deepEqual([followUp.summary, followUp.evidence.commitShas], ['已修正追问', [task2]]);
     assert.ok(result.edges.some(edge => edge.kind === 'fork' && edge.fromId === taskTurn.id && edge.toId === followUp.id));
     assert.equal(byPrompt('独立的 BranchLens 任务').origin.conversationSource, 'branch-lens');
-    assert.equal(byPrompt('外部上报文档需求').origin.conversationSource, 'agent-report');
+    const mainReport = byPrompt('外部上报文档需求');
+    assert.equal(mainReport.origin.conversationSource, 'agent-report');
+    assert.deepEqual(mainReport.evidence.commitShas, [docSha]);
     const report = byPrompt('外部报告独立说明');
     assert.equal(report.origin.conversationSource, 'agent-report');
     assert.deepEqual(report.evidence.commitShas, [reportSha]);
@@ -326,8 +335,18 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
         .every(node => node.hasRecordedRequirement === true));
     assert.equal(inferred.hasRecordedRequirement, false);
 
+    for (const node of [dsh, codex, mainReport, inferred]) {
+        assert.deepEqual([node.ref, node.status], ['main', 'trunk'], node.requirementOrigin);
+    }
+    for (const [node, sha] of [[dshChild, dshForkSha], [dshChildFollowUp, dshForkFollowUpSha], [codexChild, codexForkSha]] as const) {
+        assert.deepEqual([node.ref, node.status, node.evidence.commitShas], ['main', 'merged', [sha]], node.requirementOrigin);
+    }
+    assert.deepEqual([report.ref, report.status], ['feat/report', 'active']);
+    assert.deepEqual([taskTurn.status, followUp.status], ['active', 'active']);
+    assert.deepEqual([chat.ref, chat.status, chat.requirementMeta?.linkedCommitCount], ['main', 'archived', 0]);
+
     await f.get('branch');
-    await appendFile(child, jsonl([dshEvent('user/message', '新增一轮 DSH 对话', '09:15')]));
+    await appendFile(child, jsonl([dshEvent('user/message', '新增一轮 DSH 对话', '09:35')]));
     const refreshed = await f.get('requirement');
     assert.equal(refreshed.cached, false);
     assert.notEqual(refreshed.fingerprint, result.fingerprint);
@@ -337,6 +356,32 @@ test('需求视图聚合 DSH、WAL 中的 Codex、任务与上报、早期 Git�
     const codexRefresh = await f.get('requirement');
     assert.equal(codexRefresh.cached, false);
     assert.ok(codexRefresh.nodes.some(node => node.requirementOrigin === '新增一轮 Codex 对话'));
+});
+
+test('需求视图仅将主干第一父链上的提交列入主干，保留工作区状态', async t => {
+    const f = await fixture(t);
+    await f.run('switch', '-qc', 'feat/merged');
+    const sideSha = await f.commit('06:10', '完成侧线功能', 'src/feature.ts');
+    await f.run('switch', '-q', 'main');
+    const mainSha = await f.commit('06:15', '调整主干配置', 'src/config.ts');
+    f.gitAt('06:20', 'merge', '--no-ff', '-qm', '合入功能', 'feat/merged');
+    await f.run('branch', '-d', 'feat/merged');
+    await saveAgentChronicle(f.repo, { source: 'http', entries: [
+        { ref: 'main', sha: sideSha, requirementOrigin: '已合入的侧线需求' }
+    ] });
+    await f.write('src/index.ts', 'export const count = 2;\n');
+    await writeSession(f.dsh, 'working/session.jsonl', jsonl([
+        dshHeader('working', f.repo, { gitBranch: '__working__' }),
+        dshEvent('user/message', '检查工作区修改', '08:00', 'human')
+    ]));
+
+    const { nodes } = await f.get('requirement');
+    const main = nodes.find(node => node.evidence.commitShas.includes(mainSha));
+    const side = nodes.find(node => node.requirementOrigin === '已合入的侧线需求');
+    const working = nodes.find(node => node.requirementOrigin === '检查工作区修改');
+    assert.deepEqual([main?.ref, main?.status], ['main', 'trunk']);
+    assert.deepEqual([side?.ref, side?.status, side?.evidence.commitShas], ['main', 'merged', [sideSha]]);
+    assert.deepEqual([working?.ref, working?.status], ['__working__', 'working']);
 });
 
 test('每个本机会话来源仅展开最近 24 个匹配会话，最终图谱最多 120 轮', async t => {

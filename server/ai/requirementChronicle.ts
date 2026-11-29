@@ -39,6 +39,7 @@ interface Turn extends Omit<ConversationTurn, 'sessionId'> {
 interface HistoryCommit extends ChronicleCommit {
     refs: string[];
     mergeUnit?: string;
+    onTrunk?: boolean;
 }
 
 function localTurns(source: 'dsh' | 'codex', turns: ConversationTurn[]): Turn[] {
@@ -185,6 +186,7 @@ async function history(repo: string, baseRef: string, baseSha: string, headSha: 
     const bySha = new Map(commits.map(commit => [commit.sha, commit]));
     const trunk: HistoryCommit[] = [];
     for (let commit = bySha.get(baseSha); commit; commit = bySha.get(commit.parents[0])) {
+        commit.onTrunk = true;
         trunk.push(commit);
         if (!commit.refs.includes(baseRef)) commit.refs = [...commit.refs, baseRef];
     }
@@ -289,12 +291,12 @@ function comparePair(commits: HistoryCommit[]) {
     }
 }
 
-function linkTurns(turns: Turn[]) {
+const isCrossSessionFork = (turn: Turn) => !!turn.parentSessionId && turn.parentSessionId !== turn.sessionId;
+
+function linkTurns(turns: Turn[], forkedSessions: Set<string>) {
     const edges: ChronicleEdge[] = [];
     const byId = new Map(turns.map(turn => [turn.id, turn]));
     const sameSession = new Map<string, Turn[]>();
-    const forkedSessions = new Set(turns.filter(turn => turn.sessionId && turn.parentSessionId &&
-        turn.sessionId !== turn.parentSessionId).map(turn => `${turn.source}:${turn.sessionId}`));
     for (const turn of turns) {
         if (!turn.sessionId) continue;
         const key = `${turn.source}:${turn.sessionId}`;
@@ -348,6 +350,8 @@ export async function buildRequirementChronicle(input: {
     const covered = new Set(realShas);
     const uncovered = reported.filter(report => !report.explicitShas?.length || !report.explicitShas.every(sha =>
         covered.has(sha.toLowerCase()) || (sha.length < 64 && realShas.some(full => shaPrefix(full, sha)))));
+    const forkedSessions = new Set(real.filter(turn => turn.sessionId && isCrossSessionFork(turn))
+        .map(turn => `${turn.source}:${turn.sessionId}`));
     const turns = [...real, ...uncovered].sort(chronological).slice(-nodeLimit);
     const inferred = inferGitTurns(commits, assigned, baseRef).sort(chronological);
     turns.push(...inferred.slice(Math.max(0, inferred.length - (nodeLimit - turns.length))));
@@ -369,6 +373,9 @@ export async function buildRequirementChronicle(input: {
         const items = [...turn.commits].reverse();
         const compare = comparePair(turn.commits) ?? working?.comparePair;
         const shas = items.map(commit => commit.sha);
+        const onTrunk = ref === baseRef && (!anchor || anchor.status === 'trunk') &&
+            !forkedSessions.has(`${turn.source}:${turn.sessionId}`) && !isCrossSessionFork(turn) &&
+            shas.length > 0 && turn.commits.some(commit => commit.onTrunk);
         const head = compare?.targetRef === '__working__' ? anchor?.sha : compare?.targetRef ?? shas[0];
         const files = unique([...turn.commits.flatMap(commit => filesByCommit.get(commit.sha)!), ...working?.changedFiles ?? []]);
         const summary = turn.outcomeSummary || excerpt(items[0]?.subject, 500);
@@ -379,7 +386,7 @@ export async function buildRequirementChronicle(input: {
             ...(inferredSubject && inferredSubject !== title ? { rawTitle: inferredSubject } : {}),
             parentRef: anchor?.parentRef ?? baseRef, mergedIntoRef: anchor?.mergedIntoRef,
             sha: head ?? '', shortSha: (head ?? '').replace(/^working-/, '').slice(0, 7), mergeBaseSha: compare?.baseRef ?? '',
-            status: anchor?.status ?? (shas.length ? 'merged' : 'archived'), timestamp: turn.timestamp,
+            status: onTrunk ? 'trunk' : anchor?.status ?? (shas.length ? 'merged' : 'archived'), timestamp: turn.timestamp,
             requirementOrigin: turn.userPrompt, summary: summary || '尚未记录改进结论',
             improvements: items.slice(0, 5).map(commit => excerpt(commit.subject, 240)),
             impactCategory: chronicleImpact(files),
@@ -399,5 +406,5 @@ export async function buildRequirementChronicle(input: {
             }
         };
     });
-    return { nodes, edges: linkTurns(turns), phases: [...phases.values()] };
+    return { nodes, edges: linkTurns(turns, forkedSessions), phases: [...phases.values()] };
 }
