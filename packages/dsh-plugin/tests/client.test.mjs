@@ -311,6 +311,21 @@ test('浏览器脚本和包清单符合 DSH 客户端加载协议', t => {
     assert.ok(window.document.querySelector('.bl-dsh-overlay').hidden);
 });
 
+test('极简单键和内凹分段按钮都显示双路径棱镜折枝标志', t => {
+    for (const style of ['compact-badge', 'recessed-segmented']) {
+        const { entry, window, context } = browser(t, style);
+        entry.factory().apply(context);
+        const { workbench } = branchView(window.document);
+        const logo = workbench.querySelector('svg.bl-dsh-branch-svg');
+        assert.ok(logo);
+        assert.equal(logo.getAttribute('viewBox'), '0 0 64 64');
+        assert.equal(logo.querySelectorAll('path').length, 2);
+        assert.equal(logo.querySelector('path.bl-dsh-logo-trunk').getAttribute('d'), 'M7 57V24L24 7H38V21L21 38V57H7Z');
+        assert.equal(logo.querySelector('path.bl-dsh-logo-branch').getAttribute('d'), 'M26 48V38L57 7V31L40 48H26Z');
+        assert.equal(workbench.querySelector('svg circle'), null);
+    }
+});
+
 test('按平台动态显示快捷键提示文案，并为内凹白键补齐 title 提示', t => {
     assert.equal(formatShortcutHint({ platform: 'MacIntel', userAgent: '' }), '⌥⇧B');
     assert.equal(formatShortcutHint({ platform: 'Win32', userAgent: 'Mozilla/5.0 (darwin)' }), 'Alt+Shift+B');

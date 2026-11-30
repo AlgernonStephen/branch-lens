@@ -59,38 +59,51 @@ function renderPng(size, colorAt) {
     ]);
 }
 
-const faces = [
-    { points: [[0.50, 0.165], [0.80, 0.435], [0.65, 0.48], [0.50, 0.335]], color: [135, 249, 223] },
-    { points: [[0.80, 0.435], [0.64, 0.61], [0.54, 0.51], [0.65, 0.48]], color: [51, 194, 171] },
-    { points: [[0.50, 0.165], [0.20, 0.435], [0.35, 0.48], [0.50, 0.335]], color: [239, 255, 250] },
-    { points: [[0.20, 0.435], [0.50, 0.835], [0.50, 0.635], [0.35, 0.48]], color: [164, 216, 233] },
-    { points: [[0.50, 0.835], [0.80, 0.685], [0.71, 0.595], [0.50, 0.635]], color: [79, 124, 191] }
+const trunkColor = [18, 23, 34];
+const prismPolygons = [
+    { points: [[7, 57], [7, 24], [21, 38], [21, 57]], color: trunkColor },
+    { points: [[7, 24], [24, 7], [38, 7], [38, 21], [21, 38]], color: trunkColor },
+    { points: [[26, 48], [26, 38], [57, 7], [57, 31], [40, 48]], color: [0, 113, 227] }
 ];
 
-function prismColor(x, y) {
-    for (const { points, color } of faces) {
+function prismColor(x, y, inset) {
+    const scale = 64 / (1 - 2 * inset);
+    const prismX = (x - inset) * scale;
+    const prismY = (y - inset) * scale;
+    for (const { points, color } of prismPolygons) {
         let positive = false, negative = false;
         for (let i = 0; i < points.length; i++) {
             const [ax, ay] = points[i];
             const [bx, by] = points[(i + 1) % points.length];
-            const cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+            const cross = (bx - ax) * (prismY - ay) - (by - ay) * (prismX - ax);
             positive ||= cross > 0;
             negative ||= cross < 0;
+            if (positive && negative) break;
         }
         if (!positive || !negative) return color;
     }
     return null;
 }
 
+const appIconSize = 1024;
+const tileHalfExtent = 0.402;
+const tileRadius = 0.181;
+const tileInnerHalfSide = tileHalfExtent - tileRadius;
+const tileBorder = [216, 226, 240];
+
 function appColor(x, y) {
-    const corner = Math.hypot(Math.max(Math.abs(x - 0.5) - 0.25, 0), Math.max(Math.abs(y - 0.5) - 0.25, 0));
-    if (corner > 0.219) return null;
-    if (corner > 0.211) return [43, 66, 86];
-    return prismColor(x, y) ?? [15 + 9 * (1 - y), 28 + 17 * (1 - y), 47 + 20 * (1 - y)];
+    const corner = Math.hypot(
+        Math.max(Math.abs(x - 0.5) - tileInnerHalfSide, 0),
+        Math.max(Math.abs(y - 0.5) - tileInnerHalfSide, 0)
+    );
+    if (corner > tileRadius) return null;
+    if (corner > tileRadius - 1.5 / appIconSize) return tileBorder;
+    const gradient = (y - (0.5 - tileHalfExtent)) / (2 * tileHalfExtent);
+    return prismColor(x, y, 0.22) ?? [255 - 15 * gradient, 255 - 10 * gradient, 255 - 3 * gradient];
 }
 
 const fullIcon = path.join(output, 'icon.png');
-writeFileSync(fullIcon, renderPng(1024, appColor));
+writeFileSync(fullIcon, renderPng(appIconSize, appColor));
 
 const sizes = [16, 32, 48, 64, 128, 256];
 const icoHeader = Buffer.alloc(6 + 16 * sizes.length);
@@ -111,7 +124,7 @@ const images = sizes.map((size, index) => {
 writeFileSync(path.join(output, 'icon.ico'), Buffer.concat([icoHeader, ...images]));
 
 const black = [0, 0, 0];
-const trayColor = (x, y) => prismColor(x, y) ? black : null;
+const trayColor = (x, y) => prismColor(x, y, 0.04) ? black : null;
 writeFileSync(path.join(output, 'trayTemplate.png'), renderPng(18, trayColor));
 writeFileSync(path.join(output, 'trayTemplate@2x.png'), renderPng(36, trayColor));
 
