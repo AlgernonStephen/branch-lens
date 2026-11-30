@@ -386,6 +386,7 @@ export interface DoctorResponse {
   version?: string;
   cwd?: string;
   cwdIsGitRepo?: boolean;
+  cwdHasGitCommits?: boolean;
   cwdRepoPath?: string | null;
   activeRepoPath?: string | null;
 }

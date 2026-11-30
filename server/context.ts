@@ -468,7 +468,9 @@ export function createAppContext(options: AppContextOptions): AppContext {
     }
 
     const selectRepo = (root: string) => switchWorkspace(async () => {
-        if (!(await gitWorkspace(root)).hasGitCommits) throw new HttpError(400, '指定仓库尚无 Git 提交，请通过 DSH 工作区打开');
+        if (!(await gitWorkspace(root)).hasGitCommits) {
+            throw new HttpError(400, '该 Git 仓库刚初始化、尚无首次提交，暂时读不到分支。请先在该目录执行 git add . && git commit -m "init" 创建第一条提交后再打开。');
+        }
         await stopPreviews();
         await store.select(root);
         dshWorkspace = undefined;

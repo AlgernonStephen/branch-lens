@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
+import { git } from '../git/tree.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, DoctorResponse, ProjectChronicle, RepoTreeResponse, StoredAgentChronicle } from '../types.js';
 import { API_LEVEL, APP_VERSION } from '../version.js';
@@ -161,6 +162,47 @@ test('选择非 Git 路径返回中文错误并保留当前项目', async t => {
         assert.deepEqual([res.status, await res.json()], [400, { error: '指定路径不是有效的 Git 仓库' }]);
     }
     assert.equal((await store.read()).activeRepoPath, repo);
+});
+
+test('Doctor 和仓库选择随首次 Git 提交从提示转为可用', async t => {
+    const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'branch-lens-empty-repo-')));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    testEnv(t, 'BRANCH_LENS_HOME', path.join(dir, 'home'));
+    const repo = path.join(dir, 'repo');
+    await mkdir(repo);
+    await git(repo, 'init', '-qb', 'main');
+    const { app, taskRunner } = createApp({ serverPort: 14950, cwd: repo });
+    await taskRunner.ensureRecovered();
+    const doctor = async () => {
+        const response = await app.request('/api/doctor');
+        assert.equal(response.status, 200);
+        return await response.json() as DoctorResponse;
+    };
+    const select = () => app.request('/api/repo/select', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repoPath: repo })
+    });
+
+    const empty = await doctor();
+    assert.equal(empty.cwdIsGitRepo, true);
+    assert.equal(empty.cwdHasGitCommits, false);
+    assert.equal(empty.checks.find(check => check.id === 'repo')?.status, 'warn');
+    const rejected = await select();
+    assert.equal(rejected.status, 400);
+    const { error } = await rejected.json() as { error: string };
+    assert.match(error, /刚初始化.*首次提交.*读不到分支.*git add \. && git commit -m "init"/);
+    assert.doesNotMatch(error, /请通过 DSH 工作区打开/);
+
+    await writeFile(path.join(repo, 'README.md'), '# 测试仓库\n');
+    await git(repo, 'add', '.');
+    await git(repo, '-c', 'user.name=冒烟测试', '-c', 'user.email=smoke@example.com', 'commit', '-qm', 'init', '--no-gpg-sign');
+    const initialized = await doctor();
+    assert.equal(initialized.cwdHasGitCommits, true);
+    assert.equal(initialized.checks.find(check => check.id === 'repo')?.status, 'ok');
+    const selected = await select();
+    assert.equal(selected.status, 200);
+    const tree = await selected.json() as RepoTreeResponse;
+    assert.equal(tree.repoPath, repo);
+    assert.equal(tree.currentBranch, 'main');
 });
 
 test('配置接口完整遮蔽不超过八个字符的 API Key', async t => {

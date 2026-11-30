@@ -54,6 +54,7 @@ test('环境自检报告七项正常检查，并采用当前仓库的包管理�
     const report = await buildDoctorReport(ctx, {
         platform: 'linux', nodeVersion: '20.0.0', chrome: async () => '/usr/bin/chromium',
         gitRoot: async cwd => cwd,
+        gitHasCommits: async () => true,
         commandVersion: async command => {
             discovered.push(command);
             return command === 'git' ? 'git version 2.50.0' : '10.1.0';
@@ -64,10 +65,53 @@ test('环境自检报告七项正常检查，并采用当前仓库的包管理�
     assert.equal(report.version, APP_VERSION);
     assert.equal(report.cwdRepoPath, ctx.cwd);
     assert.equal(report.cwdIsGitRepo, true);
+    assert.equal(report.cwdHasGitCommits, true);
     assert.equal(report.activeRepoPath, selected);
     assert.deepEqual(report.checks.map(check => check.id), ['node', 'git', 'packageManager', 'chrome', 'codex', 'ai', 'repo']);
     assert.ok(report.checks.every(check => check.status === 'ok'));
     assert.match(report.checks[2].detail, /pnpm 10\.1\.0/);
+    assert.equal(report.checks.find(check => check.id === 'repo')?.detail, `当前仓库为 ${selected}`);
+});
+
+test('环境自检区分已有提交和刚初始化的启动仓库', async t => {
+    const ctx = await fixture(t);
+    const root = ctx.cwd;
+    const cwd = path.join(root, 'src');
+    await mkdir(cwd);
+    const probes: DoctorProbes = {
+        chrome: async () => null,
+        commandVersion: async () => 'version',
+        gitRoot: async dir => dir === cwd ? root : null
+    };
+    const doctor = async (hasCommits: boolean) => {
+        const report = await buildDoctorReport({ ...ctx, cwd }, {
+            ...probes,
+            gitHasCommits: async gitRoot => {
+                assert.equal(gitRoot, root);
+                return hasCommits;
+            }
+        });
+        assert.equal(report.cwdIsGitRepo, true);
+        assert.equal(report.cwdHasGitCommits, hasCommits);
+        return report.checks.find(check => check.id === 'repo')!;
+    };
+
+    assert.deepEqual(await doctor(true), {
+        id: 'repo', status: 'ok', detail: `启动目录位于 Git 仓库 ${root}`
+    });
+    const empty = await doctor(false);
+    assert.equal(empty.status, 'warn');
+    assert.match(empty.detail, /刚初始化 Git.*还没有第一条提交.*git add \. && git commit -m "init".*读取分支/);
+    assert.equal(empty.fixCommand, 'git add . && git commit -m "init"');
+
+    await ctx.store.select(path.join(root, '失效的仓库'));
+    const withCommits = await doctor(true);
+    assert.equal(withCommits.status, 'warn');
+    assert.ok(withCommits.detail.includes(`可选用 ${root}`));
+    const withoutCommits = await doctor(false);
+    assert.equal(withoutCommits.status, 'warn');
+    assert.match(withoutCommits.detail, /启动目录.*尚无提交/);
+    assert.doesNotMatch(withoutCommits.detail, /可选用/);
 });
 
 test('隔离可选能力缺失并提示 Node、包管理器和仓库的修复方法', async t => {
@@ -75,11 +119,14 @@ test('隔离可选能力缺失并提示 Node、包管理器和仓库的修复方
     await ctx.store.update({ ai: { provider: 'none', apiKey: '' } });
     const probes: DoctorProbes = {
         platform: 'darwin', nodeVersion: '18.19.0', chrome: async () => null,
-        gitRoot: async () => null, commandVersion: async cmd => cmd === 'git' ? 'git version 2.50.0' : null
+        gitRoot: async () => null,
+        gitHasCommits: async () => assert.fail('启动目录不是 Git 仓库，无需探测提交'),
+        commandVersion: async cmd => cmd === 'git' ? 'git version 2.50.0' : null
     };
     const report = await buildDoctorReport(ctx, probes);
     const checks = Object.fromEntries(report.checks.map(check => [check.id, check]));
     assert.equal(report.cwdIsGitRepo, false);
+    assert.equal(report.cwdHasGitCommits, false);
     assert.equal(report.cwdRepoPath, null);
     assert.equal(report.activeRepoPath, null);
     assert.equal(checks.node.status, 'missing');

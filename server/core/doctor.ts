@@ -15,6 +15,7 @@ export interface DoctorProbes {
     nodeVersion?: string;
     commandVersion?: (command: 'git' | PackageManager) => Promise<string | null>;
     gitRoot?: (cwd: string) => Promise<string | null>;
+    gitHasCommits?: (repoRoot: string) => Promise<boolean>;
     chrome?: () => Promise<string | null>;
 }
 
@@ -46,6 +47,17 @@ export async function buildDoctorReport(
             throw error;
         }
     });
+    const gitHasCommits = probes.gitHasCommits ?? (async repoRoot => {
+        try {
+            await git(repoRoot, 'rev-parse', '--verify', 'HEAD');
+            return true;
+        }
+        catch (error) {
+            const { code } = error as { code?: number | string };
+            if (code === 128 || code === 'ENOENT' || code === 'ENOTDIR') return false;
+            throw error;
+        }
+    });
     const { cwd, store } = ctx;
     const { activeRepoPath } = await store.read();
     const configuredChrome = process.env.BRANCH_LENS_CHROME_PATH;
@@ -58,6 +70,7 @@ export async function buildDoctorReport(
     const [cwdRepoPath, activeGitRoot] = gitVersion
         ? await Promise.all([gitRoot(cwd), activeRepoPath === cwd || !activeRepoPath ? null : gitRoot(activeRepoPath)])
         : [null, null];
+    const cwdHasGitCommits = cwdRepoPath ? await gitHasCommits(cwdRepoPath) : false;
     const activeRepoValid = !!(activeRepoPath === cwd ? cwdRepoPath : activeGitRoot);
     const { manager } = await readPackageManagerLock((activeRepoValid && activeRepoPath) || cwdRepoPath || cwd);
     const managerVersion = await commandVersion(manager);
@@ -66,6 +79,25 @@ export async function buildDoctorReport(
     const invalidChrome = !!configuredChrome && configuredChrome !== chrome;
     const chromeDetail = chrome ? `已找到浏览器，路径为 ${chrome}`
         : '未找到 Chrome 或 Chromium。代码差异、AI 总结、开发历程和双预览仍可使用。截图与视觉批注需要安装 Chrome 或 Chromium，也可设置 BRANCH_LENS_CHROME_PATH。';
+    let repoCheck: DoctorCheck;
+    if (activeRepoValid) {
+        repoCheck = { id: 'repo', status: 'ok', detail: `当前仓库为 ${activeRepoPath}` };
+    } else if (activeRepoPath) {
+        let detail = '当前选中的路径不是可用的 Git 仓库，请重新选择。';
+        if (cwdRepoPath) {
+            detail += cwdHasGitCommits ? `可选用 ${cwdRepoPath}` : `启动目录 ${cwdRepoPath} 尚无提交。`;
+        }
+        repoCheck = { id: 'repo', status: 'warn', detail };
+    } else if (cwdRepoPath && cwdHasGitCommits) {
+        repoCheck = { id: 'repo', status: 'ok', detail: `启动目录位于 Git 仓库 ${cwdRepoPath}` };
+    } else if (cwdRepoPath) {
+        const fixCommand = 'git add . && git commit -m "init"';
+        repoCheck = { id: 'repo', status: 'warn', fixCommand,
+            detail: `启动目录 ${cwdRepoPath} 刚初始化 Git，还没有第一条提交。请先在该目录执行 ${fixCommand} 创建首次提交，然后就能读取分支。` };
+    } else {
+        repoCheck = { id: 'repo', status: 'warn',
+            detail: '当前未选择 Git 仓库。请在界面中选择仓库，或进入 Git 仓库后运行 branch-lens。' };
+    }
     const checks: DoctorCheck[] = [
         { id: 'node', status: nodeSupported ? 'ok' : 'missing',
             detail: nodeSupported ? `Node.js ${nodeVersion}` : `当前 Node.js 为 ${nodeVersion}，请升级到 Node.js 20 或更新版本。`,
@@ -90,11 +122,7 @@ export async function buildDoctorReport(
         { id: 'ai', status: aiReady ? 'ok' : 'warn',
             detail: aiReady ? `AI 已配置，当前服务为 ${ai.provider}。`
                 : '未配置可用的 AI。可使用静态图谱，或在设置中配置 API Key 或可用的 Codex。' },
-        { id: 'repo', status: activeRepoValid || (!activeRepoPath && cwdRepoPath) ? 'ok' : 'warn',
-            detail: activeRepoValid ? `当前仓库为 ${activeRepoPath}` : activeRepoPath
-                ? `当前选中的路径不是可用的 Git 仓库，请重新选择。${cwdRepoPath ? '可选用 ' + cwdRepoPath : ''}`
-                : cwdRepoPath ? `启动目录位于 Git 仓库 ${cwdRepoPath}`
-                    : '当前未选择 Git 仓库。请在界面中选择仓库，或进入 Git 仓库后运行 branch-lens。' }
+        repoCheck
     ];
-    return { checks, platform, version: APP_VERSION, cwd, cwdIsGitRepo: !!cwdRepoPath, cwdRepoPath, activeRepoPath };
+    return { checks, platform, version: APP_VERSION, cwd, cwdIsGitRepo: !!cwdRepoPath, cwdHasGitCommits, cwdRepoPath, activeRepoPath };
 }
