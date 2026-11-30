@@ -139,11 +139,7 @@ describe('R2 domain stores & SSE dispatch', () => {
       loadingTasks: false,
       loadingEvents: {},
     });
-    useSnapshotStore.setState({
-      batchSnapshotting: false,
-      snapshottingRef: null,
-      snapshotProgress: '',
-    });
+    useSnapshotStore.getState().resetSnapshotState();
     useAnalysisStore.setState({
       batchAnalyzing: false,
       analyzingRefs: {},
@@ -218,7 +214,13 @@ describe('R2 domain stores & SSE dispatch', () => {
       return cfg;
     });
 
-    useSnapshotStore.setState({ batchSnapshotting: true, snapshotProgress: 'working' });
+    useSnapshotStore.setState({
+      showThumbs: true,
+      batchSnapshotting: true,
+      snapshottingRef: 'feat-x',
+      snapshotProgress: 'working',
+      thumbnailVersions: { 'feat-x': 2 },
+    });
     useAnalysisStore.setState({
       batchAnalyzing: true,
       analyzingRefs: { 'feat-x': true },
@@ -248,7 +250,10 @@ describe('R2 domain stores & SSE dispatch', () => {
     expect(order).toEqual(['selectRepo', 'getConfig']);
     expect(useUiStore.getState().globalError).toBeNull();
     expect(useUiStore.getState().mode).toBe('tree');
+    expect(useSnapshotStore.getState().showThumbs).toBe(false);
     expect(useSnapshotStore.getState().batchSnapshotting).toBe(false);
+    expect(useSnapshotStore.getState().snapshottingRef).toBeNull();
+    expect(useSnapshotStore.getState().thumbnailVersions).toEqual({});
     expect(useAnalysisStore.getState().analyzingRefs).toEqual({});
     expect(useCompareStore.getState().compareBaseRef).toBe('main');
     expect(useCompareStore.getState().compareTargetRef).toBeNull();
@@ -974,7 +979,13 @@ describe('R2 domain stores & SSE dispatch', () => {
     };
     useRepoStore.setState({ repo: existingTree });
     useTaskStore.setState({ tasks: [existingTask], selectedTaskId: 'task-qa-001' });
-    useSnapshotStore.setState({ batchSnapshotting: true, snapshotProgress: 'working' });
+    useSnapshotStore.setState({
+      showThumbs: true,
+      batchSnapshotting: true,
+      snapshottingRef: 'feat-x',
+      snapshotProgress: 'working',
+      thumbnailVersions: { 'feat-x': 2 },
+    });
     useAnalysisStore.setState({
       batchAnalyzing: true,
       analyzingRefs: { main: true },
@@ -993,5 +1004,66 @@ describe('R2 domain stores & SSE dispatch', () => {
     expect(useSnapshotStore.getState().batchSnapshotting).toBe(true);
     expect(useAnalysisStore.getState().batchAnalyzing).toBe(true);
     expect(useAnalysisStore.getState().analyzingRefs).toEqual({ main: true });
+  });
+
+  it('REQ-039: snapshotStore 默认 showThumbs=false、batchSnapshot 一次性抓取全部节点并防重入、finally 清空 snapshottingRef 且防旧定时器误清进度', async () => {
+    vi.useFakeTimers();
+    try {
+      expect(useSnapshotStore.getState().showThumbs).toBe(false);
+      expect(useSnapshotStore.getState().thumbnailVersions).toEqual({});
+
+      // 空仓库 / 0 分支时不发起请求
+      const batchSpy = vi.spyOn(api, 'batchSnapshots');
+      useRepoStore.setState({ repo: makeTree([]) });
+      await useSnapshotStore.getState().batchSnapshot();
+      expect(batchSpy).not.toHaveBeenCalled();
+
+      // 全量节点（含 __working__、main、功能分支）一次传入 refs，且并发调用被防重入守卫拦截
+      const tree = makeTree([
+        makeBranch({ ref: '__working__', label: '当前工作区', isWorkingTree: true, isBase: false }),
+        makeBranch({ ref: 'main', isBase: true }),
+        makeBranch({ ref: 'feat/ui', isBase: false }),
+      ]);
+      useRepoStore.setState({ repo: tree });
+      const loadTreeSpy = vi.spyOn(useRepoStore.getState(), 'loadRepoTree').mockResolvedValue(undefined);
+
+      let resolveFirst!: (items: []) => void;
+      batchSpy.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      );
+
+      const firstRun = useSnapshotStore.getState().batchSnapshot();
+      expect(useSnapshotStore.getState().batchSnapshotting).toBe(true);
+
+      // 模拟 SSE 更新当前正在抓的分支
+      useSnapshotStore.getState().setSnapshottingRef('feat/ui');
+
+      // 并发二次调用立即返回，不重复发请求
+      await useSnapshotStore.getState().batchSnapshot();
+      expect(batchSpy).toHaveBeenCalledTimes(1);
+      expect(batchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refs: ['__working__', 'main', 'feat/ui'],
+        }),
+      );
+
+      resolveFirst([]);
+      await firstRun;
+
+      expect(loadTreeSpy).toHaveBeenCalledTimes(1);
+      expect(useSnapshotStore.getState().batchSnapshotting).toBe(false);
+      expect(useSnapshotStore.getState().snapshottingRef).toBeNull();
+
+      // resetSnapshotState 会清理上一批挂起的 3000ms 清空定时器，防止误清下一批进度
+      useSnapshotStore.getState().resetSnapshotState();
+      useSnapshotStore.getState().setSnapshotProgress('新一轮抓取进度');
+      vi.advanceTimersByTime(3500);
+      expect(useSnapshotStore.getState().snapshotProgress).toBe('新一轮抓取进度');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

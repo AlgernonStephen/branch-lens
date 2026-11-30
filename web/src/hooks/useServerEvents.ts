@@ -32,14 +32,24 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
     const { message } = ev.data as { message?: string };
     if (message) useAnnotationStore.getState().setAnnotateProgress(message);
   } else if (ev.type === 'snapshot:update' && ev.data && typeof ev.data === 'object') {
-    const { ref, thumbnailUrl, message } = ev.data as {
+    const { ref, status, thumbnailUrl, message } = ev.data as {
       ref?: string;
+      status?: 'ok' | 'error';
       thumbnailUrl?: string;
       message?: string;
     };
-    if (message) useSnapshotStore.getState().setSnapshotProgress(message);
-    if (ref && thumbnailUrl) {
-      useRepoStore.getState().updateBranchThumbnail(ref, thumbnailUrl);
+    const snapshotStore = useSnapshotStore.getState();
+    if (message) snapshotStore.setSnapshotProgress(message);
+    if (status === 'ok' || status === 'error' || Boolean(thumbnailUrl)) {
+      if (ref && snapshotStore.snapshottingRef === ref) {
+        snapshotStore.setSnapshottingRef(null);
+      }
+      if (ref && thumbnailUrl) {
+        useRepoStore.getState().updateBranchThumbnail(ref, thumbnailUrl);
+        snapshotStore.bumpThumbnailVersion(ref);
+      }
+    } else if (ref) {
+      snapshotStore.setSnapshottingRef(ref);
     }
   } else if (ev.type === 'analysis:update' && ev.data && typeof ev.data === 'object') {
     const { ref, status, analysis, message } = ev.data as {

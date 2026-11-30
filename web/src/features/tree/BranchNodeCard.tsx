@@ -17,6 +17,7 @@ export interface BranchNodeCardProps {
   isA: boolean;
   isB: boolean;
   showThumbs: boolean;
+  thumbnailVersion?: number;
   chromeMissing?: boolean;
   isSnapshotting: boolean;
   batchSnapshotting: boolean;
@@ -49,6 +50,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   isA,
   isB,
   showThumbs,
+  thumbnailVersion = 0,
   chromeMissing = false,
   isSnapshotting,
   batchSnapshotting,
@@ -367,17 +369,52 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             }}
           >
             <img
-              src={resolveApiUrl(branch.thumbnailUrl)}
+              src={(() => {
+                const resolved = resolveApiUrl(branch.thumbnailUrl);
+                if (thumbnailVersion <= 0) return resolved;
+                return `${resolved}${resolved.includes('?') ? '&' : '?'}v=${thumbnailVersion}`;
+              })()}
               alt={branch.label}
               className="w-full h-full object-cover object-top block transition-transform duration-500 group-hover:scale-[1.03]"
             />
+            {isSnapshotting && (
+              <div
+                data-testid="thumb-updating-overlay"
+                className="absolute inset-0 flex items-center justify-center px-3"
+                style={{
+                  background: 'rgba(15, 23, 42, 0.36)',
+                  backdropFilter: 'blur(3px)',
+                  WebkitBackdropFilter: 'blur(3px)',
+                }}
+              >
+                <span
+                  className="inline-flex items-center gap-2 px-3 py-1.5 text-[11.5px] font-medium mono"
+                  style={{
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    border: '1px solid var(--hair-strong)',
+                    borderRadius: isGlass ? '999px' : '0px',
+                  }}
+                >
+                  <span
+                    className="bl-spinner"
+                    style={{ width: 13, height: 13, borderWidth: 1.5 }}
+                    aria-hidden="true"
+                  />
+                  <span>正在更新快照…</span>
+                </span>
+              </div>
+            )}
           </button>
         ) : !isPureBackend && !chromeMissing ? (
           <button
             type="button"
             disabled={batchSnapshotting || isSnapshotting}
             onClick={() => onSnapshotSingle(branch.ref)}
-            className="mt-3 w-full aspect-[16/10] flex flex-col items-center justify-center gap-2 text-center px-3 relative z-10 cursor-pointer disabled:opacity-60"
+            data-thumb-state={
+              isSnapshotting ? 'capturing' : batchSnapshotting ? 'queued' : 'idle'
+            }
+            className="mt-3 w-full aspect-[16/10] flex flex-col items-center justify-center gap-2 text-center px-3 relative z-10 cursor-pointer disabled:cursor-default"
             style={{
               border: '1px dashed var(--hair-strong)',
               background: 'var(--surface)',
@@ -391,6 +428,10 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
                   正在抓取此分支快照…
                 </span>
               </>
+            ) : batchSnapshotting ? (
+              <span className="text-[12px] mono" style={{ color: 'var(--muted)' }}>
+                排队抓取中…
+              </span>
             ) : (
               <>
                 <span className="text-[12px]" style={{ color: 'var(--faint)' }}>

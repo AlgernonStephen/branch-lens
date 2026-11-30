@@ -1,9 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { useRepoStore, useUiStore, type VisualStyle } from '../../stores';
+import { useRepoStore, useSnapshotStore, useUiStore, type VisualStyle } from '../../stores';
 import type { AgentTask, BranchNode, CommitBrief, PreviewInstance } from '../../types';
 import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
 import { TreeDock } from './TreeDock';
-import { SHOW_THUMBS_STORAGE_KEY, TreeToolbar } from './TreeToolbar';
+import { TreeToolbar } from './TreeToolbar';
 import { TrunkSpine } from './TrunkSpine';
 import { buildTreeIndex } from './lib/treeIndex';
 import { buildTrunkSegments, matchesWorkingNode } from './lib/trunkSegments';
@@ -88,36 +88,26 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
   const [keyword, setKeyword] = useState('');
   const [expandedAnalysis, setExpandedAnalysis] = useState<Record<string, boolean>>({});
   const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
+  const showThumbs = useSnapshotStore((s) => s.showThumbs);
+  const setShowThumbs = useSnapshotStore((s) => s.setShowThumbs);
+  const thumbnailVersions = useSnapshotStore((s) => s.thumbnailVersions);
   const setStaleBranchesOpen = useUiStore((s) => s.setStaleBranchesOpen);
   const requestDeleteBranch = useUiStore((s) => s.requestDeleteBranch);
-  const [showThumbs, setShowThumbs] = useState<boolean>(() => {
-    if (typeof window !== 'undefined' && localStorage.getItem(SHOW_THUMBS_STORAGE_KEY) === 'false') {
-      return false;
-    }
-    return true;
-  });
 
   const toggleThumbs = useCallback(() => {
-    setShowThumbs((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SHOW_THUMBS_STORAGE_KEY, String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
+    const next = !useSnapshotStore.getState().showThumbs;
+    setShowThumbs(next);
+    if (next && !chromeMissing && !batchSnapshotting) {
+      onBatchSnapshot();
+    }
+  }, [batchSnapshotting, chromeMissing, onBatchSnapshot, setShowThumbs]);
 
   const handleRefreshSnapshots = useCallback(() => {
     setShowThumbs(true);
-    try {
-      localStorage.setItem(SHOW_THUMBS_STORAGE_KEY, 'true');
-    } catch {
-      // ignore
+    if (!chromeMissing && !batchSnapshotting) {
+      onBatchSnapshot();
     }
-    onBatchSnapshot();
-  }, [onBatchSnapshot]);
+  }, [batchSnapshotting, chromeMissing, onBatchSnapshot, setShowThumbs]);
 
   const notifyLocalAiFallback = useCallback(() => {
     useUiStore.getState().pushToast({
@@ -241,6 +231,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
               selectedA={selectedA}
               selectedB={selectedB}
               showThumbs={showThumbs}
+              thumbnailVersions={thumbnailVersions}
               chromeMissing={chromeMissing}
               snapshottingRef={snapshottingRef}
               batchSnapshotting={batchSnapshotting}

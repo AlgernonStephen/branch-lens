@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useRepoStore, useUiStore } from '../../stores';
+import { useRepoStore, useSnapshotStore, useUiStore } from '../../stores';
 import type { AgentTask, BranchNode } from '../../types';
 
 const tiltRenderCounts = new Map<string, number>();
@@ -19,7 +19,6 @@ vi.mock('../../ui/TiltGlass', () => ({
 }));
 
 import { BranchTree, type BranchTreeProps } from './BranchTree';
-import { SHOW_THUMBS_STORAGE_KEY } from './TreeToolbar';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,6 +58,8 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
   beforeEach(() => {
     localStorage.clear();
     tiltRenderCounts.clear();
+    useSnapshotStore.getState().resetSnapshotState();
+    useRepoStore.setState({ config: null });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -72,12 +73,15 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
     vi.restoreAllMocks();
   });
 
-  it('缩略图开关保持 branch-lens-show-thumbs key，刷新快照时自动开启并写入 true', async () => {
+  it('REQ-039: 默认进入为缩略图关（忽略旧 localStorage）、开启即批量抓取全量缩略图、防重入、切页保态不重抓、切仓复位关、缺 Chrome 不触发抓图', async () => {
+    // 即使旧版本在 localStorage 残留 true，首次进入也严格默认为关
+    localStorage.setItem('branch-lens-show-thumbs', 'true');
+
     const onBatchSnapshot = vi.fn();
     const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
     const feat = makeBranch({ ref: 'feat/a', label: 'feat/a' });
 
-    const props: BranchTreeProps = {
+    const makeProps = (overrides: Partial<BranchTreeProps> = {}): BranchTreeProps => ({
       repoName: 'demo',
       visualStyle: 'glass',
       branches: [base, feat],
@@ -109,32 +113,216 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
       onAnalyzeAll: vi.fn(),
       onCleanWorktrees: vi.fn(),
       cleaning: false,
-    };
-
-    await act(async () => {
-      root.render(<BranchTree {...props} />);
+      ...overrides,
     });
 
-    const toggleBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('缩略图：开'),
-    )!;
-    expect(toggleBtn).toBeDefined();
+    await act(async () => {
+      root.render(<BranchTree {...makeProps()} />);
+    });
 
+    // 1. 默认进入一律为「缩略图：关」，无空白缩略图占位
+    const toggleBtn = container.querySelector('[data-testid="toggle-thumbs-btn"]') as HTMLButtonElement;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.textContent).toContain('缩略图：关');
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(container.textContent).not.toContain('尚未抓取页面缩略图');
+    expect(onBatchSnapshot).not.toHaveBeenCalled();
+
+    // 2. 点击「缩略图：关」→「开」立即触发一次全量批量抓图
     await act(async () => {
       toggleBtn.click();
     });
-    expect(localStorage.getItem(SHOW_THUMBS_STORAGE_KEY)).toBe('false');
-    expect(container.textContent).toContain('缩略图：关');
+    expect(useSnapshotStore.getState().showThumbs).toBe(true);
+    expect(toggleBtn.textContent).toContain('缩略图：开');
+    expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(onBatchSnapshot).toHaveBeenCalledTimes(1);
 
+    // 3. 同一会话卸载再重挂（模拟切到实时对比/开发历程再切回分支树）：保留开启且不重复触发抓图
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<BranchTree {...makeProps()} />);
+    });
+    const remountToggleBtn = container.querySelector('[data-testid="toggle-thumbs-btn"]') as HTMLButtonElement;
+    expect(remountToggleBtn.textContent).toContain('缩略图：开');
+    expect(remountToggleBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(onBatchSnapshot).toHaveBeenCalledTimes(1);
+
+    // 4. 点击「缩略图：开」→「关」仅隐藏，不触发抓图
+    await act(async () => {
+      remountToggleBtn.click();
+    });
+    expect(useSnapshotStore.getState().showThumbs).toBe(false);
+    expect(remountToggleBtn.textContent).toContain('缩略图：关');
+    expect(onBatchSnapshot).toHaveBeenCalledTimes(1);
+
+    // 5. 正在批量抓图（batchSnapshotting === true）时开启开关不重复触发抓图
+    await act(async () => {
+      root.render(<BranchTree {...makeProps({ batchSnapshotting: true })} />);
+    });
+    await act(async () => {
+      remountToggleBtn.click();
+    });
+    expect(useSnapshotStore.getState().showThumbs).toBe(true);
+    expect(onBatchSnapshot).toHaveBeenCalledTimes(1);
+
+    // 6. 切换仓库（resetSnapshotState）自动复位为「缩略图：关」
+    await act(async () => {
+      useSnapshotStore.getState().resetSnapshotState();
+      root.render(<BranchTree {...makeProps({ batchSnapshotting: false })} />);
+    });
+    expect(useSnapshotStore.getState().showThumbs).toBe(false);
+    expect(remountToggleBtn.textContent).toContain('缩略图：关');
+
+    // 7. 点击「刷新快照」保持自动开启缩略图并触发批量抓图
     const refreshBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '刷新快照',
-    )!;
+    ) as HTMLButtonElement;
     await act(async () => {
       refreshBtn.click();
     });
-    expect(localStorage.getItem(SHOW_THUMBS_STORAGE_KEY)).toBe('true');
-    expect(container.textContent).toContain('缩略图：开');
-    expect(onBatchSnapshot).toHaveBeenCalledTimes(1);
+    expect(useSnapshotStore.getState().showThumbs).toBe(true);
+    expect(onBatchSnapshot).toHaveBeenCalledTimes(2);
+
+    // 8. 缺 Chrome 时点击「缩略图：关」→「开」仅开启开关，不触发抓图请求
+    await act(async () => {
+      useSnapshotStore.getState().resetSnapshotState();
+      useRepoStore.setState({
+        config: {
+          activeRepoPath: '/tmp/demo',
+          recentRepos: [],
+          repoConfig: {},
+          ai: {
+            provider: 'none',
+            baseUrl: '',
+            model: '',
+            hasApiKey: false,
+            apiKeyMasked: '',
+            autoAnalyzeNewBranches: false,
+          },
+          chromePath: null,
+        },
+      });
+    });
+    await act(async () => {
+      remountToggleBtn.click();
+    });
+    expect(useSnapshotStore.getState().showThumbs).toBe(true);
+    expect(onBatchSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('REQ-039: 批量抓取中展示当前抓图 spinner、其余未抓节点显示「排队抓取中…」、已有图节点叠显「正在更新快照…」并用 ?v=N 破除旧图缓存', async () => {
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    const capturingBranch = makeBranch({ ref: 'feat/capturing', label: 'feat/capturing' });
+    const queuedBranch = makeBranch({ ref: 'feat/queued', label: 'feat/queued' });
+    const updatingBranch = makeBranch({
+      ref: 'feat/existing',
+      label: 'feat/existing',
+      thumbnailUrl: '/api/assets/snapshots/demo/existing.png',
+    });
+
+    useSnapshotStore.setState({ showThumbs: true, thumbnailVersions: {} });
+
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, capturingBranch, queuedBranch, updatingBranch]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={vi.fn()}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef="feat/capturing"
+          batchSnapshotting={true}
+          snapshotProgress="正在抓取 (1/3)：feat/capturing"
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+        />,
+      );
+    });
+
+    // 1. 当前节点显示 spinner + 「正在抓取此分支快照…」，排队节点显示「排队抓取中…」且不显示「点击单独抓图 →」
+    const capturingCard = container.querySelector('[data-thumb-state="capturing"]');
+    const queuedCard = container.querySelector('[data-thumb-state="queued"]');
+    expect(capturingCard?.textContent).toContain('正在抓取此分支快照…');
+    expect(queuedCard?.textContent).toContain('排队抓取中…');
+    expect(container.textContent).not.toContain('点击单独抓图 →');
+
+    // 2. 已有图节点初始 version === 0 保持原始 URL，不带 ?v=
+    const img = container.querySelector('img[alt="feat/existing"]') as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('src')).toBe('/api/assets/snapshots/demo/existing.png');
+
+    // 3. 切到刷新已有图节点时显示「正在更新快照…」，完成后 bumpThumbnailVersion 追加 ?v=1
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, capturingBranch, queuedBranch, updatingBranch]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={vi.fn()}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef="feat/existing"
+          batchSnapshotting={true}
+          snapshotProgress="正在抓取 (3/3)：feat/existing"
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="thumb-updating-overlay"]')?.textContent).toContain(
+      '正在更新快照…',
+    );
+
+    await act(async () => {
+      useSnapshotStore.getState().bumpThumbnailVersion('feat/existing');
+    });
+    expect(
+      (container.querySelector('img[alt="feat/existing"]') as HTMLImageElement).getAttribute('src'),
+    ).toBe('/api/assets/snapshots/demo/existing.png?v=1');
   });
 
   it('在真实 BranchTree 链路中，仅改变选中分支 B 时 React.memo 跳过未变化卡片重渲染，且点击解读触发分析', async () => {

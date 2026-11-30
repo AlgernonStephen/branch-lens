@@ -1,7 +1,5 @@
 import React from 'react';
 
-export const SHOW_THUMBS_STORAGE_KEY = 'branch-lens-show-thumbs';
-
 interface TreeToolbarProps {
   repoName: string;
   branchCount: number;
@@ -70,6 +68,8 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
       <button
         type="button"
         onClick={onToggleThumbs}
+        aria-pressed={showThumbs}
+        data-testid="toggle-thumbs-btn"
         className="bl-pill-action"
         style={{ fontWeight: showThumbs ? 600 : 500 }}
       >

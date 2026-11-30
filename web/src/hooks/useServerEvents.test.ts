@@ -138,11 +138,7 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       annotateProgress: '',
       annotateError: null,
     });
-    useSnapshotStore.setState({
-      batchSnapshotting: false,
-      snapshottingRef: null,
-      snapshotProgress: '',
-    });
+    useSnapshotStore.getState().resetSnapshotState();
     useAnalysisStore.setState({
       batchAnalyzing: false,
       analyzingRefs: {},
@@ -353,5 +349,60 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
     vi.advanceTimersByTime(10000);
     expect(MockEventSource.instances).toHaveLength(2);
     expect(received).toHaveLength(0);
+  });
+
+  it('REQ-039: snapshot:update 同步当前 snapshottingRef、完成/失败清空并递增 thumbnailVersions 破除缓存，切仓 repo:update 复位 showThumbs', () => {
+    useSnapshotStore.setState({ showThumbs: true, batchSnapshotting: true });
+    useServerEvents();
+    const es = MockEventSource.instances[0];
+
+    // 1. 开始抓图事件（无 status）：写入进度并置当前 snapshottingRef
+    es.emitNamed('snapshot:update', {
+      ref: 'feat-1',
+      message: '正在抓取 (1/2)：feat-1',
+    });
+    expect(useSnapshotStore.getState().snapshotProgress).toBe('正在抓取 (1/2)：feat-1');
+    expect(useSnapshotStore.getState().snapshottingRef).toBe('feat-1');
+
+    // 2. 完成事件（status: 'ok' + thumbnailUrl）：清空 snapshottingRef、更新分支缩略图并递增版本
+    es.emitNamed('snapshot:update', {
+      ref: 'feat-1',
+      sha: 'bbb',
+      status: 'ok',
+      thumbnailUrl: '/api/assets/snapshots/demo/feat-1.png',
+      message: '已完成 (1/2)：feat-1',
+    });
+    expect(useSnapshotStore.getState().snapshottingRef).toBeNull();
+    expect(useSnapshotStore.getState().thumbnailVersions['feat-1']).toBe(1);
+    expect(useRepoStore.getState().repo?.branches.find((b) => b.ref === 'feat-1')?.thumbnailUrl).toBe(
+      '/api/assets/snapshots/demo/feat-1.png',
+    );
+
+    // 3. 下一分支开始 → 失败（status: 'error'）：清空 snapshottingRef 且不递增版本号
+    es.emitNamed('snapshot:update', {
+      ref: 'main',
+      message: '正在抓取 (2/2)：main',
+    });
+    expect(useSnapshotStore.getState().snapshottingRef).toBe('main');
+
+    es.emitNamed('snapshot:update', {
+      ref: 'main',
+      sha: 'aaa111',
+      status: 'error',
+      error: '启动超时',
+      message: '已完成 (2/2)：main',
+    });
+    expect(useSnapshotStore.getState().snapshottingRef).toBeNull();
+    expect(useSnapshotStore.getState().thumbnailVersions['main']).toBeUndefined();
+
+    // 4. 切换不同仓库的 repo:update 自动复位 showThumbs = false 与 thumbnailVersions = {}
+    es.emitNamed('repo:update', {
+      ...makeTree([makeBranch({ ref: 'main' })]),
+      repoPath: '/tmp/other-repo',
+      repoHash: 'other999',
+      repoName: 'other-repo',
+    });
+    expect(useSnapshotStore.getState().showThumbs).toBe(false);
+    expect(useSnapshotStore.getState().thumbnailVersions).toEqual({});
   });
 });

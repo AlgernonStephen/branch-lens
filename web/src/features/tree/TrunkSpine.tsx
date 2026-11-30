@@ -19,6 +19,7 @@ interface TrunkSpineProps {
   selectedA: string | null;
   selectedB: string | null;
   showThumbs: boolean;
+  thumbnailVersions?: Record<string, number>;
   chromeMissing?: boolean;
   snapshottingRef: string | null;
   batchSnapshotting: boolean;
@@ -53,6 +54,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
   selectedA,
   selectedB,
   showThumbs,
+  thumbnailVersions,
   chromeMissing = false,
   snapshottingRef,
   batchSnapshotting,
@@ -93,6 +95,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
           isA={selectedA === branch.ref}
           isB={selectedB === branch.ref}
           showThumbs={showThumbs}
+          thumbnailVersion={thumbnailVersions?.[branch.ref] ?? 0}
           chromeMissing={chromeMissing}
           isSnapshotting={snapshottingRef === branch.ref}
           batchSnapshotting={batchSnapshotting}
