@@ -1,85 +1,119 @@
 /* ==========================================================================
-   BranchLens (枝镜) Official Website Interactivity & Bilingual i18n
+   BranchLens Official Site — Cupertino Optic + 1:1 Authentic Product Demos
+   - Persistent sliding soft-blue active nav pill (click + scroll-spy)
+   - Hero: 1:1 Real BranchLens Branch Topology Tree with Screen-Studio Camera
+     Mouse-Tracking Zoom-In / Pan / Batch Thumbnails / Pick B / Launch Annotate
+   - Compare: 1:1 Real Curtain, 1:1 Real Annotate Inspector, 1:1 Real Split, 1:1 Matrix
+   - Explain: 1:1 Real AI Explain Popover over Real Horizon Diff Panes
+   - Chronicle: 1:1 Real Chronicle Day Recap, Auto Page Scan, Restored Swimlanes
    ========================================================================== */
 
 (() => {
   const I18N = {
     zh: {
-      pageTitle: '枝镜 BranchLens · 本地多分支实时对比与 AI 视觉评审',
-      'brand.name': '枝镜 BranchLens',
-      'nav.compare': '实时对比',
+      pageTitle: '枝镜 BranchLens · 可视化分支树与本地多分支实时评审',
+      'brand.name': '枝镜',
+      'brand.sub': 'BRANCHLENS',
+      'nav.tree': '分支树',
+      'nav.compare': '对比与批注',
       'nav.explain': 'AI 讲解',
       'nav.chronicle': '开发历程',
       'nav.install': '免费安装',
-      'nav.download': '免费下载',
+      'nav.download': '下载',
       'common.copy': '复制',
       'common.copied': '已复制到剪贴板',
 
-      'hero.title': '别再切标签页找茬了。',
-      'hero.subtitle': '同时跑起多个 Git 分支的真实网页，拉一下卷帘就能看清改版差别。点中自动标出的红框，让 AI 直接告诉你颜色、文案和源码到底动了哪儿。',
+      'hero.title': '一棵分支树，看清每个版本。',
+      'hero.subtitle': '把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：默认清爽关闭，点开一键抓全部分支缩略图；随手选两版开启实时对比，或直达红框批注派给 Codex 返工。',
       'hero.cta': '下载 macOS 桌面版',
-      'hero.orCli': '或一行命令在浏览器启动',
-      'hero.stageA': 'main · 晴空蓝',
-      'hero.stageB': 'feat/midnight-console · 午夜暗色',
-      'hero.dragHint': '左右拖动卷帘体验对比',
+      'hero.meta': 'macOS 14+ · Apple Silicon · 或终端运行',
+      'hero.launchBanner': '已为 feat/hero-redesign 启动隔离端口 :60692 · 进入红框批注',
 
-      'mock.appName': '晴空 Horizon',
-      'mock.nav1': '发布总览',
-      'mock.nav2': '版本记录',
-      'mock.nav3': '健康观测',
-      'mock.nav4': '门禁巡检',
-      'mock.bannerTitleA': 'v1.0 正式版灰度推进顺利',
-      'mock.bannerDescA': '核心接口 P95 耗时下降 18%，4 项健康指标全部通过。',
-      'mock.ctaA': '推进全量发布',
-      'mock.bannerTitleB': '值守模式 · 夜间高对比灰度面板',
-      'mock.bannerDescB': '高对比暗色方案已开启，当前放量 72%，错单率 0.02%。',
-      'mock.ctaB': '确认全量切流',
-      'mock.m1Label': '本周发布',
-      'mock.m2Label': '通过率',
-      'mock.m3Label': '首屏耗时',
+      'chrome.tree': '分支树',
+      'chrome.compare': '实时对比',
+      'chrome.annotate': '红框批注',
+      'chrome.chronicle': '开发历程',
+      'chrome.tasks': '任务',
+      'chrome.logs': '日志',
+      'chrome.settings': '设置',
 
-      'compare.title': '几个分支同时跑，不用杀端口。',
-      'compare.lead': '枝镜在后台自动用 Git Worktree 为每个分支起一套隔离预览。想挑哪两版对比，选一下直接并排同步滚动、拉卷帘或者按需一键抓全部分支缩略图。',
+      'bt.eyebrow': 'AURORA-WEB · 共 6 个版本',
+      'bt.heading': '分支拓扑视图',
+      'bt.sub': '点选任意两个分支开启全屏对比，或直接点击节点右下角快速对比原版。',
+      'bt.search': '筛选分支或提交...',
+      'bt.thumbsOff': '缩略图：关',
+      'bt.thumbsOn': '缩略图：开',
+      'bt.refresh': '刷新快照',
+      'bt.aiAll': '✦ AI 分析全部分支',
+      'bt.autoAi': '新分支自动分析：开',
+      'bt.cleanup': '分支清理建议',
+      'bt.statusIdle': '缩略图默认关闭',
+      'bt.statusDone': '已完成 (2/2): feat/billing-webhook',
+      'bt.badgeA': 'A 原版',
+      'bt.badgeB': 'B 对比',
+      'bt.trunkMsg': 'merge: 合入企业 SSO 鉴权模块',
+      'bt.leftAi': '升级看板 Hero 视觉层次、主按钮胶囊态...',
+      'bt.rightAi': '新增计费 Webhook HMAC-SHA256 验...',
+      'bt.explainBtn': '✦ 解读',
+      'bt.btnCompare': '对比 →',
+      'bt.btnAnnotate': '批注',
+      'bt.dockLabel': '已选对比',
+      'bt.dockPickB': 'B · 请点选第 2 个分支',
+      'bt.dockClear': '清空',
+      'bt.dockCompare': '开启实时对比 →',
+      'bt.dockAnnotate': '开启红框批注 →',
+      'bt.dockLaunched': '✓ 已进入红框批注',
+
+      'reel.s0': '01 一键抓缩略图',
+      'reel.s1': '02 点选两版对比',
+      'reel.s2': '03 直达红框批注',
+      'reel.hint': '点选步骤可随时跳段查看',
+
+      'compare.title': '选好两版，拉卷帘、圈红框都能直接干。',
+      'compare.lead': '后台自动用 Git Worktree 给每个对比分支分配独立端口。拉一下卷帘对齐改版，看着不顺眼的地方打开批注检查器直接派给 Codex，或一键切换桌面与手机视口。',
+      'compare.tabCurtain': '实时卷帘对比',
+      'compare.tabCurtainNote': '左右拖动瞬间对齐',
+      'compare.tabAnnotate': '红框批注检查器',
+      'compare.tabAnnotateNote': '圈框带源码交给 Codex',
       'compare.tabSide': '左右并排同步',
-      'compare.tabSideNote': '两边一起滚',
-      'compare.tabTree': '分支树缩略图',
-      'compare.tabTreeNote': '按需一键全抓',
-      'compare.tabReal': '真实差异红框',
-      'compare.tabRealNote': '自动定位改动',
-      'compare.tabMatrix': '多端响应式矩阵',
-      'compare.tabMatrixNote': '桌面与手机一屏看',
+      'compare.tabSideNote': '双栏联动滚动',
+      'compare.tabMatrix': '响应式视口切换',
+      'compare.tabMatrixNote': '1440 / 768 / 375 一键验',
+      'compare.openExt': '独立打开 ↗',
 
-      'explain.title': '点一下红框，让 AI 自己交代。',
-      'explain.lead': '页面不一样的地方会自动套上编号红框。打开 AI 讲解后，鼠标悬停两边同步高亮，点下去直接告诉你色值、字重、文案和对应的源码文件。',
-      'explain.stop0': '#1 导航配色',
-      'explain.stop1': '#2 标题字重',
-      'explain.stop2': '#3 主按钮色块',
+      'explain.title': '点中红框，让 AI 自己交代。',
+      'explain.lead': '页面不一样的地方自动标上编号红框。打开「✦ AI 讲解 · 点红框」后，悬停两边同步亮起，点一下弹出原版 A 与对比版 B 的色值、字重和源码文件。',
+      'explain.diffCount': '✦ 发现 10 处页面差异',
+      'explain.aiBtn': '✦ AI 讲解 · 点红框',
+      'explain.stop0': '#1 发布总览导航',
+      'explain.stop1': '#3 主横幅主题',
+      'explain.stop2': '#5 主行动按钮',
 
       'pillars.p1Title': '100% 本地运行，代码不出本机',
-      'pillars.p1Desc': '服务只监听 127.0.0.1，配置、截图快照和会话历史全部存在本机目录，不需要注册账号，也不传云端。',
-      'pillars.p2Title': '自动隔离环境，绝不抢端口',
-      'pillars.p2Desc': '按需为每个对比分支创建独立 Worktree 并分配空闲端口，不用手动切分支、stash 或重启开发服务。',
-      'pillars.p3Title': '不配 AI 也能马上上手',
-      'pillars.p3Desc': '内置 4 步开箱引导。哪怕暂不配置 AI Key 或 Codex，分支树、代码差异、开发历程和实时对比都可以直接用。',
+      'pillars.p1Desc': '仅监听 127.0.0.1，配置、快照与历史全部留在本地目录，无需注册账号，不上传云端。',
+      'pillars.p2Title': '隔离预览环境，彻底告别端口冲突',
+      'pillars.p2Desc': '按需为对比分支拉起独立 Worktree 和空闲端口，不用手动 stash 或重启服务。',
+      'pillars.p3Title': '不配 AI 也能直接开箱使用',
+      'pillars.p3Desc': '内置 4 步轻盈开箱引导。哪怕暂不配 AI Key，分支树、代码差异与实时对比照样完整可用。',
 
       'chronicle.title': '过三天回头看，依然记得当初为啥改。',
-      'chronicle.lead': '把你的原话需求当成主标题，具体改动放在副标题，每天上面再附一段说人话的复盘总结。哪块页面看着不顺眼，圈个红框直接派给 Codex 返工。',
+      'chronicle.lead': '把你发过的原话当成主标题，具体改动放在副标题，每天上面附一段大白话复盘。合完删掉的老分支也能从 Git 记录里还原回泳道画布。',
       'chronicle.tab1Title': '原话地图与每日复盘',
-      'chronicle.tab1Desc': '把你的真实原话和每天进展串成清楚脉络',
-      'chronicle.tab2Title': '圈框批注派给 Codex',
-      'chronicle.tab2Desc': '在页面截图上直接框出问题，一键生成修复任务',
-      'chronicle.tab3Title': '真实泳道画布实拍',
-      'chronicle.tab3Desc': '合并删掉的老分支也能从 Git 记录里还原回来',
+      'chronicle.tab1Desc': '真实需求原话配每日口语复盘，可一键收起',
+      'chronicle.tab2Title': '全页自动扫描红框',
+      'chronicle.tab2Desc': '自动定位两版所有像素与文案改动并逐处跳转',
+      'chronicle.tab3Title': '历史合入泳道演进',
+      'chronicle.tab3Desc': '哪怕合完早删掉的老分支，也能从记录里还原',
 
-      'marquee.title': '这些折磨人的验收瞬间，以后一屏搞定',
+      'marquee.title': '每次用 AI 改完前端，验收终于不再抓狂',
 
-      'bento.leftTitle': '独立桌面端，或一行命令开浏览器',
-      'bento.leftDesc': '提供签名验证的 macOS 安装包，也支持终端运行 npx branch-lens。首次打开自带 4 步清爽引导，连刚 git init 还没提交的新仓库都会贴心提醒。',
-      'bento.rightTitle': 'DeepSeek Harness 原生分屏插件',
-      'bento.rightDesc': '装上同名插件 branch-lens-dsh 后，在聊天窗口按 Option+Shift+B 就能在右侧拉出分屏。左边继续跟 AI 聊需求，右边直接验页面、点红框。',
+      'bento.leftTitle': '独立桌面端，或一行命令起浏览器',
+      'bento.leftDesc': '提供签名验签的 macOS 安装包，也支持终端运行 npx branch-lens。首次打开自带 4 步简洁向导，空仓库也会贴心提醒。',
+      'bento.rightTitle': 'DeepSeek Harness 原生右侧分屏',
+      'bento.rightDesc': '装上 branch-lens-dsh 插件后按 Option+Shift+B，在对话框右边直接滑出枝镜，边聊边看分支树、圈红框验页面。',
 
-      'closing.title': '让每次改版，一眼看清。',
-      'closing.subtitle': 'MIT 开源免费，全部跑在你自己的电脑上。挑一种你最顺手的方式，一分钟就能用起来。',
+      'closing.title': '合并之前，亲眼看清。',
+      'closing.subtitle': 'MIT 开源免费，全部跑在你自己的电脑上。挑一种顺手的方式，一分钟开始用。',
       'install.tabCli': '命令行 CLI',
       'install.tabMac': 'macOS 桌面端',
       'install.tabDsh': 'DeepSeek Harness',
@@ -92,12 +126,14 @@
       'footer.dshPlugin': 'DeepSeek Harness 插件',
       'footer.installGuide': '完整安装指引',
       'footer.issues': '反馈与提建议',
-      'footer.privacy': '所有源码、截图和对话记录只留在你的本地设备。',
+      'footer.privacy': '所有源码、截图与对话记录仅保留在你的本地设备。',
     },
 
     en: {
-      pageTitle: 'BranchLens · Local Multi-Branch Visual Review & AI Diff',
+      pageTitle: 'BranchLens · Visual Branch Tree & Local Multi-Branch Review',
       'brand.name': 'BranchLens',
+      'brand.sub': '',
+      'nav.tree': 'Branch Tree',
       'nav.compare': 'Compare',
       'nav.explain': 'AI Explain',
       'nav.chronicle': 'Chronicle',
@@ -106,77 +142,103 @@
       'common.copy': 'Copy',
       'common.copied': 'Copied to clipboard',
 
-      'hero.title': 'Stop tab-switching to spot UI diffs.',
-      'hero.subtitle': 'Run multiple Git branches side by side on your own machine, drag a live curtain across real pages, and click any red box to ask AI what changed.',
+      'hero.title': 'One branch tree. Every UI at a glance.',
+      'hero.subtitle': 'See every Git branch on a Liquid Glass topology tree. Keep thumbnails off by default, capture all branches in one click when needed, pick any two for live compare, or launch the red-box inspector.',
       'hero.cta': 'Download for macOS',
-      'hero.orCli': 'Or launch in your browser with one command',
-      'hero.stageA': 'main · Sky Light',
-      'hero.stageB': 'feat/midnight-console · Midnight',
-      'hero.dragHint': 'Drag the curtain left or right',
+      'hero.meta': 'macOS 14+ · Apple Silicon · or launch via CLI',
+      'hero.launchBanner': 'Isolated preview ready on :60692 · Opening red-box inspector',
 
-      'mock.appName': 'Horizon Console',
-      'mock.nav1': 'Release Overview',
-      'mock.nav2': 'Versions',
-      'mock.nav3': 'Health',
-      'mock.nav4': 'Checks',
-      'mock.bannerTitleA': 'v1.0 rollout tracking smoothly',
-      'mock.bannerDescA': 'Core API P95 latency dropped 18% with all 4 health checks green.',
-      'mock.ctaA': 'Ship to 100%',
-      'mock.bannerTitleB': 'On-call mode · High-contrast dark console',
-      'mock.bannerDescB': 'Night console active at 72% traffic with 0.02% error rate.',
-      'mock.ctaB': 'Confirm cutover',
-      'mock.m1Label': 'Deploys this week',
-      'mock.m2Label': 'Pass rate',
-      'mock.m3Label': 'First paint',
+      'chrome.tree': 'Tree',
+      'chrome.compare': 'Compare',
+      'chrome.annotate': 'Annotate',
+      'chrome.chronicle': 'Chronicle',
+      'chrome.tasks': 'Tasks',
+      'chrome.logs': 'Logs',
+      'chrome.settings': 'Settings',
 
-      'compare.title': 'Run branches side by side, no port fights.',
-      'compare.lead': 'BranchLens spins up isolated Git worktrees automatically for every branch you compare. Scroll both pages in sync, wipe a live curtain, or capture thumbnails across every branch on demand.',
+      'bt.eyebrow': 'AURORA-WEB · 6 VERSIONS',
+      'bt.heading': 'Branch Topology',
+      'bt.sub': 'Pick any two branches for full-screen compare, or click a node action to compare against main.',
+      'bt.search': 'Filter branches or commits...',
+      'bt.thumbsOff': 'Thumbnails: Off',
+      'bt.thumbsOn': 'Thumbnails: On',
+      'bt.refresh': 'Refresh',
+      'bt.aiAll': '✦ AI Analyze All',
+      'bt.autoAi': 'Auto-Analyze: On',
+      'bt.cleanup': 'Cleanup',
+      'bt.statusIdle': 'Thumbnails off by default',
+      'bt.statusDone': 'Done (2/2): feat/billing-webhook',
+      'bt.badgeA': 'A Base',
+      'bt.badgeB': 'B Compare',
+      'bt.trunkMsg': 'merge: enterprise SSO auth baseline',
+      'bt.leftAi': 'Upgraded Hero hierarchy & pill primary CTA...',
+      'bt.rightAi': 'Added billing Webhook HMAC-SHA256 check...',
+      'bt.explainBtn': '✦ Explain',
+      'bt.btnCompare': 'Compare →',
+      'bt.btnAnnotate': 'Annotate',
+      'bt.dockLabel': 'Selected',
+      'bt.dockPickB': 'B · Pick a 2nd branch',
+      'bt.dockClear': 'Clear',
+      'bt.dockCompare': 'Open Compare →',
+      'bt.dockAnnotate': 'Open Annotate →',
+      'bt.dockLaunched': '✓ Annotator Ready',
+
+      'reel.s0': '01 Batch Thumbnails',
+      'reel.s1': '02 Pick Two Branches',
+      'reel.s2': '03 Launch Annotator',
+      'reel.hint': 'Click any step to jump camera',
+
+      'compare.title': 'Pick two branches. Curtain, annotate, or inspect.',
+      'compare.lead': 'BranchLens spins up isolated Git worktrees on free local ports automatically. Drag a live curtain, open the floating annotation inspector to dispatch fixes to Codex, or test viewports in one click.',
+      'compare.tabCurtain': 'Live curtain compare',
+      'compare.tabCurtainNote': 'Drag to align themes',
+      'compare.tabAnnotate': 'Red-box inspector',
+      'compare.tabAnnotateNote': 'Circle UI & dispatch Codex',
       'compare.tabSide': 'Synced side by side',
-      'compare.tabSideNote': 'Scroll in lockstep',
-      'compare.tabTree': 'Branch thumbnails',
-      'compare.tabTreeNote': 'Capture all on toggle',
-      'compare.tabReal': 'Auto red-box diffs',
-      'compare.tabRealNote': 'Highlight every shift',
-      'compare.tabMatrix': 'Responsive matrix',
-      'compare.tabMatrixNote': 'Desktop & mobile at once',
+      'compare.tabSideNote': 'Lockstep scrolling',
+      'compare.tabMatrix': 'Responsive viewports',
+      'compare.tabMatrixNote': '1440 / 768 / 375 switcher',
+      'compare.openExt': 'Open ↗',
 
       'explain.title': 'Click any red box. Let AI explain it.',
-      'explain.lead': 'Every visual difference gets a numbered red outline. Turn on AI Explain, hover to highlight both sides together, and click to see color swatches, typography changes, and the exact source files.',
-      'explain.stop0': '#1 Nav theme',
-      'explain.stop1': '#2 Heading weight',
-      'explain.stop2': '#3 Primary CTA',
+      'explain.lead': 'Visual shifts are outlined and numbered automatically. Toggle AI Explain, hover to sync both sides, then click to inspect Branch A vs Branch B swatches, weights, and source files.',
+      'explain.diffCount': '✦ 10 visual diffs found',
+      'explain.aiBtn': '✦ AI Explain · Click box',
+      'explain.stop0': '#1 Nav button',
+      'explain.stop1': '#3 Hero banner',
+      'explain.stop2': '#5 Primary CTA',
 
       'pillars.p1Title': '100% local, your code stays put',
-      'pillars.p1Desc': 'Listens strictly on 127.0.0.1. Configs, snapshots, and session history stay on your disk with zero cloud uploads and no account required.',
-      'pillars.p2Title': 'Isolated previews, zero port clashes',
-      'pillars.p2Desc': 'Creates clean Git worktrees on demand with free ports so you never stash work, kill dev servers, or fight localhost collisions.',
-      'pillars.p3Title': 'Works right out of the box without AI',
-      'pillars.p3Desc': 'Guided 4-step setup gets you started fast. Branch tree, code diff, chronicle, and live side-by-side compare all work even without an API key.',
+      'pillars.p1Desc': 'Listens strictly on 127.0.0.1. Configs, snapshots, and logs remain on your disk with no cloud uploads or account.',
+      'pillars.p2Title': 'Isolated previews, no port clashes',
+      'pillars.p2Desc': 'Creates clean Git worktrees on demand with free ports so you never stash work or kill dev servers.',
+      'pillars.p3Title': 'Ready out of the box without AI',
+      'pillars.p3Desc': 'Guided 4-step setup works immediately. Branch tree, code diff, chronicle, and live compare work without an API key.',
 
       'chronicle.title': 'Remember why every UI change happened.',
-      'chronicle.lead': 'Your original prompts stay as card titles with concrete edits underneath, paired with a casual daily recap you can toggle anytime. Spot something off? Draw a box and hand it straight to Codex.',
+      'chronicle.lead': 'Keep your original prompts as card titles with concrete edits underneath, paired with a casual daily recap you can hide anytime. Deleted merged branches stay restorable on swimlanes.',
       'chronicle.tab1Title': 'Prompt map & daily recaps',
-      'chronicle.tab1Desc': 'Keep your original words at the top with plain daily summaries',
-      'chronicle.tab2Title': 'Red-box handoff to Codex',
-      'chronicle.tab2Desc': 'Circle an issue on the live screenshot and dispatch a fix task',
-      'chronicle.tab3Title': 'Live swimlane canvas',
-      'chronicle.tab3Desc': 'Even deleted merged branches are restored from Git history',
+      'chronicle.tab1Desc': 'Original prompts on top with toggleable plain-language recaps',
+      'chronicle.tab2Title': 'Auto red-box page scan',
+      'chronicle.tab2Desc': 'Automatically locates visual and copy diffs across branches',
+      'chronicle.tab3Title': 'Merged branch swimlanes',
+      'chronicle.tab3Desc': 'Deleted merged branches are restored cleanly from Git history',
 
       'marquee.title': 'Built for the moments AI UI review gets messy',
 
       'bento.leftTitle': 'Native macOS app or one-line CLI',
-      'bento.leftDesc': 'Grab the verified macOS .dmg or run npx branch-lens in any repo. First launch walks you through a clean 4-step setup, even guiding brand-new repos with zero commits.',
+      'bento.leftDesc': 'Download the verified macOS .dmg or run npx branch-lens in your terminal. Includes a calm 4-step wizard that even guides zero-commit repos.',
       'bento.rightTitle': 'Native split pane in DeepSeek Harness',
-      'bento.rightDesc': 'Install branch-lens-dsh and press Option+Shift+B to open BranchLens right next to your chat. Keep prompting on the left while reviewing live pages on the right.',
+      'bento.rightDesc': 'Install branch-lens-dsh and press Option+Shift+B to slide BranchLens open right beside your chat.',
 
-      'closing.title': 'See every branch before you ship.',
-      'closing.subtitle': 'Free, MIT open source, and 100% local on your machine. Pick the workflow that fits you and launch in under a minute.',
+      'closing.title': 'See clearly before you ship.',
+      'closing.subtitle': 'Free, MIT open source, and 100% local on your machine. Pick your workflow and get started in under a minute.',
       'install.tabCli': 'Browser CLI',
       'install.tabMac': 'macOS App',
       'install.tabDsh': 'DeepSeek Harness',
       'closing.cta': 'Download v0.3.0 on GitHub Releases',
 
-      'footer.tagline': 'Built for developers shipping UI with coding agents: inspect every real visual change before merging.',
+      'footer.tagline': 'Built for developers shipping UI with coding agents: inspect every visual change before merging.',
       'footer.colProduct': 'Product',
       'footer.colResources': 'Open Source',
       'footer.releases': 'macOS .dmg Installer',
@@ -187,71 +249,100 @@
     },
   };
 
+  // Verbatim authentic data matching req-035/02-ai-explain-popover-forest-1440.png!
   const EXPLAIN_DATA = {
     zh: [
       {
-        title: '#1 「发布总览」导航配色调整',
-        file: 'src/styles/tokens.css',
-        summary: 'A 版采用浅蓝底色配苹果蓝文字；B 版切换为深森绿底色配暖白文字，强化了编辑风侧栏层级。',
-        swatches: [
-          { color: '#e9f0ff', label: 'A 背景 #e9f0ff' },
-          { color: '#13382a', label: 'B 背景 #13382a' },
-          { color: '#0071e3', label: 'A 文字 #0071e3' },
-          { color: '#fdfbf7', label: 'B 文字 #fdfbf7' },
+        num: '#1',
+        kind: '样式调整',
+        title: '「发布总览」样式调整',
+        summary: '此区域调整了背景、文字颜色、边框颜色、纵向位置。',
+        descA: '原版显示「发布总览」按钮，背景为浅蓝 (#e9f0ff)，文字为蓝色 (#1d5cff)。',
+        descB: '对比版显示「发布总览」按钮，背景为暖白 (#fdfbf7)，文字为深绿 (#13382a)。',
+        swA: [{ c: '#e9f0ff', l: '背景' }, { c: '#1d5cff', l: '文字' }, { c: '#1d5cff', l: '边框' }],
+        swB: [{ c: '#fdfbf7', l: '背景' }, { c: '#13382a', l: '文字' }, { c: '#13382a', l: '边框' }],
+        bullets: [
+          '背景从浅蓝 (#e9f0ff) 调整为暖白 (#fdfbf7)。',
+          '文字颜色从蓝色 (#1d5cff) 调整为深绿 (#13382a)。',
         ],
+        pager: '1/10',
       },
       {
-        title: '#2 主横幅标题字重与底色变化',
-        file: 'src/components/ReleaseBanner.tsx',
-        summary: '标题字重由 500 提升至 700，底色由冷灰白调整为暖纸米白，阅读重心更集中在主横幅顶部。',
-        swatches: [
-          { color: '#f4f7fc', label: 'A 底色 #f4f7fc' },
-          { color: '#f4efe4', label: 'B 底色 #f4efe4' },
-          { color: '#0b1526', label: '字重 500 -> 700' },
+        num: '#3',
+        kind: '主题替换',
+        title: '主横幅卡片配色与字重',
+        summary: '此区域调整了渐变底色、标题字体风格与放量进度条配色。',
+        descA: '原版为高饱和蓝紫渐变 (#1d5cff → #2563eb)，搭配无衬线白字。',
+        descB: '对比版改为深森绿编辑风 (#13382a → #1f513e)，标题切换为衬线字重。',
+        swA: [{ c: '#1d5cff', l: '渐变起' }, { c: '#ffffff', l: '标题' }],
+        swB: [{ c: '#13382a', l: '渐变起' }, { c: '#fdfbf7', l: '标题' }],
+        bullets: [
+          '卡片主背景从科技蓝调整为深森绿 (#13382a)。',
+          '整体阅读氛围由清爽工具台转为编辑杂志风。',
         ],
+        pager: '3/10',
       },
       {
-        title: '#3 主操作按钮文案与高对比色块',
-        file: 'src/components/ReleaseBanner.tsx',
-        summary: '主按钮文案由「推进全量发布」改为「确认全量切流」，配色改为高对比暖黄底深炭字以突出二次确认感。',
-        swatches: [
-          { color: '#0071e3', label: 'A 按钮 #0071e3' },
-          { color: '#fef08a', label: 'B 按钮 #fef08a' },
-          { color: '#1c1917', label: 'B 文字 #1c1917' },
+        num: '#5',
+        kind: '按钮样式',
+        title: '「推进全量发布」按钮样式',
+        summary: '此区域调整了主行动按钮的底色温度、文字色值与描边对比。',
+        descA: '原版使用纯白按钮配科技蓝文字 (#1d5cff)，贴合蓝色主横幅。',
+        descB: '对比版切换为暖纸米白底 (#f7f1e6) 配深森绿文字 (#13382a)。',
+        swA: [{ c: '#ffffff', l: '底色' }, { c: '#1d5cff', l: '文字' }],
+        swB: [{ c: '#f7f1e6', l: '底色' }, { c: '#13382a', l: '文字' }],
+        bullets: [
+          '按钮文字由 #1d5cff 改为高对比深绿 #13382a。',
+          '对应源码：src/components/ReleaseBanner.tsx。',
         ],
+        pager: '5/10',
       },
     ],
     en: [
       {
-        title: '#1 Navigation active item palette',
-        file: 'src/styles/tokens.css',
-        summary: 'Branch A uses ice-blue tint with Apple blue text. Branch B switches to deep forest green with warm ivory text for editorial contrast.',
-        swatches: [
-          { color: '#e9f0ff', label: 'A bg #e9f0ff' },
-          { color: '#13382a', label: 'B bg #13382a' },
-          { color: '#0071e3', label: 'A text #0071e3' },
-          { color: '#fdfbf7', label: 'B text #fdfbf7' },
+        num: '#1',
+        kind: 'Style shift',
+        title: '"Release Overview" nav style',
+        summary: 'Updated background fill, ink color, border tone, and vertical offset.',
+        descA: 'Base shows light blue fill (#e9f0ff) with vivid blue text (#1d5cff).',
+        descB: 'Compare switches to warm ivory (#fdfbf7) with deep forest ink (#13382a).',
+        swA: [{ c: '#e9f0ff', l: 'Bg' }, { c: '#1d5cff', l: 'Text' }, { c: '#1d5cff', l: 'Border' }],
+        swB: [{ c: '#fdfbf7', l: 'Bg' }, { c: '#13382a', l: 'Text' }, { c: '#13382a', l: 'Border' }],
+        bullets: [
+          'Background moved from glacier tint (#e9f0ff) to warm ivory (#fdfbf7).',
+          'Text ink shifted from blue (#1d5cff) to forest green (#13382a).',
         ],
+        pager: '1/10',
       },
       {
-        title: '#2 Hero banner heading weight & surface',
-        file: 'src/components/ReleaseBanner.tsx',
-        summary: 'Font weight increased from 500 to 700 and card surface warmed from cool gray to paper cream, anchoring eye focus on the title.',
-        swatches: [
-          { color: '#f4f7fc', label: 'A surface #f4f7fc' },
-          { color: '#f4efe4', label: 'B surface #f4efe4' },
-          { color: '#0b1526', label: 'Weight 500 -> 700' },
+        num: '#3',
+        kind: 'Theme swap',
+        title: 'Hero banner surface & serif',
+        summary: 'Changed card gradient fill, heading typeface, and progress bar accent.',
+        descA: 'Base uses saturated blue gradient (#1d5cff) with sans-serif display type.',
+        descB: 'Compare shifts to deep forest editorial green (#13382a) with serif heading.',
+        swA: [{ c: '#1d5cff', l: 'Fill' }, { c: '#ffffff', l: 'Title' }],
+        swB: [{ c: '#13382a', l: 'Fill' }, { c: '#fdfbf7', l: 'Title' }],
+        bullets: [
+          'Surface moved from vivid blue (#1d5cff) to deep forest (#13382a).',
+          'Visual hierarchy shifts from utility console to editorial print tone.',
         ],
+        pager: '3/10',
       },
       {
-        title: '#3 Primary CTA copy & high-contrast fill',
-        file: 'src/components/ReleaseBanner.tsx',
-        summary: 'Button label updated from "Ship to 100%" to "Confirm cutover", shifting from blue fill to high-contrast amber with dark ink.',
-        swatches: [
-          { color: '#0071e3', label: 'A fill #0071e3' },
-          { color: '#fef08a', label: 'B fill #fef08a' },
-          { color: '#1c1917', label: 'B text #1c1917' },
+        num: '#5',
+        kind: 'CTA button',
+        title: '"Ship to 100%" button tokens',
+        summary: 'Adjusted primary CTA background warmth and ink contrast.',
+        descA: 'Base pairs pure white button surface with blue ink (#1d5cff).',
+        descB: 'Compare uses warm paper cream (#f7f1e6) with deep forest ink (#13382a).',
+        swA: [{ c: '#ffffff', l: 'Fill' }, { c: '#1d5cff', l: 'Ink' }],
+        swB: [{ c: '#f7f1e6', l: 'Fill' }, { c: '#13382a', l: 'Ink' }],
+        bullets: [
+          'Button ink moved from #1d5cff to high-contrast #13382a.',
+          'Source file: src/components/ReleaseBanner.tsx.',
         ],
+        pager: '5/10',
       },
     ],
   };
@@ -259,36 +350,36 @@
   const MARQUEE_ITEMS = {
     zh: [
       [
-        'AI 同时跑了 4 版设计，一屏缩略图直接挑顺眼的',
+        '一棵分支树摆齐全部 Git 版本，开缩略图一键全抓画面',
         '不用杀端口，两个分支的本地服务自动隔离启动',
         '拉一下卷帘，暗色模式和浅色改版瞬间对齐',
-        '页面有改动的地方自动画红框，不用肉眼找茬',
+        '打开红框批注检查器，自动带上源码发给 Codex',
         '点中红框让 AI 直接讲色值、字重和对应源码',
-        '手机和桌面断点排一屏，提前发现窄屏错位',
+        '手机和桌面断点一键切，提前发现窄屏错位',
       ],
       [
         '把当时发给 AI 的原话当标题，三天后依然秒懂',
         '每天上面附一段大白话复盘，嫌碍眼随时一键藏起',
-        '合并删掉的老分支也能从 Git 记录里还原回画布',
-        '在截图上圈个框写句话，直接丢给 Codex 返工',
+        '合并删掉的老分支也能从 Git 记录里还原回泳道画布',
+        '默认进分支树不乱抓图，保持秒开清爽',
         '在 DeepSeek Harness 按 Option+Shift+B 右侧秒出分屏',
         '全在 127.0.0.1 本地跑，不注册账号不传代码',
       ],
     ],
     en: [
       [
-        'Compare 4 AI design branches side by side with zero port fights',
+        'See every Git branch on one Liquid Glass topology tree',
+        'Toggle thumbnails on demand to capture every branch at once',
         'Drag a live curtain across two real running localhost apps',
-        'Auto-detected red diff boxes highlight every visual shift',
-        'Click any red box to see swatches, copy diffs, and source files',
-        'Inspect desktop and mobile breakpoints together in one matrix',
-        'Toggle branch thumbnails on demand to capture every node at once',
+        'Open the floating red-box inspector and dispatch straight to Codex',
+        'Click any red box to read A vs B swatches and source files',
+        'Switch 1440 / 768 / 375 viewports in one click',
       ],
       [
         'Keep your original prompts as card titles with edits underneath',
         'Read casual plain-language daily recaps, or toggle them off',
         'Restore deleted merged branches directly from Git history',
-        'Circle a broken UI area and send a fix task straight to Codex',
+        'Isolated Git worktrees on free local ports, zero port fights',
         'Slide BranchLens open beside your chat in DeepSeek Harness',
         '100% local on 127.0.0.1, MIT open source, no cloud account',
       ],
@@ -298,60 +389,63 @@
   const INSTALL_DATA = {
     zh: {
       cli: {
-        cmd: 'git clone https://github.com/AlgernonStephen/branch-lens.git && cd branch-lens && npm ci && npm run build && node dist/cli.js',
-        note: '支持 Node.js 20+ 与 Git，启动后自动打开本机 127.0.0.1:4950；公网 npm 发布后即可直接运行 npx branch-lens。',
+        cmd: 'npx branch-lens',
+        note: '无需克隆仓库，支持 Node.js 20+ 与 Git，启动后自动打开本机 127.0.0.1:4950。',
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '支持 Apple Silicon（arm64）macOS 桌面安装包 BranchLens-0.3.0-arm64.dmg，双击拖进应用程序即可使用。',
+        note: '下载验签版 BranchLens-0.3.0-arm64.dmg（Apple Silicon），双击拖入应用程序即可。',
       },
       dsh: {
-        cmd: 'dsh plugin --profile desktop add ./packages/dsh-plugin',
-        note: '安装后在 DeepSeek Harness 内按 Option+Shift+B 即可在对话右侧拉出分屏，与 dsh-synapse 完美共存。',
+        cmd: 'npm i -g branch-lens-dsh',
+        note: '装好插件后在 DeepSeek Harness 按 Option+Shift+B 即可在右侧拉出分屏，与 dsh-synapse 完美共存。',
       },
     },
     en: {
       cli: {
-        cmd: 'git clone https://github.com/AlgernonStephen/branch-lens.git && cd branch-lens && npm ci && npm run build && node dist/cli.js',
-        note: 'Requires Node.js 20+ and Git. Opens locally on 127.0.0.1:4950; once published on npm, npx branch-lens works directly.',
+        cmd: 'npx branch-lens',
+        note: 'Zero clone required. Needs Node.js 20+ and Git; opens locally on 127.0.0.1:4950.',
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: 'Grab the verified Apple Silicon BranchLens-0.3.0-arm64.dmg from GitHub Releases and drag it into Applications.',
+        note: 'Download verified BranchLens-0.3.0-arm64.dmg for Apple Silicon and drag to Applications.',
       },
       dsh: {
-        cmd: 'dsh plugin --profile desktop add ./packages/dsh-plugin',
-        note: 'Press Option+Shift+B inside DeepSeek Harness to toggle the split workbench alongside your chat.',
+        cmd: 'npm i -g branch-lens-dsh',
+        note: 'Press Option+Shift+B inside DeepSeek Harness to open the split pane beside your chat.',
       },
     },
   };
 
+  const CURSOR_SVG = `<span class="demo-ripple"></span><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M5.5 3.5L18.5 12.2L12.1 13.6L9.4 19.6L5.5 3.5Z" fill="#1d1d1f" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round" /></svg>`;
+  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   const state = {
     lang: (() => {
       try {
-        const saved = localStorage.getItem('branchlens_site_lang');
-        if (saved === 'en' || saved === 'zh') return saved;
+        const s = localStorage.getItem('branchlens_optic_lang');
+        if (s === 'en' || s === 'zh') return s;
       } catch {}
-      return navigator.language && !navigator.language.toLowerCase().startsWith('zh') ? 'en' : 'zh';
+      return 'zh';
     })(),
-    compareMode: 'side',
+    activeNav: 'top',
+    navLockUntil: 0,
+    compareMode: 'curtain',
     explainIdx: 0,
     showcaseTab: 'recap',
     recapVisible: true,
     installTab: 'cli',
-    curtainPct: 54,
-    userDraggedCurtain: false,
   };
 
   function t(key) {
-    return I18N[state.lang][key] || I18N.zh[key] || key;
+    return I18N[state.lang][key] ?? I18N.zh[key] ?? key;
   }
 
   let toastTimer = null;
-  function showToast(message) {
+  function showToast(msg) {
     const el = document.getElementById('site-toast');
     if (!el) return;
-    el.textContent = message;
+    el.textContent = msg;
     el.classList.add('is-open');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('is-open'), 1800);
@@ -371,192 +465,336 @@
     showToast(t('common.copied'));
   }
 
-  // ==================== 1. i18n Render ====================
-  function applyLanguage() {
-    document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
-    document.title = t('pageTitle');
-    document.querySelectorAll('[data-i18n]').forEach((el) => {
-      const key = el.getAttribute('data-i18n');
-      if (key) el.textContent = t(key);
-    });
-    document.querySelectorAll('.lang-btn').forEach((btn) => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.lang === state.lang));
-    });
-    renderCompareStage();
-    renderExplainPopover();
-    renderShowcaseStage();
-    renderMarquee();
-    renderInstallBox();
-  }
-
-  // ==================== 2. Header Scroll & Hero Spotlight ====================
+  // ==================== 1. Persistent Sliding Active Blue Nav Pill ====================
   const header = document.getElementById('site-header');
-  const heroZone = document.getElementById('top');
+  const navPill = document.querySelector('.nav-pill');
+  const navLinks = [...document.querySelectorAll('.nav-pill a[data-nav-target]')];
+  const navIndicator = document.getElementById('nav-active-indicator');
+  const trackedSectionIds = ['top', 'compare', 'explain', 'chronicle', 'download'];
 
-  function updateHeaderStyle() {
-    header.classList.toggle('is-scrolled', window.scrollY > 24);
+  function updateNavIndicator(activeEl) {
+    if (!navPill || !navIndicator || !activeEl) return;
+    const pillRect = navPill.getBoundingClientRect();
+    const linkRect = activeEl.getBoundingClientRect();
+    if (!linkRect.width) return;
+    navIndicator.style.width = `${Math.round(linkRect.width)}px`;
+    navIndicator.style.transform = `translate3d(${Math.round(linkRect.left - pillRect.left)}px, 0, 0)`;
+    navIndicator.style.opacity = '1';
   }
-  window.addEventListener('scroll', updateHeaderStyle, { passive: true });
-  window.addEventListener('resize', updateHeaderStyle, { passive: true });
-  updateHeaderStyle();
 
+  function setActiveNav(id) {
+    state.activeNav = id;
+    let activeEl = null;
+    navLinks.forEach((a) => {
+      const match = a.dataset.navTarget === id;
+      a.classList.toggle('is-active', match);
+      a.setAttribute('aria-current', match ? 'location' : 'false');
+      if (match) activeEl = a;
+    });
+    if (activeEl) updateNavIndicator(activeEl);
+  }
+
+  navLinks.forEach((a) => {
+    a.addEventListener('click', () => {
+      state.navLockUntil = Date.now() + 1200;
+      setActiveNav(a.dataset.navTarget);
+    });
+  });
+
+  function syncNavOnScroll() {
+    header?.classList.toggle('is-scrolled', window.scrollY > 20);
+    if (Date.now() < state.navLockUntil) return;
+    const probeY = window.scrollY + window.innerHeight * 0.34;
+    let current = trackedSectionIds[0];
+    for (const id of trackedSectionIds) {
+      const sec = document.getElementById(id);
+      if (sec && sec.offsetTop <= probeY) current = id;
+    }
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 48) {
+      current = 'download';
+    }
+    if (current !== state.activeNav) setActiveNav(current);
+  }
+
+  window.addEventListener('scroll', syncNavOnScroll, { passive: true });
+  window.addEventListener('resize', () => {
+    const activeEl = navLinks.find((a) => a.dataset.navTarget === state.activeNav);
+    if (activeEl) updateNavIndicator(activeEl);
+  }, { passive: true });
+
+  const heroZone = document.getElementById('top');
   if (heroZone) {
     heroZone.addEventListener('pointermove', (e) => {
-      const rect = heroZone.getBoundingClientRect();
-      heroZone.style.setProperty('--light-x', `${((e.clientX - rect.left) / rect.width) * 100}%`);
-      heroZone.style.setProperty('--light-y', `${((e.clientY - rect.top) / rect.height) * 100}%`);
+      const r = heroZone.getBoundingClientRect();
+      heroZone.style.setProperty('--light-x', `${((e.clientX - r.left) / r.width) * 100}%`);
+      heroZone.style.setProperty('--light-y', `${((e.clientY - r.top) / r.height) * 100}%`);
       heroZone.classList.add('is-hovering');
     });
-    heroZone.addEventListener('pointerleave', () => {
-      heroZone.classList.remove('is-hovering');
-    });
+    heroZone.addEventListener('pointerleave', () => heroZone.classList.remove('is-hovering'));
   }
 
-  // ==================== 3. Interactive Hero Curtain (Endless Choreographed Auto-Sweep) ====================
-  const curtain = document.getElementById('hero-curtain');
-  const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // ==================== 2. Flagship Hero: 1:1 Real Branch Tree + Camera Zoom ====================
+  const camVp = document.getElementById('hero-camera-vp');
+  const camRig = document.getElementById('hero-camera-rig');
+  const treeStage = document.getElementById('bl-tree-stage');
+  const btThumbToggle = document.getElementById('bt-thumb-toggle');
+  const btStatusText = document.getElementById('bt-status-text');
+  const btCardLeft = document.getElementById('bt-card-left');
+  const btCardRight = document.getElementById('bt-card-right');
+  const btArmLeft = document.getElementById('bt-arm-left');
+  const btJunction = document.getElementById('bt-junction');
+  const btDockB = document.getElementById('bt-dock-b');
+  const btDockCompare = document.getElementById('bt-dock-compare');
+  const btDockAnnotate = document.getElementById('bt-dock-annotate');
+  const camCursor = document.getElementById('hero-camera-cursor');
+  const zoomReadout = document.getElementById('hero-zoom-readout');
+  const fixBanner = document.getElementById('hero-fix-banner');
+  const reelBtns = [...document.querySelectorAll('[data-reel-step]')];
 
-  function setCurtain(pct) {
-    const clamped = Math.max(12, Math.min(88, pct));
-    state.curtainPct = clamped;
-    if (curtain) {
-      curtain.style.setProperty('--cut', `${clamped}%`);
-      curtain.setAttribute('aria-valuenow', String(Math.round(clamped)));
+  let heroTimers = [];
+  let heroVisible = true;
+
+  function clearHeroTimers() {
+    heroTimers.forEach((id) => clearTimeout(id));
+    heroTimers = [];
+  }
+
+  function setReelStep(idx) {
+    reelBtns.forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.reelStep) === idx)));
+  }
+
+  function getRelRect(el, ancestor) {
+    if (!el || !ancestor) return { x: 0, y: 0, w: 0, h: 0 };
+    let x = 0;
+    let y = 0;
+    let node = el;
+    while (node && node !== ancestor) {
+      x += node.offsetLeft;
+      y += node.offsetTop;
+      node = node.offsetParent;
+    }
+    return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+  }
+
+  function setCamera(scale, focusX, focusY, screenRatioX = 0.5, screenRatioY = 0.5) {
+    if (!camVp || !camRig) return;
+    const W = camVp.clientWidth || 1112;
+    const H = camVp.clientHeight || 454;
+    let tx = 0;
+    let ty = 0;
+    if (scale > 1.01) {
+      tx = W * screenRatioX - W / 2 - scale * (focusX - W / 2);
+      ty = H * screenRatioY - H / 2 - scale * (focusY - H / 2);
+      const maxTx = ((scale - 1) * W) / 2;
+      const maxTy = ((scale - 1) * H) / 2;
+      tx = Math.max(-maxTx, Math.min(maxTx, tx));
+      ty = Math.max(-maxTy, Math.min(maxTy, ty));
+    }
+    camRig.style.setProperty('--cam-scale', String(scale));
+    camRig.style.setProperty('--cam-x', `${Math.round(tx)}px`);
+    camRig.style.setProperty('--cam-y', `${Math.round(ty)}px`);
+    if (zoomReadout) {
+      zoomReadout.textContent = `${scale.toFixed(1)}×`;
+      zoomReadout.classList.toggle('is-zoomed', scale > 1.05);
     }
   }
 
-  function easeInOutCubic(x) {
-    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  function moveCursorToEl(el, rx = 0.52, ry = 0.55) {
+    if (!camCursor || !el || !camRig) return { x: 520, y: 220 };
+    const r = getRelRect(el, camRig);
+    const x = r.x + r.w * rx;
+    const y = r.y + r.h * ry;
+    camCursor.style.setProperty('--mx', `${Math.round(x)}px`);
+    camCursor.style.setProperty('--my', `${Math.round(y)}px`);
+    camCursor.classList.add('is-visible');
+    return { x, y, r };
   }
 
-  if (curtain) {
-    let dragging = false;
-    let curtainHovered = false;
-    let heroVisible = true;
-    let resumeTimer = null;
-    let cycleStart = 0;
-
-    // Choreographed keyframes: pause -> glide right -> hold -> glide left -> hold -> return center
-    const keyframes = [
-      { dur: 0.9, from: 54, to: 54 },
-      { dur: 1.5, from: 54, to: 77 },
-      { dur: 1.0, from: 77, to: 77 },
-      { dur: 2.0, from: 77, to: 25 },
-      { dur: 1.1, from: 25, to: 25 },
-      { dur: 1.5, from: 25, to: 54 },
-    ];
-    const totalDur = keyframes.reduce((acc, k) => acc + k.dur, 0);
-
-    const setCurtainAutoClass = (playing) => {
-      curtain.classList.toggle('is-autoplaying', playing);
-    };
-
-    const pauseCurtainAuto = (cooldownMs = 5000) => {
-      state.userDraggedCurtain = true;
-      setCurtainAutoClass(false);
-      clearTimeout(resumeTimer);
-      if (!prefersReducedMotion && cooldownMs > 0) {
-        resumeTimer = setTimeout(() => {
-          if (!dragging && !curtainHovered) {
-            state.userDraggedCurtain = false;
-            cycleStart = 0;
-          }
-        }, cooldownMs);
-      }
-    };
-
-    const updateFromClientX = (clientX) => {
-      const rect = curtain.getBoundingClientRect();
-      const pct = ((clientX - rect.left) / rect.width) * 100;
-      setCurtain(pct);
-    };
-
-    curtain.addEventListener('pointerenter', () => {
-      curtainHovered = true;
-      setCurtainAutoClass(false);
-    });
-    curtain.addEventListener('pointerleave', () => {
-      curtainHovered = false;
-      if (!dragging && !state.userDraggedCurtain && heroVisible && !prefersReducedMotion) {
-        cycleStart = 0;
-      }
-    });
-    curtain.addEventListener('pointerdown', (e) => {
-      dragging = true;
-      pauseCurtainAuto(6000);
-      curtain.setPointerCapture(e.pointerId);
-      updateFromClientX(e.clientX);
-    });
-    curtain.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      updateFromClientX(e.clientX);
-    });
-    const endDrag = () => {
-      dragging = false;
-      pauseCurtainAuto(5000);
-    };
-    curtain.addEventListener('pointerup', endDrag);
-    curtain.addEventListener('pointercancel', endDrag);
-    curtain.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft') {
-        pauseCurtainAuto(5000);
-        setCurtain(state.curtainPct - 4);
-      } else if (e.key === 'ArrowRight') {
-        pauseCurtainAuto(5000);
-        setCurtain(state.curtainPct + 4);
-      }
-    });
-
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver((entries) => {
-        heroVisible = entries[0]?.isIntersecting ?? true;
-      }, { threshold: 0.15 }).observe(curtain);
-    }
-
-    if (!prefersReducedMotion) {
-      const tickCurtain = (ts) => {
-        if (!dragging && !curtainHovered && !state.userDraggedCurtain && heroVisible) {
-          setCurtainAutoClass(true);
-          if (!cycleStart) cycleStart = ts;
-          let tSec = ((ts - cycleStart) / 1000) % totalDur;
-          for (const kf of keyframes) {
-            if (tSec <= kf.dur) {
-              const p = kf.dur > 0 ? easeInOutCubic(tSec / kf.dur) : 1;
-              setCurtain(kf.from + (kf.to - kf.from) * p);
-              break;
-            }
-            tSec -= kf.dur;
-          }
-        } else {
-          setCurtainAutoClass(false);
-        }
-        requestAnimationFrame(tickCurtain);
-      };
-      requestAnimationFrame(tickCurtain);
-    }
+  function pulseCameraClick() {
+    if (!camCursor) return;
+    camCursor.classList.add('is-clicking');
+    heroTimers.push(setTimeout(() => camCursor.classList.remove('is-clicking'), 240));
   }
 
-  // ==================== 4. Compare Modes Stage (4 Full Choreographed Stories, Auto-Chaining) ====================
+  function resetTreeScene() {
+    treeStage?.classList.remove('is-thumbs-on');
+    btThumbToggle?.classList.remove('is-on');
+    if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOff');
+    if (btStatusText) btStatusText.textContent = t('bt.statusIdle');
+    [btCardLeft, btCardRight].forEach((c) => c?.classList.remove('is-capturing', 'is-thumb-ready', 'is-picked'));
+    btArmLeft?.classList.remove('is-accent');
+    btJunction?.classList.remove('is-accent');
+    if (btDockB) {
+      btDockB.className = 'bl-dock-chip is-empty';
+      btDockB.textContent = t('bt.dockPickB');
+    }
+    btDockCompare?.classList.remove('is-primary-ready');
+    btDockAnnotate?.classList.remove('is-secondary-ready', 'is-pressed', 'is-launched');
+    if (btDockAnnotate) btDockAnnotate.textContent = t('bt.dockAnnotate');
+    fixBanner?.classList.remove('is-visible');
+    setCamera(1.0, 550, 220);
+  }
+
+  function applyThumbsReadyInstant() {
+    treeStage?.classList.add('is-thumbs-on');
+    btThumbToggle?.classList.add('is-on');
+    if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOn');
+    if (btStatusText) btStatusText.textContent = t('bt.statusDone');
+    [btCardLeft, btCardRight].forEach((c) => { c?.classList.remove('is-capturing'); c?.classList.add('is-thumb-ready'); });
+  }
+
+  function applyPickedPairInstant() {
+    btCardLeft?.classList.add('is-picked');
+    btArmLeft?.classList.add('is-accent');
+    btJunction?.classList.add('is-accent');
+    if (btDockB) {
+      btDockB.className = 'bl-dock-chip is-picked-b';
+      btDockB.textContent = 'B · feat/hero-redesign';
+    }
+    btDockCompare?.classList.add('is-primary-ready');
+    btDockAnnotate?.classList.add('is-secondary-ready');
+  }
+
+  function runHeroReel(startAtBeat = 0) {
+    clearHeroTimers();
+    if (!camVp || !treeStage) return;
+    resetTreeScene();
+
+    const zh = state.lang === 'zh';
+    const isNarrow = (camVp.clientWidth || 1112) < 620;
+    const zTight = isNarrow ? 1.18 : 1.48;
+    const zMid = isNarrow ? 1.15 : 1.38;
+
+    if (prefersReducedMotion) {
+      applyThumbsReadyInstant();
+      applyPickedPairInstant();
+      setReelStep(1);
+      return;
+    }
+
+    const schedule = (ms, fn) => heroTimers.push(setTimeout(fn, ms));
+
+    const runBeat1 = (offsetMs) => {
+      schedule(offsetMs, () => {
+        setReelStep(1);
+        applyThumbsReadyInstant();
+        const ptCard = moveCursorToEl(btCardLeft, 0.56, 0.42);
+        setCamera(zTight, ptCard.x + 30, ptCard.y, 0.46, 0.52);
+      });
+
+      schedule(offsetMs + 950, () => {
+        pulseCameraClick();
+        applyPickedPairInstant();
+      });
+
+      schedule(offsetMs + 1900, () => {
+        setCamera(1.0, 550, 220);
+      });
+
+      runBeat2(offsetMs + 2850);
+    };
+
+    const runBeat2 = (offsetMs) => {
+      schedule(offsetMs, () => {
+        setReelStep(2);
+        applyThumbsReadyInstant();
+        applyPickedPairInstant();
+        const ptDock = moveCursorToEl(btDockAnnotate, 0.52, 0.55);
+        setCamera(zMid, ptDock.x - 40, ptDock.y - 26, 0.54, 0.66);
+      });
+
+      schedule(offsetMs + 920, () => {
+        pulseCameraClick();
+        btDockAnnotate?.classList.add('is-pressed');
+        schedule(180, () => {
+          btDockAnnotate?.classList.remove('is-pressed');
+          btDockAnnotate?.classList.add('is-launched');
+          if (btDockAnnotate) btDockAnnotate.textContent = t('bt.dockLaunched');
+          fixBanner?.classList.add('is-visible');
+        });
+      });
+
+      schedule(offsetMs + 2050, () => {
+        setCamera(1.0, 550, 220);
+        camCursor?.classList.remove('is-visible');
+      });
+
+      schedule(offsetMs + 4300, () => {
+        if (heroVisible) runHeroReel(0);
+      });
+    };
+
+    if (startAtBeat === 1) { runBeat1(80); return; }
+    if (startAtBeat === 2) { runBeat2(80); return; }
+
+    // Beat 0: Wide 1.0x (thumbs OFF!) -> Zoom In onto `缩略图：关` -> Click -> Zoom Out as real screenshots expand!
+    setReelStep(0);
+    moveCursorToEl(btCardLeft, 0.65, 0.35);
+
+    schedule(440, () => {
+      const ptToggle = moveCursorToEl(btThumbToggle, 0.55, 0.55);
+      setCamera(zTight, ptToggle.x + 60, ptToggle.y + 34, 0.38, 0.28);
+    });
+
+    schedule(1260, () => {
+      pulseCameraClick();
+      btThumbToggle?.classList.add('is-on');
+      if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOn');
+      treeStage.classList.add('is-thumbs-on');
+      if (btStatusText) btStatusText.textContent = zh ? '正在抓取 (1/2): feat/hero-redesign' : 'Capturing (1/2): feat/hero-redesign';
+      btCardLeft?.classList.add('is-capturing');
+    });
+
+    schedule(1980, () => {
+      setCamera(1.0, 550, 220);
+    });
+
+    schedule(2420, () => {
+      btCardLeft?.classList.remove('is-capturing');
+      btCardLeft?.classList.add('is-thumb-ready');
+      btCardRight?.classList.add('is-capturing');
+      if (btStatusText) btStatusText.textContent = zh ? '正在抓取 (2/2): feat/billing-webhook' : 'Capturing (2/2): feat/billing-webhook';
+    });
+
+    schedule(3150, () => {
+      btCardRight?.classList.remove('is-capturing');
+      btCardRight?.classList.add('is-thumb-ready');
+      if (btStatusText) btStatusText.textContent = t('bt.statusDone');
+    });
+
+    runBeat1(4050);
+  }
+
+  reelBtns.forEach((btn) => btn.addEventListener('click', () => runHeroReel(Number(btn.dataset.reelStep))));
+
+  if (camVp && 'IntersectionObserver' in window) {
+    new IntersectionObserver((es) => {
+      heroVisible = es[0]?.isIntersecting ?? true;
+      if (heroVisible) runHeroReel(0);
+      else clearHeroTimers();
+    }, { threshold: 0.15 }).observe(camVp);
+  }
+
+  // ==================== 3. Section 1: 1:1 Authentic Compare & Annotate Modes ====================
   const COMPARE_MODES = [
+    { id: 'curtain', dur: 6000 },
+    { id: 'annotate', dur: 6400 },
     { id: 'side', dur: 5400 },
-    { id: 'tree', dur: 6200 },
-    { id: 'real', dur: 5800 },
     { id: 'matrix', dur: 5600 },
   ];
   const compareSection = document.getElementById('compare');
   const compareModeList = document.querySelector('.mode-list');
-  const CURSOR_SVG = `<span class="demo-ripple"></span><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M5.5 3.5L18.5 12.2L12.1 13.6L9.4 19.6L5.5 3.5Z" fill="#0b1526" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round" /></svg>`;
-
   let compareStepTimers = [];
   let compareAdvanceTimer = null;
+  let compareRafId = null;
   let compareVisible = false;
-  let compareStageHovered = false;
+  let compareHovered = false;
 
   function clearCompareTimers() {
     compareStepTimers.forEach((id) => clearTimeout(id));
     compareStepTimers = [];
     clearTimeout(compareAdvanceTimer);
-    compareAdvanceTimer = null;
+    if (compareRafId) { cancelAnimationFrame(compareRafId); compareRafId = null; }
   }
 
   function moveStageCursor(container, cursor, targetEl, rx = 0.55, ry = 0.55) {
@@ -568,342 +806,250 @@
     cursor.classList.add('is-visible');
   }
 
-  function clickStageCursor(cursor, onClick) {
-    if (!cursor) { onClick(); return; }
+  function clickStageCursor(cursor, fn, timers) {
+    if (!cursor) { fn(); return; }
     cursor.classList.add('is-clicking');
-    onClick();
-    compareStepTimers.push(setTimeout(() => cursor.classList.remove('is-clicking'), 240));
+    fn();
+    timers.push(setTimeout(() => cursor.classList.remove('is-clicking'), 240));
   }
+
+  const easeInOutCubic = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
   function renderCompareStage() {
     clearCompareTimers();
     const host = document.getElementById('compare-stage');
     if (!host) return;
     const zh = state.lang === 'zh';
+    const meta = COMPARE_MODES.find((m) => m.id === state.compareMode) || COMPARE_MODES[0];
 
-    const modeMeta = COMPARE_MODES.find((m) => m.id === state.compareMode) || COMPARE_MODES[0];
-
-    if (state.compareMode === 'tree') {
+    if (state.compareMode === 'curtain') {
       host.innerHTML = `
-        <div class="stage-swap tree-demo-card" id="tree-demo-card">
-          <div class="stage-cursor" id="compare-cursor" aria-hidden="true">${CURSOR_SVG}</div>
-          <div class="tree-demo-bar">
-            <button type="button" class="tree-demo-toggle" id="tree-demo-toggle">${zh ? '缩略图：关' : 'Thumbnails: Off'}</button>
-            <span class="tree-demo-status" id="tree-demo-status">${zh ? '默认进入保持清爽关闭' : 'Off by default on entry'}</span>
+        <div class="stage-swap bl-frame">
+          <div class="bl-subbar">
+            <div class="bl-subbar-group">
+              <span>← ${zh ? '分支树' : 'Tree'}</span>
+              <span class="bl-pill-sm">A main</span>
+              <span>⇄</span>
+              <span class="bl-pill-sm">B feat/midnight-console</span>
+            </div>
+            <div class="bl-view-tabs">
+              <span>${zh ? '并排' : 'Split'}</span>
+              <span class="is-on">${zh ? '卷帘' : 'Curtain'}</span>
+              <span>${zh ? '差异' : 'Diff'}</span>
+              <span>${zh ? '叠图' : 'Onion'}</span>
+            </div>
           </div>
-          <div class="tree-demo-grid">
-            <div class="tree-mini-node" data-tree-node="0">
-              <div class="tree-mini-head"><span>${zh ? '当前工作区' : 'Working Tree'}</span><span class="tree-mini-sha">5fad278</span></div>
-              <div class="tree-mini-thumb">
-                <div class="tree-thumb-slot">
-                  <div class="tree-spinner"></div>
-                  <div class="tree-thumb-ready" style="background:linear-gradient(135deg,#e8f3ff,#cbe3ff);color:#0b1526;">
-                    <strong style="font-size:12px;">${zh ? '晴空蓝 · 工作区' : 'Sky Light · Draft'}</strong>
-                    <span style="display:block;height:6px;width:65%;border-radius:4px;background:#0071e3;"></span>
-                  </div>
-                </div>
-              </div>
+          <div class="real-curtain-vp" id="real-curtain-vp">
+            <div class="real-curtain-layer">
+              <img src="./assets/real/pane-main.jpg" alt="Real BranchLens main preview" />
             </div>
-            <div class="tree-mini-node" data-tree-node="1">
-              <div class="tree-mini-head"><span>main</span><span class="tree-mini-sha">91c0a3e</span></div>
-              <div class="tree-mini-thumb">
-                <div class="tree-thumb-slot">
-                  <div class="tree-spinner"></div>
-                  <div class="tree-thumb-ready" style="background:linear-gradient(135deg,#f8fbff,#e2ecfb);color:#0b1526;">
-                    <strong style="font-size:12px;">${zh ? '主干 v1.0 稳定版' : 'Main v1.0 Stable'}</strong>
-                    <span style="display:block;height:6px;width:54%;border-radius:4px;background:#3b9eff;"></span>
-                  </div>
-                </div>
-              </div>
+            <div class="real-curtain-layer real-curtain-b">
+              <img src="./assets/real/pane-midnight.jpg" alt="Real BranchLens feat/midnight-console preview" />
             </div>
-            <div class="tree-mini-node" data-tree-node="2">
-              <div class="tree-mini-head"><span>feat/midnight</span><span class="tree-mini-sha">b4e257d</span></div>
-              <div class="tree-mini-thumb">
-                <div class="tree-thumb-slot">
-                  <div class="tree-spinner"></div>
-                  <div class="tree-thumb-ready" style="background:linear-gradient(135deg,#081529,#102d5a);color:#f4f8ff;">
-                    <strong style="font-size:12px;">${zh ? '午夜暗色值守台' : 'Midnight Console'}</strong>
-                    <span style="display:block;height:6px;width:72%;border-radius:4px;background:#38bdf8;"></span>
-                  </div>
-                </div>
-              </div>
+            <div class="real-curtain-divider" aria-hidden="true">
+              <div class="real-curtain-knob">↔</div>
             </div>
-            <div class="tree-mini-node" data-tree-node="3">
-              <div class="tree-mini-head"><span>feat/forest</span><span class="tree-mini-sha">2c1f771</span></div>
-              <div class="tree-mini-thumb">
-                <div class="tree-thumb-slot">
-                  <div class="tree-spinner"></div>
-                  <div class="tree-thumb-ready" style="background:linear-gradient(135deg,#13382a,#1f5742);color:#fdfbf7;">
-                    <strong style="font-size:12px;">${zh ? '深森绿编辑版' : 'Forest Editorial'}</strong>
-                    <span style="display:block;height:6px;width:60%;border-radius:4px;background:#fde68a;"></span>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <span class="real-curtain-tag left">A · main</span>
+            <span class="real-curtain-tag right">B · feat/midnight-console</span>
           </div>
         </div>
       `;
+      const vp = document.getElementById('real-curtain-vp');
+      let dragging = false;
+      let manual = false;
+      const setCut = (pct) => vp?.style.setProperty('--cut', `${Math.max(12, Math.min(88, pct))}%`);
+      const onMoveX = (x) => {
+        if (!vp) return;
+        const r = vp.getBoundingClientRect();
+        setCut(((x - r.left) / r.width) * 100);
+      };
+      vp?.addEventListener('pointerdown', (e) => { dragging = true; manual = true; vp.setPointerCapture(e.pointerId); onMoveX(e.clientX); });
+      vp?.addEventListener('pointermove', (e) => { if (dragging) onMoveX(e.clientX); });
+      vp?.addEventListener('pointerup', () => { dragging = false; });
+      vp?.addEventListener('pointercancel', () => { dragging = false; });
 
-      const card = document.getElementById('tree-demo-card');
-      const toggle = document.getElementById('tree-demo-toggle');
-      const status = document.getElementById('tree-demo-status');
-      const cursor = document.getElementById('compare-cursor');
-      const nodes = card ? [...card.querySelectorAll('[data-tree-node]')] : [];
-
-      if (prefersReducedMotion) {
-        card?.classList.add('is-expanded');
-        toggle?.classList.add('is-on');
-        if (toggle) toggle.textContent = zh ? '缩略图：开' : 'Thumbnails: On';
-        if (status) status.textContent = zh ? '已完成 (4/4)' : 'Done (4/4)';
-        nodes.forEach((n) => n.classList.add('is-done'));
-      } else {
-        // Choreographed: cursor glides to toggle -> clicks -> expands all 4 -> captures 1..4 sequentially
-        compareStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, toggle, 0.65, 0.65), 350));
-        compareStepTimers.push(setTimeout(() => {
-          clickStageCursor(cursor, () => {
-            toggle?.classList.add('is-on');
-            if (toggle) toggle.textContent = zh ? '缩略图：开' : 'Thumbnails: On';
-            card?.classList.add('is-expanded');
-            if (status) status.textContent = zh ? '正在抓取 (1/4)…' : 'Capturing (1/4)…';
-            nodes[0]?.classList.add('is-capturing');
-          });
-        }, 1050));
-
-        const labels = zh
-          ? ['当前工作区', 'main', 'feat/midnight', 'feat/forest']
-          : ['working', 'main', 'feat/midnight', 'feat/forest'];
-
-        [0, 1, 2, 3].forEach((i) => {
-          const doneAt = 1850 + i * 760;
-          compareStepTimers.push(setTimeout(() => {
-            nodes[i]?.classList.remove('is-capturing');
-            nodes[i]?.classList.add('is-done');
-            if (i < 3) {
-              nodes[i + 1]?.classList.add('is-capturing');
-              if (status) status.textContent = zh ? `正在抓取 (${i + 2}/4)：${labels[i + 1]}` : `Capturing (${i + 2}/4): ${labels[i + 1]}`;
-            } else {
-              cursor?.classList.remove('is-visible');
-              if (status) status.textContent = zh ? '已完成 (4/4) · 全部出图' : 'Completed (4/4) · Ready';
+      if (!prefersReducedMotion) {
+        let startTs = 0;
+        const kfs = [
+          { dur: 0.6, from: 52, to: 52 },
+          { dur: 1.5, from: 52, to: 78 },
+          { dur: 0.7, from: 78, to: 78 },
+          { dur: 1.7, from: 78, to: 22 },
+          { dur: 1.3, from: 22, to: 52 },
+        ];
+        const total = kfs.reduce((a, k) => a + k.dur, 0);
+        const tick = (ts) => {
+          if (state.compareMode !== 'curtain') return;
+          if (!manual && !compareHovered) {
+            if (!startTs) startTs = ts;
+            let s = ((ts - startTs) / 1000) % total;
+            for (const kf of kfs) {
+              if (s <= kf.dur) { setCut(kf.from + (kf.to - kf.from) * easeInOutCubic(s / kf.dur)); break; }
+              s -= kf.dur;
             }
-          }, doneAt));
-        });
+          }
+          compareRafId = requestAnimationFrame(tick);
+        };
+        compareRafId = requestAnimationFrame(tick);
       }
-      scheduleNextCompareMode(modeMeta.dur);
+      scheduleNextCompare(meta.dur);
       return;
     }
 
-    if (state.compareMode === 'real') {
+    if (state.compareMode === 'annotate') {
       host.innerHTML = `
-        <div class="stage-swap scan-stage-card" id="scan-stage-card">
+        <div class="stage-swap bl-frame" id="real-annotate-frame">
           <div class="stage-cursor" id="compare-cursor" aria-hidden="true">${CURSOR_SVG}</div>
-          <div class="scan-beam" aria-hidden="true"></div>
-          <div class="compare-stage-head">
-            <strong id="scan-badge">${zh ? '↻ 正在扫描双边页面差异…' : '↻ Scanning both pages…'}</strong>
-            <span class="mono" id="scan-jump-btn" style="color:var(--blue);font-weight:600;">${zh ? '定位差异' : 'Next diff'}</span>
+          <div class="bl-subbar">
+            <div class="bl-subbar-group">
+              <span>← ${zh ? '分支树' : 'Tree'}</span>
+              <span class="bl-pill-sm">main → feat/hero-redesign</span>
+              <span class="bl-pill-sm is-blue">${zh ? '运行批注 ↻' : 'Run ↻'}</span>
+            </div>
+            <div class="bl-view-tabs">
+              <span class="is-on">${zh ? '红框新版' : 'Red-Box'}</span>
+              <span>${zh ? '原版' : 'Base'}</span>
+              <span>${zh ? '卷帘' : 'Curtain'}</span>
+              <span>${zh ? '手动拉框' : 'Manual'}</span>
+            </div>
           </div>
-          <div class="compare-pair-grid" style="height:294px;">
-            <div class="compare-pane" style="display:flex;flex-direction:column;gap:12px;">
-              <div style="font-weight:600;font-size:14px;color:var(--blue);">A · main</div>
-              <div class="scan-spot" data-scan-spot="1">
-                <span class="scan-num">1</span>
-                <div class="mini-block"><strong>${t('mock.bannerTitleA')}</strong></div>
+          <div class="real-annotate-body">
+            <img class="real-annotate-bg" src="./assets/real/annotate-aurora.jpg" alt="Real BranchLens red-box annotation canvas" />
+            <aside class="real-inspector">
+              <div class="insp-head">
+                <span>::: ${zh ? '批注检查器' : 'Inspector'}</span>
+                <span style="font-weight:400;color:var(--bl-faint);font-size:10.5px;">${zh ? '收起' : 'Hide'}</span>
               </div>
-              <div class="scan-spot" data-scan-spot="2">
-                <span class="scan-num">2</span>
-                <div class="mini-block">${t('mock.m3Label')}: <strong>218 ms</strong></div>
+              <div class="insp-meta">${zh ? '变动' : 'Diffs'} <strong>03</strong> · ${zh ? '占比' : 'Area'} <strong>9.5%</strong> · 42 ${zh ? '文件' : 'files'}</div>
+              <div class="insp-tabs">
+                <span class="is-on">${zh ? '批注索引' : 'Annotations'} 3</span>
+                <span>${zh ? '源码改动' : 'Files'} 42</span>
               </div>
-              <div class="scan-spot" data-scan-spot="3">
-                <span class="scan-num">3</span>
-                <div class="mini-block"><span class="mini-btn" style="margin-top:0;">${t('mock.ctaA')}</span></div>
+              <div class="insp-item" data-insp="1">
+                <div class="insp-item-title"><span class="insp-check"></span><span>01 ${zh ? '左上角品牌区升级为 Aurora Studio' : 'Brand header upgraded'}</span></div>
               </div>
-            </div>
-            <div class="compare-pane is-forest" style="display:flex;flex-direction:column;gap:12px;">
-              <div style="font-weight:600;font-size:14px;">B · feat/release-checklist</div>
-              <div class="scan-spot" data-scan-spot="1">
-                <span class="scan-num">1</span>
-                <div class="mini-block"><strong>${t('mock.bannerTitleB')}</strong></div>
+              <div class="insp-item is-selected" data-insp="2" id="insp-item-2">
+                <div class="insp-item-title"><span class="insp-check">✓</span><span style="color:var(--accent);">02 ${zh ? '右上角主按钮升级为「✦ 一键发布」' : 'Primary CTA upgraded to pill'}</span></div>
+                <div class="insp-diff-box">
+                  <div><strong>${zh ? '原版' : 'Base'}</strong> ${zh ? '深色静态按钮「创建发布」' : 'Dark static button'}</div>
+                  <div><strong style="color:var(--accent);">${zh ? '新版' : 'New'}</strong> ${zh ? '蓝紫渐变胶囊与柔光投影' : 'Blue pill with specular lift'}</div>
+                </div>
+                <div class="insp-file-link">Dashboard.tsx → ActionBar.tsx →</div>
               </div>
-              <div class="scan-spot" data-scan-spot="2">
-                <span class="scan-num">2</span>
-                <div class="mini-block" style="background:#f3ede0;color:#13382a;">${t('mock.m3Label')}: <strong>164 ms</strong></div>
+              <div class="insp-item" data-insp="3">
+                <div class="insp-item-title"><span class="insp-check"></span><span>03 ${zh ? '中部 Hero 视觉层次与回归看板' : 'Hero hierarchy & metrics'}</span></div>
               </div>
-              <div class="scan-spot" data-scan-spot="3">
-                <span class="scan-num">3</span>
-                <div class="mini-block" style="background:#f3ede0;color:#13382a;"><span class="mini-btn" style="margin-top:0;background:#fef08a;color:#1c1917;">${t('mock.ctaB')}</span></div>
-              </div>
-            </div>
+              <button type="button" class="insp-cta" id="insp-send-codex">${zh ? '✦ 交给 Codex（当前 #02）' : '✦ Send to Codex (#02)'}</button>
+            </aside>
           </div>
         </div>
       `;
-
-      const card = document.getElementById('scan-stage-card');
-      const badge = document.getElementById('scan-badge');
-      const jumpBtn = document.getElementById('scan-jump-btn');
+      const frame = document.getElementById('real-annotate-frame');
+      const item2 = document.getElementById('insp-item-2');
+      const sendBtn = document.getElementById('insp-send-codex');
       const cursor = document.getElementById('compare-cursor');
-      const markSpot = (num, focused = false) => {
-        card?.querySelectorAll(`[data-scan-spot="${num}"]`).forEach((el) => {
-          el.classList.add('is-detected');
-          if (focused) el.classList.add('is-focused');
-        });
-      };
-      const clearFocus = () => {
-        card?.querySelectorAll('.scan-spot.is-focused').forEach((el) => el.classList.remove('is-focused'));
-      };
+      sendBtn?.addEventListener('click', () => showToast(zh ? '演示：已派发 #02 给 Codex' : 'Demo: dispatched #02 to Codex'));
 
-      if (prefersReducedMotion) {
-        [1, 2, 3].forEach((n) => markSpot(n, n === 1));
-        if (badge) badge.textContent = zh ? '● 发现 3 处页面差异' : '● Found 3 visual diffs';
-      } else {
-        // 1. Scan laser beam sweeps down both pages
-        compareStepTimers.push(setTimeout(() => card?.classList.add('is-scanning'), 180));
-        // 2. Red boxes snap in one by one
-        compareStepTimers.push(setTimeout(() => markSpot(1), 1050));
-        compareStepTimers.push(setTimeout(() => markSpot(2), 1400));
-        compareStepTimers.push(setTimeout(() => {
-          markSpot(3);
-          if (badge) badge.textContent = zh ? '● 发现 3 处页面差异' : '● Found 3 visual diffs';
-          if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (1/3) ↓' : 'Focus (1/3) ↓';
-        }, 1750));
-        // 3. Ghost cursor glides to "定位差异" and clicks through #1 -> #3
-        compareStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, jumpBtn, 0.5, 0.7), 2250));
-        compareStepTimers.push(setTimeout(() => {
-          clickStageCursor(cursor, () => {
-            clearFocus();
-            markSpot(1, true);
-            if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (1/3) ↓' : 'Focus (1/3) ↓';
-          });
-        }, 2900));
-        compareStepTimers.push(setTimeout(() => {
-          clickStageCursor(cursor, () => {
-            clearFocus();
-            markSpot(3, true);
-            if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (3/3) ↓' : 'Focus (3/3) ↓';
-          });
-        }, 4200));
+      if (!prefersReducedMotion) {
+        compareStepTimers.push(setTimeout(() => moveStageCursor(frame, cursor, item2, 0.45, 0.25), 550));
+        compareStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => item2?.classList.add('is-selected'), compareStepTimers), 1250));
+        compareStepTimers.push(setTimeout(() => moveStageCursor(frame, cursor, sendBtn, 0.52, 0.55), 2450));
+        compareStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => {
+          sendBtn?.classList.add('is-dispatched');
+          if (sendBtn) sendBtn.textContent = zh ? '✓ 已派发 Codex 任务 (#02)' : '✓ Dispatched to Codex (#02)';
+        }, compareStepTimers), 3250));
+        compareStepTimers.push(setTimeout(() => cursor?.classList.remove('is-visible'), 5000));
       }
-      scheduleNextCompareMode(modeMeta.dur);
+      scheduleNextCompare(meta.dur);
       return;
     }
 
     if (state.compareMode === 'matrix') {
       host.innerHTML = `
-        <div class="stage-swap matrix-demo-card" id="matrix-demo-card">
+        <div class="stage-swap bl-frame" id="real-matrix-frame">
           <div class="stage-cursor" id="compare-cursor" aria-hidden="true">${CURSOR_SVG}</div>
-          <div class="compare-stage-head">
-            <strong>${zh ? '响应式视口切换' : 'Responsive Breakpoints'}</strong>
-            <div class="matrix-vp-pills">
-              <span class="matrix-vp-pill is-active" data-vp-pill="desktop">1440px</span>
-              <span class="matrix-vp-pill" data-vp-pill="tablet">768px</span>
-              <span class="matrix-vp-pill" data-vp-pill="mobile">375px</span>
+          <div class="bl-subbar">
+            <div class="bl-subbar-group">
+              <span class="bl-pill-sm">A main</span>
+              <span class="bl-pill-sm is-blue">⊞ ${zh ? '响应式矩阵' : 'Responsive Matrix'}</span>
+            </div>
+            <span class="mono" id="matrix-vp-label" style="color:var(--accent);font-weight:600;">1440px · Desktop</span>
+          </div>
+          <div class="real-matrix-stage">
+            <div class="real-matrix-device" id="real-matrix-device" data-vp="desktop">
+              <img src="./assets/real/pane-main.jpg" alt="Real responsive viewport preview" />
             </div>
           </div>
-          <div class="matrix-stage-body">
-            <div class="matrix-device" id="matrix-device" data-vp="desktop">
-              <div style="display:flex;justify-content:space-between;align-items:center;font-size:14px;font-weight:600;margin-bottom:8px;">
-                <span>${t('mock.appName')}</span>
-                <span class="mono" id="matrix-vp-label" style="color:var(--blue);">1440px · Desktop</span>
-              </div>
-              <div class="mini-block" style="background:linear-gradient(120deg,#0071e3,#2997ff);color:#fff;">
-                <strong>${t('mock.bannerTitleA')}</strong>
-                <div><span class="matrix-device-cta" style="background:#fff;color:#0071e3;">${t('mock.ctaA')}</span></div>
-              </div>
-              <div class="matrix-device-metrics">
-                <div class="mini-block"><strong>24</strong></div>
-                <div class="mini-block"><strong>99.4%</strong></div>
-                <div class="mini-block"><strong>164 ms</strong></div>
-              </div>
+          <div class="bl-vp-bar">
+            <span>${zh ? '路由 / · 自适应宽度' : 'Route / · Fluid width'}</span>
+            <div class="bl-vp-btns">
+              <span>${zh ? '视口' : 'VP'}</span>
+              <span class="bl-vp-btn is-active" data-vp-pill="desktop">1440</span>
+              <span class="bl-vp-btn" data-vp-pill="tablet">768</span>
+              <span class="bl-vp-btn" data-vp-pill="mobile">375</span>
             </div>
           </div>
         </div>
       `;
-
-      const card = document.getElementById('matrix-demo-card');
-      const device = document.getElementById('matrix-device');
+      const frame = document.getElementById('real-matrix-frame');
+      const device = document.getElementById('real-matrix-device');
       const vpLabel = document.getElementById('matrix-vp-label');
       const cursor = document.getElementById('compare-cursor');
-      const setVp = (vp, labelText) => {
+      const setVp = (vp, txt) => {
         if (device) device.dataset.vp = vp;
-        if (vpLabel) vpLabel.textContent = labelText;
-        card?.querySelectorAll('[data-vp-pill]').forEach((p) => {
-          p.classList.toggle('is-active', p.dataset.vpPill === vp);
-        });
+        if (vpLabel) vpLabel.textContent = txt;
+        frame?.querySelectorAll('[data-vp-pill]').forEach((p) => p.classList.toggle('is-active', p.dataset.vpPill === vp));
       };
-
       if (!prefersReducedMotion) {
-        const tabletPill = card?.querySelector('[data-vp-pill="tablet"]');
-        const mobilePill = card?.querySelector('[data-vp-pill="mobile"]');
-        const desktopPill = card?.querySelector('[data-vp-pill="desktop"]');
-        compareStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, tabletPill, 0.5, 0.7), 900));
-        compareStepTimers.push(setTimeout(() => {
-          clickStageCursor(cursor, () => setVp('tablet', '768px · Tablet'));
-        }, 1550));
-        compareStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, mobilePill, 0.5, 0.7), 2750));
-        compareStepTimers.push(setTimeout(() => {
-          clickStageCursor(cursor, () => setVp('mobile', zh ? '375px · 手机满宽对齐' : '375px · Mobile Full-Width'));
-        }, 3400));
-        compareStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, desktopPill, 0.5, 0.7), 4700));
+        const tp = frame?.querySelector('[data-vp-pill="tablet"]');
+        const mp = frame?.querySelector('[data-vp-pill="mobile"]');
+        const dp = frame?.querySelector('[data-vp-pill="desktop"]');
+        compareStepTimers.push(setTimeout(() => moveStageCursor(frame, cursor, tp, 0.5, 0.5), 850));
+        compareStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => setVp('tablet', '768px · Tablet'), compareStepTimers), 1500));
+        compareStepTimers.push(setTimeout(() => moveStageCursor(frame, cursor, mp, 0.5, 0.5), 2700));
+        compareStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => setVp('mobile', zh ? '375px · 手机窄屏' : '375px · Mobile'), compareStepTimers), 3350));
+        compareStepTimers.push(setTimeout(() => moveStageCursor(frame, cursor, dp, 0.5, 0.5), 4650));
       }
-      scheduleNextCompareMode(modeMeta.dur);
+      scheduleNextCompare(meta.dur);
       return;
     }
 
-    // Mode 1 (Default): Side-by-side synced scrolling demo
+    // Mode 3: 1:1 Real Split Side-by-Side Synced Scroll (req-034)
     host.innerHTML = `
-      <div class="stage-swap compare-stage-card">
-        <div class="compare-stage-head">
-          <strong>${zh ? '并排实时对比 · 同步滚动演示中' : 'Live Side by Side · Synced Scroll'}</strong>
-          <span class="mono">A: main ⇄ B: feat/forest-editorial</span>
+      <div class="stage-swap bl-frame">
+        <div class="bl-subbar">
+          <div class="bl-subbar-group">
+            <span class="bl-pill-sm is-red">✦ ${zh ? '发现 12 处页面差异' : '12 diffs found'}</span>
+            <span class="bl-pill-sm">${zh ? '定位差异 (1/12) ↓' : 'Focus (1/12) ↓'}</span>
+          </div>
+          <div class="bl-subbar-group">
+            <span class="bl-pill-sm is-blue">${zh ? '同步联动: 开' : 'Sync Scroll: On'}</span>
+          </div>
         </div>
-        <div class="compare-pair-grid">
-          <div class="compare-pane">
-            <div class="sync-scrollbar" aria-hidden="true"></div>
-            <div class="compare-scroll-inner">
-              <div style="font-weight:600;font-size:14px;color:var(--blue);">A · main</div>
-              <div class="mini-block diff-outline">
-                <strong>${t('mock.bannerTitleA')}</strong>
-                <div><span class="mini-btn">${t('mock.ctaA')}</span></div>
-              </div>
-              <div class="mini-block">
-                <span>${t('mock.m3Label')}: <strong>218 ms</strong></span>
-              </div>
-              <div class="mini-block">
-                <strong>${zh ? '最近发布记录' : 'Recent releases'}</strong>
-                <div style="opacity:0.75;margin-top:4px;">${zh ? '核心结算页改版 · 已上线' : 'Checkout refresh · Live'}</div>
-              </div>
-              <div class="mini-block">
-                <span>${zh ? '订单导出异步队列 · 灰度 30%' : 'Async export queue · 30%'}</span>
-              </div>
+        <div class="real-split-grid">
+          <div class="bl-pane-card">
+            <div class="bl-pane-head"><span>A feat/midnight-console</span><small>${t('compare.openExt')}</small></div>
+            <div class="real-scroll-vp">
+              <div class="sync-scrollbar" aria-hidden="true"></div>
+              <img class="real-scroll-img" src="./assets/real/pane-midnight.jpg" alt="Real midnight branch scroll sync" />
             </div>
           </div>
-          <div class="compare-pane is-forest">
-            <div class="sync-scrollbar" aria-hidden="true"></div>
-            <div class="compare-scroll-inner">
-              <div style="font-weight:600;font-size:14px;">B · feat/forest-editorial</div>
-              <div class="mini-block diff-outline">
-                <strong>${t('mock.bannerTitleA')}</strong>
-                <div><span class="mini-btn">${t('mock.ctaB')}</span></div>
-              </div>
-              <div class="mini-block" style="background:#f3ede0;color:#13382a;">
-                <span>${t('mock.m3Label')}: <strong>164 ms</strong></span>
-              </div>
-              <div class="mini-block" style="background:#f3ede0;color:#13382a;">
-                <strong>${zh ? '发布前门禁自检' : 'Pre-release checks'}</strong>
-                <div style="opacity:0.8;margin-top:4px;">${zh ? '4 / 4 巡检项全部通过' : '4 / 4 checks passed'}</div>
-              </div>
-              <div class="mini-block" style="background:#f3ede0;color:#13382a;">
-                <span>${zh ? '只读副本延迟 < 18ms' : 'Read replica latency < 18ms'}</span>
-              </div>
+          <div class="bl-pane-card">
+            <div class="bl-pane-head"><span>B main</span><small>${t('compare.openExt')}</small></div>
+            <div class="real-scroll-vp">
+              <div class="sync-scrollbar" aria-hidden="true"></div>
+              <img class="real-scroll-img" src="./assets/real/pane-main.jpg" alt="Real main branch scroll sync" />
             </div>
           </div>
         </div>
       </div>
     `;
-    scheduleNextCompareMode(modeMeta.dur);
+    scheduleNextCompare(meta.dur);
   }
 
-  function scheduleNextCompareMode(durMs) {
+  function scheduleNextCompare(durMs) {
     clearTimeout(compareAdvanceTimer);
-    if (prefersReducedMotion || !compareVisible || compareStageHovered) {
+    if (prefersReducedMotion || !compareVisible || compareHovered) {
       compareModeList?.classList.remove('is-autoplaying');
       return;
     }
@@ -915,62 +1061,39 @@
     }
     compareAdvanceTimer = setTimeout(() => {
       const idx = COMPARE_MODES.findIndex((m) => m.id === state.compareMode);
-      const next = COMPARE_MODES[(idx + 1) % COMPARE_MODES.length];
-      selectCompareMode(next.id);
+      selectCompareMode(COMPARE_MODES[(idx + 1) % COMPARE_MODES.length].id);
     }, durMs);
   }
 
   function selectCompareMode(mode) {
     state.compareMode = mode;
-    document.querySelectorAll('[data-compare-mode]').forEach((b) => {
-      b.setAttribute('aria-selected', String(b.dataset.compareMode === mode));
-    });
+    document.querySelectorAll('[data-compare-mode]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.compareMode === mode)));
     renderCompareStage();
   }
 
   document.querySelectorAll('[data-compare-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      // Clicking a mode immediately plays THAT mode's full animation from start, then keeps chaining to next!
-      compareStageHovered = false;
-      selectCompareMode(btn.dataset.compareMode);
-    });
+    btn.addEventListener('click', () => { compareHovered = false; selectCompareMode(btn.dataset.compareMode); });
   });
-
   const compareStageEl = document.getElementById('compare-stage');
-  if (compareStageEl) {
-    compareStageEl.addEventListener('pointerenter', () => {
-      compareStageHovered = true;
-      clearTimeout(compareAdvanceTimer);
-      compareModeList?.classList.remove('is-autoplaying');
-    });
-    compareStageEl.addEventListener('pointerleave', () => {
-      compareStageHovered = false;
-      if (compareVisible) {
-        const meta = COMPARE_MODES.find((m) => m.id === state.compareMode) || COMPARE_MODES[0];
-        scheduleNextCompareMode(meta.dur);
-      }
-    });
-  }
-
+  compareStageEl?.addEventListener('pointerenter', () => { compareHovered = true; clearTimeout(compareAdvanceTimer); compareModeList?.classList.remove('is-autoplaying'); });
+  compareStageEl?.addEventListener('pointerleave', () => { compareHovered = false; if (compareVisible) scheduleNextCompare((COMPARE_MODES.find((m) => m.id === state.compareMode) || COMPARE_MODES[0]).dur); });
   if (compareSection && 'IntersectionObserver' in window) {
-    new IntersectionObserver((entries) => {
-      const nowVisible = entries[0]?.isIntersecting ?? false;
-      if (nowVisible && !compareVisible) {
-        compareVisible = true;
-        renderCompareStage();
-      } else if (!nowVisible) {
-        compareVisible = false;
-        clearCompareTimers();
-        compareModeList?.classList.remove('is-autoplaying');
-      }
-    }, { threshold: 0.22 }).observe(compareSection);
+    new IntersectionObserver((es) => {
+      const vis = es[0]?.isIntersecting ?? false;
+      if (vis && !compareVisible) { compareVisible = true; renderCompareStage(); }
+      else if (!vis) { compareVisible = false; clearCompareTimers(); compareModeList?.classList.remove('is-autoplaying'); }
+    }, { threshold: 0.2 }).observe(compareSection);
   }
 
-  // ==================== 5. Interactive Red-Box AI Explain (MosMos Ghost Cursor Autoplay) ====================
+  // ==================== 4. Section 2: 1:1 Authentic Red-Box AI Explain ====================
   const explainSlider = document.getElementById('explain-slider');
   const explainSection = document.getElementById('explain');
   const explainStage = document.getElementById('explain-stage');
   const explainCursor = document.getElementById('explain-cursor');
+  let explainVisible = false;
+  let explainPaused = false;
+  let explainTimers = [];
+  let explainResumeTimer = null;
 
   function setExplainIndex(idx) {
     state.explainIdx = Math.max(0, Math.min(2, Number(idx)));
@@ -978,156 +1101,97 @@
       explainSlider.value = String(state.explainIdx);
       explainSlider.style.setProperty('--pct', `${(state.explainIdx / 2) * 100}%`);
     }
-    document.querySelectorAll('[data-explain-idx]').forEach((btn) => {
-      btn.setAttribute('aria-pressed', String(Number(btn.dataset.explainIdx) === state.explainIdx));
-    });
-    document.querySelectorAll('[data-hotspot]').forEach((hs) => {
-      hs.classList.toggle('is-active', Number(hs.dataset.hotspot) === state.explainIdx);
-    });
+    document.querySelectorAll('[data-explain-idx]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.explainIdx) === state.explainIdx)));
+    document.querySelectorAll('[data-hotspot]').forEach((h) => h.classList.toggle('is-active', Number(h.dataset.hotspot) === state.explainIdx));
     renderExplainPopover();
   }
 
   function renderExplainPopover() {
     const box = document.getElementById('explain-popover');
     if (!box) return;
+    const zh = state.lang === 'zh';
     const item = EXPLAIN_DATA[state.lang][state.explainIdx];
     box.innerHTML = `
       <div class="stage-swap">
-        <div class="explain-pop-head">
-          <span class="explain-pop-title">${item.title}</span>
-          <span class="explain-pop-file">${item.file}</span>
+        <div class="rep-head">
+          <span class="rep-num">${item.num}</span>
+          <span class="rep-kind">${item.kind}</span>
+          <span class="rep-title">${item.title}</span>
         </div>
-        <p class="explain-pop-summary">${item.summary}</p>
-        <div class="swatch-row">
-          ${item.swatches.map((s) => `
-            <span class="swatch-item">
-              <span class="swatch-dot" style="background:${s.color};"></span>
-              <span>${s.label}</span>
-            </span>
-          `).join('')}
+        <div class="rep-meta-row">
+          <span>A main ↔ B feat/forest-editorial</span>
+          <span class="rep-local-pill">${zh ? '本地即时对比' : 'Local live diff'}</span>
+        </div>
+        <div class="rep-summary-callout">${item.summary}</div>
+        <div class="rep-ab-grid">
+          <div class="rep-ab-card">
+            <div class="rep-ab-label">${zh ? '原版 A' : 'Base A'}</div>
+            <p class="rep-ab-text">${item.descA}</p>
+            <div class="rep-swatches">${item.swA.map((s) => `<span class="rep-swatch"><span class="rep-dot" style="background:${s.c};"></span>${s.l}</span>`).join('')}</div>
+          </div>
+          <div class="rep-ab-card is-b">
+            <div class="rep-ab-label">${zh ? '对比版 B' : 'Branch B'}</div>
+            <p class="rep-ab-text">${item.descB}</p>
+            <div class="rep-swatches">${item.swB.map((s) => `<span class="rep-swatch"><span class="rep-dot" style="background:${s.c};"></span>${s.l}</span>`).join('')}</div>
+          </div>
+        </div>
+        <ul class="rep-bullets">
+          ${item.bullets.map((b) => `<li>${b}</li>`).join('')}
+        </ul>
+        <div class="rep-foot">
+          <span class="rep-foot-btn">${zh ? '< 上一处' : '< Prev'}</span>
+          <span class="mono" style="color:var(--bl-faint);">${item.pager}</span>
+          <span class="rep-foot-btn">${zh ? '下一处 >' : 'Next >'}</span>
+          <span class="rep-foot-btn is-blue">${zh ? '</> 看代码差异' : '</> Code Diff'}</span>
         </div>
       </div>
     `;
   }
 
-  let explainVisible = false;
-  let explainPaused = false;
-  let explainTimers = [];
-  let explainResumeTimer = null;
-
-  function clearExplainTimers() {
-    explainTimers.forEach((id) => clearTimeout(id));
-    explainTimers = [];
-  }
-
-  function hideExplainCursor() {
-    explainCursor?.classList.remove('is-visible', 'is-clicking');
-  }
-
-  function moveExplainCursorTo(idx) {
-    if (!explainStage || !explainCursor) return;
-    const targets = explainStage.querySelectorAll(`.explain-side.is-b [data-hotspot="${idx}"]`);
-    const target = targets[0] || explainStage.querySelector(`[data-hotspot="${idx}"]`);
-    if (!target) return;
-    const stageRect = explainStage.getBoundingClientRect();
-    const tRect = target.getBoundingClientRect();
-    const cx = Math.round(tRect.left - stageRect.left + tRect.width * 0.68);
-    const cy = Math.round(tRect.top - stageRect.top + tRect.height * 0.56);
-    explainCursor.style.setProperty('--cx', `${cx}px`);
-    explainCursor.style.setProperty('--cy', `${cy}px`);
-    explainCursor.classList.add('is-visible');
-  }
+  function clearExplainTimers() { explainTimers.forEach((id) => clearTimeout(id)); explainTimers = []; }
+  function hideExplainCursor() { explainCursor?.classList.remove('is-visible', 'is-clicking'); }
 
   function runExplainStep(nextIdx) {
     clearExplainTimers();
-    if (prefersReducedMotion || !explainVisible || explainPaused) {
-      hideExplainCursor();
-      return;
-    }
-    // 1. Glide ghost cursor to target hotspot
-    moveExplainCursorTo(nextIdx);
-    // 2. Arrive -> hover highlight & click press with ripple
+    if (prefersReducedMotion || !explainVisible || explainPaused) { hideExplainCursor(); return; }
+    const target = explainStage?.querySelector(`[data-hotspot="${nextIdx}"]`);
+    if (target) moveStageCursor(explainStage, explainCursor, target, 0.55, 0.55);
     explainTimers.push(setTimeout(() => {
       if (explainPaused || !explainVisible) return;
       explainCursor?.classList.add('is-clicking');
       setExplainIndex(nextIdx);
     }, 660));
-    // 3. Release click
-    explainTimers.push(setTimeout(() => {
-      explainCursor?.classList.remove('is-clicking');
-    }, 840));
-    // 4. Hold so visitor reads swatches & diff -> move to next hotspot
-    explainTimers.push(setTimeout(() => {
-      runExplainStep((nextIdx + 1) % 3);
-    }, 3400));
+    explainTimers.push(setTimeout(() => explainCursor?.classList.remove('is-clicking'), 840));
+    explainTimers.push(setTimeout(() => runExplainStep((nextIdx + 1) % 3), 3600));
   }
 
-  function pauseExplainAuto(cooldownMs = 5000) {
-    explainPaused = true;
-    clearExplainTimers();
-    hideExplainCursor();
-    clearTimeout(explainResumeTimer);
-    if (!prefersReducedMotion && cooldownMs > 0) {
-      explainResumeTimer = setTimeout(() => {
-        explainPaused = false;
-        if (explainVisible) runExplainStep((state.explainIdx + 1) % 3);
-      }, cooldownMs);
+  function pauseExplain(ms = 5000) {
+    explainPaused = true; clearExplainTimers(); hideExplainCursor(); clearTimeout(explainResumeTimer);
+    if (!prefersReducedMotion && ms > 0) {
+      explainResumeTimer = setTimeout(() => { explainPaused = false; if (explainVisible) runExplainStep((state.explainIdx + 1) % 3); }, ms);
     }
   }
 
-  if (explainSlider) {
-    explainSlider.addEventListener('input', () => {
-      pauseExplainAuto(5500);
-      setExplainIndex(explainSlider.value);
-    });
-  }
-  document.querySelectorAll('[data-explain-idx]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      pauseExplainAuto(5500);
-      setExplainIndex(btn.dataset.explainIdx);
-    });
+  explainSlider?.addEventListener('input', () => { pauseExplain(5500); setExplainIndex(explainSlider.value); });
+  document.querySelectorAll('[data-explain-idx]').forEach((b) => b.addEventListener('click', () => { pauseExplain(5500); setExplainIndex(b.dataset.explainIdx); }));
+  document.querySelectorAll('[data-hotspot]').forEach((h) => {
+    h.addEventListener('mouseenter', () => { pauseExplain(0); setExplainIndex(h.dataset.hotspot); });
+    h.addEventListener('click', () => { pauseExplain(5500); setExplainIndex(h.dataset.hotspot); });
   });
-  document.querySelectorAll('[data-hotspot]').forEach((hs) => {
-    hs.addEventListener('mouseenter', () => {
-      pauseExplainAuto(0);
-      setExplainIndex(hs.dataset.hotspot);
-    });
-    hs.addEventListener('click', () => {
-      pauseExplainAuto(5500);
-      setExplainIndex(hs.dataset.hotspot);
-    });
-  });
-
-  if (explainSection) {
-    explainSection.addEventListener('pointerenter', () => {
-      explainPaused = true;
-      clearExplainTimers();
-      hideExplainCursor();
-    });
-    explainSection.addEventListener('pointerleave', () => {
-      clearTimeout(explainResumeTimer);
-      explainResumeTimer = setTimeout(() => {
-        explainPaused = false;
-        if (explainVisible) runExplainStep((state.explainIdx + 1) % 3);
-      }, 2400);
-    });
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver((entries) => {
-        explainVisible = entries[0]?.isIntersecting ?? false;
-        if (explainVisible && !explainPaused) {
-          runExplainStep((state.explainIdx + 1) % 3);
-        } else {
-          clearExplainTimers();
-          hideExplainCursor();
-        }
-      }, { threshold: 0.25 }).observe(explainSection);
-    }
+  explainSection?.addEventListener('pointerenter', () => { explainPaused = true; clearExplainTimers(); hideExplainCursor(); });
+  explainSection?.addEventListener('pointerleave', () => { clearTimeout(explainResumeTimer); explainResumeTimer = setTimeout(() => { explainPaused = false; if (explainVisible) runExplainStep((state.explainIdx + 1) % 3); }, 2400); });
+  if (explainSection && 'IntersectionObserver' in window) {
+    new IntersectionObserver((es) => {
+      explainVisible = es[0]?.isIntersecting ?? false;
+      if (explainVisible && !explainPaused) runExplainStep((state.explainIdx + 1) % 3);
+      else { clearExplainTimers(); hideExplainCursor(); }
+    }, { threshold: 0.22 }).observe(explainSection);
   }
 
-  // ==================== 6. Chronicle & Annotate 3-Tab Stage (All 3 Modes Animated & Auto-Chained) ====================
+  // ==================== 5. Section 3: 1:1 Authentic Chronicle Showcase ====================
   const SHOWCASE_TABS = [
     { id: 'recap', dur: 6000 },
-    { id: 'annotate', dur: 6200 },
+    { id: 'scan', dur: 5800 },
     { id: 'canvas', dur: 5800 },
   ];
   const chronicleSection = document.getElementById('chronicle');
@@ -1135,13 +1199,12 @@
   let showcaseStepTimers = [];
   let showcaseAdvanceTimer = null;
   let showcaseVisible = false;
-  let showcaseStageHovered = false;
+  let showcaseHovered = false;
 
   function clearShowcaseTimers() {
     showcaseStepTimers.forEach((id) => clearTimeout(id));
     showcaseStepTimers = [];
     clearTimeout(showcaseAdvanceTimer);
-    showcaseAdvanceTimer = null;
   }
 
   function renderShowcaseStage() {
@@ -1149,210 +1212,208 @@
     const stage = document.getElementById('showcase-stage');
     if (!stage) return;
     const zh = state.lang === 'zh';
-    const meta = SHOWCASE_TABS.find((tItem) => tItem.id === state.showcaseTab) || SHOWCASE_TABS[0];
+    const meta = SHOWCASE_TABS.find((x) => x.id === state.showcaseTab) || SHOWCASE_TABS[0];
+
+    if (state.showcaseTab === 'scan') {
+      stage.innerHTML = `
+        <div class="stage-swap bl-frame" id="scan-stage-card">
+          <div class="stage-cursor" id="showcase-cursor" aria-hidden="true">${CURSOR_SVG}</div>
+          <div class="bl-subbar">
+            <div class="bl-subbar-group">
+              <span class="bl-pill-sm is-red" id="scan-badge">${zh ? '↻ 正在扫描双边页面差异…' : '↻ Scanning both pages…'}</span>
+              <span class="bl-pill-sm is-blue" id="scan-jump-btn">${zh ? '定位差异 ↓' : 'Next diff ↓'}</span>
+            </div>
+            <span class="mono" style="color:var(--bl-faint);">A feat/midnight-console ⇄ B main</span>
+          </div>
+          <div style="position:relative;">
+            <div class="scan-beam" aria-hidden="true"></div>
+            <div class="real-split-grid" style="height:312px;">
+              <div class="bl-pane-card">
+                <div class="bl-pane-head"><span>A feat/midnight-console</span><small>${t('compare.openExt')}</small></div>
+                <div class="explain-pane-body">
+                  <img src="./assets/real/pane-midnight.jpg" alt="Real Branch A scan" />
+                  <div class="scan-spot" data-scan-spot="1" style="top:11%;left:2%;width:21%;height:11%;"></div>
+                  <div class="scan-spot" data-scan-spot="2" style="top:42%;left:4%;width:92%;height:26%;"></div>
+                  <div class="scan-spot" data-scan-spot="3" style="top:70%;left:6%;width:24%;height:11%;"></div>
+                </div>
+              </div>
+              <div class="bl-pane-card">
+                <div class="bl-pane-head"><span>B main</span><small>${t('compare.openExt')}</small></div>
+                <div class="explain-pane-body">
+                  <img src="./assets/real/pane-main.jpg" alt="Real Branch B scan" />
+                  <div class="scan-spot" data-scan-spot="1" style="top:11%;left:2%;width:21%;height:11%;"></div>
+                  <div class="scan-spot" data-scan-spot="2" style="top:42%;left:4%;width:92%;height:26%;"></div>
+                  <div class="scan-spot" data-scan-spot="3" style="top:70%;left:6%;width:24%;height:11%;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      const card = document.getElementById('scan-stage-card');
+      const badge = document.getElementById('scan-badge');
+      const jumpBtn = document.getElementById('scan-jump-btn');
+      const cursor = document.getElementById('showcase-cursor');
+      const mark = (n, focus = false) => card?.querySelectorAll(`[data-scan-spot="${n}"]`).forEach((el) => { el.classList.add('is-detected'); if (focus) el.classList.add('is-focused'); });
+      const clearF = () => card?.querySelectorAll('.scan-spot.is-focused').forEach((el) => el.classList.remove('is-focused'));
+
+      if (prefersReducedMotion) {
+        [1, 2, 3].forEach((n) => mark(n, n === 1));
+        if (badge) badge.textContent = zh ? '✦ 发现 12 处页面差异' : '✦ Found 12 diffs';
+      } else {
+        showcaseStepTimers.push(setTimeout(() => card?.classList.add('is-scanning'), 180));
+        showcaseStepTimers.push(setTimeout(() => mark(1), 1000));
+        showcaseStepTimers.push(setTimeout(() => mark(2), 1350));
+        showcaseStepTimers.push(setTimeout(() => {
+          mark(3);
+          if (badge) badge.textContent = zh ? '✦ 发现 12 处页面差异' : '✦ Found 12 diffs';
+          if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (1/12) ↓' : 'Focus (1/12) ↓';
+        }, 1700));
+        showcaseStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, jumpBtn, 0.5, 0.6), 2200));
+        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(1, true); }, showcaseStepTimers), 2850));
+        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(3, true); if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (6/12) ↓' : 'Focus (6/12) ↓'; }, showcaseStepTimers), 4150));
+      }
+      scheduleNextShowcase(meta.dur);
+      return;
+    }
 
     if (state.showcaseTab === 'canvas') {
       stage.innerHTML = `
-        <div class="stage-swap swimlane-demo" id="swimlane-demo">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;font-size:14px;">
-            <strong style="color:var(--text-primary);">${zh ? '按分支演进 · 自动还原已删合入老分支' : 'Branch Swimlane · Restores Deleted Merged Branches'}</strong>
-            <span class="mono" id="swimlane-status" style="color:var(--blue);">${zh ? '回放提交拓扑…' : 'Replaying Git topology…'}</span>
+        <div class="stage-swap bl-frame" id="swimlane-demo">
+          <div class="bl-subbar">
+            <div class="bl-subbar-group">
+              <strong class="mono" style="color:var(--bl-ink);">HORIZON-DEMO · PROJECT CHRONICLE</strong>
+              <span class="bl-pill-sm is-blue">${zh ? '按分支' : 'By branch'}</span>
+              <span class="bl-pill-sm">${zh ? '泳道' : 'Swimlane'}</span>
+            </div>
+            <span class="mono" id="swimlane-status" style="color:var(--accent);">${zh ? '回放提交拓扑…' : 'Replaying topology…'}</span>
           </div>
-          <div class="swimlane-row">
-            <span class="swimlane-rail-label">● main</span>
-            <div class="swim-node" data-swim="0">
-              <strong>#1 ${zh ? '初始化发布控制台' : 'Init console'}</strong>
-              <div class="mono" style="color:var(--text-secondary);margin-top:4px;">1a54109</div>
+          <div class="bl-chron-canvas">
+            <div class="swimlane-row">
+              <span class="swimlane-rail-pill"><span style="color:var(--accent);">●</span> ${zh ? '主干 · main' : 'Trunk · main'}</span>
+              <div class="swim-node" data-swim="0"><strong>#11 ${zh ? '初始化发布台' : 'Init console'}</strong><div class="mono" style="color:var(--bl-faint);margin-top:4px;">1a54109 · 11/27</div></div>
+              <div class="swim-node" data-swim="1"><strong>#12 ${zh ? '浅蓝视觉体系' : 'Glacier tokens'}</strong><div class="mono" style="color:var(--bl-faint);margin-top:4px;">d2df862 · 11/28</div></div>
+              <div class="swim-node" data-swim="4"><strong>#15 ${zh ? '合入深森绿 v1.0' : 'Merge forest v1.0'}</strong><div class="mono" style="color:var(--ok-green);margin-top:4px;">✓ 5fad278 · 11/29</div></div>
             </div>
-            <div class="swim-node" data-swim="1">
-              <strong>#2 ${zh ? '浅蓝视觉体系' : 'Apple blue tokens'}</strong>
-              <div class="mono" style="color:var(--text-secondary);margin-top:4px;">d2df862</div>
+            <div class="swimlane-row">
+              <span class="swimlane-rail-pill" style="color:var(--accent);">● ${zh ? '迭代轨 01' : 'Lane 01'}</span>
+              <div></div>
+              <div class="swim-node" data-swim="2"><strong>#13 ${zh ? '还原已删 feat/forest' : 'Restored feat/forest'}</strong><div class="mono" style="color:var(--bl-faint);margin-top:4px;">2c1f771 · --no-ff</div></div>
+              <div class="swim-node" data-swim="3"><strong>#14 ${zh ? '精准对比对保留' : 'Diff pair intact'}</strong><div class="mono" style="color:var(--accent);margin-top:4px;">${zh ? '分支已删 · 完整可查' : 'Deleted · restorable'}</div></div>
             </div>
-            <div class="swim-node" data-swim="4">
-              <strong>#5 ${zh ? '合入深森绿并发布 v1.0' : 'Merge forest & tag v1.0'}</strong>
-              <div class="mono" style="color:#0e8a5f;margin-top:4px;">✓ merged · 5fad278</div>
-            </div>
-          </div>
-          <div class="swimlane-row">
-            <span class="swimlane-rail-label" style="color:var(--blue);">↳ feat/forest</span>
-            <div></div>
-            <div class="swim-node" data-swim="2">
-              <strong>#3 ${zh ? '从 Git 合并记录还原' : 'Restored from --no-ff'}</strong>
-              <div class="mono" style="color:var(--text-secondary);margin-top:4px;">2c1f771</div>
-            </div>
-            <div class="swim-node" data-swim="3">
-              <strong>#4 ${zh ? '对比前后差异已保留' : 'Exact diff pair kept'}</strong>
-              <div class="mono" style="color:var(--blue);margin-top:4px;">${zh ? '分支已删 · 记录完整' : 'Deleted branch · intact'}</div>
+            <div class="bl-chron-legend">
+              <div class="bl-legend-pill"><span>─ ${zh ? '主干演进' : 'Trunk'}</span><span>─ ${zh ? '分支分叉' : 'Fork'}</span><span style="color:var(--accent);">--- ${zh ? '合入回流' : 'Merge'}</span></div>
+              <div class="bl-legend-pill mono">- 100% + | ${zh ? '适配全部' : 'Fit'}</div>
             </div>
           </div>
         </div>
       `;
-
       const demo = document.getElementById('swimlane-demo');
       const status = document.getElementById('swimlane-status');
       const nodes = [0, 1, 2, 3, 4].map((i) => demo?.querySelector(`[data-swim="${i}"]`));
-
       if (prefersReducedMotion) {
-        nodes.forEach((n, idx) => {
-          n?.classList.add('is-lit');
-          if (idx === 4) n?.classList.add('is-merged');
-        });
-        if (status) status.textContent = zh ? '已还原 3 条历史合入分支' : '3 deleted merged branches restored';
+        nodes.forEach((n, i) => { n?.classList.add('is-lit'); if (i === 4) n?.classList.add('is-merged'); });
       } else {
-        const steps = [
-          { at: 250, idx: 0, msg: zh ? '主干推进 #1' : 'Trunk commit #1' },
-          { at: 1000, idx: 1, msg: zh ? '主干推进 #2' : 'Trunk commit #2' },
-          { at: 1850, idx: 2, msg: zh ? '发现已合入老分支 feat/forest' : 'Found merged branch feat/forest' },
-          { at: 2700, idx: 3, msg: zh ? '还原精确对比节点 #4' : 'Restored exact diff node #4' },
-          { at: 3600, idx: 4, msg: zh ? '✓ 合入回流主干 · 历史完整可对比' : '✓ Merged back to main · Fully comparable', merged: true },
-        ];
-        steps.forEach((s) => {
-          showcaseStepTimers.push(setTimeout(() => {
-            nodes[s.idx]?.classList.add('is-lit');
-            if (s.merged) nodes[s.idx]?.classList.add('is-merged');
-            if (status) status.textContent = s.msg;
-          }, s.at));
-        });
+        [
+          { at: 250, i: 0, msg: zh ? '主干推进 #11' : 'Trunk #11' },
+          { at: 1000, i: 1, msg: zh ? '主干推进 #12' : 'Trunk #12' },
+          { at: 1850, i: 2, msg: zh ? '还原已删分支 feat/forest' : 'Restored feat/forest' },
+          { at: 2700, i: 3, msg: zh ? '保留精确对比对 #14' : 'Diff pair #14 ready' },
+          { at: 3600, i: 4, msg: zh ? '✓ 合入回流主干' : '✓ Merged to main', merged: true },
+        ].forEach((s) => showcaseStepTimers.push(setTimeout(() => {
+          nodes[s.i]?.classList.add('is-lit');
+          if (s.merged) nodes[s.i]?.classList.add('is-merged');
+          if (status) status.textContent = s.msg;
+        }, s.at)));
       }
-      scheduleNextShowcaseTab(meta.dur);
+      scheduleNextShowcase(meta.dur);
       return;
     }
 
-    if (state.showcaseTab === 'annotate') {
-      const fullPrompt = zh
-        ? '“把右上角的确认按钮改回苹果蓝主色，字号加大 1px，在 375px 手机宽度下保持满宽。”'
-        : '"Switch the top-right confirm button back to Apple blue, bump font size by 1px, and keep full width on 375px mobile."';
-      stage.innerHTML = `
-        <div class="stage-swap annotate-demo-grid">
-          <div class="annotate-canvas">
-            <div class="capture-target">
-              <div class="capture-box" aria-hidden="true"></div>
-              <svg class="capture-draw-cursor" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M5.5 3.5L18.5 12.2L12.1 13.6L9.4 19.6L5.5 3.5Z" fill="#0b1526" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round" />
-              </svg>
-              <strong style="display:block;margin-bottom:6px;">${t('mock.bannerTitleB')}</strong>
-              <span style="font-size:14px;color:var(--text-secondary);">${zh ? '红框已锁定位置坐标、元素样式与关联源码文件' : 'Red box captures exact bounding rect, computed styles, and source file'}</span>
-            </div>
+    // Tab 1: 1:1 Authentic Chronicle Day Column + Daily Summary Toggle (matches req-036!)
+    stage.innerHTML = `
+      <div class="stage-swap bl-frame" id="recap-demo-stage" style="position:relative;">
+        <div class="stage-cursor" id="recap-cursor" aria-hidden="true">${CURSOR_SVG}</div>
+        <div class="bl-subbar">
+          <div class="bl-subbar-group">
+            <strong class="mono" style="color:var(--bl-ink);">HORIZON-DEMO · PROJECT CHRONICLE</strong>
+            <span class="bl-pill-sm">${zh ? 'Git 拓扑' : 'Git'}</span>
+            <span class="bl-pill-sm is-blue">${zh ? '按对话需求' : 'By prompt'}</span>
+            <span class="bl-pill-sm">${zh ? '泳道' : 'Swimlane'}</span>
           </div>
-          <div class="annotate-composer">
-            <strong style="font-size:16px;">${zh ? '红框批注浮窗' : 'Floating Annotator'}</strong>
-            <div class="annotate-note" id="annotate-typed-note">${prefersReducedMotion ? fullPrompt : ''}</div>
-            <button type="button" class="annotate-send" id="demo-send-codex">
-              ${zh ? '✦ 交给 Codex 修复' : '✦ Send to Codex'}
+          <div class="bl-subbar-group">
+            <button type="button" class="bl-pill-sm ${state.recapVisible ? 'is-solid-blue' : ''}" id="demo-recap-toggle" aria-pressed="${state.recapVisible}" style="cursor:pointer;">
+              ✦ ${zh ? '阶段总结' : 'Daily Recap'}
             </button>
           </div>
         </div>
-      `;
-      const noteEl = document.getElementById('annotate-typed-note');
-      const sendBtn = document.getElementById('demo-send-codex');
-
-      if (!prefersReducedMotion && noteEl) {
-        let charIdx = 0;
-        const startTyping = () => {
-          const step = () => {
-            charIdx += 2;
-            noteEl.textContent = fullPrompt.slice(0, charIdx);
-            if (charIdx < fullPrompt.length) {
-              showcaseStepTimers.push(setTimeout(step, 40));
-            } else if (sendBtn) {
-              showcaseStepTimers.push(setTimeout(() => {
-                sendBtn.classList.add('is-dispatched');
-                sendBtn.textContent = zh ? '✓ 已派发给 Codex 修复' : '✓ Sent to Codex';
-              }, 420));
-            }
-          };
-          step();
-        };
-        showcaseStepTimers.push(setTimeout(startTyping, 1250));
-      }
-
-      if (sendBtn) {
-        sendBtn.addEventListener('click', () => {
-          showToast(zh ? '演示：已将红框坐标与源码上下文打包发给 Codex' : 'Demo: packed red-box coordinates & source context for Codex');
-        });
-      }
-      scheduleNextShowcaseTab(meta.dur);
-      return;
-    }
-
-    // Tab 1: Interactive Prompt Map & Auto-Demonstrating Daily Recap Toggle
-    stage.innerHTML = `
-      <div class="stage-swap" id="recap-demo-stage" style="position:relative;">
-        <div class="stage-cursor" id="recap-cursor" aria-hidden="true">${CURSOR_SVG}</div>
-        <div class="chronicle-toolbar">
-          <span class="chronicle-date tabular">2026-11-29 · ${zh ? '3 条需求推进' : '3 prompts shipped'}</span>
-          <button type="button" class="toggle-pill" id="demo-recap-toggle" aria-pressed="${state.recapVisible}">
-            <span>✦ ${zh ? (state.recapVisible ? '阶段总结：显示' : '阶段总结：已隐藏') : (state.recapVisible ? 'Daily recap: On' : 'Daily recap: Hidden')}</span>
-          </button>
-        </div>
-
-        <div class="daily-recap-box" id="demo-recap-box" ${state.recapVisible ? '' : 'hidden'}>
-          ✦ ${zh
-            ? '今天主要围绕视觉验收顺手度打磨：把对比顶栏摆到正中间不乱跳了，补上了点红框让 AI 自己讲区别，又把对话原话提到了卡片主标题。'
-            : 'Focused on making visual review effortless today: centered the compare toolbar so tabs never jump, added click-to-explain red boxes, and promoted your original prompts to card titles.'}
-        </div>
-
-        <div class="chronicle-cards">
-          <article class="chronicle-node">
-            <div class="chronicle-prompt">${zh ? '“并排对比按钮怎么跑最左边了，不应该在正中间吗？”' : '"Why did the compare view tabs drift left instead of staying centered?"'}</div>
-            <div class="chronicle-sub">${zh ? '做了 · 顶栏对称三列居中对齐，切叠图零位移' : 'Done · Symmetric 3-column toolbar centering with 0px shift'}</div>
-            <div class="chronicle-meta">e8ed8bd · 4 files</div>
-          </article>
-
-          <article class="chronicle-node">
-            <div class="chronicle-prompt">${zh ? '“给自动标出的红框加个 AI 讲解按钮，点一下说清楚哪儿变了。”' : '"Add an AI Explain button so clicking any red diff box explains what changed."'}</div>
-            <div class="chronicle-sub">${zh ? '做了 · 双侧悬停同步与带色块 AI 讲解浮窗' : 'Done · Dual hover sync & color-swatch AI explain popover'}</div>
-            <div class="chronicle-meta">19b785f · 9 files</div>
-          </article>
-
-          <article class="chronicle-node">
-            <div class="chronicle-prompt">${zh ? '“把我的原话放卡片主标题，每天下面给一段说人话的总结。”' : '"Put my original prompt as the card title and add a casual daily recap."'}</div>
-            <div class="chronicle-sub">${zh ? '做了 · 主副标题分离与可隐藏的每日复盘横幅' : 'Done · Prompt/subtitle hierarchy & toggleable daily banner'}</div>
-            <div class="chronicle-meta">22c189a · 13 files</div>
-          </article>
+        <div class="bl-chron-canvas">
+          <div class="bl-chron-day-col">
+            <div class="bl-chron-day-head">
+              <span><span class="bl-chron-day-num">05</span> 2026-11-29</span>
+              <span style="font-weight:400;color:var(--bl-faint);">${zh ? '3 节点' : '3 nodes'}</span>
+            </div>
+            <div class="bl-daily-recap" id="demo-recap-box" ${state.recapVisible ? '' : 'hidden'}>
+              ✦ ${zh
+                ? '这一天的活儿主要在页面这边，忙的是「把对比顶栏居中不乱跳」、「点中红框让 AI 自己交代区别」和「把原话需求放到主标题」。'
+                : 'Mostly UI polish today: centered the compare toolbar, added click-to-explain red diff boxes, and promoted your original prompts to card titles.'}
+            </div>
+            <div class="bl-chron-cards">
+              <article class="bl-chron-card">
+                <div class="bl-chron-card-top"><span>#14 · ${zh ? '对话原话' : 'Prompt'}</span><span class="bl-chron-status"><span class="bl-chron-new">${zh ? '最新' : 'New'}</span><span class="bl-chron-doing">● ${zh ? '进行中' : 'Active'}</span></span></div>
+                <div class="bl-chron-title">${zh ? '“把原话放主标题，每天下面给一段人话总结。”' : '"Use my original prompt as card title with a daily recap."'}</div>
+                <div class="bl-chron-branch">main · 22c189a · 2 ${zh ? '提交' : 'commits'}</div>
+                <div class="bl-chron-sub">${zh ? '改动 · 主副标题分离与可一键隐藏的每日复盘' : 'Edit · Split prompt title & toggleable daily recap'}</div>
+                <div class="bl-chron-foot"><span>${zh ? '前端 · 13 文件' : 'UI · 13 files'}</span><span>11/29</span></div>
+              </article>
+              <article class="bl-chron-card">
+                <div class="bl-chron-card-top"><span>#13 · ${zh ? '对话原话' : 'Prompt'}</span><span class="bl-chron-doing">● ${zh ? '已合入' : 'Merged'}</span></div>
+                <div class="bl-chron-title">${zh ? '“给红框加个 AI 讲解按钮，点一下说清楚哪儿变了。”' : '"Add an AI Explain button to explain each red diff box."'}</div>
+                <div class="bl-chron-branch">feat/ai-explain · 19b785f · 2 ${zh ? '提交' : 'commits'}</div>
+                <div class="bl-chron-sub">${zh ? '改动 · 双侧悬停同步与带色块讲解浮窗' : 'Edit · Sync hover & swatch explain popover'}</div>
+                <div class="bl-chron-foot"><span>${zh ? '前端 · 9 文件' : 'UI · 9 files'}</span><span>11/29</span></div>
+              </article>
+              <article class="bl-chron-card">
+                <div class="bl-chron-card-top"><span>#12 · ${zh ? '对话原话' : 'Prompt'}</span><span class="bl-chron-doing">● ${zh ? '已合入' : 'Merged'}</span></div>
+                <div class="bl-chron-title">${zh ? '“并排对比按钮怎么跑最左边了，不应该在正中间吗？”' : '"Center the compare mode switcher toolbar."'}</div>
+                <div class="bl-chron-branch">main · e8ed8bd · 1 ${zh ? '提交' : 'commit'}</div>
+                <div class="bl-chron-sub">${zh ? '改动 · 三列网格居中，切叠图零位移' : 'Edit · 3-column toolbar centering, zero shift'}</div>
+                <div class="bl-chron-foot"><span>${zh ? '前端 · 4 文件' : 'UI · 4 files'}</span><span>11/29</span></div>
+              </article>
+            </div>
+          </div>
+          <div class="bl-chron-legend">
+            <div class="bl-legend-pill"><span>─ ${zh ? '主干演进' : 'Trunk'}</span><span>─ ${zh ? '分支分叉' : 'Fork'}</span><span style="color:var(--accent);">--- ${zh ? '合入回流' : 'Merge'}</span></div>
+            <div class="bl-legend-pill mono">- 100% + | ${zh ? '适配全部' : 'Fit'} | ${zh ? '定位当前' : 'Current'}</div>
+          </div>
         </div>
       </div>
     `;
-
-    const recapRoot = document.getElementById('recap-demo-stage');
-    const toggleBtn = document.getElementById('demo-recap-toggle');
-    const recapBox = document.getElementById('demo-recap-box');
+    const root = document.getElementById('recap-demo-stage');
+    const toggle = document.getElementById('demo-recap-toggle');
+    const box = document.getElementById('demo-recap-box');
     const cursor = document.getElementById('recap-cursor');
-
-    const applyRecapState = (vis) => {
-      state.recapVisible = vis;
-      if (recapBox) recapBox.hidden = !vis;
-      if (toggleBtn) {
-        toggleBtn.setAttribute('aria-pressed', String(vis));
-        toggleBtn.innerHTML = `<span>✦ ${zh ? (vis ? '阶段总结：显示' : '阶段总结：已隐藏') : (vis ? 'Daily recap: On' : 'Daily recap: Hidden')}</span>`;
+    const applyVis = (v) => {
+      state.recapVisible = v;
+      if (box) box.hidden = !v;
+      if (toggle) {
+        toggle.setAttribute('aria-pressed', String(v));
+        toggle.classList.toggle('is-solid-blue', v);
       }
     };
-
-    if (toggleBtn) {
-      toggleBtn.addEventListener('click', () => {
-        clearShowcaseTimers();
-        applyRecapState(!state.recapVisible);
-      });
-    }
-
-    if (!prefersReducedMotion && !showcaseStageHovered) {
-      // Gently demonstrate hiding -> showing the daily recap banner with ghost cursor
-      showcaseStepTimers.push(setTimeout(() => moveStageCursor(recapRoot, cursor, toggleBtn, 0.55, 0.65), 1400));
-      showcaseStepTimers.push(setTimeout(() => {
-        clickStageCursor(cursor, () => applyRecapState(false));
-      }, 2200));
-      showcaseStepTimers.push(setTimeout(() => {
-        clickStageCursor(cursor, () => applyRecapState(true));
-      }, 3750));
+    toggle?.addEventListener('click', () => { clearShowcaseTimers(); applyVis(!state.recapVisible); });
+    if (!prefersReducedMotion && !showcaseHovered) {
+      showcaseStepTimers.push(setTimeout(() => moveStageCursor(root, cursor, toggle, 0.55, 0.58), 1400));
+      showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => applyVis(false), showcaseStepTimers), 2200));
+      showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => applyVis(true), showcaseStepTimers), 3750));
       showcaseStepTimers.push(setTimeout(() => cursor?.classList.remove('is-visible'), 4600));
     }
-
-    scheduleNextShowcaseTab(meta.dur);
+    scheduleNextShowcase(meta.dur);
   }
 
-  function scheduleNextShowcaseTab(durMs) {
+  function scheduleNextShowcase(durMs) {
     clearTimeout(showcaseAdvanceTimer);
-    if (prefersReducedMotion || !showcaseVisible || showcaseStageHovered) {
+    if (prefersReducedMotion || !showcaseVisible || showcaseHovered) {
       showcaseTabsEl?.classList.remove('is-autoplaying');
       return;
     }
@@ -1363,68 +1424,39 @@
       showcaseTabsEl.classList.add('is-autoplaying');
     }
     showcaseAdvanceTimer = setTimeout(() => {
-      const idx = SHOWCASE_TABS.findIndex((tItem) => tItem.id === state.showcaseTab);
-      const next = SHOWCASE_TABS[(idx + 1) % SHOWCASE_TABS.length];
-      selectShowcaseTab(next.id);
+      const idx = SHOWCASE_TABS.findIndex((x) => x.id === state.showcaseTab);
+      selectShowcaseTab(SHOWCASE_TABS[(idx + 1) % SHOWCASE_TABS.length].id);
     }, durMs);
   }
 
-  function selectShowcaseTab(tabId) {
-    state.showcaseTab = tabId;
-    document.querySelectorAll('[data-showcase]').forEach((el) => {
-      el.setAttribute('aria-selected', String(el.dataset.showcase === tabId));
-    });
+  function selectShowcaseTab(id) {
+    state.showcaseTab = id;
+    document.querySelectorAll('[data-showcase]').forEach((el) => el.setAttribute('aria-selected', String(el.dataset.showcase === id)));
     renderShowcaseStage();
   }
 
-  document.querySelectorAll('[data-showcase]').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      showcaseStageHovered = false;
-      selectShowcaseTab(tab.dataset.showcase);
-    });
-  });
-
+  document.querySelectorAll('[data-showcase]').forEach((tab) => tab.addEventListener('click', () => { showcaseHovered = false; selectShowcaseTab(tab.dataset.showcase); }));
   const showcaseStageEl = document.getElementById('showcase-stage');
-  if (showcaseStageEl) {
-    showcaseStageEl.addEventListener('pointerenter', () => {
-      showcaseStageHovered = true;
-      clearTimeout(showcaseAdvanceTimer);
-      showcaseTabsEl?.classList.remove('is-autoplaying');
-    });
-    showcaseStageEl.addEventListener('pointerleave', () => {
-      showcaseStageHovered = false;
-      if (showcaseVisible) {
-        const meta = SHOWCASE_TABS.find((tItem) => tItem.id === state.showcaseTab) || SHOWCASE_TABS[0];
-        scheduleNextShowcaseTab(meta.dur);
-      }
-    });
-  }
-
+  showcaseStageEl?.addEventListener('pointerenter', () => { showcaseHovered = true; clearTimeout(showcaseAdvanceTimer); showcaseTabsEl?.classList.remove('is-autoplaying'); });
+  showcaseStageEl?.addEventListener('pointerleave', () => { showcaseHovered = false; if (showcaseVisible) scheduleNextShowcase((SHOWCASE_TABS.find((x) => x.id === state.showcaseTab) || SHOWCASE_TABS[0]).dur); });
   if (chronicleSection && 'IntersectionObserver' in window) {
-    new IntersectionObserver((entries) => {
-      const nowVisible = entries[0]?.isIntersecting ?? false;
-      if (nowVisible && !showcaseVisible) {
-        showcaseVisible = true;
-        renderShowcaseStage();
-      } else if (!nowVisible) {
-        showcaseVisible = false;
-        clearShowcaseTimers();
-        showcaseTabsEl?.classList.remove('is-autoplaying');
-      }
+    new IntersectionObserver((es) => {
+      const vis = es[0]?.isIntersecting ?? false;
+      if (vis && !showcaseVisible) { showcaseVisible = true; renderShowcaseStage(); }
+      else if (!vis) { showcaseVisible = false; clearShowcaseTimers(); showcaseTabsEl?.classList.remove('is-autoplaying'); }
     }, { threshold: 0.2 }).observe(chronicleSection);
   }
 
-  // ==================== 7. Dual-Row Infinite Marquee ====================
+  // ==================== 6. Marquee, Install, Lang & Reveals ====================
   function renderMarquee() {
     const [r1, r2] = MARQUEE_ITEMS[state.lang];
+    const r = (list) => [...list, ...list].map((x) => `<span class="marquee-item">${x}</span>`).join('');
     const row1 = document.getElementById('marquee-row-1');
     const row2 = document.getElementById('marquee-row-2');
-    const renderItems = (list) => [...list, ...list].map((text) => `<span class="marquee-item">${text}</span>`).join('');
-    if (row1) row1.innerHTML = renderItems(r1);
-    if (row2) row2.innerHTML = renderItems(r2);
+    if (row1) row1.innerHTML = r(r1);
+    if (row2) row2.innerHTML = r(r2);
   }
 
-  // ==================== 8. Install Box ====================
   function renderInstallBox() {
     const data = INSTALL_DATA[state.lang][state.installTab];
     const cmdEl = document.getElementById('install-cmd-text');
@@ -1436,52 +1468,57 @@
   document.querySelectorAll('[data-install]').forEach((tab) => {
     tab.addEventListener('click', () => {
       state.installTab = tab.dataset.install;
-      document.querySelectorAll('[data-install]').forEach((el) => {
-        el.setAttribute('aria-selected', String(el === tab));
-      });
+      document.querySelectorAll('[data-install]').forEach((el) => el.setAttribute('aria-selected', String(el === tab)));
       renderInstallBox();
     });
   });
 
-  const heroCopyBtn = document.getElementById('hero-copy-btn');
-  if (heroCopyBtn) {
-    heroCopyBtn.addEventListener('click', () => copyText(heroCopyBtn.dataset.copy || 'npx branch-lens'));
-  }
-  const installCopyBtn = document.getElementById('install-copy-btn');
-  if (installCopyBtn) {
-    installCopyBtn.addEventListener('click', () => {
-      const data = INSTALL_DATA[state.lang][state.installTab];
-      copyText(data.cmd);
+  document.getElementById('hero-copy-btn')?.addEventListener('click', (e) => copyText(e.currentTarget.dataset.copy || 'npx branch-lens'));
+  document.getElementById('install-copy-btn')?.addEventListener('click', () => copyText(INSTALL_DATA[state.lang][state.installTab].cmd));
+
+  function applyLanguage() {
+    document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
+    document.title = t('pageTitle');
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const k = el.getAttribute('data-i18n');
+      if (k) el.textContent = t(k);
+    });
+    document.querySelectorAll('.lang-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === state.lang)));
+    renderCompareStage();
+    renderExplainPopover();
+    renderShowcaseStage();
+    renderMarquee();
+    renderInstallBox();
+    requestAnimationFrame(() => {
+      setActiveNav(state.activeNav);
+      runHeroReel(0);
     });
   }
 
-  // ==================== 9. Language Switcher ====================
   document.querySelectorAll('.lang-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.lang = btn.dataset.lang;
-      try { localStorage.setItem('branchlens_site_lang', state.lang); } catch {}
+      try { localStorage.setItem('branchlens_optic_lang', state.lang); } catch {}
       applyLanguage();
     });
   });
 
-  // ==================== 10. Scroll Reveal Observer ====================
   const reveals = document.querySelectorAll('.reveal');
-  if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const io = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('is-visible');
-          io.unobserve(entry.target);
-        }
-      }
-    }, { threshold: 0.12 });
+  if ('IntersectionObserver' in window && !prefersReducedMotion) {
+    const io = new IntersectionObserver((es) => {
+      for (const e of es) { if (e.isIntersecting) { e.target.classList.add('is-visible'); io.unobserve(e.target); } }
+    }, { threshold: 0.1 });
     reveals.forEach((el) => io.observe(el));
   } else {
     reveals.forEach((el) => el.classList.add('is-visible'));
   }
 
-  // Initial render
-  setCurtain(state.curtainPct);
   setExplainIndex(0);
   applyLanguage();
+  syncNavOnScroll();
+  window.addEventListener('load', () => {
+    setActiveNav(state.activeNav);
+    runHeroReel(0);
+  });
+  document.fonts?.ready?.then(() => setActiveNav(state.activeNav));
 })();
