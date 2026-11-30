@@ -24,7 +24,7 @@
       'common.copied': '已复制到剪贴板',
 
       'hero.title': '一棵分支树，看清每个版本。',
-      'hero.subtitle': '把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：一键用 AI 分析全部分支、按需抓全分支缩略图；点选两版开启实时对比，自动标出干净红框并点一下让 AI 讲清差别。',
+      'hero.subtitle': '分支开多了，早忘了哪个改了啥、长啥样。枝镜把所有版本摊成一棵树：改了哪点一下让 AI 讲成大白话，挑两版拉到一块儿当场比，哪里不一样直接圈给你看。',
       'hero.cta': '下载 macOS 桌面版',
       'hero.meta': 'macOS 14+ · Apple Silicon · 或终端运行',
       'hero.diffBanner': '已自动捕捉 3 处页面差异 · 点击红框即可让 AI 解读',
@@ -181,7 +181,7 @@
       'common.copied': 'Copied to clipboard',
 
       'hero.title': 'One branch tree. Every UI at a glance.',
-      'hero.subtitle': 'See every Git branch on a Liquid Glass topology tree. Analyze all branches with AI, capture thumbnails on demand, open live compare, and click any clean red diff box for instant AI explanation.',
+      'hero.subtitle': 'Juggling too many branches to remember what changed? BranchLens lays every version out on one clear tree — let AI explain changes in plain words, pull any two side by side, and spot every difference at a glance.',
       'hero.cta': 'Download for macOS',
       'hero.meta': 'macOS 14+ · Apple Silicon · or launch via CLI',
       'hero.diffBanner': '3 clean visual diffs captured · Click any box for AI Explain',
@@ -444,7 +444,7 @@
     ],
     en: [
       [
-        'See every Git branch on one Liquid Glass topology tree',
+        'See every Git branch laid out on one clear tree',
         'Toggle thumbnails on demand to capture every branch at once',
         'Drag a live curtain across two real running localhost apps',
         'Open the floating red-box inspector and dispatch straight to Codex',
@@ -1614,7 +1614,7 @@
               <span class="bl-pill-sm is-blue">${zh ? '按分支' : 'By branch'}</span>
               <span class="bl-pill-sm">${zh ? '泳道' : 'Swimlane'}</span>
             </div>
-            <span class="mono" id="swimlane-status" style="color:var(--accent);">${zh ? '回放提交拓扑…' : 'Replaying topology…'}</span>
+            <span class="mono" id="swimlane-status" style="color:var(--accent);">${zh ? '回放历史分支…' : 'Replaying branch history…'}</span>
           </div>
           <div class="bl-chron-canvas">
             <div class="swimlane-row">
