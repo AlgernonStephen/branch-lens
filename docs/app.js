@@ -22,6 +22,9 @@
       'nav.download': '下载',
       'common.copy': '复制',
       'common.copied': '已复制到剪贴板',
+      'logoPreview.label': 'Logo 对比',
+      'logoPreview.opt02': '02 双镜叠影',
+      'logoPreview.opt03': '03 棱镜折枝',
 
       'hero.title': '一棵分支树，看清每个版本。',
       'hero.subtitle': '分支开多了，早忘了哪个改了啥、长啥样。枝镜把所有版本摊成一棵树：改了哪点一下让 AI 讲成大白话，挑两版拉到一块儿当场比，哪里不一样直接圈给你看。',
@@ -179,6 +182,9 @@
       'nav.download': 'Download',
       'common.copy': 'Copy',
       'common.copied': 'Copied to clipboard',
+      'logoPreview.label': 'Logo Preview',
+      'logoPreview.opt02': '02 Twin-Lens',
+      'logoPreview.opt03': '03 Prism Split',
 
       'hero.title': 'One branch tree. Every UI at a glance.',
       'hero.subtitle': 'Juggling too many branches to remember what changed? BranchLens lays every version out on one clear tree — let AI explain changes in plain words, pull any two side by side, and spot every difference at a glance.',
@@ -1840,6 +1846,94 @@
   } else {
     reveals.forEach((el) => el.classList.add('is-visible'));
   }
+
+  /* ==========================================================================
+     Temporary Brand Logo Switcher (02 Twin-Lens Overlap vs 03 Swiss Prism Split)
+     Supports click toggle, ?logo=02 / ?logo=03 URL param, localStorage & Favicon
+     ========================================================================== */
+  const LOGO_PREVIEW_KEY = 'branchlens_logo_preview_v1';
+
+  function buildBrandLogoSvg(variant, clipUid) {
+    if (variant === '03') {
+      return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 64 64" fill="none">' +
+        '<path d="M7 57V24L24 7H38V21L21 38V57H7Z" fill="#121722"/>' +
+        '<path d="M26 48V38L57 7V31L40 48H26Z" fill="#0071E3"/>' +
+        '</svg>'
+      );
+    }
+    const cid = `bl-logo02-${clipUid}`;
+    return (
+      '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 64 64" fill="none">' +
+      `<defs><clipPath id="${cid}"><circle cx="23" cy="37.5" r="18.5"/></clipPath></defs>` +
+      '<circle cx="23" cy="37.5" r="18.5" fill="#121722"/>' +
+      '<circle cx="41" cy="26.5" r="18.5" fill="#0071E3"/>' +
+      `<circle cx="41" cy="26.5" r="18.5" fill="#7EC6FF" clip-path="url(#${cid})"/>` +
+      '</svg>'
+    );
+  }
+
+  function resolveInitialLogoVariant() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const q = params.get('logo');
+      if (q === '02' || q === '03') return { variant: q, fromQuery: true };
+    } catch {}
+    try {
+      const saved = localStorage.getItem(LOGO_PREVIEW_KEY);
+      if (saved === '02' || saved === '03') return { variant: saved, fromQuery: false };
+    } catch {}
+    return { variant: '02', fromQuery: false };
+  }
+
+  function applyBrandLogo(rawVariant, opts = {}) {
+    const variant = rawVariant === '03' ? '03' : '02';
+    document.documentElement.dataset.logoVariant = variant;
+
+    document.querySelectorAll('.brand-mark[data-brand-logo]').forEach((slot, idx) => {
+      const uid = slot.getAttribute('data-brand-logo') || String(idx);
+      slot.innerHTML = buildBrandLogoSvg(variant, uid);
+    });
+
+    const favSvg = buildBrandLogoSvg(variant, 'fav');
+    let favLink = document.getElementById('site-favicon');
+    if (!favLink) {
+      favLink = document.createElement('link');
+      favLink.id = 'site-favicon';
+      favLink.rel = 'icon';
+      favLink.type = 'image/svg+xml';
+      document.head.appendChild(favLink);
+    }
+    favLink.href = `data:image/svg+xml,${encodeURIComponent(favSvg)}`;
+
+    document.querySelectorAll('.logo-preview-btn[data-logo-variant]').forEach((btn) => {
+      const active = btn.dataset.logoVariant === variant;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    if (opts.persist !== false) {
+      try { localStorage.setItem(LOGO_PREVIEW_KEY, variant); } catch {}
+    }
+    if (opts.syncUrl) {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('logo')) {
+          url.searchParams.set('logo', variant);
+          window.history.replaceState(null, '', url.toString());
+        }
+      } catch {}
+    }
+  }
+
+  document.querySelectorAll('.logo-preview-btn[data-logo-variant]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyBrandLogo(btn.dataset.logoVariant, { persist: true, syncUrl: true });
+    });
+  });
+
+  const initLogo = resolveInitialLogoVariant();
+  applyBrandLogo(initLogo.variant, { persist: initLogo.fromQuery });
 
   setExplainIndex(0);
   applyLanguage();

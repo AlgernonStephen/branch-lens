@@ -5,19 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>枝镜 BranchLens · 可视化分支树与本地多分支实时评审</title>
   <meta name="description" content="BranchLens（枝镜）是一款完全运行在本机的开源分支树与视觉评审工作台。一棵分支树看清每个版本缩略图，点选任意两版实时对比、点红框听 AI 讲解，或圈出问题直接派给 Codex 返工。" />
-  <link rel="stylesheet" href="./styles.css?v=20261130b" />
+  <link id="site-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cdefs%3E%3CclipPath%20id%3D%22c%22%3E%3Ccircle%20cx%3D%2223%22%20cy%3D%2237.5%22%20r%3D%2218.5%22%2F%3E%3C%2FclipPath%3E%3C%2Fdefs%3E%3Ccircle%20cx%3D%2223%22%20cy%3D%2237.5%22%20r%3D%2218.5%22%20fill%3D%22%23121722%22%2F%3E%3Ccircle%20cx%3D%2241%22%20cy%3D%2226.5%22%20r%3D%2218.5%22%20fill%3D%22%230071E3%22%2F%3E%3Ccircle%20cx%3D%2241%22%20cy%3D%2226.5%22%20r%3D%2218.5%22%20fill%3D%22%237EC6FF%22%20clip-path%3D%22url(%23c)%22%2F%3E%3C%2Fsvg%3E" />
+  <link rel="stylesheet" href="./styles.css?v=20261130c" />
 </head>
 <body>
   <!-- Sticky Website Header + Persistent Sliding Soft-Blue Active Nav Pill -->
   <header class="site-header" id="site-header">
     <div class="nav-inner">
       <a href="#top" class="brand-link" aria-label="BranchLens Home">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-            <circle cx="4" cy="4" r="1.7" />
-            <circle cx="12" cy="4" r="1.7" />
-            <circle cx="4" cy="12" r="1.7" />
-            <path d="M4 5.7v4.6M12 5.7c0 3-4 2.1-8 4.6" />
+        <span class="brand-mark" data-brand-logo="header" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 64 64" fill="none">
+            <defs>
+              <clipPath id="bl-logo02-header">
+                <circle cx="23" cy="37.5" r="18.5" />
+              </clipPath>
+            </defs>
+            <circle cx="23" cy="37.5" r="18.5" fill="#121722" />
+            <circle cx="41" cy="26.5" r="18.5" fill="#0071E3" />
+            <circle cx="41" cy="26.5" r="18.5" fill="#7EC6FF" clip-path="url(#bl-logo02-header)" />
           </svg>
         </span>
         <span class="brand-wordmark">
@@ -707,12 +712,16 @@
         <div class="footer-main">
           <div>
             <a href="#top" class="brand-link">
-              <span class="brand-mark" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-                  <circle cx="4" cy="4" r="1.7" />
-                  <circle cx="12" cy="4" r="1.7" />
-                  <circle cx="4" cy="12" r="1.7" />
-                  <path d="M4 5.7v4.6M12 5.7c0 3-4 2.1-8 4.6" />
+              <span class="brand-mark" data-brand-logo="footer" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 64 64" fill="none">
+                  <defs>
+                    <clipPath id="bl-logo02-footer">
+                      <circle cx="23" cy="37.5" r="18.5" />
+                    </clipPath>
+                  </defs>
+                  <circle cx="23" cy="37.5" r="18.5" fill="#121722" />
+                  <circle cx="41" cy="26.5" r="18.5" fill="#0071E3" />
+                  <circle cx="41" cy="26.5" r="18.5" fill="#7EC6FF" clip-path="url(#bl-logo02-footer)" />
                 </svg>
               </span>
               <span class="brand-wordmark">
@@ -755,7 +764,34 @@
     </div>
   </section>
 
+  <!-- Temporary Logo Comparison Dock (02 Twin-Lens vs 03 Prism Split) -->
+  <aside class="logo-preview-dock" id="logo-preview-dock" role="region" aria-label="Logo preview switcher">
+    <span class="logo-preview-label" data-i18n="logoPreview.label">Logo 对比</span>
+    <div class="logo-preview-seg" role="group" aria-label="Switch brand logo">
+      <button type="button" class="logo-preview-btn is-active" data-logo-variant="02" aria-pressed="true">
+        <span class="logo-preview-ico" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+            <defs><clipPath id="bl-logo02-dock"><circle cx="23" cy="37.5" r="18.5" /></clipPath></defs>
+            <circle cx="23" cy="37.5" r="18.5" fill="#121722" />
+            <circle cx="41" cy="26.5" r="18.5" fill="#0071E3" />
+            <circle cx="41" cy="26.5" r="18.5" fill="#7EC6FF" clip-path="url(#bl-logo02-dock)" />
+          </svg>
+        </span>
+        <span data-i18n="logoPreview.opt02">02 双镜叠影</span>
+      </button>
+      <button type="button" class="logo-preview-btn" data-logo-variant="03" aria-pressed="false">
+        <span class="logo-preview-ico" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 64 64" fill="none">
+            <path d="M7 57V24L24 7H38V21L21 38V57H7Z" fill="#121722" />
+            <path d="M26 48V38L57 7V31L40 48H26Z" fill="#0071E3" />
+          </svg>
+        </span>
+        <span data-i18n="logoPreview.opt03">03 棱镜折枝</span>
+      </button>
+    </div>
+  </aside>
+
   <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=20261130b"></script>
+  <script src="./app.js?v=20261130c"></script>
 </body>
 </html>
