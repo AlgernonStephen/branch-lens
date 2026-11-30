@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>枝镜 BranchLens · 本地多分支实时对比与 AI 视觉评审</title>
+  <meta name="description" content="BranchLens（枝镜）是一款完全运行在本机的开源多分支视觉对比与开发历程工作台。同时预览多个 Git 分支，拖动卷帘看差别，点击红框让 AI 用大白话告诉你改了什么。" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Sticky Translucent Navigation -->
+  <header class="site-header" id="site-header">
+    <div class="nav-inner">
+      <a href="#top" class="brand-link" aria-label="BranchLens Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <circle cx="4" cy="4" r="1.7" />
+            <circle cx="12" cy="4" r="1.7" />
+            <circle cx="4" cy="12" r="1.7" />
+            <path d="M4 5.7v4.6M12 5.7c0 3-4 2.1-8 4.6" />
+          </svg>
+        </span>
+        <span class="brand-wordmark" data-i18n="brand.name">枝镜 BranchLens</span>
+      </a>
+
+      <nav class="nav-pill" aria-label="Primary navigation">
+        <a href="#compare" data-i18n="nav.compare">实时对比</a>
+        <a href="#explain" data-i18n="nav.explain">AI 讲解</a>
+        <a href="#chronicle" data-i18n="nav.chronicle">开发历程</a>
+        <a href="#download" data-i18n="nav.install">免费安装</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn" data-lang="zh" aria-pressed="true">中文</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <a href="#download" class="nav-cta" data-i18n="nav.download">免费下载</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Band 1: Deep Sapphire Hero + Cursor Spotlight + Live Interactive Curtain -->
+  <section class="hero-zone" id="top">
+    <div class="hero-mesh" aria-hidden="true"></div>
+    <div class="hero-spotlight" aria-hidden="true"></div>
+
+    <div class="content-width">
+      <div class="hero-header">
+        <h1 class="hero-title" data-i18n="hero.title">别再切标签页找茬了。</h1>
+        <p class="hero-sub" data-i18n="hero.subtitle">
+          同时跑起多个 Git 分支的真实网页，拉一下卷帘就能看清改版差别。点中自动标出的红框，让 AI 直接告诉你颜色、文案和源码到底动了哪儿。
+        </p>
+
+        <div class="hero-cta-wrap">
+          <a href="#download" class="btn-primary-hero" data-i18n="hero.cta">
+            下载 macOS 桌面版
+          </a>
+          <div class="hero-cmd-line">
+            <span data-i18n="hero.orCli">或一行命令在浏览器启动</span>
+            <button type="button" class="hero-copy-cmd" id="hero-copy-btn" data-copy="npx branch-lens">
+              <span>npx branch-lens</span>
+              <span data-i18n="common.copy">复制</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Live Curtain Stage -->
+      <div class="hero-stage">
+        <div class="hero-window">
+          <div class="hero-win-bar">
+            <div class="win-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="hero-branch-pair">
+              <strong data-i18n="hero.stageA">main · 晴空蓝</strong>
+              <span aria-hidden="true">⇄</span>
+              <strong data-i18n="hero.stageB">feat/midnight-console · 午夜暗色</strong>
+            </div>
+            <span class="hero-drag-hint" data-i18n="hero.dragHint">左右拖动卷帘体验对比</span>
+          </div>
+
+          <div
+            class="curtain-viewport"
+            id="hero-curtain"
+            role="slider"
+            tabindex="0"
+            aria-label="Drag to compare two live Git branches"
+            aria-valuemin="12"
+            aria-valuemax="88"
+            aria-valuenow="54"
+          >
+            <!-- Layer A: Light Apple Sky Branch -->
+            <div class="curtain-layer curtain-layer-a">
+              <aside class="mock-sidebar" aria-hidden="true">
+                <div class="mock-app-title">
+                  <span class="mock-app-dot">H</span>
+                  <span data-i18n="mock.appName">晴空 Horizon</span>
+                </div>
+                <div class="mock-nav-item is-active" data-i18n="mock.nav1">发布总览</div>
+                <div class="mock-nav-item" data-i18n="mock.nav2">版本记录</div>
+                <div class="mock-nav-item" data-i18n="mock.nav3">健康观测</div>
+                <div class="mock-nav-item" data-i18n="mock.nav4">门禁巡检</div>
+              </aside>
+              <div class="mock-main">
+                <div class="mock-top-row">
+                  <div class="mock-page-h" data-i18n="mock.nav1">发布总览</div>
+                  <span class="mono" style="font-size:14px;opacity:0.65;">v1.0.0</span>
+                </div>
+                <div class="mock-hero-banner diff-outline">
+                  <div>
+                    <div class="mock-banner-title" data-i18n="mock.bannerTitleA">v1.0 正式版灰度推进顺利</div>
+                    <p class="mock-banner-desc" data-i18n="mock.bannerDescA">核心接口 P95 耗时下降 18%，4 项健康指标全部通过。</p>
+                  </div>
+                  <span class="mock-banner-cta" data-i18n="mock.ctaA">推进全量发布</span>
+                </div>
+                <div class="mock-metrics">
+                  <div class="mock-metric">
+                    <div class="mock-metric-label" data-i18n="mock.m1Label">本周发布</div>
+                    <div class="mock-metric-val tabular">24</div>
+                  </div>
+                  <div class="mock-metric">
+                    <div class="mock-metric-label" data-i18n="mock.m2Label">通过率</div>
+                    <div class="mock-metric-val tabular">99.4%</div>
+                  </div>
+                  <div class="mock-metric diff-outline">
+                    <div class="mock-metric-label" data-i18n="mock.m3Label">首屏耗时</div>
+                    <div class="mock-metric-val tabular">218 ms</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Layer B: Midnight Sapphire Branch -->
+            <div class="curtain-layer curtain-layer-b" aria-hidden="true">
+              <aside class="mock-sidebar">
+                <div class="mock-app-title">
+                  <span class="mock-app-dot">H</span>
+                  <span data-i18n="mock.appName">晴空 Horizon</span>
+                </div>
+                <div class="mock-nav-item is-active" data-i18n="mock.nav1">发布总览</div>
+                <div class="mock-nav-item" data-i18n="mock.nav2">版本记录</div>
+                <div class="mock-nav-item" data-i18n="mock.nav3">健康观测</div>
+                <div class="mock-nav-item" data-i18n="mock.nav4">门禁巡检</div>
+              </aside>
+              <div class="mock-main">
+                <div class="mock-top-row">
+                  <div class="mock-page-h" data-i18n="mock.nav1">发布总览</div>
+                  <span class="mono" style="font-size:14px;opacity:0.7;">v1.1.0-rc</span>
+                </div>
+                <div class="mock-hero-banner diff-outline">
+                  <div>
+                    <div class="mock-banner-title" data-i18n="mock.bannerTitleB">值守模式 · 夜间高对比灰度面板</div>
+                    <p class="mock-banner-desc" data-i18n="mock.bannerDescB">高对比暗色方案已开启，当前放量 72%，错单率 0.02%。</p>
+                  </div>
+                  <span class="mock-banner-cta" data-i18n="mock.ctaB">确认全量切流</span>
+                </div>
+                <div class="mock-metrics">
+                  <div class="mock-metric">
+                    <div class="mock-metric-label" data-i18n="mock.m1Label">本周发布</div>
+                    <div class="mock-metric-val tabular">24</div>
+                  </div>
+                  <div class="mock-metric">
+                    <div class="mock-metric-label" data-i18n="mock.m2Label">通过率</div>
+                    <div class="mock-metric-val tabular">99.8%</div>
+                  </div>
+                  <div class="mock-metric diff-outline">
+                    <div class="mock-metric-label" data-i18n="mock.m3Label">首屏耗时</div>
+                    <div class="mock-metric-val tabular">164 ms</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="curtain-divider" aria-hidden="true">
+              <div class="curtain-knob">↔</div>
+              <svg class="curtain-ghost-cursor" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M5.5 3.5L18.5 12.2L12.1 13.6L9.4 19.6L5.5 3.5Z" fill="#0b1526" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round" />
+              </svg>
+            </div>
+
+            <div class="curtain-caption">
+              <span class="curtain-dot-a">● A: main</span>
+              <span>|</span>
+              <span class="curtain-dot-b">● B: feat/midnight-console</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 2: Pure Apple Gallery White -->
+  <div class="band-white">
+    <!-- Section 1: Multi-branch Live Visual Compare -->
+    <section class="section-block" id="compare">
+      <div class="content-width split-grid reveal">
+        <div class="stage-panel" id="compare-stage"></div>
+
+        <div>
+          <h2 class="section-h2" data-i18n="compare.title">几个分支同时跑，不用杀端口。</h2>
+          <p class="section-lead" data-i18n="compare.lead">
+            枝镜在后台自动用 Git Worktree 为每个分支起一套隔离预览。想挑哪两版对比，选一下直接并排同步滚动、拉卷帘或者按需一键抓全部分支缩略图。
+          </p>
+
+          <div class="mode-list" role="tablist" aria-label="Comparison modes">
+            <button type="button" class="mode-tab" role="tab" data-compare-mode="side" aria-selected="true">
+              <span class="mode-tab-title" data-i18n="compare.tabSide">左右并排同步</span>
+              <span class="mode-tab-note" data-i18n="compare.tabSideNote">两边一起滚</span>
+            </button>
+            <button type="button" class="mode-tab" role="tab" data-compare-mode="tree" aria-selected="false">
+              <span class="mode-tab-title" data-i18n="compare.tabTree">分支树缩略图</span>
+              <span class="mode-tab-note" data-i18n="compare.tabTreeNote">按需一键全抓</span>
+            </button>
+            <button type="button" class="mode-tab" role="tab" data-compare-mode="real" aria-selected="false">
+              <span class="mode-tab-title" data-i18n="compare.tabReal">真实差异红框</span>
+              <span class="mode-tab-note" data-i18n="compare.tabRealNote">自动定位改动</span>
+            </button>
+            <button type="button" class="mode-tab" role="tab" data-compare-mode="matrix" aria-selected="false">
+              <span class="mode-tab-title" data-i18n="compare.tabMatrix">多端响应式矩阵</span>
+              <span class="mode-tab-note" data-i18n="compare.tabMatrixNote">桌面与手机一屏看</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Interactive Red-Box AI Explain (MosMos 3-stop slider) -->
+    <section class="section-block" id="explain">
+      <div class="content-width split-grid is-reversed reveal">
+        <div>
+          <h2 class="section-h2" data-i18n="explain.title">点一下红框，让 AI 自己交代。</h2>
+          <p class="section-lead" data-i18n="explain.lead">
+            页面不一样的地方会自动套上编号红框。打开 AI 讲解后，鼠标悬停两边同步高亮，点下去直接告诉你色值、字重、文案和对应的源码文件。
+          </p>
+
+          <div class="stop-slider-wrap">
+            <input
+              type="range"
+              min="0"
+              max="2"
+              step="1"
+              value="0"
+              class="stop-range"
+              id="explain-slider"
+              aria-label="Inspect red-box difference"
+            />
+            <div class="stop-labels">
+              <button type="button" class="stop-label-btn" data-explain-idx="0" aria-pressed="true" data-i18n="explain.stop0">#1 导航配色</button>
+              <button type="button" class="stop-label-btn" data-explain-idx="1" aria-pressed="false" data-i18n="explain.stop1">#2 标题字重</button>
+              <button type="button" class="stop-label-btn" data-explain-idx="2" aria-pressed="false" data-i18n="explain.stop2">#3 主按钮色块</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-panel">
+          <div class="explain-stage" id="explain-stage">
+            <div class="demo-cursor" id="explain-cursor" aria-hidden="true">
+              <span class="demo-ripple"></span>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M5.5 3.5L18.5 12.2L12.1 13.6L9.4 19.6L5.5 3.5Z" fill="#0b1526" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <div class="explain-mini-compare">
+              <div class="explain-side">
+                <div class="explain-side-label">A · main</div>
+                <button type="button" class="explain-hotspot hs-nav-a is-active" data-hotspot="0">
+                  <span data-i18n="mock.nav1">发布总览</span>
+                  <span class="mono">#1</span>
+                </button>
+                <button type="button" class="explain-hotspot hs-title-a" data-hotspot="1">
+                  <span data-i18n="mock.bannerTitleA">v1.0 正式版灰度推进顺利</span>
+                  <span class="mono">#2</span>
+                </button>
+                <button type="button" class="explain-hotspot hs-cta-a" data-hotspot="2">
+                  <span data-i18n="mock.ctaA">推进全量发布</span>
+                  <span class="mono">#3</span>
+                </button>
+              </div>
+
+              <div class="explain-side is-b">
+                <div class="explain-side-label">B · feat/forest-editorial</div>
+                <button type="button" class="explain-hotspot hs-nav-b is-active" data-hotspot="0">
+                  <span data-i18n="mock.nav1">发布总览</span>
+                  <span class="mono">#1</span>
+                </button>
+                <button type="button" class="explain-hotspot hs-title-b" data-hotspot="1">
+                  <span data-i18n="mock.bannerTitleA">v1.0 正式版灰度推进顺利</span>
+                  <span class="mono">#2</span>
+                </button>
+                <button type="button" class="explain-hotspot hs-cta-b" data-hotspot="2">
+                  <span data-i18n="mock.ctaB">确认全量切流</span>
+                  <span class="mono">#3</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="explain-popover" id="explain-popover"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: 3-Column Editorial Pillar Strip -->
+    <section class="section-block">
+      <div class="content-width reveal">
+        <div class="pillars-grid">
+          <article class="pillar-item">
+            <div class="pillar-glyph" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" />
+                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+              </svg>
+            </div>
+            <h3 class="pillar-title" data-i18n="pillars.p1Title">100% 本地运行，代码不出本机</h3>
+            <p class="pillar-desc" data-i18n="pillars.p1Desc">
+              服务只监听 127.0.0.1，配置、截图快照和会话历史全部存在本机目录，不需要注册账号，也不传云端。
+            </p>
+          </article>
+
+          <article class="pillar-item">
+            <div class="pillar-glyph" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="6" r="3" />
+                <circle cx="18" cy="6" r="3" />
+                <circle cx="6" cy="18" r="3" />
+                <path d="M6 9v6M18 9c0 5-6 3-12 6" />
+              </svg>
+            </div>
+            <h3 class="pillar-title" data-i18n="pillars.p2Title">自动隔离环境，绝不抢端口</h3>
+            <p class="pillar-desc" data-i18n="pillars.p2Desc">
+              按需为每个对比分支创建独立 Worktree 并分配空闲端口，不用手动切分支、stash 或重启开发服务。
+            </p>
+          </article>
+
+          <article class="pillar-item">
+            <div class="pillar-glyph" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z" />
+              </svg>
+            </div>
+            <h3 class="pillar-title" data-i18n="pillars.p3Title">不配 AI 也能马上上手</h3>
+            <p class="pillar-desc" data-i18n="pillars.p3Desc">
+              内置 4 步开箱引导。哪怕暂不配置 AI Key 或 Codex，分支树、代码差异、开发历程和实时对比都可以直接用。
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Band 3: Cool Apple Ice Surface (Chronicle, Annotate, Infinite Marquee, 2-Col Bento) -->
+  <div class="band-ice">
+    <section class="section-block" id="chronicle">
+      <div class="content-width reveal">
+        <div class="section-center">
+          <h2 class="section-h2" data-i18n="chronicle.title">过三天回头看，依然记得当初为啥改。</h2>
+          <p class="section-lead" data-i18n="chronicle.lead">
+            把你的原话需求当成主标题，具体改动放在副标题，每天上面再附一段说人话的复盘总结。哪块页面看着不顺眼，圈个红框直接派给 Codex 返工。
+          </p>
+        </div>
+
+        <div class="showcase-tabs" role="tablist" aria-label="Chronicle and annotation views">
+          <button type="button" class="showcase-tab" role="tab" data-showcase="recap" aria-selected="true">
+            <span class="showcase-tab-title" data-i18n="chronicle.tab1Title">原话地图与每日复盘</span>
+            <span class="showcase-tab-desc" data-i18n="chronicle.tab1Desc">把你的真实原话和每天进展串成清楚脉络</span>
+          </button>
+          <button type="button" class="showcase-tab" role="tab" data-showcase="annotate" aria-selected="false">
+            <span class="showcase-tab-title" data-i18n="chronicle.tab2Title">圈框批注派给 Codex</span>
+            <span class="showcase-tab-desc" data-i18n="chronicle.tab2Desc">在页面截图上直接框出问题，一键生成修复任务</span>
+          </button>
+          <button type="button" class="showcase-tab" role="tab" data-showcase="canvas" aria-selected="false">
+            <span class="showcase-tab-title" data-i18n="chronicle.tab3Title">真实泳道画布实拍</span>
+            <span class="showcase-tab-desc" data-i18n="chronicle.tab3Desc">合并删掉的老分支也能从 Git 记录里还原回来</span>
+          </button>
+        </div>
+
+        <div class="showcase-stage" id="showcase-stage"></div>
+
+        <!-- MosMos-inspired Dual-Row Infinite Marquee -->
+        <div class="marquee-wrap">
+          <p class="marquee-title" data-i18n="marquee.title">这些折磨人的验收瞬间，以后一屏搞定</p>
+          <div class="marquee-viewport" id="marquee-viewport">
+            <div class="marquee-track" id="marquee-row-1"></div>
+            <div class="marquee-track is-reverse" id="marquee-row-2"></div>
+          </div>
+        </div>
+
+        <!-- 2-Column Apple Bento: Standalone vs DeepSeek Harness -->
+        <div class="bento-grid">
+          <article class="bento-card">
+            <h3 class="bento-title" data-i18n="bento.leftTitle">独立桌面端，或一行命令开浏览器</h3>
+            <p class="bento-desc" data-i18n="bento.leftDesc">
+              提供签名验证的 macOS 安装包，也支持终端运行 npx branch-lens。首次打开自带 4 步清爽引导，连刚 git init 还没提交的新仓库都会贴心提醒。
+            </p>
+            <div class="bento-media">
+              <img src="./assets/setup-wizard.png" alt="BranchLens 4-step interactive onboarding wizard" loading="lazy" />
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <h3 class="bento-title" data-i18n="bento.rightTitle">DeepSeek Harness 原生分屏插件</h3>
+            <p class="bento-desc" data-i18n="bento.rightDesc">
+              装上同名插件 branch-lens-dsh 后，在聊天窗口按 Option+Shift+B 就能在右侧拉出分屏。左边继续跟 AI 聊需求，右边直接验页面、点红框。
+            </p>
+            <div class="bento-media">
+              <img src="./images/dsh-plugin-workbench.png" alt="BranchLens plugin inside DeepSeek Harness" loading="lazy" />
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Band 4: Deep Sapphire Closing Download CTA & Footer -->
+  <section class="closing-zone" id="download">
+    <div class="hero-mesh" aria-hidden="true"></div>
+    <div class="content-width" style="position:relative;z-index:2;">
+      <div class="closing-hero reveal">
+        <h2 class="closing-h2" data-i18n="closing.title">让每次改版，一眼看清。</h2>
+        <p class="closing-sub" data-i18n="closing.subtitle">
+          MIT 开源免费，全部跑在你自己的电脑上。挑一种你最顺手的方式，一分钟就能用起来。
+        </p>
+
+        <div class="install-box">
+          <div class="install-tabs" role="tablist" aria-label="Install options">
+            <button type="button" class="install-tab" role="tab" data-install="cli" aria-selected="true" data-i18n="install.tabCli">命令行 CLI</button>
+            <button type="button" class="install-tab" role="tab" data-install="mac" aria-selected="false" data-i18n="install.tabMac">macOS 桌面端</button>
+            <button type="button" class="install-tab" role="tab" data-install="dsh" aria-selected="false" data-i18n="install.tabDsh">DeepSeek Harness</button>
+          </div>
+
+          <div class="install-cmd-row">
+            <code class="install-cmd-text" id="install-cmd-text">npx branch-lens</code>
+            <button type="button" class="install-copy-btn" id="install-copy-btn" data-i18n="common.copy">复制命令</button>
+          </div>
+          <p class="install-note" id="install-note"></p>
+        </div>
+
+        <div class="closing-action">
+          <a
+            href="https://github.com/AlgernonStephen/branch-lens/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-primary-hero"
+            data-i18n="closing.cta"
+          >
+            前往 GitHub Releases 下载 v0.3.0
+          </a>
+        </div>
+      </div>
+
+      <footer class="site-footer">
+        <div class="footer-main">
+          <div>
+            <a href="#top" class="brand-link">
+              <span class="brand-mark" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <circle cx="4" cy="4" r="1.7" />
+                  <circle cx="12" cy="4" r="1.7" />
+                  <circle cx="4" cy="12" r="1.7" />
+                  <path d="M4 5.7v4.6M12 5.7c0 3-4 2.1-8 4.6" />
+                </svg>
+              </span>
+              <span class="brand-wordmark" data-i18n="brand.name">枝镜 BranchLens</span>
+            </a>
+            <p class="footer-tagline" data-i18n="footer.tagline">
+              写给拿 AI 写前端的开发者：在合并代码之前，亲眼看清每一处视觉变化。
+            </p>
+          </div>
+
+          <div>
+            <h4 class="footer-col-title" data-i18n="footer.colProduct">功能</h4>
+            <ul class="footer-links">
+              <li><a href="#compare" data-i18n="nav.compare">实时对比</a></li>
+              <li><a href="#explain" data-i18n="nav.explain">AI 讲解</a></li>
+              <li><a href="#chronicle" data-i18n="nav.chronicle">开发历程</a></li>
+              <li><a href="#download" data-i18n="nav.install">免费安装</a></li>
+            </ul>
+          </div>
+
+          <div>
+            <h4 class="footer-col-title" data-i18n="footer.colResources">开源与获取</h4>
+            <ul class="footer-links">
+              <li><a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+              <li><a href="https://github.com/AlgernonStephen/branch-lens/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">macOS .dmg 安装包</a></li>
+              <li><a href="https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin" target="_blank" rel="noopener noreferrer" data-i18n="footer.dshPlugin">DeepSeek Harness 插件</a></li>
+              <li><a href="./install-guide/" data-i18n="footer.installGuide">完整安装指引</a></li>
+              <li><a href="https://github.com/AlgernonStephen/branch-lens/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">反馈与提建议</a></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="footer-bottom">
+          <span data-i18n="footer.privacy">所有源码、截图和对话记录只留在你的本地设备。</span>
+          <span>MIT License · © 2026 BranchLens</span>
+        </div>
+      </footer>
+    </div>
+  </section>
+
+  <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
+  <script src="./app.js"></script>
+</body>
+</html>
