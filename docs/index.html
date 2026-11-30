@@ -54,7 +54,7 @@
       <div class="hero-header">
         <h1 class="hero-title" data-i18n="hero.title">一棵分支树，看清每个版本。</h1>
         <p class="hero-sub" data-i18n="hero.subtitle">
-          把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：默认清爽关闭，点开一键抓全部分支缩略图；随手选两版开启实时对比，或直达红框批注派给 Codex 返工。
+          把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：默认清爽关闭，点开一键抓全部分支缩略图；点选两版开启实时对比，直接自动捕捉所有页面差异。
         </p>
 
         <div class="hero-cta-wrap">
@@ -78,7 +78,7 @@
             <!-- Top Live Confirmation Toast -->
             <div class="hero-fix-banner" id="hero-fix-banner" role="status" aria-live="polite">
               <span class="hero-fix-dot" aria-hidden="true"></span>
-              <span id="hero-fix-banner-text" data-i18n="hero.launchBanner">已为 feat/hero-redesign 启动隔离端口 :60692 · 进入红框批注</span>
+              <span id="hero-fix-banner-text" data-i18n="hero.diffBanner">已自动捕捉 5 处页面差异 · 双边红框实时联动</span>
             </div>
 
             <!-- Zooming & Mouse-Tracking Camera Rig -->
@@ -102,11 +102,11 @@
                 </div>
 
                 <div class="bl-tb-seg" aria-hidden="true">
-                  <span class="bl-tb-tab is-active">
+                  <span class="bl-tb-tab is-active" id="hero-tab-tree">
                     <span data-i18n="chrome.tree">分支树</span>
                     <span class="bl-tb-count">6</span>
                   </span>
-                  <span class="bl-tb-tab" data-i18n="chrome.compare">实时对比</span>
+                  <span class="bl-tb-tab" id="hero-tab-compare" data-i18n="chrome.compare">实时对比</span>
                   <span class="bl-tb-tab" data-i18n="chrome.annotate">红框批注</span>
                   <span class="bl-tb-tab" data-i18n="chrome.chronicle">开发历程</span>
                 </div>
@@ -259,6 +259,64 @@
                 </div>
               </div>
 
+              <!-- Act 3: 1:1 Authentic In-Window Live Compare + Auto-Diff Capture Screen! -->
+              <div class="bl-compare-view" id="bl-compare-view" aria-hidden="true">
+                <div class="bl-subbar">
+                  <div class="bl-subbar-group">
+                    <span style="color:var(--bl-faint);">← <span data-i18n="chrome.tree">分支树</span></span>
+                    <span class="bl-pill-sm">A main</span>
+                    <span>⇄</span>
+                    <span class="bl-pill-sm is-blue">B feat/hero-redesign</span>
+                  </div>
+                  <div class="bl-view-tabs">
+                    <span class="is-on" data-i18n="cmp.split">并排</span>
+                    <span data-i18n="cmp.curtain">卷帘</span>
+                    <span data-i18n="cmp.diff">差异</span>
+                    <span data-i18n="cmp.onion">叠图</span>
+                  </div>
+                </div>
+
+                <div class="bl-subbar">
+                  <div class="bl-subbar-group">
+                    <span class="bl-pill-sm mono">/Dashboard</span>
+                    <span class="bl-pill-sm is-blue" data-i18n="cmp.routeChip">总览工作台 /Dashboard</span>
+                  </div>
+                  <div class="bl-subbar-group">
+                    <span class="bl-pill-sm is-red" id="hero-cmp-badge" data-i18n="cmp.scanning">↻ 正在自动捕捉页面差异…</span>
+                    <span class="bl-pill-sm" id="hero-cmp-jump" data-i18n="cmp.jumpIdle">定位差异 ↓</span>
+                    <span class="bl-pill-sm is-blue hide-sm" data-i18n="cmp.syncOn">同步联动: 开</span>
+                  </div>
+                </div>
+
+                <div class="bl-cmp-panes-wrap" id="hero-cmp-panes">
+                  <div class="bl-cmp-beam" aria-hidden="true"></div>
+                  <div class="bl-pane-card">
+                    <div class="bl-pane-head">
+                      <span>A main</span>
+                      <small data-i18n="compare.openExt">独立打开 ↗</small>
+                    </div>
+                    <div class="bl-cmp-pane-body">
+                      <img src="./assets/real/pane-aurora-main.jpg" alt="Aurora Studio Branch A main" />
+                      <div class="bl-cmp-focus-box" data-hdiff="1" style="top:3%;left:34%;width:63%;height:17%;"></div>
+                      <div class="bl-cmp-focus-box" data-hdiff="2" style="top:21%;left:34%;width:63%;height:26%;"></div>
+                      <div class="bl-cmp-focus-box" data-hdiff="5" style="top:49%;left:34%;width:63%;height:28%;"></div>
+                    </div>
+                  </div>
+                  <div class="bl-pane-card">
+                    <div class="bl-pane-head">
+                      <span>B feat/hero-redesign</span>
+                      <small data-i18n="compare.openExt">独立打开 ↗</small>
+                    </div>
+                    <div class="bl-cmp-pane-body">
+                      <img src="./assets/real/pane-aurora-hero.jpg" alt="Aurora Studio Branch B feat/hero-redesign" />
+                      <div class="bl-cmp-focus-box" data-hdiff="1" style="top:3%;left:34%;width:63%;height:17%;"></div>
+                      <div class="bl-cmp-focus-box" data-hdiff="2" id="hero-diff-target-2" style="top:21%;left:34%;width:63%;height:26%;"></div>
+                      <div class="bl-cmp-focus-box" data-hdiff="5" style="top:49%;left:34%;width:63%;height:28%;"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <!-- Mouse-Tracking Pointer inside Camera Rig -->
               <div class="camera-cursor" id="hero-camera-cursor" aria-hidden="true">
                 <span class="demo-ripple"></span>
@@ -273,8 +331,8 @@
           <div class="hero-win-footer">
             <div class="reel-bar" role="group" aria-label="Branch tree demo steps">
               <button type="button" class="reel-step-btn" data-reel-step="0" aria-pressed="true" data-i18n="reel.s0">01 一键抓缩略图</button>
-              <button type="button" class="reel-step-btn" data-reel-step="1" aria-pressed="false" data-i18n="reel.s1">02 点选两版对比</button>
-              <button type="button" class="reel-step-btn" data-reel-step="2" aria-pressed="false" data-i18n="reel.s2">03 直达红框批注</button>
+              <button type="button" class="reel-step-btn" data-reel-step="1" aria-pressed="false" data-i18n="reel.s1">02 开启实时对比</button>
+              <button type="button" class="reel-step-btn" data-reel-step="2" aria-pressed="false" data-i18n="reel.s2">03 自动捕捉差异</button>
             </div>
             <div class="win-foot-right">
               <span class="win-foot-hint" data-i18n="reel.hint">点选步骤可随时跳段查看</span>

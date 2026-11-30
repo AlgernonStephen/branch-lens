@@ -392,6 +392,90 @@ a { color: inherit; text-decoration: none; }
   width: 100%; height: calc(100% - 40px);
   padding: 6px 24px 8px;
   display: flex; flex-direction: column;
+  transition: opacity 320ms var(--ease-out), transform 360ms var(--ease-out);
+}
+.camera-rig.is-compare-view .bl-tree-stage {
+  opacity: 0;
+  transform: scale(0.985);
+  pointer-events: none;
+}
+
+/* 1:1 Authentic In-Window Live Compare & Auto-Diff Capture Layer (Act 3!) */
+.bl-compare-view {
+  position: absolute;
+  top: 40px; left: 0; right: 0; bottom: 0;
+  z-index: 4;
+  display: flex; flex-direction: column;
+  background: linear-gradient(180deg, #f5f7fb 0%, #eaeff7 100%);
+  opacity: 0;
+  transform: translateY(10px) scale(0.99);
+  pointer-events: none;
+  transition: opacity 360ms var(--ease-out), transform 420ms var(--ease-spring);
+}
+.camera-rig.is-compare-view .bl-compare-view {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.bl-cmp-panes-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  padding: 8px 12px 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.bl-cmp-beam {
+  position: absolute;
+  left: 12px; right: 12px; top: 8px;
+  height: 2.5px;
+  background: linear-gradient(90deg, transparent, var(--accent) 25%, #60a5fa 50%, var(--accent) 75%, transparent);
+  box-shadow: 0 0 20px 4px rgba(0, 113, 227, 0.42);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 14;
+}
+.bl-compare-view.is-scanning .bl-cmp-beam {
+  animation: heroCmpScan 1.15s var(--ease-out) forwards;
+}
+@keyframes heroCmpScan {
+  0% { opacity: 0; transform: translateY(0); }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(330px); }
+}
+
+.bl-cmp-pane-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+.bl-cmp-pane-body img {
+  width: 100%; height: 100%; object-fit: cover; object-position: top left;
+}
+.bl-cmp-focus-box {
+  position: absolute;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms var(--ease-out), border-color 240ms var(--ease-out), box-shadow 240ms var(--ease-out), background-color 240ms var(--ease-out);
+}
+.bl-cmp-focus-box.is-detected {
+  opacity: 1;
+  border-color: rgba(215, 0, 21, 0.55);
+}
+.bl-cmp-focus-box.is-focused {
+  opacity: 1;
+  border-color: var(--diff-red);
+  background: rgba(215, 0, 21, 0.08);
+  box-shadow: 0 0 0 4px rgba(215, 0, 21, 0.2);
 }
 
 .bl-tree-header {
@@ -688,19 +772,19 @@ a { color: inherit; text-decoration: none; }
   background: var(--ok-green); color: #ffffff; border-color: var(--ok-green);
 }
 
-/* Live Toast Banner inside Hero Window */
+/* Live Toast Banner inside Hero Window (floats cleanly at bottom-center in Act 3) */
 .hero-fix-banner {
-  position: absolute; top: 48px; right: 16px;
-  transform: translateY(-10px); z-index: 26;
+  position: absolute; bottom: 14px; left: 50%;
+  transform: translate(-50%, 12px); z-index: 26;
   display: inline-flex; align-items: center; gap: 7px;
-  padding: 5px 12px; border-radius: 999px;
+  padding: 5.5px 14px; border-radius: 999px;
   background: rgba(29, 29, 31, 0.9); color: #f4f8ff;
   font-size: 11.5px; font-weight: 500; white-space: nowrap;
-  backdrop-filter: blur(14px); box-shadow: 0 10px 24px -10px rgba(11, 19, 34, 0.4);
+  backdrop-filter: blur(14px); box-shadow: 0 10px 24px -10px rgba(11, 19, 34, 0.45);
   opacity: 0; pointer-events: none;
   transition: opacity 260ms var(--ease-out), transform 360ms var(--ease-spring);
 }
-.hero-fix-banner.is-visible { opacity: 1; transform: translateY(0); }
+.hero-fix-banner.is-visible { opacity: 1; transform: translate(-50%, 0); }
 .hero-fix-dot { width: 6.5px; height: 6.5px; border-radius: 50%; background: #34d399; }
 
 /* Zoom Readout Badge overlaid cleanly inside Footer */

@@ -24,10 +24,20 @@
       'common.copied': '已复制到剪贴板',
 
       'hero.title': '一棵分支树，看清每个版本。',
-      'hero.subtitle': '把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：默认清爽关闭，点开一键抓全部分支缩略图；随手选两版开启实时对比，或直达红框批注派给 Codex 返工。',
+      'hero.subtitle': '把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：默认清爽关闭，点开一键抓全部分支缩略图；点选两版开启实时对比，直接自动捕捉所有页面差异。',
       'hero.cta': '下载 macOS 桌面版',
       'hero.meta': 'macOS 14+ · Apple Silicon · 或终端运行',
-      'hero.launchBanner': '已为 feat/hero-redesign 启动隔离端口 :60692 · 进入红框批注',
+      'hero.diffBanner': '已自动捕捉 5 处页面差异 · 双边红框实时联动',
+
+      'cmp.split': '并排',
+      'cmp.curtain': '卷帘',
+      'cmp.diff': '差异',
+      'cmp.onion': '叠图',
+      'cmp.routeChip': '总览工作台 /Dashboard',
+      'cmp.scanning': '↻ 正在自动捕捉页面差异…',
+      'cmp.found': '✦ 发现 5 处页面差异',
+      'cmp.jumpIdle': '定位差异 ↓',
+      'cmp.syncOn': '同步联动: 开',
 
       'chrome.tree': '分支树',
       'chrome.compare': '实时对比',
@@ -65,8 +75,8 @@
       'bt.dockLaunched': '✓ 已进入红框批注',
 
       'reel.s0': '01 一键抓缩略图',
-      'reel.s1': '02 点选两版对比',
-      'reel.s2': '03 直达红框批注',
+      'reel.s1': '02 开启实时对比',
+      'reel.s2': '03 自动捕捉差异',
       'reel.hint': '点选步骤可随时跳段查看',
 
       'compare.title': '选好两版，拉卷帘、圈红框都能直接干。',
@@ -143,10 +153,20 @@
       'common.copied': 'Copied to clipboard',
 
       'hero.title': 'One branch tree. Every UI at a glance.',
-      'hero.subtitle': 'See every Git branch on a Liquid Glass topology tree. Keep thumbnails off by default, capture all branches in one click when needed, pick any two for live compare, or launch the red-box inspector.',
+      'hero.subtitle': 'See every Git branch on a Liquid Glass topology tree. Toggle thumbnails to capture every branch at once, click Open Compare, and watch BranchLens auto-capture every visual diff.',
       'hero.cta': 'Download for macOS',
       'hero.meta': 'macOS 14+ · Apple Silicon · or launch via CLI',
-      'hero.launchBanner': 'Isolated preview ready on :60692 · Opening red-box inspector',
+      'hero.diffBanner': 'Auto-captured 5 visual diffs · Live synced highlights',
+
+      'cmp.split': 'Split',
+      'cmp.curtain': 'Curtain',
+      'cmp.diff': 'Diff',
+      'cmp.onion': 'Onion',
+      'cmp.routeChip': 'Dashboard /Dashboard',
+      'cmp.scanning': '↻ Auto-capturing visual diffs…',
+      'cmp.found': '✦ 5 visual diffs captured',
+      'cmp.jumpIdle': 'Next diff ↓',
+      'cmp.syncOn': 'Sync Scroll: On',
 
       'chrome.tree': 'Tree',
       'chrome.compare': 'Compare',
@@ -184,8 +204,8 @@
       'bt.dockLaunched': '✓ Annotator Ready',
 
       'reel.s0': '01 Batch Thumbnails',
-      'reel.s1': '02 Pick Two Branches',
-      'reel.s2': '03 Launch Annotator',
+      'reel.s1': '02 Open Live Compare',
+      'reel.s2': '03 Auto-Capture Diffs',
       'reel.hint': 'Click any step to jump camera',
 
       'compare.title': 'Pick two branches. Curtain, annotate, or inspect.',
@@ -533,10 +553,16 @@
     heroZone.addEventListener('pointerleave', () => heroZone.classList.remove('is-hovering'));
   }
 
-  // ==================== 2. Flagship Hero: 1:1 Real Branch Tree + Camera Zoom ====================
+  // ==================== 2. Flagship Hero: 1:1 Real Branch Tree -> Open Compare -> Auto-Capture Diffs ====================
   const camVp = document.getElementById('hero-camera-vp');
   const camRig = document.getElementById('hero-camera-rig');
   const treeStage = document.getElementById('bl-tree-stage');
+  const heroTabTree = document.getElementById('hero-tab-tree');
+  const heroTabCompare = document.getElementById('hero-tab-compare');
+  const blCompareView = document.getElementById('bl-compare-view');
+  const heroCmpBadge = document.getElementById('hero-cmp-badge');
+  const heroCmpJump = document.getElementById('hero-cmp-jump');
+  const heroDiffTarget2 = document.getElementById('hero-diff-target-2');
   const btThumbToggle = document.getElementById('bt-thumb-toggle');
   const btStatusText = document.getElementById('bt-status-text');
   const btCardLeft = document.getElementById('bt-card-left');
@@ -579,7 +605,7 @@
   function setCamera(scale, focusX, focusY, screenRatioX = 0.5, screenRatioY = 0.5) {
     if (!camVp || !camRig) return;
     const W = camVp.clientWidth || 1112;
-    const H = camVp.clientHeight || 454;
+    const H = camVp.clientHeight || 468;
     let tx = 0;
     let ty = 0;
     if (scale > 1.01) {
@@ -616,7 +642,24 @@
     heroTimers.push(setTimeout(() => camCursor.classList.remove('is-clicking'), 240));
   }
 
+  function setHeroViewMode(mode) {
+    const isCmp = mode === 'compare';
+    camRig?.classList.toggle('is-compare-view', isCmp);
+    blCompareView?.setAttribute('aria-hidden', String(!isCmp));
+    heroTabTree?.classList.toggle('is-active', !isCmp);
+    heroTabCompare?.classList.toggle('is-active', isCmp);
+  }
+
+  function resetCompareDiffSpots() {
+    blCompareView?.classList.remove('is-scanning');
+    blCompareView?.querySelectorAll('[data-hdiff]').forEach((el) => el.classList.remove('is-detected', 'is-focused'));
+    if (heroCmpBadge) heroCmpBadge.textContent = t('cmp.scanning');
+    if (heroCmpJump) heroCmpJump.textContent = t('cmp.jumpIdle');
+  }
+
   function resetTreeScene() {
+    setHeroViewMode('tree');
+    resetCompareDiffSpots();
     treeStage?.classList.remove('is-thumbs-on');
     btThumbToggle?.classList.remove('is-on');
     if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOff');
@@ -628,9 +671,8 @@
       btDockB.className = 'bl-dock-chip is-empty';
       btDockB.textContent = t('bt.dockPickB');
     }
-    btDockCompare?.classList.remove('is-primary-ready');
-    btDockAnnotate?.classList.remove('is-secondary-ready', 'is-pressed', 'is-launched');
-    if (btDockAnnotate) btDockAnnotate.textContent = t('bt.dockAnnotate');
+    btDockCompare?.classList.remove('is-primary-ready', 'is-pressed');
+    btDockAnnotate?.classList.remove('is-secondary-ready');
     fixBanner?.classList.remove('is-visible');
     setCamera(1.0, 550, 220);
   }
@@ -662,81 +704,127 @@
 
     const zh = state.lang === 'zh';
     const isNarrow = (camVp.clientWidth || 1112) < 620;
-    const zTight = isNarrow ? 1.18 : 1.48;
+    const zTight = isNarrow ? 1.18 : 1.46;
     const zMid = isNarrow ? 1.15 : 1.38;
 
+    const markHeroDiff = (id, focus = false) => {
+      blCompareView?.querySelectorAll(`[data-hdiff="${id}"]`).forEach((el) => {
+        el.classList.add('is-detected');
+        if (focus) el.classList.add('is-focused');
+      });
+    };
+    const clearHeroFocus = () => {
+      blCompareView?.querySelectorAll('.bl-cmp-focus-box.is-focused').forEach((el) => el.classList.remove('is-focused'));
+    };
+
     if (prefersReducedMotion) {
-      applyThumbsReadyInstant();
-      applyPickedPairInstant();
-      setReelStep(1);
+      setHeroViewMode('compare');
+      [1, 2, 5].forEach((n) => markHeroDiff(n, n === 2));
+      if (heroCmpBadge) heroCmpBadge.textContent = t('cmp.found');
+      if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (2/5) ↓' : 'Focus (2/5) ↓';
+      setReelStep(2);
       return;
     }
 
     const schedule = (ms, fn) => heroTimers.push(setTimeout(fn, ms));
 
-    const runBeat1 = (offsetMs) => {
-      schedule(offsetMs, () => {
-        setReelStep(1);
-        applyThumbsReadyInstant();
-        const ptCard = moveCursorToEl(btCardLeft, 0.56, 0.42);
-        setCamera(zTight, ptCard.x + 30, ptCard.y, 0.46, 0.52);
-      });
-
-      schedule(offsetMs + 950, () => {
-        pulseCameraClick();
-        applyPickedPairInstant();
-      });
-
-      schedule(offsetMs + 1900, () => {
-        setCamera(1.0, 550, 220);
-      });
-
-      runBeat2(offsetMs + 2850);
-    };
-
+    // Act 3: LIVE transition to 1:1 `实时对比` screen -> scan beam -> auto-capture 5 diffs -> camera zoom onto #2 Hero diff!
     const runBeat2 = (offsetMs) => {
       schedule(offsetMs, () => {
         setReelStep(2);
         applyThumbsReadyInstant();
         applyPickedPairInstant();
-        const ptDock = moveCursorToEl(btDockAnnotate, 0.52, 0.55);
-        setCamera(zMid, ptDock.x - 40, ptDock.y - 26, 0.54, 0.66);
-      });
-
-      schedule(offsetMs + 920, () => {
-        pulseCameraClick();
-        btDockAnnotate?.classList.add('is-pressed');
-        schedule(180, () => {
-          btDockAnnotate?.classList.remove('is-pressed');
-          btDockAnnotate?.classList.add('is-launched');
-          if (btDockAnnotate) btDockAnnotate.textContent = t('bt.dockLaunched');
-          fixBanner?.classList.add('is-visible');
-        });
-      });
-
-      schedule(offsetMs + 2050, () => {
+        setHeroViewMode('compare');
+        resetCompareDiffSpots();
         setCamera(1.0, 550, 220);
         camCursor?.classList.remove('is-visible');
       });
 
-      schedule(offsetMs + 4300, () => {
+      // Optical scan beam sweeps across both real Aurora Studio panes!
+      schedule(offsetMs + 280, () => {
+        blCompareView?.classList.add('is-scanning');
+      });
+      schedule(offsetMs + 820, () => markHeroDiff(1));
+      schedule(offsetMs + 1150, () => markHeroDiff(2));
+      schedule(offsetMs + 1480, () => {
+        markHeroDiff(5);
+        if (heroCmpBadge) heroCmpBadge.textContent = t('cmp.found');
+        if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (1/5) ↓' : 'Focus (1/5) ↓';
+        fixBanner?.classList.add('is-visible');
+      });
+
+      // Mouse tracks to `定位差异 (1/5) ↓` and clicks to jump to #2 Hero upgrade!
+      schedule(offsetMs + 1950, () => {
+        const ptJump = moveCursorToEl(heroCmpJump, 0.5, 0.58);
+        setCamera(zMid, ptJump.x - 40, ptJump.y + 42, 0.62, 0.24);
+      });
+      schedule(offsetMs + 2650, () => {
+        pulseCameraClick();
+        clearHeroFocus();
+        markHeroDiff(2, true);
+        if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (2/5) ↓' : 'Focus (2/5) ↓';
+      });
+
+      // Camera tracks smoothly down onto #2 Hero diff box close-up!
+      schedule(offsetMs + 3150, () => {
+        const ptDiff = moveCursorToEl(heroDiffTarget2, 0.52, 0.54);
+        setCamera(zMid + 0.06, ptDiff.x, ptDiff.y, 0.56, 0.48);
+      });
+
+      // Pull back smoothly to 1.0x wide compare panorama, hold cleanly, then loop back to Branch Tree!
+      schedule(offsetMs + 4850, () => {
+        setCamera(1.0, 550, 220);
+        camCursor?.classList.remove('is-visible');
+      });
+
+      schedule(offsetMs + 6400, () => {
         if (heroVisible) runHeroReel(0);
       });
+    };
+
+    // Act 2: Pick `[3] feat/hero-redesign` (B 对比 lights up + blue spine!) -> Track & click `开启实时对比 →`!
+    const runBeat1 = (offsetMs) => {
+      schedule(offsetMs, () => {
+        setReelStep(1);
+        setHeroViewMode('tree');
+        applyThumbsReadyInstant();
+        const ptCard = moveCursorToEl(btCardLeft, 0.56, 0.42);
+        setCamera(zTight, ptCard.x + 30, ptCard.y, 0.46, 0.52);
+      });
+
+      schedule(offsetMs + 880, () => {
+        pulseCameraClick();
+        applyPickedPairInstant();
+      });
+
+      // Track straight down to vibrant Apple Blue `开启实时对比 →` button in bottom 3D Dock!
+      schedule(offsetMs + 1650, () => {
+        const ptCmp = moveCursorToEl(btDockCompare, 0.52, 0.55);
+        setCamera(zMid, ptCmp.x, ptCmp.y - 24, 0.52, 0.68);
+      });
+
+      schedule(offsetMs + 2520, () => {
+        pulseCameraClick();
+        btDockCompare?.classList.add('is-pressed');
+        schedule(170, () => btDockCompare?.classList.remove('is-pressed'));
+      });
+
+      runBeat2(offsetMs + 2980);
     };
 
     if (startAtBeat === 1) { runBeat1(80); return; }
     if (startAtBeat === 2) { runBeat2(80); return; }
 
-    // Beat 0: Wide 1.0x (thumbs OFF!) -> Zoom In onto `缩略图：关` -> Click -> Zoom Out as real screenshots expand!
+    // Act 1: Wide 1.0x (thumbs OFF!) -> Zoom In onto `缩略图：关` -> Click -> Zoom Out as real screenshots expand!
     setReelStep(0);
     moveCursorToEl(btCardLeft, 0.65, 0.35);
 
-    schedule(440, () => {
+    schedule(420, () => {
       const ptToggle = moveCursorToEl(btThumbToggle, 0.55, 0.55);
       setCamera(zTight, ptToggle.x + 60, ptToggle.y + 34, 0.38, 0.28);
     });
 
-    schedule(1260, () => {
+    schedule(1220, () => {
       pulseCameraClick();
       btThumbToggle?.classList.add('is-on');
       if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOn');
@@ -745,24 +833,24 @@
       btCardLeft?.classList.add('is-capturing');
     });
 
-    schedule(1980, () => {
+    schedule(1920, () => {
       setCamera(1.0, 550, 220);
     });
 
-    schedule(2420, () => {
+    schedule(2360, () => {
       btCardLeft?.classList.remove('is-capturing');
       btCardLeft?.classList.add('is-thumb-ready');
       btCardRight?.classList.add('is-capturing');
       if (btStatusText) btStatusText.textContent = zh ? '正在抓取 (2/2): feat/billing-webhook' : 'Capturing (2/2): feat/billing-webhook';
     });
 
-    schedule(3150, () => {
+    schedule(3050, () => {
       btCardRight?.classList.remove('is-capturing');
       btCardRight?.classList.add('is-thumb-ready');
       if (btStatusText) btStatusText.textContent = t('bt.statusDone');
     });
 
-    runBeat1(4050);
+    runBeat1(3900);
   }
 
   reelBtns.forEach((btn) => btn.addEventListener('click', () => runHeroReel(Number(btn.dataset.reelStep))));
