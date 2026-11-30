@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
 import { useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import type { AppConfigResponse } from '../../types';
+import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
 import { SettingsModal } from './SettingsModal';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -752,8 +753,16 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       await Promise.resolve();
     });
 
-    // 关于 Tab 不显示「保存配置」按钮
+    // 关于 Tab 不显示「保存配置」按钮，且展示官方「03 棱镜折枝」品牌徽标
     expect(container.querySelector('button[type="submit"]')).toBeNull();
+    const aboutSection = container.querySelector('[data-settings-tab="about"]')!;
+    const aboutMark = aboutSection.querySelector('[data-testid="brand-mark"]');
+    expect(aboutMark).not.toBeNull();
+    expect(aboutMark?.querySelectorAll('circle')).toHaveLength(0);
+    expect(Array.from(aboutMark?.querySelectorAll('path') ?? []).map((p) => p.getAttribute('d'))).toEqual([
+      BRAND_LOGO_TRUNK_PATH,
+      BRAND_LOGO_BRANCH_PATH,
+    ]);
     expect(container.querySelector('[data-testid="about-field-version"]')?.textContent).toContain('v0.2.0');
     expect(container.querySelector('[data-testid="about-field-port"]')?.textContent).toContain('4950');
     expect(container.querySelector('[data-testid="about-field-host"]')?.textContent).toContain('browser');

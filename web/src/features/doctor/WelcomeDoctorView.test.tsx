@@ -11,6 +11,7 @@ import { BranchTree } from '../tree/BranchTree';
 import { DoctorChecklist } from './DoctorChecklist';
 import { ONBOARDING_COMPLETED_STORAGE_KEY } from './onboardingStorage';
 import { WelcomeDoctorView } from './WelcomeDoctorView';
+import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -193,12 +194,19 @@ describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引�
       await Promise.resolve();
     });
 
-    // 1. 顶部 4 步进度条与「跳过引导」
+    // 1. 顶部 4 步进度条与「跳过引导」，并展示官方「03 棱镜折枝」品牌徽标
     for (const s of ['1', '2', '3', '4']) {
       expect(container.querySelector(`[data-wizard-step="${s}"]`)).not.toBeNull();
     }
     expect(container.querySelector('[data-testid="onboarding-skip-all-btn"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="onboarding-step-1"]')).not.toBeNull();
+    const wizardMark = container.querySelector('[data-testid="brand-mark"]');
+    expect(wizardMark).not.toBeNull();
+    expect(wizardMark?.querySelectorAll('circle')).toHaveLength(0);
+    expect(Array.from(wizardMark?.querySelectorAll('path') ?? []).map((p) => p.getAttribute('d'))).toEqual([
+      BRAND_LOGO_TRUNK_PATH,
+      BRAND_LOGO_BRANCH_PATH,
+    ]);
 
     // 2. Step 1 仅突出展示必需 3 项（node / git / packageManager），不铺开 7 项清单
     const coreRows = container.querySelectorAll('[data-onboarding-core-check]');
@@ -753,7 +761,15 @@ describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引�
     });
     expect(window.localStorage.getItem(ONBOARDING_COMPLETED_STORAGE_KEY)).toBe('1');
     expect(useUiStore.getState().onboardingOpen).toBe(false);
-    expect(container.querySelector('[data-testid="welcome-quick-open-view"]')).not.toBeNull();
+    const quickOpenView = container.querySelector('[data-testid="welcome-quick-open-view"]');
+    expect(quickOpenView).not.toBeNull();
+    const quickMark = quickOpenView?.querySelector('[data-testid="brand-mark"]');
+    expect(quickMark).not.toBeNull();
+    expect(quickMark?.querySelectorAll('circle')).toHaveLength(0);
+    expect(Array.from(quickMark?.querySelectorAll('path') ?? []).map((p) => p.getAttribute('d'))).toEqual([
+      BRAND_LOGO_TRUNK_PATH,
+      BRAND_LOGO_BRANCH_PATH,
+    ]);
 
     // 点击轻量快速打开卡上的「重新运行新手引导」立即回到 4 步向导 Step 1
     const rerunBtn = container.querySelector(

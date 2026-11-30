@@ -18,6 +18,7 @@ import {
 } from '../../hooks/useHost';
 import { useUiStore } from '../../stores';
 import type { AppConfigResponse, HealthResponse } from '../../types';
+import { BrandMark } from '../../ui/BrandMark';
 import { copyTextToClipboard } from '../../ui/clipboard';
 
 const NPM_LATEST_URL = 'https://registry.npmjs.org/branch-lens/latest';
@@ -270,7 +271,8 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
         style={{ borderBottom: '1px solid var(--hair)' }}
       >
         <div className="space-y-1">
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <BrandMark size={24} />
             <span className="text-[16px] font-semibold">枝镜 · BranchLens</span>
             <span
               className="mono text-[11px] px-2 py-0.5 rounded-full font-semibold"

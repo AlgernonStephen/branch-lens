@@ -23,4 +23,11 @@
   --diff-add-ink: #166534;
   --diff-del-bg: rgba(196, 61, 39, 0.09);
   --diff-del-ink: #991b1b;
+  --bl-logo-trunk: #121722;
+  --bl-logo-branch: #0071E3;
+}
+
+[data-theme="dark"] {
+  --bl-logo-trunk: #F5F7FA;
+  --bl-logo-branch: #1A8CFF;
 }

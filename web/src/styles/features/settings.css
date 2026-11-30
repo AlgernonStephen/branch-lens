@@ -318,14 +318,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 113, 227, 0.13);
-  color: #0071e3;
+  background: rgba(0, 113, 227, 0.10);
   flex-shrink: 0;
 }
 
 [data-theme="dark"] .bl-dsh-mini-icon-badge {
-  background: rgba(41, 151, 255, 0.24);
-  color: #66b6ff;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .bl-dsh-mini-label {

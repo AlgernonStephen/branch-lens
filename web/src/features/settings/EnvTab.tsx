@@ -1,9 +1,10 @@
 import React from 'react';
-import { Check, GitBranch } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useDshSwitchStyle } from '../../hooks/useDshSwitchStyle';
 import { useHost } from '../../hooks/useHost';
 import { useRepoStore, useUiStore, type SettingsTabId } from '../../stores';
 import type { AppConfigResponse } from '../../types';
+import { BrandMark } from '../../ui/BrandMark';
 import { DoctorChecklist } from '../doctor/DoctorChecklist';
 
 interface EnvTabProps {
@@ -49,7 +50,7 @@ const DshSwitchStyleSection: React.FC = () => {
           <div className="bl-dsh-preview-stage" aria-hidden="true">
             <span className="bl-dsh-mini-compact">
               <span className="bl-dsh-mini-icon-badge">
-                <GitBranch size={11} strokeWidth={2.3} />
+                <BrandMark size={13} />
               </span>
               <span className="bl-dsh-mini-label">打开枝镜</span>
               <span className="bl-dsh-mini-kbd mono">⌥⇧B</span>
@@ -90,7 +91,7 @@ const DshSwitchStyleSection: React.FC = () => {
             <span className="bl-dsh-mini-recessed">
               <span className="bl-dsh-mini-seg-idle">对话</span>
               <span className="bl-dsh-mini-seg-cap">
-                <GitBranch size={11} strokeWidth={2.2} className="shrink-0" />
+                <BrandMark size={13} />
                 <span>枝镜</span>
                 {branchCount > 0 && (
                   <span

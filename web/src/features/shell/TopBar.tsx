@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MoreHorizontal, Terminal } from 'lucide-react';
 import { useHost } from '../../hooks/useHost';
+import { BrandMark } from '../../ui/BrandMark';
 import {
   VIEWPORT_PRESETS,
   useAnnotationStore,
@@ -197,12 +198,15 @@ export const TopBar: React.FC = () => {
             <button
               type="button"
               onClick={() => changeMode('tree')}
-              className="flex items-baseline gap-2 text-left transition-opacity hover:opacity-80 shrink-0"
+              className="flex items-center gap-2 text-left transition-opacity hover:opacity-80 shrink-0 whitespace-nowrap"
               title="返回分支树首页"
               data-testid="topbar-brand"
             >
-              <span className="bl-brand-title">枝镜</span>
-              <span className="caps hidden xl:inline">BRANCHLENS</span>
+              <BrandMark size={20} />
+              <span className="inline-flex items-baseline gap-2">
+                <span className="bl-brand-title">枝镜</span>
+                <span className="caps hidden xl:inline">BRANCHLENS</span>
+              </span>
             </button>
 
             <span style={{ color: 'var(--hair-strong)' }} className="shrink-0">

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
 import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import { LiveDiffPanel } from '../compare/LiveDiffPanel';
+import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
 import { TopBar } from './TopBar';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -460,5 +461,24 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     });
     expect(writeTextMock).toHaveBeenCalledWith('npm install -g @openai/codex');
     expect(copyBtn.textContent).toContain('已复制');
+  });
+
+  it('REQ-040: TopBar 品牌按钮渲染纯矢量「03 棱镜折枝」双 path 徽标（无旧圆点），跟随主题变量', async () => {
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const brandBtn = container.querySelector('[data-testid="topbar-brand"]');
+    expect(brandBtn).not.toBeNull();
+    const mark = brandBtn?.querySelector('[data-testid="brand-mark"]');
+    expect(mark).not.toBeNull();
+    expect(mark?.getAttribute('viewBox')).toBe('0 0 64 64');
+    expect(mark?.querySelectorAll('circle')).toHaveLength(0);
+    const paths = Array.from(mark?.querySelectorAll('path') ?? []);
+    expect(paths).toHaveLength(2);
+    expect(paths[0].getAttribute('d')).toBe(BRAND_LOGO_TRUNK_PATH);
+    expect(paths[1].getAttribute('d')).toBe(BRAND_LOGO_BRANCH_PATH);
+    expect(paths[0].getAttribute('fill')).toContain('--bl-logo-trunk');
+    expect(paths[1].getAttribute('fill')).toContain('--bl-logo-branch');
   });
 });

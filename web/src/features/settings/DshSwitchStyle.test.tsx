@@ -12,6 +12,7 @@ import {
 import { useRepoStore, useUiStore } from '../../stores';
 import type { AppConfigResponse, BranchNode, HealthResponse, RepoTreeResponse } from '../../types';
 import { AppearanceControls } from '../shell/AppearanceMenu';
+import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
 import { AboutTab } from './AboutTab';
 import { EnvTab } from './EnvTab';
 
@@ -214,6 +215,18 @@ describe('REQ-020-WEB: DSH 顶栏入口双样式联动、bl:branch-count 同步�
     expect(compactCard.getAttribute('aria-checked')).toBe('true');
     expect(recessedCard.getAttribute('aria-checked')).toBe('false');
     expect(container.querySelector('[data-testid="dsh-preview-branch-count"]')?.textContent).toBe('4');
+
+    // REQ-040: 两张 DSH 顶栏预览卡均采用纯矢量「03 棱镜折枝」新徽标（无旧三点圆圈）
+    for (const card of [compactCard, recessedCard]) {
+      const previewMark = card.querySelector('[data-testid="brand-mark"]');
+      expect(previewMark).not.toBeNull();
+      expect(previewMark?.getAttribute('viewBox')).toBe('0 0 64 64');
+      expect(previewMark?.querySelectorAll('circle')).toHaveLength(0);
+      expect(Array.from(previewMark?.querySelectorAll('path') ?? []).map((p) => p.getAttribute('d'))).toEqual([
+        BRAND_LOGO_TRUNK_PATH,
+        BRAND_LOGO_BRANCH_PATH,
+      ]);
+    }
 
     // 点击「内凹白键」-> 写 localStorage + 同源 postMessage + AppearanceControls 同步选中
     await act(async () => {

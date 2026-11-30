@@ -4,6 +4,7 @@ import { api } from '../../api';
 import { useHost } from '../../hooks/useHost';
 import { useRepoStore, useUiStore } from '../../stores';
 import type { AiConfigInput, DoctorResponse } from '../../types';
+import { BrandMark } from '../../ui/BrandMark';
 import { formatPlatformLabel } from './DoctorChecklist';
 import {
   Step1EnvCheck,
@@ -234,7 +235,8 @@ export const WelcomeDoctorView: React.FC = () => {
             <header className="flex items-start justify-between gap-3 flex-wrap">
               <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap text-[11.5px]" style={{ color: 'var(--faint)' }}>
-                  <span className="font-semibold" style={{ color: 'var(--ink)' }}>
+                  <BrandMark size={24} />
+                  <span className="font-semibold text-[13px]" style={{ color: 'var(--ink)' }}>
                     枝镜
                   </span>
                   {versionText && <span className="mono">v{versionText}</span>}
@@ -324,8 +326,9 @@ export const WelcomeDoctorView: React.FC = () => {
         <div className="bl-onboard-card">
           {/* 卡片顶栏：品牌轻提示 + 跳过引导 */}
           <div className="bl-onboard-top">
-            <div className="flex items-center gap-2 min-w-0 flex-wrap">
-              <span className="text-[13px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
+            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+              <BrandMark size={24} />
+              <span className="text-[13.5px] font-semibold tracking-tight" style={{ color: 'var(--ink)' }}>
                 枝镜 · 快速上手
               </span>
               {versionText && (
