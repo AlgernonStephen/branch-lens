@@ -772,10 +772,85 @@ a { color: inherit; text-decoration: none; }
   background: rgba(0, 113, 227, 0.10); color: var(--accent); flex-shrink: 0;
 }
 .bl-explain-btn {
-  padding: 1.5px 7px; border-radius: 999px; font-size: 10px; font-weight: 500; color: var(--accent);
+  padding: 1.5px 7px; border-radius: 999px; font-family: inherit; font-size: 10px; font-weight: 500; color: var(--accent);
   background: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); flex-shrink: 0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); flex-shrink: 0; cursor: pointer;
 }
+.bl-explain-btn.is-open {
+  background: var(--accent); color: #ffffff; border-color: transparent;
+  box-shadow: 0 2px 8px rgba(0, 113, 227, 0.28);
+}
+
+/* 1:1 Authentic Collapsible BranchAnalysisPanel inside Branch Card (BranchAnalysisPanel.tsx!) */
+.bl-analysis-wrap {
+  position: relative; z-index: 2;
+  max-height: 0; opacity: 0; overflow: hidden;
+  transition: max-height 420ms var(--ease-spring), opacity 260ms var(--ease-out), margin 280ms var(--ease-out);
+}
+.bl-branch-node.is-analysis-open .bl-analysis-wrap {
+  max-height: 148px; opacity: 1; margin: 2px 0;
+}
+.bl-analysis-panel {
+  border-radius: 13px;
+  padding: 7px 9px;
+  background: rgba(0, 113, 227, 0.055);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex; flex-direction: column; gap: 5px;
+  font-size: 10px;
+  color: var(--bl-ink);
+}
+.bl-an-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: nowrap;
+}
+.bl-an-meta {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex-wrap: nowrap; overflow: hidden;
+}
+.bl-an-caps {
+  font-size: 9px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--bl-faint); white-space: nowrap;
+}
+.bl-an-base {
+  font-size: 10px; font-weight: 600; color: var(--bl-ink); white-space: nowrap;
+}
+.bl-an-pill {
+  padding: 1px 5.5px; border-radius: 999px; font-size: 9px; font-weight: 600; white-space: nowrap;
+}
+.bl-an-pill.is-ai {
+  background: rgba(0, 113, 227, 0.11);
+  color: var(--accent);
+}
+.bl-an-tags {
+  display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
+}
+.bl-an-tag {
+  padding: 0.5px 5.5px; border-radius: 999px; font-size: 9px; color: var(--bl-muted);
+  border: 1px solid rgba(15, 23, 42, 0.13); white-space: nowrap;
+}
+.bl-an-list {
+  margin: 0; padding-left: 13px; display: flex; flex-direction: column; gap: 2.5px;
+  list-style: disc; color: var(--bl-ink);
+}
+.bl-an-list li {
+  font-size: 10px; line-height: 1.38;
+}
+.bl-an-foot {
+  padding-top: 4.5px; border-top: 1px solid rgba(15, 23, 42, 0.08);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 9.5px;
+}
+.bl-an-link, .bl-an-faint {
+  border: 0; background: none; padding: 0; font: inherit; cursor: pointer;
+}
+.bl-an-link.is-accent {
+  color: var(--accent); font-weight: 600;
+}
+.bl-an-link.is-accent:hover { text-decoration: underline; }
+.bl-an-foot-right {
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.bl-an-muted { color: var(--bl-muted); }
+.bl-an-faint { color: var(--bl-faint); }
+.bl-an-faint:hover { color: var(--bl-ink); }
 
 /* Real Collapsible Screenshot Thumbnail inside Branch Card! */
 .bl-thumb-wrap {

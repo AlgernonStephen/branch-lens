@@ -67,6 +67,7 @@
       'bt.cleanup': '分支清理建议',
       'bt.statusIdle': '6 个分支 · 等待 AI 分析或抓图',
       'bt.statusAiDone': 'AI 摘要已就绪 (2/2)',
+      'bt.statusExplainOpen': '已展开分支 AI 差异解读',
       'bt.statusDone': '缩略图已完成 (2/2)',
       'bt.badgeA': 'A 原版',
       'bt.badgeB': 'B 对比',
@@ -76,6 +77,21 @@
       'bt.leftAi': '升级看板 Hero 视觉层次、主按钮胶囊态...',
       'bt.rightAi': '新增计费 Webhook HMAC-SHA256 验签...',
       'bt.explainBtn': '✦ 解读',
+      'bt.collapseBtn': '收起',
+      'bt.anCompared': '对比前置',
+      'bt.anSource': 'AI API 解读',
+      'bt.anSourceCodex': '✦ 内置 Agent · Codex',
+      'bt.anMulti': '画面+代码',
+      'bt.anLeftTag1': 'UI 改版',
+      'bt.anLeftTag2': '主按钮',
+      'bt.anLeftB1': '主横幅由灰白静态卡升级为蓝青渐变，核心通过率 98.4% 更醒目',
+      'bt.anLeftB2': '右上按钮升级为高对比胶囊态「+ 一键发布 v2.4」，同步更新 KPI',
+      'bt.anRightTag1': '后端安全',
+      'bt.anRightTag2': '单测',
+      'bt.anRightB1': '新增 Webhook HMAC-SHA256 验签与 5 分钟重放窗口校验',
+      'bt.anRightB2': '非法签名直接返回 401 拦截，并补齐幂等重试集成测试',
+      'bt.anCompareBtn': '直接对比前置版本 →',
+      'bt.anReanalyze': '重新分析',
       'bt.btnCompare': '对比 →',
       'bt.btnAnnotate': '批注',
       'bt.dockLabel': '已选对比',
@@ -85,7 +101,7 @@
       'bt.dockAnnotate': '开启红框批注 →',
       'bt.dockLaunched': '✓ 已进入红框批注',
 
-      'reel.s0': '01 AI 分析分支',
+      'reel.s0': '01 AI 分析与解读',
       'reel.s1': '02 一键抓缩略图',
       'reel.s2': '03 开启实时对比',
       'reel.s3': '04 捕捉差异与 AI 解读',
@@ -208,6 +224,7 @@
       'bt.cleanup': 'Cleanup',
       'bt.statusIdle': '6 branches · Ready for AI analysis',
       'bt.statusAiDone': 'AI summaries ready (2/2)',
+      'bt.statusExplainOpen': 'Branch AI explanation open',
       'bt.statusDone': 'Thumbnails ready (2/2)',
       'bt.badgeA': 'A Base',
       'bt.badgeB': 'B Compare',
@@ -217,6 +234,21 @@
       'bt.leftAi': 'Upgraded Hero hierarchy & pill primary CTA...',
       'bt.rightAi': 'Added billing Webhook HMAC-SHA256 check...',
       'bt.explainBtn': '✦ Explain',
+      'bt.collapseBtn': 'Collapse',
+      'bt.anCompared': 'vs Base',
+      'bt.anSource': 'AI API Explain',
+      'bt.anSourceCodex': '✦ Built-in Codex',
+      'bt.anMulti': 'UI + Code',
+      'bt.anLeftTag1': 'UI Redesign',
+      'bt.anLeftTag2': 'CTA',
+      'bt.anLeftB1': 'Upgraded static white banner to high-contrast blue gradient (98.4% pass rate).',
+      'bt.anLeftB2': 'Replaced top-right button with pill "+ Release v2.4" and refreshed KPI cards.',
+      'bt.anRightTag1': 'Security',
+      'bt.anRightTag2': 'Tests',
+      'bt.anRightB1': 'Added Webhook HMAC-SHA256 signature check with 5-minute replay guard.',
+      'bt.anRightB2': 'Rejects invalid signatures with 401 and adds idempotent retry tests.',
+      'bt.anCompareBtn': 'Compare against base →',
+      'bt.anReanalyze': 'Re-analyze',
       'bt.btnCompare': 'Compare →',
       'bt.btnAnnotate': 'Annotate',
       'bt.dockLabel': 'Selected',
@@ -226,7 +258,7 @@
       'bt.dockAnnotate': 'Open Annotate →',
       'bt.dockLaunched': '✓ Annotator Ready',
 
-      'reel.s0': '01 AI Analyze Tree',
+      'reel.s0': '01 AI Analyze & Explain',
       'reel.s1': '02 Batch Thumbnails',
       'reel.s2': '03 Open Live Compare',
       'reel.s3': '04 Diff & AI Explain',
@@ -598,6 +630,8 @@
   const btRightSummary = document.getElementById('bt-right-summary');
   const btLeftExplain = document.getElementById('bt-left-explain');
   const btRightExplain = document.getElementById('bt-right-explain');
+  const btLeftAnalysis = document.getElementById('bt-left-analysis');
+  const btRightAnalysis = document.getElementById('bt-right-analysis');
   const btThumbToggle = document.getElementById('bt-thumb-toggle');
   const btStatusText = document.getElementById('bt-status-text');
   const btCardLeft = document.getElementById('bt-card-left');
@@ -695,7 +729,22 @@
     if (heroCmpJump) heroCmpJump.textContent = t('cmp.jumpIdle');
   }
 
+  function setBranchAnalysisOpen(side, open) {
+    const isLeft = side === 'left';
+    const card = isLeft ? btCardLeft : btCardRight;
+    const btn = isLeft ? btLeftExplain : btRightExplain;
+    const panel = isLeft ? btLeftAnalysis : btRightAnalysis;
+    card?.classList.toggle('is-analysis-open', open);
+    panel?.setAttribute('aria-hidden', String(!open));
+    if (btn) {
+      btn.classList.toggle('is-open', open);
+      btn.textContent = open ? t('bt.collapseBtn') : t('bt.explainBtn');
+    }
+  }
+
   function applyRawCommitsInstant() {
+    setBranchAnalysisOpen('left', false);
+    setBranchAnalysisOpen('right', false);
     btAiAllBtn?.classList.remove('is-on');
     if (btAiAllBtn) btAiAllBtn.textContent = t('bt.aiAll');
     if (btLeftTag) { btLeftTag.className = 'bl-ai-tag is-raw'; btLeftTag.textContent = 'git'; }
@@ -754,6 +803,8 @@
   }
 
   function applyThumbsReadyInstant() {
+    setBranchAnalysisOpen('left', false);
+    setBranchAnalysisOpen('right', false);
     applyAiAllReadyInstant();
     treeStage?.classList.add('is-thumbs-on');
     btThumbToggle?.classList.add('is-on');
@@ -901,6 +952,8 @@
       schedule(offsetMs, () => {
         setReelStep(1);
         setHeroViewMode('tree');
+        setBranchAnalysisOpen('left', false);
+        setBranchAnalysisOpen('right', false);
         applyAiAllReadyInstant();
         const ptToggle = moveCursorToEl(btThumbToggle, 0.55, 0.55);
         setCamera(zTight, ptToggle.x + 60, ptToggle.y + 34, 0.38, 0.28);
@@ -934,7 +987,7 @@
     if (startAtBeat === 2) { runBeat2(80); return; }
     if (startAtBeat === 3) { runBeat3(80); return; }
 
-    // Act 1: Wide 1.0x (Raw commits, thumbs OFF!) -> Zoom In onto `✦ AI 分析全部分支` -> Click -> Live AI Summaries Populate!
+    // Act 1: Raw commits -> Click `✦ AI 分析全部分支` -> AI Summaries Populate -> Click `✦ 解读` to unfold BranchAnalysisPanel!
     setReelStep(0);
     moveCursorToEl(btCardLeft, 0.5, 0.45);
 
@@ -943,7 +996,7 @@
       setCamera(zTight, ptAiAll.x + 16, ptAiAll.y + 42, 0.48, 0.28);
     });
 
-    schedule(1220, () => {
+    schedule(1180, () => {
       pulseCameraClick();
       btAiAllBtn?.classList.add('is-on');
       if (btAiAllBtn) btAiAllBtn.textContent = zh ? '↻ AI 分析中 (1/2)…' : '↻ Analyzing (1/2)…';
@@ -951,25 +1004,90 @@
       btCardLeft?.classList.add('is-ai-loading');
     });
 
-    schedule(1920, () => {
+    schedule(1820, () => {
       setCamera(1.0, 550, 220);
     });
 
-    schedule(2280, () => {
+    schedule(2160, () => {
       applyAiSummaryLeft();
       btCardRight?.classList.add('is-ai-loading');
       if (btAiAllBtn) btAiAllBtn.textContent = zh ? '↻ AI 分析中 (2/2)…' : '↻ Analyzing (2/2)…';
     });
 
-    schedule(2980, () => {
+    schedule(2800, () => {
       applyAiSummaryRight();
       btAiAllBtn?.classList.remove('is-on');
       if (btAiAllBtn) btAiAllBtn.textContent = t('bt.aiAll');
       if (btStatusText) btStatusText.textContent = t('bt.statusAiDone');
     });
 
-    runBeat1(3820);
+    // Cursor glides onto `[3] feat/hero-redesign`'s `✦ 解读` button and zooms gently in
+    schedule(3320, () => {
+      const ptExp = moveCursorToEl(btLeftExplain, 0.52, 0.55);
+      setCamera(zMid, ptExp.x - 100, ptExp.y + 48, 0.46, 0.44);
+    });
+
+    // Clicks `✦ 解读` -> Unfolds authentic 1:1 BranchAnalysisPanel inside card & toggles button to `收起`!
+    schedule(4100, () => {
+      pulseCameraClick();
+      setBranchAnalysisOpen('left', true);
+      if (btStatusText) btStatusText.textContent = t('bt.statusExplainOpen');
+      const cardR = getRelRect(btCardLeft, camRig);
+      setCamera(isNarrow ? 1.12 : 1.26, cardR.x + cardR.w * 0.52, cardR.y + 92, 0.46, 0.54);
+    });
+
+    // Pull back to 1.0x wide view so the visitor sees the whole tree with the unfolded AI panel cleanly above dock!
+    schedule(6550, () => {
+      setCamera(1.0, 550, 220);
+    });
+
+    // Click `收起` cleanly before transitioning to Act 2 (`02 一键抓缩略图`)
+    schedule(7550, () => {
+      moveCursorToEl(btLeftExplain, 0.52, 0.55);
+    });
+    schedule(8050, () => {
+      pulseCameraClick();
+      setBranchAnalysisOpen('left', false);
+      if (btStatusText) btStatusText.textContent = t('bt.statusAiDone');
+    });
+
+    runBeat1(8580);
   }
+
+  // Interactive manual clicks on `✦ 解读` / `收起` / `直接对比前置版本 →`
+  function handleManualBranchExplain(side) {
+    clearHeroTimers();
+    camCursor?.classList.remove('is-visible');
+    setHeroViewMode('tree');
+    applyAiAllReadyInstant();
+    treeStage?.classList.remove('is-thumbs-on');
+    btThumbToggle?.classList.remove('is-on');
+    if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOff');
+    const card = side === 'left' ? btCardLeft : btCardRight;
+    const willOpen = !card?.classList.contains('is-analysis-open');
+    setBranchAnalysisOpen('left', side === 'left' ? willOpen : false);
+    setBranchAnalysisOpen('right', side === 'right' ? willOpen : false);
+    if (btStatusText) btStatusText.textContent = willOpen ? t('bt.statusExplainOpen') : t('bt.statusAiDone');
+    setReelStep(0);
+    setCamera(1.0, 550, 220);
+  }
+
+  btLeftExplain?.addEventListener('click', (e) => { e.stopPropagation(); handleManualBranchExplain('left'); });
+  btRightExplain?.addEventListener('click', (e) => { e.stopPropagation(); handleManualBranchExplain('right'); });
+  document.querySelectorAll('[data-bt-collapse]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearHeroTimers();
+      setBranchAnalysisOpen(btn.dataset.btCollapse, false);
+      if (btStatusText) btStatusText.textContent = t('bt.statusAiDone');
+    });
+  });
+  document.querySelectorAll('[data-bt-jump-compare]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      runHeroReel(3);
+    });
+  });
 
   reelBtns.forEach((btn) => btn.addEventListener('click', () => runHeroReel(Number(btn.dataset.reelStep))));
 

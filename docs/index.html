@@ -177,7 +177,36 @@
                           <span class="bl-ai-tag is-raw" id="bt-left-tag">git</span>
                           <span id="bt-left-summary" data-i18n="bt.leftRaw">feat(hero): upgrade dashboard banner &amp; CTA...</span>
                         </span>
-                        <span class="bl-explain-btn is-dim" id="bt-left-explain" data-i18n="bt.explainBtn">✦ 解读</span>
+                        <button type="button" class="bl-explain-btn is-dim" id="bt-left-explain" data-i18n="bt.explainBtn">✦ 解读</button>
+                      </div>
+
+                      <!-- 1:1 Authentic BranchAnalysisPanel (BranchAnalysisPanel.tsx) -->
+                      <div class="bl-analysis-wrap" id="bt-left-analysis" aria-hidden="true">
+                        <div class="bl-analysis-panel">
+                          <div class="bl-an-head">
+                            <div class="bl-an-meta">
+                              <span class="bl-an-caps" data-i18n="bt.anCompared">对比前置</span>
+                              <span class="mono bl-an-base">main</span>
+                              <span class="mono bl-an-pill is-ai" data-i18n="bt.anSource">AI API 解读</span>
+                              <span class="mono bl-an-pill is-ai" data-i18n="bt.anMulti">画面+代码</span>
+                            </div>
+                            <div class="bl-an-tags">
+                              <span class="bl-an-tag" data-i18n="bt.anLeftTag1">UI 改版</span>
+                              <span class="bl-an-tag" data-i18n="bt.anLeftTag2">主按钮</span>
+                            </div>
+                          </div>
+                          <ul class="bl-an-list">
+                            <li data-i18n="bt.anLeftB1">主横幅由灰白静态卡升级为蓝青渐变，核心通过率 98.4% 更醒目</li>
+                            <li data-i18n="bt.anLeftB2">右上按钮升级为高对比胶囊态「+ 一键发布 v2.4」，同步更新 KPI</li>
+                          </ul>
+                          <div class="bl-an-foot">
+                            <button type="button" class="bl-an-link is-accent" data-bt-jump-compare data-i18n="bt.anCompareBtn">直接对比前置版本 →</button>
+                            <div class="bl-an-foot-right">
+                              <span class="bl-an-muted" data-i18n="bt.anReanalyze">重新分析</span>
+                              <button type="button" class="bl-an-faint" data-bt-collapse="left" data-i18n="bt.collapseBtn">收起</button>
+                            </div>
+                          </div>
+                        </div>
                       </div>
 
                       <div class="bl-thumb-wrap">
@@ -223,7 +252,35 @@
                           <span class="bl-ai-tag is-raw" id="bt-right-tag">git</span>
                           <span id="bt-right-summary" data-i18n="bt.rightRaw">feat(billing): add webhook HMAC verify...</span>
                         </span>
-                        <span class="bl-explain-btn is-dim" id="bt-right-explain" data-i18n="bt.explainBtn">✦ 解读</span>
+                        <button type="button" class="bl-explain-btn is-dim" id="bt-right-explain" data-i18n="bt.explainBtn">✦ 解读</button>
+                      </div>
+
+                      <!-- 1:1 Authentic BranchAnalysisPanel (Backend branch) -->
+                      <div class="bl-analysis-wrap" id="bt-right-analysis" aria-hidden="true">
+                        <div class="bl-analysis-panel">
+                          <div class="bl-an-head">
+                            <div class="bl-an-meta">
+                              <span class="bl-an-caps" data-i18n="bt.anCompared">对比前置</span>
+                              <span class="mono bl-an-base">main</span>
+                              <span class="mono bl-an-pill is-ai" data-i18n="bt.anSourceCodex">✦ 内置 Agent · Codex</span>
+                            </div>
+                            <div class="bl-an-tags">
+                              <span class="bl-an-tag" data-i18n="bt.anRightTag1">后端安全</span>
+                              <span class="bl-an-tag" data-i18n="bt.anRightTag2">单测</span>
+                            </div>
+                          </div>
+                          <ul class="bl-an-list">
+                            <li data-i18n="bt.anRightB1">新增 Webhook HMAC-SHA256 验签与 5 分钟重放窗口校验</li>
+                            <li data-i18n="bt.anRightB2">非法签名直接返回 401 拦截，并补齐幂等重试集成测试</li>
+                          </ul>
+                          <div class="bl-an-foot">
+                            <button type="button" class="bl-an-link is-accent" data-bt-jump-compare data-i18n="bt.anCompareBtn">直接对比前置版本 →</button>
+                            <div class="bl-an-foot-right">
+                              <span class="bl-an-muted" data-i18n="bt.anReanalyze">重新分析</span>
+                              <button type="button" class="bl-an-faint" data-bt-collapse="right" data-i18n="bt.collapseBtn">收起</button>
+                            </div>
+                          </div>
+                        </div>
                       </div>
 
                       <div class="bl-thumb-wrap">
@@ -381,7 +438,7 @@
           <!-- Sleek Window Footer Control Bar (4 Complete Acts!) -->
           <div class="hero-win-footer">
             <div class="reel-bar" role="group" aria-label="Branch tree demo steps">
-              <button type="button" class="reel-step-btn" data-reel-step="0" aria-pressed="true" data-i18n="reel.s0">01 AI 分析分支</button>
+              <button type="button" class="reel-step-btn" data-reel-step="0" aria-pressed="true" data-i18n="reel.s0">01 AI 分析与解读</button>
               <button type="button" class="reel-step-btn" data-reel-step="1" aria-pressed="false" data-i18n="reel.s1">02 一键抓缩略图</button>
               <button type="button" class="reel-step-btn" data-reel-step="2" aria-pressed="false" data-i18n="reel.s2">03 开启实时对比</button>
               <button type="button" class="reel-step-btn" data-reel-step="3" aria-pressed="false" data-i18n="reel.s3">04 捕捉差异与 AI 解读</button>
@@ -684,7 +741,7 @@
               <li><a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
               <li><a href="https://github.com/AlgernonStephen/branch-lens/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">macOS .dmg 安装包</a></li>
               <li><a href="https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin" target="_blank" rel="noopener noreferrer" data-i18n="footer.dshPlugin">DeepSeek Harness 插件</a></li>
-              <li><a href="./install-guide/" target="_blank" rel="noopener noreferrer" data-i18n="footer.installGuide">完整安装指引</a></li>
+              <li><a href="https://algernonstephen.github.io/branch-lens/install-guide/" target="_blank" rel="noopener noreferrer" data-i18n="footer.installGuide">完整安装指引</a></li>
               <li><a href="https://github.com/AlgernonStephen/branch-lens/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">反馈与提建议</a></li>
             </ul>
           </div>
