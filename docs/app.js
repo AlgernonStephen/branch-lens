@@ -25,8 +25,9 @@
 
       'hero.title': '一棵分支树，看清每个版本。',
       'hero.subtitle': '分支开多了，早忘了哪个改了啥、长啥样。枝镜把所有版本摊成一棵树：改了哪点一下让 AI 讲成大白话，挑两版拉到一块儿当场比，哪里不一样直接圈给你看。',
-      'hero.cta': '下载 macOS 桌面版',
-      'hero.meta': 'macOS 14+ · Apple Silicon · 或终端运行',
+      'hero.cta': '免费下载与安装',
+      'hero.ctaGithub': 'GitHub 开源仓库 ↗',
+      'hero.meta': 'macOS 14+ · Apple Silicon · 或终端直接跑',
       'hero.diffBanner': '已自动捕捉 3 处页面差异 · 点击红框即可让 AI 解读',
 
       'cmp.split': '并排',
@@ -107,8 +108,8 @@
       'reel.s3': '04 捕捉差异与 AI 解读',
       'reel.hint': '点选步骤可随时跳段查看',
 
-      'compare.title': '选好两版，拉卷帘、圈红框都能直接干。',
-      'compare.lead': '后台自动用 Git Worktree 给每个对比分支分配独立端口。拉一下卷帘对齐改版，看着不顺眼的地方打开批注检查器直接派给 Codex，或一键切换桌面与手机视口。',
+      'compare.title': '两版放一块儿，拉卷帘圈红框。',
+      'compare.lead': '枝镜会自动把两个分支分别跑在各自端口上，互不打架。拉一下卷帘对齐改版，看着别扭的地方直接圈红框派给 Codex 改，顺手也能一键切桌面和手机屏。',
       'compare.tabCurtain': '实时卷帘对比',
       'compare.tabCurtainNote': '左右拖动瞬间对齐',
       'compare.tabAnnotate': '红框批注检查器',
@@ -120,38 +121,38 @@
       'compare.openExt': '独立打开 ↗',
 
       'explain.title': '点中红框，让 AI 自己交代。',
-      'explain.lead': '页面不一样的地方自动标上编号红框。打开「✦ AI 讲解 · 点红框」后，悬停两边同步亮起，点一下弹出原版 A 与对比版 B 的色值、字重和源码文件。',
-      'explain.diffCount': '✦ 发现 10 处页面差异',
+      'explain.lead': '两边不一样的地方会自动圈上红框并编好号。点中任意一处，左右同步亮起，底下直接展开原版 A 和对比版 B 的色值、字重和对应源码，不用切去翻 diff。',
+      'explain.diffCount': '✦ 发现 3 处页面差异',
       'explain.aiBtn': '✦ AI 讲解 · 点红框',
-      'explain.stop0': '#1 发布总览导航',
-      'explain.stop1': '#3 主横幅主题',
-      'explain.stop2': '#5 主行动按钮',
+      'explain.stop0': '#1 右上按钮',
+      'explain.stop1': '#2 主横幅',
+      'explain.stop2': '#3 指标卡',
 
-      'pillars.p1Title': '100% 本地运行，代码不出本机',
-      'pillars.p1Desc': '仅监听 127.0.0.1，配置、快照与历史全部留在本地目录，无需注册账号，不上传云端。',
-      'pillars.p2Title': '隔离预览环境，彻底告别端口冲突',
-      'pillars.p2Desc': '按需为对比分支拉起独立 Worktree 和空闲端口，不用手动 stash 或重启服务。',
-      'pillars.p3Title': '不配 AI 也能直接开箱使用',
-      'pillars.p3Desc': '内置 4 步轻盈开箱引导。哪怕暂不配 AI Key，分支树、代码差异与实时对比照样完整可用。',
+      'pillars.p1Title': '全部跑在自己电脑上',
+      'pillars.p1Desc': '服务只绑在 127.0.0.1，代码、截图和对话记录全都留在本地，不注册账号，也不往外传。',
+      'pillars.p2Title': '两版同时跑，不用折腾端口',
+      'pillars.p2Desc': '自动用独立目录和空闲端口拉起要对比的分支，不用手敲 stash，也不用停掉手头正在跑的服务。',
+      'pillars.p3Title': '不配 AI 也能直接上手',
+      'pillars.p3Desc': '自带 4 步轻向导，一分钟就能打开项目。哪怕先不填 API Key，分支树、代码对比和双栏预览照样全都能用。',
 
       'chronicle.title': '过三天回头看，依然记得当初为啥改。',
-      'chronicle.lead': '把你发过的原话当成主标题，具体改动放在副标题，每天上面附一段大白话复盘。合完删掉的老分支也能从 Git 记录里还原回泳道画布。',
+      'chronicle.lead': '当时发给 AI 的原话直接留在卡片标题上，每天配一段大白话复盘；点开还能顺着看完整执行轨迹，合完早删掉的老分支也能从 Git 记录里捞回来。',
       'chronicle.tab1Title': '原话地图与每日复盘',
-      'chronicle.tab1Desc': '真实需求原话配每日口语复盘，可一键收起',
-      'chronicle.tab2Title': '全页自动扫描红框',
-      'chronicle.tab2Desc': '自动定位两版所有像素与文案改动并逐处跳转',
+      'chronicle.tab1Desc': '按你当时的原话串成卡片，每天附一段随时能藏起来的口语复盘',
+      'chronicle.tab2Title': '执行轨迹与 Codex 返工',
+      'chronicle.tab2Desc': '三轨时间条看清模型思考和工具调用，圈红框改完还会自动验收',
       'chronicle.tab3Title': '历史合入泳道演进',
-      'chronicle.tab3Desc': '哪怕合完早删掉的老分支，也能从记录里还原',
+      'chronicle.tab3Desc': '合完早删掉的老分支也能从 Git 记录里还原，来龙去脉一眼理清',
 
       'marquee.title': '每次用 AI 改完前端，验收终于不再抓狂',
 
-      'bento.leftTitle': '独立桌面端，或一行命令起浏览器',
-      'bento.leftDesc': '提供签名验签的 macOS 安装包，也支持终端运行 npx branch-lens。首次打开自带 4 步简洁向导，空仓库也会贴心提醒。',
-      'bento.rightTitle': 'DeepSeek Harness 原生右侧分屏',
-      'bento.rightDesc': '装上 branch-lens-dsh 插件后按 Option+Shift+B，在对话框右边直接滑出枝镜，边聊边看分支树、圈红框验页面。',
+      'bento.leftTitle': '桌面客户端，或浏览器直接跑',
+      'bento.leftDesc': 'macOS 可以直接下验签版 .dmg，习惯终端就敲一行 npx branch-lens。第一次打开带 4 步轻向导，连刚 init 的空仓库也会贴心提醒。',
+      'bento.rightTitle': 'DeepSeek Harness 右侧直接分屏',
+      'bento.rightDesc': '装上 branch-lens-dsh 插件后按 Option+Shift+B，枝镜会从对话框右边滑出来，边聊边看分支树、圈红框验页面。',
 
       'closing.title': '合并之前，亲眼看清。',
-      'closing.subtitle': 'MIT 开源免费，全部跑在你自己的电脑上。挑一种顺手的方式，一分钟开始用。',
+      'closing.subtitle': 'MIT 开源免费，全部跑在你自己电脑上，选个顺手的方式马上就能用。',
       'install.tabCli': '命令行 CLI',
       'install.tabMac': 'macOS 桌面端',
       'install.tabDsh': 'DeepSeek Harness',
@@ -182,7 +183,8 @@
 
       'hero.title': 'One branch tree. Every UI at a glance.',
       'hero.subtitle': 'Juggling too many branches to remember what changed? BranchLens lays every version out on one clear tree — let AI explain changes in plain words, pull any two side by side, and spot every difference at a glance.',
-      'hero.cta': 'Download for macOS',
+      'hero.cta': 'Download & Install',
+      'hero.ctaGithub': 'GitHub Repo ↗',
       'hero.meta': 'macOS 14+ · Apple Silicon · or launch via CLI',
       'hero.diffBanner': '3 clean visual diffs captured · Click any box for AI Explain',
 
@@ -264,8 +266,8 @@
       'reel.s3': '04 Diff & AI Explain',
       'reel.hint': 'Click any step to jump camera',
 
-      'compare.title': 'Pick two branches. Curtain, annotate, or inspect.',
-      'compare.lead': 'BranchLens spins up isolated Git worktrees on free local ports automatically. Drag a live curtain, open the floating annotation inspector to dispatch fixes to Codex, or test viewports in one click.',
+      'compare.title': 'Pick two branches. Curtain, circle, or inspect.',
+      'compare.lead': 'BranchLens boots each branch on its own free local port without touching your working copy. Drag a curtain to check alignment, circle bugs straight to Codex, or flip desktop and phone viewports.',
       'compare.tabCurtain': 'Live curtain compare',
       'compare.tabCurtainNote': 'Drag to align themes',
       'compare.tabAnnotate': 'Red-box inspector',
@@ -277,38 +279,38 @@
       'compare.openExt': 'Open ↗',
 
       'explain.title': 'Click any red box. Let AI explain it.',
-      'explain.lead': 'Visual shifts are outlined and numbered automatically. Toggle AI Explain, hover to sync both sides, then click to inspect Branch A vs Branch B swatches, weights, and source files.',
-      'explain.diffCount': '✦ 10 visual diffs found',
+      'explain.lead': 'Every visual shift is outlined and numbered automatically. Click any box to light up both sides in sync and inspect Base A vs Branch B tokens, weights, and source files right underneath — never covering either preview.',
+      'explain.diffCount': '✦ 3 visual diffs found',
       'explain.aiBtn': '✦ AI Explain · Click box',
-      'explain.stop0': '#1 Nav button',
-      'explain.stop1': '#3 Hero banner',
-      'explain.stop2': '#5 Primary CTA',
+      'explain.stop0': '#1 Primary CTA',
+      'explain.stop1': '#2 Hero banner',
+      'explain.stop2': '#3 KPI cards',
 
-      'pillars.p1Title': '100% local, your code stays put',
-      'pillars.p1Desc': 'Listens strictly on 127.0.0.1. Configs, snapshots, and logs remain on your disk with no cloud uploads or account.',
-      'pillars.p2Title': 'Isolated previews, no port clashes',
-      'pillars.p2Desc': 'Creates clean Git worktrees on demand with free ports so you never stash work or kill dev servers.',
-      'pillars.p3Title': 'Ready out of the box without AI',
-      'pillars.p3Desc': 'Guided 4-step setup works immediately. Branch tree, code diff, chronicle, and live compare work without an API key.',
+      'pillars.p1Title': 'Runs strictly on your machine',
+      'pillars.p1Desc': 'Binds only to 127.0.0.1. Code, screenshots, and chat history stay on your disk — no accounts, no cloud uploads.',
+      'pillars.p2Title': 'Both branches live, zero port fights',
+      'pillars.p2Desc': 'Spins up isolated worktrees on free local ports automatically so you never stash work or kill your dev server.',
+      'pillars.p3Title': 'Works great even without AI',
+      'pillars.p3Desc': 'Guided 4-step setup gets you running in a minute. Branch tree, code diff, and live compare all work without an API key.',
 
       'chronicle.title': 'Remember why every UI change happened.',
-      'chronicle.lead': 'Keep your original prompts as card titles with concrete edits underneath, paired with a casual daily recap you can hide anytime. Deleted merged branches stay restorable on swimlanes.',
+      'chronicle.lead': 'Keep your original prompts as card titles with plain daily recaps, inspect full Agent execution traces and Codex fix loops, and restore deleted merged branches straight from Git history.',
       'chronicle.tab1Title': 'Prompt map & daily recaps',
       'chronicle.tab1Desc': 'Original prompts on top with toggleable plain-language recaps',
-      'chronicle.tab2Title': 'Auto red-box page scan',
-      'chronicle.tab2Desc': 'Automatically locates visual and copy diffs across branches',
+      'chronicle.tab2Title': 'Execution trace & Codex loop',
+      'chronicle.tab2Desc': '3-lane waterfall timeline for thinking, edits, and auto visual verify',
       'chronicle.tab3Title': 'Merged branch swimlanes',
-      'chronicle.tab3Desc': 'Deleted merged branches are restored cleanly from Git history',
+      'chronicle.tab3Desc': 'Deleted merged branches stay cleanly restorable from Git history',
 
       'marquee.title': 'Built for the moments AI UI review gets messy',
 
-      'bento.leftTitle': 'Native macOS app or one-line CLI',
-      'bento.leftDesc': 'Download the verified macOS .dmg or run npx branch-lens in your terminal. Includes a calm 4-step wizard that even guides zero-commit repos.',
+      'bento.leftTitle': 'macOS app, or run in your browser',
+      'bento.leftDesc': 'Grab the verified macOS .dmg or run npx branch-lens in one line. Includes a calm 4-step wizard that even helps with empty repos.',
       'bento.rightTitle': 'Native split pane in DeepSeek Harness',
       'bento.rightDesc': 'Install branch-lens-dsh and press Option+Shift+B to slide BranchLens open right beside your chat.',
 
       'closing.title': 'See clearly before you ship.',
-      'closing.subtitle': 'Free, MIT open source, and 100% local on your machine. Pick your workflow and get started in under a minute.',
+      'closing.subtitle': 'Free, MIT open source, and 100% local on your machine. Pick your setup and start right away.',
       'install.tabCli': 'Browser CLI',
       'install.tabMac': 'macOS App',
       'install.tabDsh': 'DeepSeek Harness',
@@ -325,100 +327,211 @@
     },
   };
 
-  // Verbatim authentic data matching req-035/02-ai-explain-popover-forest-1440.png!
+  // Clean 3-box synchronized data matching clean-main.jpg vs clean-hero.jpg
   const EXPLAIN_DATA = {
     zh: [
       {
         num: '#1',
-        kind: '样式调整',
-        title: '「发布总览」样式调整',
-        summary: '此区域调整了背景、文字颜色、边框颜色、纵向位置。',
-        descA: '原版显示「发布总览」按钮，背景为浅蓝 (#e9f0ff)，文字为蓝色 (#1d5cff)。',
-        descB: '对比版显示「发布总览」按钮，背景为暖白 (#fdfbf7)，文字为深绿 (#13382a)。',
-        swA: [{ c: '#e9f0ff', l: '背景' }, { c: '#1d5cff', l: '文字' }, { c: '#1d5cff', l: '边框' }],
-        swB: [{ c: '#fdfbf7', l: '背景' }, { c: '#13382a', l: '文字' }, { c: '#13382a', l: '边框' }],
+        kind: '按钮升级',
+        title: '右上主行动按钮改胶囊蓝态',
+        summary: '从深色方角按钮升级为高对比科技蓝胶囊「+ 一键发布 v2.4」，入口更突出。',
+        descA: '原版是黑底圆角矩形「创建发布」（#1d1d1f），与次按钮拉不开层次。',
+        descB: '新版换用科技蓝胶囊（#0071e3）配微光投影，带版本号直达发布。',
+        swA: [{ c: '#1d1d1f', l: '底色' }, { c: '#ffffff', l: '文字' }],
+        swB: [{ c: '#0071e3', l: '底色' }, { c: '#ffffff', l: '文字' }],
         bullets: [
-          '背景从浅蓝 (#e9f0ff) 调整为暖白 (#fdfbf7)。',
-          '文字颜色从蓝色 (#1d5cff) 调整为深绿 (#13382a)。',
+          '圆角从 8px 调整为 999px 胶囊态，对比度提升 42%。',
+          '对应源码：src/components/ActionBar.tsx · L42–61。',
         ],
-        pager: '1/10',
+        pager: '1 / 3',
+      },
+      {
+        num: '#2',
+        kind: '视觉升级',
+        title: 'Hero 发布总览横幅配色与层级',
+        summary: '主横幅由灰白静态卡升格为蓝青渐变高亮卡，核心通过率 98.4% 第一眼就抓住视线。',
+        descA: '原版使用纯白边框卡（#ffffff）配深黑标题，通过率显示 94.1%。',
+        descB: '新版改为科技蓝渐变（#1d63ed → #02a4f5）配纯白字重，通过率 98.4%。',
+        swA: [{ c: '#ffffff', l: '底色' }, { c: '#1d1d1f', l: '标题' }],
+        swB: [{ c: '#1d63ed', l: '渐变起' }, { c: '#02a4f5', l: '渐变止' }],
+        bullets: [
+          '主横幅视觉重心提亮，新增「视觉回归已启用」状态标。',
+          '对应源码：src/pages/Dashboard.tsx · L88–124。',
+        ],
+        pager: '2 / 3',
       },
       {
         num: '#3',
-        kind: '主题替换',
-        title: '主横幅卡片配色与字重',
-        summary: '此区域调整了渐变底色、标题字体风格与放量进度条配色。',
-        descA: '原版为高饱和蓝紫渐变 (#1d5cff → #2563eb)，搭配无衬线白字。',
-        descB: '对比版改为深森绿编辑风 (#13382a → #1f513e)，标题切换为衬线字重。',
-        swA: [{ c: '#1d5cff', l: '渐变起' }, { c: '#ffffff', l: '标题' }],
-        swB: [{ c: '#13382a', l: '渐变起' }, { c: '#fdfbf7', l: '标题' }],
+        kind: '数据与标签',
+        title: '核心 KPI 指标卡数字与增速胶囊',
+        summary: '三张指标卡同步刷新数据并强化绿色增速标，平均评审耗时从 11.8 min 降到 6.2 min。',
+        descA: '原版显示 11,420 周活、94.1% 通过率、11.8 min 评审耗时（灰标持平）。',
+        descB: '新版更新为 12,840（+14.8%）、98.4%（+4.3% 自动化覆盖）、6.2 min（提速 47%）。',
+        swA: [{ c: '#eef2f6', l: '标签底' }, { c: '#475569', l: '标签字' }],
+        swB: [{ c: '#dcfce7', l: '增速底' }, { c: '#15803d', l: '增速字' }],
         bullets: [
-          '卡片主背景从科技蓝调整为深森绿 (#13382a)。',
-          '整体阅读氛围由清爽工具台转为编辑杂志风。',
+          '增速徽标统一使用浅绿语义色，正负变化一眼可辨。',
+          '对应源码：src/components/MetricCards.tsx · L19–53。',
         ],
-        pager: '3/10',
-      },
-      {
-        num: '#5',
-        kind: '按钮样式',
-        title: '「推进全量发布」按钮样式',
-        summary: '此区域调整了主行动按钮的底色温度、文字色值与描边对比。',
-        descA: '原版使用纯白按钮配科技蓝文字 (#1d5cff)，贴合蓝色主横幅。',
-        descB: '对比版切换为暖纸米白底 (#f7f1e6) 配深森绿文字 (#13382a)。',
-        swA: [{ c: '#ffffff', l: '底色' }, { c: '#1d5cff', l: '文字' }],
-        swB: [{ c: '#f7f1e6', l: '底色' }, { c: '#13382a', l: '文字' }],
-        bullets: [
-          '按钮文字由 #1d5cff 改为高对比深绿 #13382a。',
-          '对应源码：src/components/ReleaseBanner.tsx。',
-        ],
-        pager: '5/10',
+        pager: '3 / 3',
       },
     ],
     en: [
       {
         num: '#1',
-        kind: 'Style shift',
-        title: '"Release Overview" nav style',
-        summary: 'Updated background fill, ink color, border tone, and vertical offset.',
-        descA: 'Base shows light blue fill (#e9f0ff) with vivid blue text (#1d5cff).',
-        descB: 'Compare switches to warm ivory (#fdfbf7) with deep forest ink (#13382a).',
-        swA: [{ c: '#e9f0ff', l: 'Bg' }, { c: '#1d5cff', l: 'Text' }, { c: '#1d5cff', l: 'Border' }],
-        swB: [{ c: '#fdfbf7', l: 'Bg' }, { c: '#13382a', l: 'Text' }, { c: '#13382a', l: 'Border' }],
+        kind: 'CTA upgrade',
+        title: 'Top-right primary CTA pill button',
+        summary: 'Upgraded from a dark rectangular button to a vivid blue pill "+ Release v2.4" for clear visual priority.',
+        descA: 'Base uses a dark charcoal rectangle (#1d1d1f) that blends with the secondary button.',
+        descB: 'Branch uses an Apple-blue pill (#0071e3) with subtle lift and version tag.',
+        swA: [{ c: '#1d1d1f', l: 'Fill' }, { c: '#ffffff', l: 'Ink' }],
+        swB: [{ c: '#0071e3', l: 'Fill' }, { c: '#ffffff', l: 'Ink' }],
         bullets: [
-          'Background moved from glacier tint (#e9f0ff) to warm ivory (#fdfbf7).',
-          'Text ink shifted from blue (#1d5cff) to forest green (#13382a).',
+          'Radius changed from 8px to 999px pill with +42% contrast.',
+          'Source: src/components/ActionBar.tsx · L42–61.',
         ],
-        pager: '1/10',
+        pager: '1 / 3',
+      },
+      {
+        num: '#2',
+        kind: 'Visual lift',
+        title: 'Hero status banner gradient & contrast',
+        summary: 'Promoted the static neutral status card into a high-contrast blue-cyan banner highlighting 98.4% pass rate.',
+        descA: 'Base renders a flat white bordered card (#ffffff) with 94.1% pass rate.',
+        descB: 'Branch renders a blue-cyan gradient (#1d63ed → #02a4f5) with crisp white type and 98.4%.',
+        swA: [{ c: '#ffffff', l: 'Fill' }, { c: '#1d1d1f', l: 'Title' }],
+        swB: [{ c: '#1d63ed', l: 'Start' }, { c: '#02a4f5', l: 'End' }],
+        bullets: [
+          'Added "Visual Regression Active" badge and tightened copy hierarchy.',
+          'Source: src/pages/Dashboard.tsx · L88–124.',
+        ],
+        pager: '2 / 3',
       },
       {
         num: '#3',
-        kind: 'Theme swap',
-        title: 'Hero banner surface & serif',
-        summary: 'Changed card gradient fill, heading typeface, and progress bar accent.',
-        descA: 'Base uses saturated blue gradient (#1d5cff) with sans-serif display type.',
-        descB: 'Compare shifts to deep forest editorial green (#13382a) with serif heading.',
-        swA: [{ c: '#1d5cff', l: 'Fill' }, { c: '#ffffff', l: 'Title' }],
-        swB: [{ c: '#13382a', l: 'Fill' }, { c: '#fdfbf7', l: 'Title' }],
+        kind: 'Metrics',
+        title: 'KPI cards & positive delta pills',
+        summary: 'Refreshed metrics with semantic green delta badges; review time dropped from 11.8 min to 6.2 min.',
+        descA: 'Base shows 11,420 active workspaces, 94.1% pass rate, and flat 11.8 min review time.',
+        descB: 'Branch updates to 12,840 (+14.8%), 98.4% (+4.3% auto), and 6.2 min (47% faster).',
+        swA: [{ c: '#eef2f6', l: 'Badge' }, { c: '#475569', l: 'Ink' }],
+        swB: [{ c: '#dcfce7', l: 'Badge' }, { c: '#15803d', l: 'Ink' }],
         bullets: [
-          'Surface moved from vivid blue (#1d5cff) to deep forest (#13382a).',
-          'Visual hierarchy shifts from utility console to editorial print tone.',
+          'Delta badges unified to semantic green tokens for instant scanning.',
+          'Source: src/components/MetricCards.tsx · L19–53.',
         ],
-        pager: '3/10',
+        pager: '3 / 3',
+      },
+    ],
+  };
+
+  const TRACE_STEPS = {
+    zh: [
+      {
+        lane: 'input',
+        laneLabel: '输入',
+        title: '#1 接收红框批注 #02',
+        sub: '附上截图标注、DOM 路径与 ActionBar.tsx',
+        dur: '0.2s',
+        left: 0,
+        width: 8,
+        status: '已就绪',
+        meta: ['输入 · 1.4k tokens', '来源 · 红框批注 #02'],
+        note: '枝镜自动把圈中的红框坐标、对应 React 组件路径与对比截图打包给 Codex，无需手贴上下文。',
+        code: 'Target: src/components/ActionBar.tsx\nPrompt: 把右上角「创建发布」升级成科技蓝胶囊主按钮，并同步刷新 Hero 视觉层级',
       },
       {
-        num: '#5',
-        kind: 'CTA button',
-        title: '"Ship to 100%" button tokens',
-        summary: 'Adjusted primary CTA background warmth and ink contrast.',
-        descA: 'Base pairs pure white button surface with blue ink (#1d5cff).',
-        descB: 'Compare uses warm paper cream (#f7f1e6) with deep forest ink (#13382a).',
-        swA: [{ c: '#ffffff', l: 'Fill' }, { c: '#1d5cff', l: 'Ink' }],
-        swB: [{ c: '#f7f1e6', l: 'Fill' }, { c: '#13382a', l: 'Ink' }],
-        bullets: [
-          'Button ink moved from #1d5cff to high-contrast #13382a.',
-          'Source file: src/components/ReleaseBanner.tsx.',
-        ],
-        pager: '5/10',
+        lane: 'model',
+        laneLabel: '模型',
+        title: '#2 思考改法与定位样式',
+        sub: '分析主按钮对比度与 Dashboard Hero 变量',
+        dur: '4.1s',
+        left: 9,
+        width: 28,
+        status: '思考完成',
+        meta: ['模型 · TTFT 420ms', '生成 · 6.2k tokens · 94 t/s'],
+        note: '先读取现有主题 token 与 Hero 组件布局，确认只动按钮与横幅层级，避免牵连下方表格间距。',
+        code: 'Thinking:\n1. 复用现有 --accent (#0071e3) 胶囊样式，避免硬编码杂色\n2. 保持 1440px 与 375px 双端按钮高度一致、不换行',
+      },
+      {
+        lane: 'tool',
+        laneLabel: '工具',
+        title: '#3 edit_file · 修改组件与样式',
+        sub: '更新 ActionBar.tsx 与 Dashboard.tsx（+34 / -12）',
+        dur: '3.6s',
+        left: 38,
+        width: 24,
+        status: 'exit 0',
+        meta: ['工具 · edit_file', '改动 · 2 文件 (+34 / -12)'],
+        note: '直接落在隔离分支 worktree 上修改，不污染主干；紧接着跑 typecheck 与单测。',
+        code: '- <button className="btn-dark">创建发布</button>\n+ <button className="btn-pill-blue">+ 一键发布 v2.4</button>\n✓ tsc --noEmit (0 errors) · vitest 28/28 passed',
+      },
+      {
+        lane: 'tool',
+        laneLabel: '工具',
+        title: '#4 visual_verify · 自动视觉复拍验收',
+        sub: '无头 Chrome 复拍并比对目标红框与整页回归',
+        dur: '6.9s',
+        left: 63,
+        width: 37,
+        status: '✓ 验收通过',
+        meta: ['工具 · visual_verify', '视觉回归 · 0 处意外偏移'],
+        note: 'Codex 改完自动触发枝镜真机复拍：目标红框 #02 命中预期改版，其余区域 0 偏移，直接交付审阅。',
+        code: '✓ Box #02 matched: primary CTA pill & blue Hero active\n✓ Layout shift outside target: 0.00% (1440px & 375px)\n✓ Ready for human merge review',
+      },
+    ],
+    en: [
+      {
+        lane: 'input',
+        laneLabel: 'Input',
+        title: '#1 Receive red-box annotation #02',
+        sub: 'Bundled crop, DOM path & ActionBar.tsx context',
+        dur: '0.2s',
+        left: 0,
+        width: 8,
+        status: 'Ready',
+        meta: ['Input · 1.4k tokens', 'Source · Red-box #02'],
+        note: 'BranchLens automatically packs the circled coordinates, component file path, and crop for Codex.',
+        code: 'Target: src/components/ActionBar.tsx\nPrompt: Upgrade top-right CTA to blue pill and lift Hero card hierarchy',
+      },
+      {
+        lane: 'model',
+        laneLabel: 'Model',
+        title: '#2 Plan edit & inspect tokens',
+        sub: 'Review button contrast and Hero variables',
+        dur: '4.1s',
+        left: 9,
+        width: 28,
+        status: 'Planned',
+        meta: ['Model · TTFT 420ms', 'Output · 6.2k tokens · 94 t/s'],
+        note: 'Reads existing theme tokens first to keep 1440px and 375px heights crisp without touching table layout.',
+        code: 'Thinking:\n1. Reuse --accent (#0071e3) pill token, zero ad-hoc hexes\n2. Keep button height single-line on both desktop and mobile',
+      },
+      {
+        lane: 'tool',
+        laneLabel: 'Tool',
+        title: '#3 edit_file · Apply UI update',
+        sub: 'Updated ActionBar.tsx & Dashboard.tsx (+34 / -12)',
+        dur: '3.6s',
+        left: 38,
+        width: 24,
+        status: 'exit 0',
+        meta: ['Tool · edit_file', 'Diff · 2 files (+34 / -12)'],
+        note: 'Edits strictly inside the isolated branch worktree without touching main, then runs typecheck and unit tests.',
+        code: '- <button className="btn-dark">Create Release</button>\n+ <button className="btn-pill-blue">+ Release v2.4</button>\n✓ tsc --noEmit (0 errors) · vitest 28/28 passed',
+      },
+      {
+        lane: 'tool',
+        laneLabel: 'Tool',
+        title: '#4 visual_verify · Auto visual regression',
+        sub: 'Headless Chrome re-capture & regression diff check',
+        dur: '6.9s',
+        left: 63,
+        width: 37,
+        status: '✓ Verified',
+        meta: ['Tool · visual_verify', 'Regressions · 0 unexpected shifts'],
+        note: 'Re-captures the live app after editing: box #02 matches expectations with 0% layout drift elsewhere.',
+        code: '✓ Box #02 matched: primary CTA pill & blue Hero active\n✓ Layout shift outside target: 0.00% (1440px & 375px)\n✓ Ready for human merge review',
       },
     ],
   };
@@ -509,6 +622,7 @@
     compareMode: 'curtain',
     explainIdx: 0,
     showcaseTab: 'recap',
+    traceIdx: 3,
     recapVisible: true,
     installTab: 'cli',
   };
@@ -572,27 +686,57 @@
 
   navLinks.forEach((a) => {
     a.addEventListener('click', () => {
-      state.navLockUntil = Date.now() + 1200;
+      state.navLockUntil = Date.now() + 900;
       setActiveNav(a.dataset.navTarget);
     });
   });
 
-  function syncNavOnScroll() {
+  // Unlock click-lock immediately if user starts manual scrolling
+  ['wheel', 'touchstart'].forEach((ev) => {
+    window.addEventListener(ev, () => { state.navLockUntil = 0; }, { passive: true });
+  });
+
+  let navSettleTimer = null;
+  let navRafPending = false;
+
+  function syncNavOnScroll(force = false) {
     header?.classList.toggle('is-scrolled', window.scrollY > 20);
-    if (Date.now() < state.navLockUntil) return;
-    const probeY = window.scrollY + window.innerHeight * 0.34;
+    if (!force && Date.now() < state.navLockUntil) return;
+
+    const doc = document.documentElement;
+    const atBottom = window.innerHeight + window.scrollY >= doc.scrollHeight - 28;
     let current = trackedSectionIds[0];
-    for (const id of trackedSectionIds) {
-      const sec = document.getElementById(id);
-      if (sec && sec.offsetTop <= probeY) current = id;
-    }
-    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 48) {
+
+    if (atBottom) {
       current = 'download';
+    } else {
+      const probeY = window.innerHeight * 0.34;
+      for (const id of trackedSectionIds) {
+        const sec = document.getElementById(id);
+        if (sec && sec.getBoundingClientRect().top <= probeY) current = id;
+      }
     }
-    if (current !== state.activeNav) setActiveNav(current);
+
+    if (current !== state.activeNav) {
+      setActiveNav(current);
+    } else if (force) {
+      const activeEl = navLinks.find((a) => a.dataset.navTarget === state.activeNav);
+      if (activeEl) updateNavIndicator(activeEl);
+    }
   }
 
-  window.addEventListener('scroll', syncNavOnScroll, { passive: true });
+  window.addEventListener('scroll', () => {
+    if (!navRafPending) {
+      navRafPending = true;
+      requestAnimationFrame(() => {
+        navRafPending = false;
+        syncNavOnScroll(false);
+      });
+    }
+    clearTimeout(navSettleTimer);
+    navSettleTimer = setTimeout(() => syncNavOnScroll(true), 120);
+  }, { passive: true });
+  window.addEventListener('scrollend', () => syncNavOnScroll(true), { passive: true });
   window.addEventListener('resize', () => {
     const activeEl = navLinks.find((a) => a.dataset.navTarget === state.activeNav);
     if (activeEl) updateNavIndicator(activeEl);
@@ -1173,7 +1317,10 @@
             <div class="real-curtain-divider" aria-hidden="true">
               <div class="real-curtain-knob">↔</div>
             </div>
+          </div>
+          <div class="real-curtain-foot">
             <span class="real-curtain-tag left">A · main</span>
+            <span class="real-curtain-tip">${zh ? '← 左右拖动卷帘对齐 →' : '← Drag curtain to align →'}</span>
             <span class="real-curtain-tag right">B · feat/midnight-console</span>
           </div>
         </div>
@@ -1238,7 +1385,9 @@
             </div>
           </div>
           <div class="real-annotate-body">
-            <img class="real-annotate-bg" src="./assets/real/annotate-aurora.jpg" alt="Real BranchLens red-box annotation canvas" />
+            <div class="real-annotate-canvas">
+              <img class="real-annotate-bg" src="./assets/real/annotate-aurora.jpg" alt="Real BranchLens red-box annotation canvas" />
+            </div>
             <aside class="real-inspector">
               <div class="insp-head">
                 <span>::: ${zh ? '批注检查器' : 'Inspector'}</span>
@@ -1436,40 +1585,51 @@
     const zh = state.lang === 'zh';
     const item = EXPLAIN_DATA[state.lang][state.explainIdx];
     box.innerHTML = `
-      <div class="stage-swap">
-        <div class="rep-head">
-          <span class="rep-num">${item.num}</span>
-          <span class="rep-kind">${item.kind}</span>
-          <span class="rep-title">${item.title}</span>
-        </div>
-        <div class="rep-meta-row">
-          <span>A main ↔ B feat/forest-editorial</span>
-          <span class="rep-local-pill">${zh ? '本地即时对比' : 'Local live diff'}</span>
-        </div>
-        <div class="rep-summary-callout">${item.summary}</div>
-        <div class="rep-ab-grid">
-          <div class="rep-ab-card">
-            <div class="rep-ab-label">${zh ? '原版 A' : 'Base A'}</div>
-            <p class="rep-ab-text">${item.descA}</p>
-            <div class="rep-swatches">${item.swA.map((s) => `<span class="rep-swatch"><span class="rep-dot" style="background:${s.c};"></span>${s.l}</span>`).join('')}</div>
+      <div class="stage-swap rep-dock-grid">
+        <div class="rep-dock-left">
+          <div class="rep-head">
+            <span class="rep-num">${item.num}</span>
+            <span class="rep-kind">${item.kind}</span>
+            <span class="rep-title">${item.title}</span>
           </div>
-          <div class="rep-ab-card is-b">
-            <div class="rep-ab-label">${zh ? '对比版 B' : 'Branch B'}</div>
-            <p class="rep-ab-text">${item.descB}</p>
-            <div class="rep-swatches">${item.swB.map((s) => `<span class="rep-swatch"><span class="rep-dot" style="background:${s.c};"></span>${s.l}</span>`).join('')}</div>
+          <div class="rep-meta-row">
+            <span>A main ↔ B feat/hero-redesign</span>
+            <span class="rep-local-pill">${zh ? '本地即时对比' : 'Local live diff'}</span>
           </div>
+          <div class="rep-summary-callout">${item.summary}</div>
+          <ul class="rep-bullets">
+            ${item.bullets.map((b) => `<li>${b}</li>`).join('')}
+          </ul>
         </div>
-        <ul class="rep-bullets">
-          ${item.bullets.map((b) => `<li>${b}</li>`).join('')}
-        </ul>
-        <div class="rep-foot">
-          <span class="rep-foot-btn">${zh ? '< 上一处' : '< Prev'}</span>
-          <span class="mono" style="color:var(--bl-faint);">${item.pager}</span>
-          <span class="rep-foot-btn">${zh ? '下一处 >' : 'Next >'}</span>
-          <span class="rep-foot-btn is-blue">${zh ? '</> 看代码差异' : '</> Code Diff'}</span>
+        <div class="rep-dock-right">
+          <div class="rep-ab-grid">
+            <div class="rep-ab-card">
+              <div class="rep-ab-label">${zh ? '原版 A' : 'Base A'}</div>
+              <p class="rep-ab-text">${item.descA}</p>
+              <div class="rep-swatches">${item.swA.map((s) => `<span class="rep-swatch"><span class="rep-dot" style="background:${s.c};"></span>${s.l}</span>`).join('')}</div>
+            </div>
+            <div class="rep-ab-card is-b">
+              <div class="rep-ab-label">${zh ? '对比版 B' : 'Branch B'}</div>
+              <p class="rep-ab-text">${item.descB}</p>
+              <div class="rep-swatches">${item.swB.map((s) => `<span class="rep-swatch"><span class="rep-dot" style="background:${s.c};"></span>${s.l}</span>`).join('')}</div>
+            </div>
+          </div>
+          <div class="rep-foot">
+            <button type="button" class="rep-foot-btn" data-explain-step="-1">${zh ? '< 上一处' : '< Prev'}</button>
+            <span class="mono" style="color:var(--bl-faint);">${item.pager}</span>
+            <button type="button" class="rep-foot-btn" data-explain-step="1">${zh ? '下一处 >' : 'Next >'}</button>
+            <span class="rep-foot-btn is-blue">${zh ? '</> 看源码差异' : '</> Code Diff'}</span>
+          </div>
         </div>
       </div>
     `;
+    box.querySelectorAll('[data-explain-step]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pauseExplain(5500);
+        const delta = Number(btn.dataset.explainStep);
+        setExplainIndex((state.explainIdx + delta + 3) % 3);
+      });
+    });
   }
 
   function clearExplainTimers() { explainTimers.forEach((id) => clearTimeout(id)); explainTimers = []; }
@@ -1478,7 +1638,7 @@
   function runExplainStep(nextIdx) {
     clearExplainTimers();
     if (prefersReducedMotion || !explainVisible || explainPaused) { hideExplainCursor(); return; }
-    const target = explainStage?.querySelector(`[data-hotspot="${nextIdx}"]`);
+    const target = explainStage?.querySelector(`[data-hotspot-primary="${nextIdx}"]`);
     if (target) moveStageCursor(explainStage, explainCursor, target, 0.55, 0.55);
     explainTimers.push(setTimeout(() => {
       if (explainPaused || !explainVisible) return;
@@ -1512,10 +1672,10 @@
     }, { threshold: 0.22 }).observe(explainSection);
   }
 
-  // ==================== 5. Section 3: 1:1 Authentic Chronicle Showcase ====================
+  // ==================== 5. Section 3: 1:1 Authentic Chronicle & Execution Trace ====================
   const SHOWCASE_TABS = [
     { id: 'recap', dur: 6000 },
-    { id: 'scan', dur: 5800 },
+    { id: 'trace', dur: 6600 },
     { id: 'canvas', dur: 5800 },
   ];
   const chronicleSection = document.getElementById('chronicle');
@@ -1538,68 +1698,99 @@
     const zh = state.lang === 'zh';
     const meta = SHOWCASE_TABS.find((x) => x.id === state.showcaseTab) || SHOWCASE_TABS[0];
 
-    if (state.showcaseTab === 'scan') {
+    if (state.showcaseTab === 'trace') {
+      const steps = TRACE_STEPS[state.lang];
+      const lanes = [
+        { id: 'input', label: zh ? '输入' : 'Input' },
+        { id: 'model', label: zh ? '模型' : 'Model' },
+        { id: 'tool', label: zh ? '工具' : 'Tool' },
+      ];
       stage.innerHTML = `
-        <div class="stage-swap bl-frame" id="scan-stage-card">
-          <div class="stage-cursor" id="showcase-cursor" aria-hidden="true">${CURSOR_SVG}</div>
+        <div class="stage-swap bl-frame" id="trace-stage-card">
           <div class="bl-subbar">
             <div class="bl-subbar-group">
-              <span class="bl-pill-sm is-red" id="scan-badge">${zh ? '↻ 正在扫描双边页面差异…' : '↻ Scanning both pages…'}</span>
-              <span class="bl-pill-sm is-blue" id="scan-jump-btn">${zh ? '定位差异 ↓' : 'Next diff ↓'}</span>
+              <strong class="mono" style="color:var(--bl-ink);">TASK #42 · CODEX TRACE</strong>
+              <span class="bl-pill-sm is-blue">${zh ? '时长' : 'Timeline'}</span>
+              <span class="bl-pill-sm">${zh ? '轮次' : 'Turns'}</span>
+              <span class="bl-pill-sm">${zh ? '调用' : 'Calls'}</span>
             </div>
-            <span class="mono" style="color:var(--bl-faint);">A main ⇄ B feat/hero-redesign</span>
+            <span class="mono" style="color:var(--ok-green);font-weight:600;">${zh ? '4 步 · 14.8s · 自动视觉验收通过' : '4 steps · 14.8s · Visual verify passed'}</span>
           </div>
-          <div style="position:relative;">
-            <div class="scan-beam" aria-hidden="true"></div>
-            <div class="real-split-grid" style="height:316px;">
-              <div class="bl-pane-card">
-                <div class="bl-pane-head"><span>A main</span><small>${t('compare.openExt')}</small></div>
-                <div class="bl-cmp-pane-body">
-                  <div class="bl-cmp-img-stage">
-                    <img src="./assets/real/clean-main.jpg" alt="Clean Aurora Studio Branch A scan" />
-                    <div class="bl-cmp-focus-box" data-scan-spot="1" style="top:2.0%;left:88.0%;width:10.8%;height:6.2%;"><span class="bl-cmp-num">1</span></div>
-                    <div class="bl-cmp-focus-box" data-scan-spot="2" style="top:10.2%;left:17.0%;width:81.8%;height:16.4%;"><span class="bl-cmp-num">2</span></div>
-                    <div class="bl-cmp-focus-box" data-scan-spot="3" style="top:28.0%;left:17.0%;width:81.8%;height:16.0%;"><span class="bl-cmp-num">3</span></div>
+          <div class="bl-trace-wrap">
+            <div class="bl-trace-waterfall" aria-label="Execution trace waterfall">
+              ${lanes.map((lane) => `
+                <div class="bl-trace-lane">
+                  <span class="bl-trace-lane-label">${lane.label}</span>
+                  <div class="bl-trace-track">
+                    ${steps.map((s, idx) => s.lane === lane.id
+                      ? `<button type="button" class="bl-trace-seg is-${s.lane} ${idx === state.traceIdx ? 'is-active' : ''}" data-trace-idx="${idx}" style="left:${s.left}%;width:${s.width}%;" title="${s.title} (${s.dur})"></button>`
+                      : '').join('')}
                   </div>
                 </div>
+              `).join('')}
+            </div>
+            <div class="bl-trace-body">
+              <div class="bl-trace-steps" role="listbox" aria-label="Trace steps">
+                ${steps.map((s, idx) => `
+                  <button type="button" class="bl-trace-step ${idx === state.traceIdx ? 'is-active' : ''}" data-trace-idx="${idx}">
+                    <div class="bl-trace-step-main">
+                      <span class="bl-trace-dot is-${s.lane}"></span>
+                      <div style="min-width:0;">
+                        <div class="bl-trace-step-title">${s.title}</div>
+                        <div class="bl-trace-step-sub">${s.sub}</div>
+                      </div>
+                    </div>
+                    <span class="bl-trace-dur">${s.dur}</span>
+                  </button>
+                `).join('')}
               </div>
-              <div class="bl-pane-card">
-                <div class="bl-pane-head"><span>B feat/hero-redesign</span><small>${t('compare.openExt')}</small></div>
-                <div class="bl-cmp-pane-body">
-                  <div class="bl-cmp-img-stage">
-                    <img src="./assets/real/clean-hero.jpg" alt="Clean Aurora Studio Branch B scan" />
-                    <div class="bl-cmp-focus-box" data-scan-spot="1" style="top:2.0%;left:88.0%;width:10.8%;height:6.2%;"><span class="bl-cmp-num">1</span></div>
-                    <div class="bl-cmp-focus-box" data-scan-spot="2" style="top:10.2%;left:17.0%;width:81.8%;height:16.4%;"><span class="bl-cmp-num">2</span></div>
-                    <div class="bl-cmp-focus-box" data-scan-spot="3" style="top:28.0%;left:17.0%;width:81.8%;height:16.0%;"><span class="bl-cmp-num">3</span></div>
-                  </div>
-                </div>
-              </div>
+              <div class="bl-trace-inspector" id="trace-inspector-pane"></div>
             </div>
           </div>
         </div>
       `;
-      const card = document.getElementById('scan-stage-card');
-      const badge = document.getElementById('scan-badge');
-      const jumpBtn = document.getElementById('scan-jump-btn');
-      const cursor = document.getElementById('showcase-cursor');
-      const mark = (n, focus = false) => card?.querySelectorAll(`[data-scan-spot="${n}"]`).forEach((el) => { el.classList.add('is-detected'); if (focus) el.classList.add('is-focused'); });
-      const clearF = () => card?.querySelectorAll('.bl-cmp-focus-box.is-focused').forEach((el) => el.classList.remove('is-focused'));
+
+      const renderTraceDetail = (idx) => {
+        state.traceIdx = idx;
+        const s = steps[idx] || steps[0];
+        stage.querySelectorAll('[data-trace-idx]').forEach((el) => {
+          el.classList.toggle('is-active', Number(el.dataset.traceIdx) === idx);
+        });
+        const insp = document.getElementById('trace-inspector-pane');
+        if (!insp) return;
+        insp.innerHTML = `
+          <div class="bl-trace-insp-head">
+            <strong style="font-size:12.5px;color:var(--bl-ink);">${s.title}</strong>
+            <div class="bl-trace-insp-tabs">
+              <span class="is-on">${zh ? '概述' : 'Overview'}</span>
+              <span>${zh ? '预览' : 'Preview'}</span>
+              <span>${zh ? '原始内容' : 'Raw'}</span>
+            </div>
+          </div>
+          <div class="bl-trace-kpis">
+            <span class="bl-trace-kpi is-ok">${s.status}</span>
+            <span class="bl-trace-kpi">${s.dur}</span>
+            ${s.meta.map((m) => `<span class="bl-trace-kpi">${m}</span>`).join('')}
+          </div>
+          <p class="bl-trace-note">${s.note}</p>
+          <pre class="bl-trace-code">${s.code}</pre>
+        `;
+      };
+
+      stage.querySelectorAll('[data-trace-idx]').forEach((el) => {
+        el.addEventListener('click', () => {
+          clearShowcaseTimers();
+          renderTraceDetail(Number(el.dataset.traceIdx));
+        });
+      });
 
       if (prefersReducedMotion) {
-        [1, 2, 3].forEach((n) => mark(n, n === 2));
-        if (badge) badge.textContent = zh ? '✦ 发现 3 处页面差异' : '✦ Found 3 visual diffs';
+        renderTraceDetail(3);
       } else {
-        showcaseStepTimers.push(setTimeout(() => card?.classList.add('is-scanning'), 180));
-        showcaseStepTimers.push(setTimeout(() => mark(1), 950));
-        showcaseStepTimers.push(setTimeout(() => mark(2), 1300));
-        showcaseStepTimers.push(setTimeout(() => {
-          mark(3);
-          if (badge) badge.textContent = zh ? '✦ 发现 3 处页面差异' : '✦ Found 3 visual diffs';
-          if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (1/3) ↓' : 'Focus (1/3) ↓';
-        }, 1650));
-        showcaseStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, jumpBtn, 0.5, 0.6), 2150));
-        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(2, true); if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (2/3) ↓' : 'Focus (2/3) ↓'; }, showcaseStepTimers), 2800));
-        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(3, true); if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (3/3) ↓' : 'Focus (3/3) ↓'; }, showcaseStepTimers), 4100));
+        renderTraceDetail(0);
+        [1, 2, 3].forEach((stepIdx, i) => {
+          showcaseStepTimers.push(setTimeout(() => renderTraceDetail(stepIdx), 1350 * (i + 1)));
+        });
       }
       scheduleNextShowcase(meta.dur);
       return;
