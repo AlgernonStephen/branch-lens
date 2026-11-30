@@ -1123,4 +1123,25 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(updateSpy).toHaveBeenCalledTimes(1);
     expect(updateSpy.mock.calls[0][0].ai?.baseUrl).toBe('https://api.example.com/v1');
   });
+
+  it('REQ-038: 本机环境 Tab 点击「重新运行新手引导」关闭设置弹窗并置 onboardingOpen === true', async () => {
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'env', onboardingOpen: false });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+      await Promise.resolve();
+    });
+
+    const rerunBtn = container.querySelector(
+      '[data-testid="settings-rerun-onboarding-btn"]',
+    ) as HTMLButtonElement;
+    expect(rerunBtn).not.toBeNull();
+
+    await act(async () => {
+      rerunBtn.click();
+    });
+
+    expect(useUiStore.getState().settingsOpen).toBe(false);
+    expect(useUiStore.getState().onboardingOpen).toBe(true);
+  });
 });

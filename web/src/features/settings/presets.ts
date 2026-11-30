@@ -1,5 +1,21 @@
 import type { AiProviderType, ExplainSourceMode } from '../../types';
 
+export const INVALID_AI_BASE_URL_MESSAGE = 'API Base URL 必须为合法的 http:// 或 https:// 地址';
+
+export function validateAiBaseUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return INVALID_AI_BASE_URL_MESSAGE;
+    }
+    return null;
+  } catch {
+    return INVALID_AI_BASE_URL_MESSAGE;
+  }
+}
+
 export const PROVIDER_DEFAULTS: Record<
   AiProviderType,
   { baseUrl: string; model: string; hint: string }

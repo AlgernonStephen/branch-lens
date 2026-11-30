@@ -63,6 +63,7 @@ interface AboutTabProps {
 export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
   const { host, isDesktop, isDesktopBridgeAvailable, desktopBridge } = useHost();
   const desktopUpdateCheckSeq = useUiStore((s) => s.desktopUpdateCheckSeq);
+  const openOnboarding = useUiStore((s) => s.openOnboarding);
   const useDesktopApi = isDesktop && isDesktopBridgeAvailable && Boolean(desktopBridge);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -518,13 +519,23 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
         </div>
       )}
 
-      {/* 本地数据隐私说明 */}
+      {/* 本地数据隐私说明 + 快捷重开新手引导 */}
       <div
-        className="pt-2.5 text-[11px] leading-relaxed"
+        className="pt-2.5 flex items-center justify-between gap-3 flex-wrap text-[11px] leading-relaxed"
         style={{ borderTop: '1px solid var(--hair)', color: 'var(--faint)' }}
       >
-        配置、快照缓存、任务与交付报告默认全部保存在本地数据目录，可通过环境变量{' '}
-        <span className="mono">BRANCH_LENS_HOME</span> 自定义。
+        <span>
+          配置、快照缓存、任务与交付报告默认全部保存在本地数据目录，可通过环境变量{' '}
+          <span className="mono">BRANCH_LENS_HOME</span> 自定义。
+        </span>
+        <button
+          type="button"
+          onClick={openOnboarding}
+          data-testid="about-rerun-onboarding-btn"
+          className="sheet-link shrink-0 text-[11.5px]"
+        >
+          重新运行新手引导
+        </button>
       </div>
     </div>
   );

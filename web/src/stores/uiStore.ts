@@ -44,6 +44,8 @@ export interface UiState {
   deleteBranchQueue: { refs: string[]; index: number } | null;
   settingsOpen: boolean;
   settingsTab: SettingsTabId;
+  onboardingOpen: boolean;
+  onboardingRunSeq: number;
   globalError: string | null;
   initRepoInput: string;
   desktopUpdateCheckSeq: number;
@@ -64,6 +66,8 @@ export interface UiState {
   closeDeleteBranchModal: () => void;
   setSettingsOpen: (open: boolean, tab?: SettingsTabId) => void;
   setSettingsTab: (tab: SettingsTabId) => void;
+  setOnboardingOpen: (open: boolean) => void;
+  openOnboarding: () => void;
   setGlobalError: (error: string | null) => void;
   setInitRepoInput: (value: string) => void;
   requestDesktopUpdateCheck: () => void;
@@ -85,6 +89,8 @@ export const useUiStore = create<UiState>((set) => ({
   deleteBranchQueue: null,
   settingsOpen: false,
   settingsTab: 'ai',
+  onboardingOpen: false,
+  onboardingRunSeq: 0,
   globalError: null,
   initRepoInput: '',
   desktopUpdateCheckSeq: 0,
@@ -152,6 +158,13 @@ export const useUiStore = create<UiState>((set) => ({
       settingsTab: tab ?? state.settingsTab,
     })),
   setSettingsTab: (settingsTab) => set({ settingsTab }),
+  setOnboardingOpen: (onboardingOpen) => set({ onboardingOpen }),
+  openOnboarding: () =>
+    set((state) => ({
+      settingsOpen: false,
+      onboardingOpen: true,
+      onboardingRunSeq: state.onboardingRunSeq + 1,
+    })),
   setGlobalError: (globalError) => set({ globalError }),
   setInitRepoInput: (initRepoInput) => set({ initRepoInput }),
   requestDesktopUpdateCheck: () =>

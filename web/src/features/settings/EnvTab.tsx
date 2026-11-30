@@ -128,6 +128,7 @@ const DshSwitchStyleSection: React.FC = () => {
 
 export const EnvTab: React.FC<EnvTabProps> = ({ hidden, config, onCleanWorktrees }) => {
   const setSettingsTab = useUiStore((s) => s.setSettingsTab);
+  const openOnboarding = useUiStore((s) => s.openOnboarding);
   const { isHarnessPage } = useHost();
 
   return (
@@ -158,6 +159,26 @@ export const EnvTab: React.FC<EnvTabProps> = ({ hidden, config, onCleanWorktrees
           onOpenSettingsTab={(nextTab: SettingsTabId) => setSettingsTab(nextTab)}
           title="环境自检（7 项）"
         />
+      </div>
+
+      <div
+        className="flex items-center justify-between gap-4 pb-3"
+        style={{ borderBottom: '1px solid var(--hair)' }}
+      >
+        <div>
+          <div className="font-medium">首次使用引导向导</div>
+          <div className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
+            重新查看环境快检、项目选择、AI 解读与编程助手 4 步引导。
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={openOnboarding}
+          data-testid="settings-rerun-onboarding-btn"
+          className="sheet-btn shrink-0"
+        >
+          重新运行新手引导
+        </button>
       </div>
 
       <div className="flex items-center justify-between gap-4 pt-1">

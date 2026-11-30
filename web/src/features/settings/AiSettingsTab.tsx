@@ -11,25 +11,13 @@ import {
   AI_PROVIDER_OPTIONS,
   EXPLAIN_SOURCE_MODE_OPTIONS,
   GEMINI_MODEL_PRESETS,
+  INVALID_AI_BASE_URL_MESSAGE,
   OPENAI_MODEL_PRESETS,
   PROVIDER_DEFAULTS,
+  validateAiBaseUrl,
 } from './presets';
 
-export const INVALID_AI_BASE_URL_MESSAGE = 'API Base URL 必须为合法的 http:// 或 https:// 地址';
-
-export function validateAiBaseUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-      return INVALID_AI_BASE_URL_MESSAGE;
-    }
-    return null;
-  } catch {
-    return INVALID_AI_BASE_URL_MESSAGE;
-  }
-}
+export { INVALID_AI_BASE_URL_MESSAGE, validateAiBaseUrl };
 
 export interface AiSettingsTabHandle {
   getPayload: () => AiConfigInput;

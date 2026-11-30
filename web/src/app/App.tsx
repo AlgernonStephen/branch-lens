@@ -42,6 +42,7 @@ export default function App() {
   const visualStyle = useUiStore((s) => s.visualStyle);
   const mode = useUiStore((s) => s.mode);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const onboardingOpen = useUiStore((s) => s.onboardingOpen);
   const composerDraft = useTaskStore((s) => s.composerDraft);
   const verificationTaskId = useTaskStore((s) => s.verificationTaskId);
   const prDraftRequest = useTaskStore((s) => s.prDraftRequest);
@@ -91,7 +92,7 @@ export default function App() {
             正在读取分支树…
           </span>
         </div>
-      ) : !repo ? (
+      ) : !repo || onboardingOpen ? (
         <EmptyRepoView />
       ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">

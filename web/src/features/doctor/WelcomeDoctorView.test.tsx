@@ -8,28 +8,31 @@ import type { AppConfigResponse, BranchNode, DoctorResponse, RepoTreeResponse } 
 import { AiAnnotator } from '../annotate/AiAnnotator';
 import { ResponsiveMatrixStage } from '../compare/ResponsiveMatrixStage';
 import { BranchTree } from '../tree/BranchTree';
+import { DoctorChecklist } from './DoctorChecklist';
+import { ONBOARDING_COMPLETED_STORAGE_KEY } from './onboardingStorage';
 import { WelcomeDoctorView } from './WelcomeDoctorView';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  setter.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 function makeDoctorReport(overrides: Partial<DoctorResponse> = {}): DoctorResponse {
   return {
     platform: 'darwin',
-    version: '0.2.0',
+    version: '0.3.0',
     cwd: '/Users/dev/demo-app',
     cwdIsGitRepo: true,
     cwdRepoPath: '/Users/dev/demo-app',
+    cwdHasGitCommits: true,
     activeRepoPath: null,
     checks: [
       { id: 'node', status: 'ok', detail: 'Node.js 22.14.0' },
       { id: 'git', status: 'ok', detail: 'git version 2.47.0' },
-      {
-        id: 'packageManager',
-        status: 'missing',
-        detail: '无法运行 pnpm，请安装后重试分支预览。',
-        fixCommand: 'npm i -g pnpm',
-        docsUrl: 'https://pnpm.io/installation',
-      },
+      { id: 'packageManager', status: 'ok', detail: 'pnpm 9.12.0' },
       {
         id: 'chrome',
         status: 'warn',
@@ -80,7 +83,7 @@ function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigRespon
       autoAnalyzeNewBranches: false,
     },
     chromePath: null,
-    version: '0.2.0',
+    version: '0.3.0',
     dataHome: '/tmp/bl-home',
     port: 4950,
     host: 'browser',
@@ -116,12 +119,13 @@ function makeBranch(ref: string, isBase = false): BranchNode {
   };
 }
 
-describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降级提示', () => {
+describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引导、DoctorChecklist 与降级提示', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.removeItem(ONBOARDING_COMPLETED_STORAGE_KEY);
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -129,6 +133,8 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
     useUiStore.setState({
       settingsOpen: false,
       settingsTab: 'ai',
+      onboardingOpen: false,
+      onboardingRunSeq: 0,
       initRepoInput: '',
       globalError: null,
     });
@@ -145,21 +151,650 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
       root.unmount();
     });
     container.remove();
+    window.localStorage.removeItem(ONBOARDING_COMPLETED_STORAGE_KEY);
   });
 
-  it('完整渲染 7 项环境检查、降级概况、一键复制命令、设置快捷入口、安全 https 外链与重新检测', async () => {
+  it('REQ-038 Step 1: 首次进入渲染 4 步卡片向导，仅突出必需 3 项 + Chrome 可选轻提示 + 复制命令 + 重新检测', async () => {
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: writeTextMock },
     });
 
+    const missingPmReport = makeDoctorReport({
+      checks: makeDoctorReport().checks.map((c) =>
+        c.id === 'packageManager'
+          ? {
+              id: 'packageManager',
+              status: 'missing',
+              detail: '无法运行 pnpm，请安装后重试分支预览。',
+              fixCommand: 'npm i -g pnpm',
+              docsUrl: 'https://pnpm.io/installation',
+            }
+          : c,
+      ),
+    });
+
+    const allOkReport = makeDoctorReport({
+      checks: makeDoctorReport().checks.map((c) =>
+        c.id === 'chrome'
+          ? { id: 'chrome', status: 'ok', detail: '已找到浏览器，路径为 /Applications/Chrome' }
+          : c,
+      ),
+    });
+
     const doctorSpy = vi
       .spyOn(api, 'getDoctor')
-      .mockResolvedValueOnce(makeDoctorReport())
+      .mockResolvedValueOnce(missingPmReport)
+      .mockResolvedValueOnce(allOkReport);
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    // 1. 顶部 4 步进度条与「跳过引导」
+    for (const s of ['1', '2', '3', '4']) {
+      expect(container.querySelector(`[data-wizard-step="${s}"]`)).not.toBeNull();
+    }
+    expect(container.querySelector('[data-testid="onboarding-skip-all-btn"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="onboarding-step-1"]')).not.toBeNull();
+
+    // 2. Step 1 仅突出展示必需 3 项（node / git / packageManager），不铺开 7 项清单
+    const coreRows = container.querySelectorAll('[data-onboarding-core-check]');
+    expect(coreRows).toHaveLength(3);
+    expect(
+      container.querySelector('[data-onboarding-core-check="packageManager"]')?.getAttribute('data-doctor-status'),
+    ).toBe('missing');
+
+    // 复制缺失必需项命令并校验安全 https 文档链接
+    const copyPmBtn = container.querySelector('[data-copy-command="packageManager"]') as HTMLButtonElement;
+    expect(copyPmBtn).not.toBeNull();
+    await act(async () => {
+      copyPmBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('npm i -g pnpm');
+    expect(copyPmBtn.textContent).toContain('已复制');
+
+    const pmDocs = container.querySelector('[data-doctor-docs="packageManager"]') as HTMLAnchorElement;
+    expect(pmDocs.getAttribute('href')).toBe('https://pnpm.io/installation');
+    expect(pmDocs.getAttribute('rel')).toBe('noopener noreferrer');
+
+    // 3. Chrome 温和可选轻提示（支持折叠/展开与复制命令）
+    const chromeHint = container.querySelector('[data-testid="onboarding-chrome-hint"]')!;
+    expect(chromeHint.textContent).toContain('未检测到 Chrome');
+    expect(container.querySelector('[data-testid="onboarding-chrome-details"]')).toBeNull();
+
+    const chromeToggle = container.querySelector('[data-testid="onboarding-chrome-toggle"]') as HTMLButtonElement;
+    await act(async () => {
+      chromeToggle.click();
+    });
+    expect(container.querySelector('[data-testid="onboarding-chrome-details"]')).not.toBeNull();
+
+    const copyChromeBtn = container.querySelector('[data-copy-command="chrome"]') as HTMLButtonElement;
+    await act(async () => {
+      copyChromeBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('brew install --cask google-chrome');
+
+    // 4. 点击「重新检测」刷新为全部就绪，Chrome 变为一行轻提示，主按钮高亮「下一步：选择项目」
+    const refreshBtn = container.querySelector('[data-testid="doctor-refresh-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      refreshBtn.click();
+      await Promise.resolve();
+    });
+    expect(doctorSpy).toHaveBeenCalledTimes(2);
+    expect(
+      container.querySelector('[data-onboarding-core-check="packageManager"]')?.getAttribute('data-doctor-status'),
+    ).toBe('ok');
+    expect(container.querySelector('[data-testid="onboarding-chrome-hint"]')?.textContent).toContain(
+      'Chrome 截图与批注已就绪',
+    );
+    expect(container.querySelector('[data-testid="onboarding-next-btn"]')?.textContent).toContain(
+      '下一步：选择项目',
+    );
+  });
+
+  it('REQ-038 Step 2: 已有提交的当前目录仓库一键选用后锁定向导并平滑进入 Step 3，且支持回看已访问步骤', async () => {
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(makeDoctorReport({ cwdHasGitCommits: true }));
+    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    // 进入 Step 2
+    const nextBtn = container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      nextBtn.click();
+    });
+    expect(container.querySelector('[data-testid="onboarding-step-2"]')).not.toBeNull();
+
+    // 高亮展示当前目录仓库卡，不展示空仓库提示卡
+    const cwdCard = container.querySelector('[data-testid="welcome-cwd-repo-card"]');
+    expect(cwdCard).not.toBeNull();
+    expect(cwdCard?.textContent).toContain('/Users/dev/demo-app');
+    expect(container.querySelector('[data-testid="welcome-empty-repo-card"]')).toBeNull();
+
+    // 点击「选用当前目录并继续」
+    const cwdBtn = container.querySelector('[data-testid="open-cwd-repo-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      cwdBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/demo-app');
+    expect(useUiStore.getState().onboardingOpen).toBe(true);
+    // 平滑进入 Step 3（而不是关闭向导）
+    expect(container.querySelector('[data-testid="onboarding-step-3"]')).not.toBeNull();
+
+    // 点击顶部进度条回看 Step 1
+    const step1Nav = container.querySelector('[data-wizard-step="1"]') as HTMLButtonElement;
+    await act(async () => {
+      step1Nav.click();
+    });
+    expect(container.querySelector('[data-testid="onboarding-step-1"]')).not.toBeNull();
+  });
+
+  it('REQ-038 Step 2: 0-Commit 空仓库展示温柔引导卡、隐藏会报错的打开按钮、支持复制 init 命令并重新检测切换为可打开态', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const emptyRepoReport = makeDoctorReport({
+      cwdIsGitRepo: true,
+      cwdRepoPath: '/Users/dev/fresh-empty-repo',
+      cwdHasGitCommits: false,
+      checks: makeDoctorReport().checks.map((c) =>
+        c.id === 'repo'
+          ? {
+              id: 'repo',
+              status: 'warn',
+              fixCommand: 'git add . && git commit -m "init"',
+              detail: '启动目录 /Users/dev/fresh-empty-repo 刚初始化 Git，还没有第一条提交。',
+            }
+          : c,
+      ),
+    });
+
+    const readyRepoReport = makeDoctorReport({
+      cwdIsGitRepo: true,
+      cwdRepoPath: '/Users/dev/fresh-empty-repo',
+      cwdHasGitCommits: true,
+    });
+
+    const doctorSpy = vi
+      .spyOn(api, 'getDoctor')
+      .mockResolvedValueOnce(emptyRepoReport)
+      .mockResolvedValueOnce(readyRepoReport);
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+    });
+
+    // 绝不渲染点击会报红错的「打开当前目录仓库」按钮
+    expect(container.querySelector('[data-testid="open-cwd-repo-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="welcome-cwd-repo-card"]')).toBeNull();
+
+    // 渲染温柔空仓库引导卡
+    const emptyCard = container.querySelector('[data-testid="welcome-empty-repo-card"]')!;
+    expect(emptyCard).not.toBeNull();
+    expect(emptyCard.textContent).toContain('还没有第一条提交记录');
+    expect(emptyCard.textContent).toContain('git add . && git commit -m "init"');
+
+    // 复制初始化提交命令
+    const copyCmdBtn = container.querySelector(
+      '[data-testid="copy-init-commit-cmd-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      copyCmdBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('git add . && git commit -m "init"');
+    expect(copyCmdBtn.textContent).toContain('已复制');
+
+    // 点击「我提交好了，重新检测」→ 检测到 cwdHasGitCommits === true 自动变为可打开态
+    const recheckBtn = container.querySelector(
+      '[data-testid="recheck-empty-repo-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      recheckBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(doctorSpy).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="welcome-empty-repo-card"]')).toBeNull();
+    expect(container.querySelector('[data-testid="welcome-cwd-repo-card"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="open-cwd-repo-btn"]')).not.toBeNull();
+  });
+
+  it('REQ-038 + REQ-011 Step 2: 兼容桌面原生 pickFolder、手动路径（含 0-commit 报错柔和提示）、最近打开最多 5 项与跳过', async () => {
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(makeDoctorReport({ cwdIsGitRepo: false, cwdRepoPath: null }));
+    const selectRepoSpy = vi
+      .spyOn(useRepoStore.getState(), 'selectRepo')
+      .mockRejectedValueOnce(
+        new Error('该 Git 仓库刚初始化、尚无首次提交，请先执行 git add . && git commit -m "init"'),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const pickFolder = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('/Users/dev/picked-repo');
+
+    try {
+      // 1. 浏览器模式隐藏桌面文件夹选择器
+      window.history.replaceState({}, '', '/?host=browser');
+      delete window.branchLensDesktop;
+
+      await act(async () => {
+        root.render(<WelcomeDoctorView />);
+        await Promise.resolve();
+      });
+      await act(async () => {
+        (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+      });
+
+      expect(container.querySelector('[data-testid="welcome-pick-folder-btn"]')).toBeNull();
+
+      // 最近打开最多显示 5 项（第 6 项不渲染）
+      expect(container.textContent).toContain('repo-five');
+      expect(container.textContent).not.toContain('repo-six-hidden');
+
+      // 手动输入 0-commit 仓库报错给出柔和提示及可复制 init 命令
+      const pathInput = container.querySelector('#bl-welcome-repo-input') as HTMLInputElement;
+      await act(async () => {
+        setInputValue(pathInput, '/Users/dev/empty-manual');
+      });
+      const form = pathInput.closest('form')!;
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      const manualHint = container.querySelector('[data-testid="manual-empty-repo-hint"]');
+      expect(manualHint).not.toBeNull();
+      expect(manualHint?.textContent).toContain('git add . && git commit -m "init"');
+
+      // 跳过 Step 2 可直接进入 Step 3
+      await act(async () => {
+        (container.querySelector('[data-testid="onboarding-step2-skip-btn"]') as HTMLButtonElement).click();
+      });
+      expect(container.querySelector('[data-testid="onboarding-step-3"]')).not.toBeNull();
+
+      // 2. 注入桌面桥接并切换 desktop 宿主，验证原生 pickFolder
+      window.branchLensDesktop = {
+        platform: 'darwin',
+        isMac: true,
+        pickFolder,
+        resolveDroppedPath: vi.fn().mockReturnValue(null),
+        notify: vi.fn().mockResolvedValue(true),
+        getVersions: vi.fn(),
+        checkForUpdates: vi.fn(),
+        openDataDir: vi.fn(),
+        onAction: vi.fn().mockReturnValue(() => {}),
+      };
+      window.history.replaceState({}, '', '/?host=desktop');
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await act(async () => {
+        root.render(<WelcomeDoctorView />);
+        await Promise.resolve();
+      });
+      await act(async () => {
+        (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+      });
+
+      const pickBtn = container.querySelector(
+        '[data-testid="welcome-pick-folder-btn"]',
+      ) as HTMLButtonElement;
+      expect(pickBtn).not.toBeNull();
+
+      // 取消选择（null）不调用 selectRepo
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickFolder).toHaveBeenCalledTimes(1);
+      expect(selectRepoSpy).toHaveBeenCalledTimes(1);
+
+      // 确认选择后选中仓库并平滑进入 Step 3
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickFolder).toHaveBeenCalledTimes(2);
+      expect(selectRepoSpy).toHaveBeenLastCalledWith('/Users/dev/picked-repo');
+      expect(container.querySelector('[data-testid="onboarding-step-3"]')).not.toBeNull();
+    } finally {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it('REQ-038 Step 3: 醒目标示可选、LiquidSelect 切换预设（0 个原生 select）、测试连通性成功/失败与保存配置', async () => {
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(makeDoctorReport());
+    const testAiSpy = vi
+      .spyOn(api, 'testAi')
+      .mockResolvedValueOnce({
+        ok: true,
+        provider: 'gemini',
+        model: 'gemini-2.5-flash',
+        latencyMs: 112,
+      })
+      .mockRejectedValueOnce(new Error('API Key 无效或额度不足'));
+    const saveSettingsSpy = vi
+      .spyOn(useRepoStore.getState(), 'saveSettings')
+      .mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    // Step 1 -> Step 2 -> Step 3
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-step2-skip-btn"]') as HTMLButtonElement).click();
+    });
+
+    const step3 = container.querySelector('[data-testid="onboarding-step-3"]')!;
+    expect(step3).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="onboarding-ai-optional-banner"]')?.textContent,
+    ).toContain('可选 · 不配也能正常看分支树、代码差异和实时对比');
+
+    // 严格 0 个原生 select 标签
+    expect(container.querySelectorAll('select')).toHaveLength(0);
+    expect(document.querySelectorAll('select')).toHaveLength(0);
+
+    // 使用 LiquidSelect 切换为 Google Gemini 预设
+    const presetTrigger = container.querySelector(
+      '[data-testid="onboarding-ai-preset-select"]',
+    ) as HTMLButtonElement;
+    expect(presetTrigger).not.toBeNull();
+    await act(async () => {
+      presetTrigger.click();
+    });
+    const geminiOpt = document.body.querySelector(
+      '[data-testid="onboarding-ai-preset-select-menu"] [data-option-value="gemini"]',
+    ) as HTMLButtonElement;
+    expect(geminiOpt).not.toBeNull();
+    await act(async () => {
+      geminiOpt.click();
+    });
+
+    const baseUrlInput = container.querySelector(
+      '[data-testid="onboarding-ai-baseurl-input"]',
+    ) as HTMLInputElement;
+    const modelInput = container.querySelector(
+      '[data-testid="onboarding-ai-model-input"]',
+    ) as HTMLInputElement;
+    const keyInput = container.querySelector(
+      '[data-testid="onboarding-ai-key-input"]',
+    ) as HTMLInputElement;
+
+    expect(baseUrlInput.value).toBe('https://generativelanguage.googleapis.com');
+    expect(modelInput.value).toBe('gemini-2.5-flash');
+
+    // 输入 API Key 并测试连通性成功
+    await act(async () => {
+      setInputValue(keyInput, 'AIza-demo-test-key');
+    });
+    const testBtn = container.querySelector(
+      '[data-testid="onboarding-ai-test-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      testBtn.click();
+      await Promise.resolve();
+    });
+    expect(testAiSpy).toHaveBeenCalledWith({
+      provider: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com',
+      model: 'gemini-2.5-flash',
+      apiKey: 'AIza-demo-test-key',
+    });
+    expect(
+      container.querySelector('[data-testid="onboarding-ai-test-result"]')?.textContent,
+    ).toContain('✓ 连通成功 · gemini-2.5-flash (112ms)');
+
+    // 再次测试连通性失败提示
+    await act(async () => {
+      testBtn.click();
+      await Promise.resolve();
+    });
+    expect(
+      container.querySelector('[data-testid="onboarding-ai-test-result"]')?.textContent,
+    ).toContain('API Key 无效或额度不足');
+
+    // 点击「保存并继续」保存 AI 配置并平滑进入 Step 4
+    const saveBtn = container.querySelector(
+      '[data-testid="onboarding-ai-save-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      saveBtn.click();
+      await Promise.resolve();
+    });
+
+    expect(saveSettingsSpy).toHaveBeenCalledWith({
+      ai: {
+        provider: 'gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com',
+        model: 'gemini-2.5-flash',
+        apiKey: 'AIza-demo-test-key',
+      },
+    });
+    expect(container.querySelector('[data-testid="onboarding-step-4"]')).not.toBeNull();
+  });
+
+  it('REQ-038 Step 3 & 跳过引导: 校验非法 Base URL、支持保留本机已配 AI，且点击「跳过引导」进入回访快速打开卡并识别 0-Commit 空仓库', async () => {
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(
+      makeDoctorReport({
+        cwdIsGitRepo: true,
+        cwdRepoPath: '/Users/dev/fresh-repo',
+        cwdHasGitCommits: false,
+      }),
+    );
+    const saveSettingsSpy = vi
+      .spyOn(useRepoStore.getState(), 'saveSettings')
+      .mockResolvedValue(undefined);
+    const testAiSpy = vi.spyOn(api, 'testAi');
+
+    useRepoStore.setState({
+      config: makeConfig({
+        ai: {
+          provider: 'openai',
+          baseUrl: 'https://api.deepseek.com/v1',
+          model: 'deepseek-flash',
+          hasApiKey: true,
+          apiKeyMasked: 'sk-****8888',
+          autoAnalyzeNewBranches: true,
+        },
+      }),
+    });
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    // Step 1 -> Step 2 (skip) -> Step 3
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-step2-skip-btn"]') as HTMLButtonElement).click();
+    });
+
+    // 已配置状态回显 + 可直接保留进入 Step 4
+    expect(
+      container.querySelector('[data-testid="onboarding-ai-configured-status"]')?.textContent,
+    ).toContain('sk-****8888');
+    const saveBtn = container.querySelector(
+      '[data-testid="onboarding-ai-save-btn"]',
+    ) as HTMLButtonElement;
+    expect(saveBtn.textContent).toContain('保留配置并继续');
+
+    // 改为非法 Base URL 时阻断测试与保存
+    const baseUrlInput = container.querySelector(
+      '[data-testid="onboarding-ai-baseurl-input"]',
+    ) as HTMLInputElement;
+    await act(async () => {
+      setInputValue(baseUrlInput, 'ftp://invalid-endpoint');
+    });
+    const testBtn = container.querySelector(
+      '[data-testid="onboarding-ai-test-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      testBtn.click();
+    });
+    expect(testAiSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="onboarding-ai-baseurl-error"]')).not.toBeNull();
+    expect(saveSettingsSpy).not.toHaveBeenCalled();
+
+    // 点击右上角「跳过引导」写入 localStorage 并切到快速打开卡（同样友好展示 0-Commit 空仓库）
+    const skipAllBtn = container.querySelector(
+      '[data-testid="onboarding-skip-all-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      skipAllBtn.click();
+    });
+    expect(window.localStorage.getItem(ONBOARDING_COMPLETED_STORAGE_KEY)).toBe('1');
+    expect(container.querySelector('[data-testid="welcome-quick-open-view"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="welcome-empty-repo-card"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="open-cwd-repo-btn"]')).toBeNull();
+  });
+
+  it('REQ-038 Step 4 & 完成态持久化: 展示 Codex 未装复制/重检 -> 已装绿勾，完成后写入 localStorage 并进入回访快速打开视图', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const codexMissingReport = makeDoctorReport();
+    const codexOkReport = makeDoctorReport({
+      checks: makeDoctorReport().checks.map((c) =>
+        c.id === 'codex'
+          ? { id: 'codex', status: 'ok', detail: 'codex-cli 0.42.0' }
+          : c,
+      ),
+    });
+
+    vi.spyOn(api, 'getDoctor')
+      .mockResolvedValueOnce(codexMissingReport)
+      .mockResolvedValueOnce(codexOkReport)
+      .mockResolvedValueOnce(codexOkReport);
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    // Step 1 -> Step 2 (skip) -> Step 3 (skip) -> Step 4
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-step2-skip-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-ai-skip-btn"]') as HTMLButtonElement).click();
+    });
+
+    expect(container.querySelector('[data-testid="onboarding-step-4"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="onboarding-codex-missing"]')).not.toBeNull();
+    // 恶意 javascript: 外链被过滤
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+
+    // 一键复制 npm i -g @openai/codex
+    const copyCodexBtn = container.querySelector(
+      '[data-testid="copy-codex-cmd-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      copyCodexBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('npm i -g @openai/codex');
+    expect(copyCodexBtn.textContent).toContain('已复制');
+
+    // 重新检测后变为已安装绿勾卡
+    const recheckCodexBtn = container.querySelector(
+      '[data-testid="recheck-codex-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      recheckCodexBtn.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="onboarding-codex-ready"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="onboarding-codex-ready"]')?.textContent).toContain(
+      'codex-cli 0.42.0',
+    );
+
+    // 点击「完成并进入工作台」写入 localStorage 并关闭向导（无仓时切到轻量快速打开卡）
+    const finishBtn = container.querySelector(
+      '[data-testid="onboarding-finish-btn"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      finishBtn.click();
+    });
+    expect(window.localStorage.getItem(ONBOARDING_COMPLETED_STORAGE_KEY)).toBe('1');
+    expect(useUiStore.getState().onboardingOpen).toBe(false);
+    expect(container.querySelector('[data-testid="welcome-quick-open-view"]')).not.toBeNull();
+
+    // 点击轻量快速打开卡上的「重新运行新手引导」立即回到 4 步向导 Step 1
+    const rerunBtn = container.querySelector(
+      '[data-testid="rerun-onboarding-btn"]',
+    ) as HTMLButtonElement;
+    expect(rerunBtn).not.toBeNull();
+    await act(async () => {
+      rerunBtn.click();
+      await Promise.resolve();
+    });
+    expect(useUiStore.getState().onboardingOpen).toBe(true);
+    expect(container.querySelector('[data-testid="onboarding-step-1"]')).not.toBeNull();
+  });
+
+  it('REQ-009 DoctorChecklist: 独立组件完整渲染 7 项自检、一键复制命令、安全 https 外链过滤、设置快捷入口与重新检测', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const initialReport = makeDoctorReport({
+      checks: makeDoctorReport().checks.map((c) =>
+        c.id === 'packageManager'
+          ? {
+              id: 'packageManager',
+              status: 'missing',
+              detail: '无法运行 pnpm，请安装后重试分支预览。',
+              fixCommand: 'npm i -g pnpm',
+              docsUrl: 'https://pnpm.io/installation',
+            }
+          : c,
+      ),
+    });
+
+    const doctorSpy = vi
+      .spyOn(api, 'getDoctor')
+      .mockResolvedValueOnce(initialReport)
       .mockResolvedValueOnce(
         makeDoctorReport({
-          checks: makeDoctorReport().checks.map((c) =>
+          checks: initialReport.checks.map((c) =>
             c.id === 'chrome'
               ? { id: 'chrome', status: 'ok', detail: '已找到浏览器，路径为 /Applications/Chrome' }
               : c,
@@ -168,34 +803,20 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
       );
 
     await act(async () => {
-      root.render(<WelcomeDoctorView />);
+      root.render(
+        <DoctorChecklist
+          onOpenSettingsTab={(tab) => useUiStore.getState().setSettingsOpen(true, tab)}
+        />,
+      );
       await Promise.resolve();
     });
 
-    // 1. 全部 7 项检查均渲染
     const ids = ['node', 'git', 'packageManager', 'chrome', 'codex', 'ai', 'repo'] as const;
     for (const id of ids) {
-      expect(container.querySelector(`[data-doctor-check="${id}"]`), `检查项 ${id} 应渲染`).not.toBeNull();
+      expect(container.querySelector(`[data-doctor-check="${id}"]`)).not.toBeNull();
     }
-    expect(
-      container.querySelector('[data-doctor-check="packageManager"]')?.getAttribute('data-doctor-status'),
-    ).toBe('missing');
-    expect(
-      container.querySelector('[data-doctor-check="chrome"]')?.getAttribute('data-doctor-status'),
-    ).toBe('warn');
-    expect(
-      container.querySelector('[data-doctor-check="node"]')?.getAttribute('data-doctor-status'),
-    ).toBe('ok');
 
-    // 2. 缺失 Chrome / Codex / AI 时明确告知可直接体验哪些功能
-    const guideText = container.querySelector('[data-testid="welcome-degraded-guide"]')?.textContent ?? '';
-    expect(guideText).toContain('Chrome');
-    expect(guideText).toContain('分支图谱');
-    expect(guideText).toContain('实时双预览');
-
-    // 3. 复制命令按钮使用 copyTextToClipboard 并展示「已复制」反馈
     const copyChromeBtn = container.querySelector('[data-copy-command="chrome"]') as HTMLButtonElement;
-    expect(copyChromeBtn).not.toBeNull();
     await act(async () => {
       copyChromeBtn.click();
       await Promise.resolve();
@@ -203,23 +824,18 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
     expect(writeTextMock).toHaveBeenCalledWith('brew install --cask google-chrome');
     expect(copyChromeBtn.textContent).toContain('已复制');
 
-    // 4. 安全 https 外链保留 noopener noreferrer，恶意 javascript: 外链被过滤不渲染
     const chromeDocs = container.querySelector('[data-doctor-docs="chrome"]') as HTMLAnchorElement;
-    expect(chromeDocs).not.toBeNull();
     expect(chromeDocs.getAttribute('href')).toBe('https://www.google.com/chrome/');
-    expect(chromeDocs.getAttribute('target')).toBe('_blank');
     expect(chromeDocs.getAttribute('rel')).toBe('noopener noreferrer');
     expect(container.querySelector('[data-doctor-docs="codex"]')).toBeNull();
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
 
-    // 5. 设置快捷入口（codex → agent、ai → ai、chrome → env）
     for (const [selector, expectedTab] of [
       ['[data-doctor-check="codex"] [data-doctor-settings="agent"]', 'agent'],
       ['[data-doctor-check="ai"] [data-doctor-settings="ai"]', 'ai'],
       ['[data-doctor-check="chrome"] [data-doctor-settings="env"]', 'env'],
     ] as const) {
       const btn = container.querySelector(selector) as HTMLButtonElement;
-      expect(btn, `快捷入口 ${selector} 应存在`).not.toBeNull();
       await act(async () => {
         btn.click();
       });
@@ -227,7 +843,6 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
       expect(useUiStore.getState().settingsTab).toBe(expectedTab);
     }
 
-    // 6. 点击「重新检测」刷新状态
     const refreshBtn = container.querySelector('[data-testid="doctor-refresh-btn"]') as HTMLButtonElement;
     await act(async () => {
       refreshBtn.click();
@@ -239,47 +854,7 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
     ).toBe('ok');
   });
 
-  it('高亮展示当前目录仓库一键打开按钮、支持手动路径表单与最多 5 项最近打开列表', async () => {
-    vi.spyOn(api, 'getDoctor').mockResolvedValue(makeDoctorReport());
-    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
-
-    await act(async () => {
-      root.render(<WelcomeDoctorView />);
-      await Promise.resolve();
-    });
-
-    // 1. 当前目录高亮卡与一键打开
-    const cwdCard = container.querySelector('[data-testid="welcome-cwd-repo-card"]');
-    expect(cwdCard).not.toBeNull();
-    expect(cwdCard?.textContent).toContain('/Users/dev/demo-app');
-
-    const cwdBtn = container.querySelector('[data-testid="open-cwd-repo-btn"]') as HTMLButtonElement;
-    await act(async () => {
-      cwdBtn.click();
-      await Promise.resolve();
-    });
-    expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/demo-app');
-
-    // 2. 最近打开最多显示 5 项（第 6 项不渲染）
-    expect(container.textContent).toContain('repo-five');
-    expect(container.textContent).not.toContain('repo-six-hidden');
-
-    // 3. 手动输入绝对路径提交
-    const pathInput = container.querySelector('#bl-welcome-repo-input') as HTMLInputElement;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    await act(async () => {
-      setter.call(pathInput, '/Users/dev/manual-repo');
-      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    const form = pathInput.closest('form')!;
-    await act(async () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-      await Promise.resolve();
-    });
-    expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/manual-repo');
-  });
-
-  it('config.chromePath === null 时在 AiAnnotator、ResponsiveMatrixStage 与 BranchTree 均显示非阻塞降级提示并可跳转本机环境设置', async () => {
+  it('REQ-009: config.chromePath === null 时在 AiAnnotator、ResponsiveMatrixStage 与 BranchTree 均显示非阻塞降级提示并可跳转本机环境设置', async () => {
     const branches = [makeBranch('main', true), makeBranch('feat/ui')];
     const mockRepo: RepoTreeResponse = {
       repoPath: '/tmp/demo',
@@ -405,71 +980,5 @@ describe('REQ-009 WelcomeDoctorView、DoctorChecklist 与缺 Chrome 非阻塞降
       });
     });
     expect(container.querySelector('[data-testid="chrome-missing-hint"]')).toBeNull();
-  });
-
-  it('REQ-011: 桌面桥接就绪时 WelcomeDoctorView 展示原生「选择文件夹…」并调用 pickFolder()，浏览器模式隐藏', async () => {
-    vi.spyOn(api, 'getDoctor').mockResolvedValue(makeDoctorReport());
-    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
-    const pickFolder = vi
-      .fn()
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce('/Users/dev/picked-repo');
-
-    try {
-      // 1. 浏览器模式不显示原生选目录按钮
-      window.history.replaceState({}, '', '/?host=browser');
-      delete window.branchLensDesktop;
-      await act(async () => {
-        root.render(<WelcomeDoctorView />);
-        await Promise.resolve();
-      });
-      expect(container.querySelector('[data-testid="welcome-pick-folder-btn"]')).toBeNull();
-
-      // 2. 注入桌面桥接并切换为 desktop 宿主
-      window.branchLensDesktop = {
-        platform: 'darwin',
-        isMac: true,
-        pickFolder,
-        resolveDroppedPath: vi.fn().mockReturnValue(null),
-        notify: vi.fn().mockResolvedValue(true),
-        getVersions: vi.fn(),
-        checkForUpdates: vi.fn(),
-        openDataDir: vi.fn(),
-        onAction: vi.fn().mockReturnValue(() => {}),
-      };
-      window.history.replaceState({}, '', '/?host=desktop');
-      await act(async () => {
-        root.unmount();
-      });
-      root = createRoot(container);
-      await act(async () => {
-        root.render(<WelcomeDoctorView />);
-        await Promise.resolve();
-      });
-
-      const pickBtn = container.querySelector(
-        '[data-testid="welcome-pick-folder-btn"]',
-      ) as HTMLButtonElement;
-      expect(pickBtn).not.toBeNull();
-
-      // 取消选择（null）不调用 selectRepo
-      await act(async () => {
-        pickBtn.click();
-        await Promise.resolve();
-      });
-      expect(pickFolder).toHaveBeenCalledTimes(1);
-      expect(selectRepoSpy).not.toHaveBeenCalled();
-
-      // 确认选择后打开仓库
-      await act(async () => {
-        pickBtn.click();
-        await Promise.resolve();
-      });
-      expect(pickFolder).toHaveBeenCalledTimes(2);
-      expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/picked-repo');
-    } finally {
-      delete window.branchLensDesktop;
-      window.history.replaceState({}, '', '/');
-    }
   });
 });
