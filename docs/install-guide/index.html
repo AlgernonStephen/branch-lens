@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>枝镜 BranchLens v0.3.0 安装与上手指引</title>
+  <meta name="description" content="BranchLens（枝镜）v0.3.0 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、Electron 客户端、YAML 配置生成与 MCP 接入。">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='4' fill='%23f6f7f5'/%3E%3Ccircle cx='6.5' cy='5.5' r='2.2' stroke='%231d4ed8' stroke-width='2'/%3E%3Ccircle cx='17.5' cy='7.5' r='2.2' stroke='%231d4ed8' stroke-width='2'/%3E%3Ccircle cx='6.5' cy='18.5' r='2.2' stroke='%231d4ed8' stroke-width='2'/%3E%3Cpath d='M6.5 7.7V16.3M17.5 9.7C17.5 14 11.2 13.6 6.5 16.3' stroke='%231d4ed8' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#install">跳到安装指引</a>
+
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="枝镜 BranchLens 首页">
+        <svg class="brand-mark" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="6.5" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.9"></circle>
+          <circle cx="17.5" cy="7.5" r="2.2" stroke="currentColor" stroke-width="1.9"></circle>
+          <circle cx="6.5" cy="18.5" r="2.2" stroke="currentColor" stroke-width="1.9"></circle>
+          <path d="M6.5 7.7V16.3M17.5 9.7C17.5 14 11.2 13.6 6.5 16.3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"></path>
+        </svg>
+        <span class="brand-title">枝镜 BranchLens</span>
+      </a>
+      <nav class="site-nav" aria-label="主导航">
+        <a href="#install">安装指引</a>
+        <a href="#dsh-lab">DSH 上手</a>
+        <a href="#config-mcp">配置与 MCP</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Section 1: 首屏即正文，安装向导与环境前提 -->
+    <section class="sheet-section sheet-opening" id="install" aria-labelledby="page-title">
+      <div class="container">
+        <div class="opening-grid">
+          <div class="opening-main">
+            <h1 id="page-title">安装并配置枝镜 v0.3.0</h1>
+            <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>，三端形态共用同一本机单实例。</p>
+          </div>
+          <dl class="prereq-strip" aria-label="基础运行前提">
+            <div class="prereq-cell">
+              <dt>运行环境</dt>
+              <dd>Node.js 20+ 与 Git</dd>
+            </div>
+            <div class="prereq-cell">
+              <dt>截图浏览器</dt>
+              <dd>本机 Chrome / Edge / Brave</dd>
+            </div>
+            <div class="prereq-cell">
+              <dt>网络与数据</dt>
+              <dd>仅 127.0.0.1 · ~/.branch-lens</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="wizard-shell" aria-label="交互式安装向导">
+          <div class="wizard-controls">
+            <div class="control-group">
+              <span class="control-label" id="target-label">安装形态</span>
+              <div class="segmented" role="tablist" aria-labelledby="target-label" id="target-tabs">
+                <button type="button" class="seg-item" role="tab" aria-selected="true" data-target="dsh-desktop">DSH 桌面版插件</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-target="dsh-web">DSH 网页版插件</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-target="cli">命令行工作台 (CLI)</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-target="desktop">Electron 桌面端</button>
+              </div>
+            </div>
+
+            <div class="control-group control-group-source">
+              <span class="control-label" id="source-label">获取来源</span>
+              <div class="segmented" role="tablist" aria-labelledby="source-label" id="source-tabs">
+                <button type="button" class="seg-item" role="tab" aria-selected="true" data-source="source">GitHub 源码构建（当前推荐）</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（发布后）</button>
+              </div>
+            </div>
+
+            <div class="wizard-progress">
+              <span class="progress-text" id="progress-readout">已完成 0 / 5 步</span>
+              <button type="button" class="text-action" id="reset-progress-btn">重置勾选</button>
+            </div>
+          </div>
+
+          <div class="route-callout" id="route-callout" role="status" aria-live="polite"></div>
+
+          <ol class="step-list" id="install-steps"></ol>
+
+          <div class="route-footnote" id="route-footnote"></div>
+        </div>
+
+        <!-- 环境自检与 doctor 7 项清单 -->
+        <div class="doctor-block">
+          <div class="doctor-copy">
+            <h3>安装后用 <code>branch-lens doctor</code> 核对 7 项本机环境</h3>
+            <p class="prose">核心 3 项就绪即可查看分支拓扑、实时双预览、代码差异与开发历程；其余 4 项按需启用，缺某一项不会阻断基础功能。</p>
+            <div class="table-scroll">
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th scope="col">检查项</th>
+                    <th scope="col">级别</th>
+                    <th scope="col">对应能力与处理方式</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Node.js 运行时</td>
+                    <td class="cell-core">核心</td>
+                    <td>需要 Node.js 20+（Electron 桌面端内置运行时，无需全局 Node 即可浏览仓库）</td>
+                  </tr>
+                  <tr>
+                    <td>Git 版本控制</td>
+                    <td class="cell-core">核心</td>
+                    <td>用于读取分支拓扑、独立 worktree 池、提交历史与工作区差异</td>
+                  </tr>
+                  <tr>
+                    <td>包管理器</td>
+                    <td class="cell-core">核心</td>
+                    <td>检测 npm / pnpm / yarn，用于拉起业务前端项目的开发预览服务</td>
+                  </tr>
+                  <tr>
+                    <td>Chrome / Chromium</td>
+                    <td class="cell-opt">可选</td>
+                    <td>用于自动截图、响应式矩阵批量截屏与红框像素比对，可用 <code>BRANCH_LENS_CHROME_PATH</code> 指定</td>
+                  </tr>
+                  <tr>
+                    <td>Codex CLI</td>
+                    <td class="cell-opt">可选</td>
+                    <td>用于派发方案审批任务、多方案竞速以及免 API Key 的本机只读解读</td>
+                  </tr>
+                  <tr>
+                    <td>AI 模型配置</td>
+                    <td class="cell-opt">可选</td>
+                    <td>支持 OpenAI 兼容、Anthropic、Gemini 或本机只读 Codex，未配置仍可完整使用基础评审</td>
+                  </tr>
+                  <tr>
+                    <td>Git 工作仓库</td>
+                    <td class="cell-opt">可选</td>
+                    <td>检测当前启动目录是否位于 Git 仓库，否则打开欢迎页手动选择或拖入项目</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <figure class="media-figure doctor-figure">
+            <img src="../images/welcome-doctor.png" alt="枝镜欢迎页与 7 项本机环境自检界面截图" width="2880" height="1800" loading="lazy">
+            <figcaption>首次启动欢迎页内置 7 项本机环境自检清单，可直接打开当前目录或输入仓库路径。</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: DSH 插件上手实验室 -->
+    <section class="sheet-section" id="dsh-lab" aria-labelledby="dsh-lab-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="dsh-lab-title">装完怎么用：DeepSeek Harness 上手实验室</h2>
+          <p class="prose">重启 DeepSeek Harness 后，窗口顶栏会出现枝镜入口。下方可以直接体验两种顶栏外观、宿主主题同步、与 <code>dsh-synapse</code> 的避让互斥，以及 4 个聊天斜杠命令。</p>
+        </div>
+
+        <!-- Lab A: 顶栏入口双样式实时体验器 -->
+        <div class="lab-block">
+          <div class="lab-header">
+            <h3>顶栏入口双样式与宿主行为体验</h3>
+            <p class="prose">直接点击下方模拟顶栏里的枝镜入口（或按 <code>Alt+Shift+B</code>），也可以按住入口左右拖拽位置、双击复位、或右键入口即时切换双样式。</p>
+          </div>
+
+          <div class="lab-toolbar">
+            <div class="control-group">
+              <span class="control-label" id="dsh-style-label">入口外观</span>
+              <div class="segmented" role="radiogroup" aria-labelledby="dsh-style-label" id="dsh-style-toggle">
+                <button type="button" class="seg-item" role="radio" aria-checked="true" data-entry-style="minimal">极简单键（默认）</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-entry-style="recessed">内凹白键（含分支角标）</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span class="control-label" id="dsh-theme-label">宿主主题</span>
+              <div class="segmented" role="radiogroup" aria-labelledby="dsh-theme-label" id="dsh-theme-toggle">
+                <button type="button" class="seg-item" role="radio" aria-checked="true" data-host-theme="light">浅色宿主</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-host-theme="dark">深色宿主</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <label class="control-label" for="dsh-workspace-select">切换 DSH 工作区</label>
+              <select class="select-input" id="dsh-workspace-select">
+                <option value="aurora-web">aurora-web（Git 仓库 · 6 分支）</option>
+                <option value="checkout-portal">checkout-portal（Git 仓库 · 4 分支）</option>
+                <option value="meeting-notes">meeting-notes（非 Git 目录）</option>
+              </select>
+            </div>
+
+            <label class="switch-field" for="synapse-toggle">
+              <input type="checkbox" id="synapse-toggle" checked>
+              <span>同时安装 dsh-synapse</span>
+            </label>
+          </div>
+
+          <!-- 拟真 DSH 顶栏与画布舞台 -->
+          <div class="dsh-sim" id="dsh-sim" data-theme="light" data-mode="chat">
+            <div class="dsh-sim-bar" id="dsh-sim-bar">
+              <div class="dsh-sim-left">
+                <span class="traffic-lights" aria-hidden="true">
+                  <span class="tl tl-r"></span>
+                  <span class="tl tl-y"></span>
+                  <span class="tl tl-g"></span>
+                </span>
+                <span class="dsh-logo">deepseek</span>
+                <span class="dsh-logo-tag">HARNESS</span>
+              </div>
+
+              <div class="dsh-sim-center" id="dsh-sim-rail">
+                <div class="synapse-pill" id="sim-synapse" aria-label="dsh-synapse 模拟入口">
+                  <span class="grip-dots" aria-hidden="true">⋮⋮</span>
+                  <button type="button" class="syn-btn is-active" data-synapse-view="chat">对话</button>
+                  <button type="button" class="syn-btn" data-synapse-view="map">会话地图</button>
+                </div>
+
+                <div class="bl-entry-wrap" id="sim-bl-wrap" title="按住可左右拖拽，双击复位，右键切换样式">
+                  <!-- 极简单键模式 -->
+                  <button type="button" class="bl-entry bl-entry-minimal" id="sim-bl-minimal" aria-pressed="false">
+                    <span class="grip-dots" aria-hidden="true">⋮⋮</span>
+                    <svg class="bl-entry-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <circle cx="6.5" cy="5.5" r="2.2" stroke="currentColor" stroke-width="2"></circle>
+                      <circle cx="17.5" cy="7.5" r="2.2" stroke="currentColor" stroke-width="2"></circle>
+                      <circle cx="6.5" cy="18.5" r="2.2" stroke="currentColor" stroke-width="2"></circle>
+                      <path d="M6.5 7.7V16.3M17.5 9.7C17.5 14 11.2 13.6 6.5 16.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                    </svg>
+                    <span class="bl-minimal-label" id="sim-bl-minimal-label">打开枝镜</span>
+                    <span class="bl-kbd" id="sim-bl-kbd">⌥⇧B</span>
+                  </button>
+
+                  <!-- 内凹白键模式 -->
+                  <div class="bl-entry bl-entry-recessed" id="sim-bl-recessed" hidden>
+                    <span class="grip-dots" aria-hidden="true">⋮⋮</span>
+                    <button type="button" class="recessed-seg is-active" id="sim-recessed-chat" data-recessed="chat">对话</button>
+                    <button type="button" class="recessed-seg" id="sim-recessed-bl" data-recessed="workbench">
+                      <svg class="bl-entry-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <circle cx="6.5" cy="5.5" r="2.2" stroke="currentColor" stroke-width="2"></circle>
+                        <circle cx="17.5" cy="7.5" r="2.2" stroke="currentColor" stroke-width="2"></circle>
+                        <circle cx="6.5" cy="18.5" r="2.2" stroke="currentColor" stroke-width="2"></circle>
+                        <path d="M6.5 7.7V16.3M17.5 9.7C17.5 14 11.2 13.6 6.5 16.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                      </svg>
+                      <span>枝镜</span>
+                      <span class="branch-count" id="sim-branch-count">6</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="dsh-sim-right">
+                <span id="sim-ws-label">工作区：aurora-web</span>
+              </div>
+            </div>
+
+            <div class="dsh-sim-stage" id="dsh-sim-stage">
+              <div class="sim-pane sim-pane-chat" id="sim-pane-chat">
+                <div class="sim-chat-stream">
+                  <div class="sim-msg">
+                    <span class="sim-role">开发者</span>
+                    <p>帮我把 <code>feat/hero-redesign</code> 和主干的 <code>/Dashboard</code> 页面做一次并排对比。</p>
+                  </div>
+                  <div class="sim-msg sim-msg-reply">
+                    <span class="sim-role">DeepSeek Harness</span>
+                    <p>已在同源路径 <code>/branch-lens/?host=harness-page</code> 准备好工作台。点顶栏「打开枝镜」或直接输入 <code>/bl-compare main..feat/hero-redesign /Dashboard</code> 即可全窗口展开。</p>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sim-pane sim-pane-workbench" id="sim-pane-workbench" hidden>
+                <div class="sim-wb-bar">
+                  <span id="sim-wb-repo-status">已同步 Git 仓库：aurora-web（6 条本地分支）</span>
+                  <button type="button" class="text-action" id="sim-back-chat-btn">← 返回对话</button>
+                </div>
+                <img src="../images/branch-tree.png" alt="DSH 全窗口嵌入的枝镜工作台示意" width="2880" height="1800" loading="lazy">
+              </div>
+
+              <div class="sim-pane sim-pane-synapse" id="sim-pane-synapse" hidden>
+                <div class="sim-synapse-box">
+                  <p>当前已切换到 <strong>dsh-synapse 会话地图</strong>，枝镜全窗口已自动收起并保留原页面与缩放位置。</p>
+                  <p>点击顶栏枝镜入口即可自动收起会话地图并无缝切回枝镜工作台。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="dsh-sim-status">
+              <span id="sim-status-text">当前视图：DSH 对话 · 外观：极简单键 · 快捷键 Alt+Shift+B（macOS ⌥⇧B）</span>
+              <span id="sim-drag-hint">拖拽偏移 0px · 双击入口复位</span>
+            </div>
+          </div>
+
+          <div class="dsh-behavior-grid">
+            <div class="dsh-behavior-copy">
+              <h4>双样式与交互细节</h4>
+              <ul class="clean-list">
+                <li><strong>右键或设置页即时切换</strong>：在 DSH 顶栏入口直接右键，或在枝镜「设置 → 本机环境」点选「极简单键」或「内凹白键」，无需重启。</li>
+                <li><strong>与 dsh-synapse 自动避让</strong>：同时安装时两边自动留出间距，极简单键形态下不会出现两个重复的「对话」按钮；打开任一方时自动收起另一方。</li>
+                <li><strong>工作区自动跟仓</strong>：在 DSH 切换项目会话或工作区时，枝镜自动同步切到对应 Git 仓库；若新目录不是 Git 仓库，则保留上一次打开的仓库。</li>
+                <li><strong>自由拖拽与状态保持</strong>：按住入口可拖离遮挡区域，双击自动复位；回到对话再切回枝镜时，原页面、对比路由和画布缩放位置都会原样保留。</li>
+              </ul>
+            </div>
+            <figure class="media-figure">
+              <img src="../images/dsh-plugin-workbench.png" alt="DeepSeek Harness 顶栏双样式入口与枝镜本机环境设置实景截图" width="2880" height="1800" loading="lazy">
+              <figcaption>实机截图：DSH 顶栏与 dsh-synapse 并排展示，以及「设置 → 本机环境」中的双样式切换与 7 项体检。</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <!-- Lab B: 4 个聊天斜杠命令组装器 -->
+        <div class="lab-block" id="slash-builder">
+          <div class="lab-header">
+            <h3>聊天斜杠命令组装器</h3>
+            <p class="prose">在 DSH 聊天输入框里可直接用 4 个斜杠命令唤起枝镜指定视图。参数可留空，不填分支名时默认以主干为基准，优先对比未提交工作区，其次是当前检出分支。</p>
+          </div>
+
+          <div class="slash-grid">
+            <div class="slash-controls">
+              <div class="control-group">
+                <span class="control-label" id="slash-cmd-label">选择斜杠命令</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="slash-cmd-label" id="slash-cmd-group">
+                  <button type="button" class="seg-item" role="radio" aria-checked="true" data-cmd="/bl-open">/bl-open</button>
+                  <button type="button" class="seg-item" role="radio" aria-checked="false" data-cmd="/bl-compare">/bl-compare</button>
+                  <button type="button" class="seg-item" role="radio" aria-checked="false" data-cmd="/bl-diff">/bl-diff</button>
+                  <button type="button" class="seg-item" role="radio" aria-checked="false" data-cmd="/bl-chronicle">/bl-chronicle</button>
+                </div>
+              </div>
+
+              <div class="field-row">
+                <div class="field">
+                  <label for="slash-branches">分支对（可选，格式 base..target）</label>
+                  <input type="text" id="slash-branches" class="text-input" placeholder="例如 main..feature/orders" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="slash-route">页面路由（可选，以 / 开头）</label>
+                  <input type="text" id="slash-route" class="text-input" placeholder="例如 /orders" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+
+              <div class="field-row">
+                <div class="field">
+                  <label for="slash-preset">快速填充常用组合</label>
+                  <select id="slash-preset" class="select-input">
+                    <option value="">自定义输入</option>
+                    <option value="empty">留空参数（按默认分支规则打开）</option>
+                    <option value="orders">main..feature/orders 与 /orders</option>
+                    <option value="dashboard">main..feat/hero-redesign 与 /Dashboard</option>
+                    <option value="route-only">仅指定路由 /checkout</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="slash-output">
+              <div class="code-box">
+                <div class="code-box-head">
+                  <span class="code-box-title">DSH 聊天框输入</span>
+                  <button type="button" class="copy-btn" data-copy-target="slash-result-code">复制</button>
+                </div>
+                <pre><code id="slash-result-code">/bl-open</code></pre>
+              </div>
+              <p class="slash-explain" id="slash-explain"></p>
+              <p class="field-error" id="slash-error" hidden></p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 核心工作台四场景速览 -->
+        <div class="lab-block" id="workbench-tour">
+          <div class="lab-header">
+            <h3>核心工作台四场景速览</h3>
+            <p class="prose">无论从 DSH 顶栏、命令行浏览器还是桌面客户端打开，进入的都是同一套四视角评审工作台。</p>
+          </div>
+
+          <div class="segmented tour-tabs" role="tablist" aria-label="核心工作台场景切换" id="tour-tabs">
+            <button type="button" class="seg-item" role="tab" aria-selected="true" data-tour="tree">分支树</button>
+            <button type="button" class="seg-item" role="tab" aria-selected="false" data-tour="compare">实时对比</button>
+            <button type="button" class="seg-item" role="tab" aria-selected="false" data-tour="review">红框批注</button>
+            <button type="button" class="seg-item" role="tab" aria-selected="false" data-tour="chronicle">开发历程</button>
+          </div>
+
+          <div class="tour-stage" id="tour-stage">
+            <figure class="media-figure tour-media">
+              <img id="tour-img" src="../images/branch-tree.png" alt="枝镜分支树视图" width="2880" height="1800" loading="lazy">
+            </figure>
+            <div class="tour-detail">
+              <h4 id="tour-title">一眼看清本地所有分支与未提交工作区</h4>
+              <p class="prose" id="tour-summary"></p>
+              <ul class="clean-list" id="tour-points"></ul>
+              <p class="tour-cmd-line">对应 DSH 命令：<code id="tour-cmd">/bl-open</code></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: 可选 YAML 配置生成与 MCP / Vite 进阶接入 -->
+    <section class="sheet-section" id="config-mcp" aria-labelledby="config-mcp-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="config-mcp-title">配置生成与 AI 工具接入</h2>
+          <p class="prose">默认零配置即可使用。如需固定默认仓库、更换起始端口或把枝镜 MCP 工具接到 Codex / Claude Code / Cursor，可直接在这里生成配置。</p>
+        </div>
+
+        <!-- Part A: 可视化 cordis.patch.yml 配置生成器 -->
+        <div class="lab-block" id="yaml-builder">
+          <div class="lab-header">
+            <h3>可视化 <code>cordis.patch.yml</code> 配置生成器</h3>
+            <p class="prose">修改左侧任意字段，右侧实时生成符合 <code>packages/dsh-plugin/src/config.ts</code> 校验规则的 YAML 补丁片段。</p>
+          </div>
+
+          <div class="yaml-grid">
+            <form class="yaml-form" id="yaml-form" novalidate>
+              <div class="field-row">
+                <div class="field">
+                  <label for="cfg-port">起始端口 <code>port</code></label>
+                  <input type="number" id="cfg-port" class="text-input" min="1" max="65535" step="1" value="4950">
+                </div>
+                <div class="field">
+                  <label for="cfg-dataHome">数据目录 <code>dataHome</code></label>
+                  <input type="text" id="cfg-dataHome" class="text-input" placeholder="默认 ~/.branch-lens" spellcheck="false">
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="cfg-defaultRepo">默认打开仓库 <code>defaultRepo</code></label>
+                <input type="text" id="cfg-defaultRepo" class="text-input" placeholder="/Users/you/projects/aurora-web" spellcheck="false">
+              </div>
+
+              <div class="field">
+                <label for="cfg-dshUiOrigin">DSH 界面来源 <code>dshUiOrigin</code></label>
+                <input type="text" id="cfg-dshUiOrigin" class="text-input" value="http://127.0.0.1:3080" spellcheck="false">
+              </div>
+
+              <div class="field-row">
+                <div class="field">
+                  <label for="cfg-extraOrigins">额外本机来源 <code>extraOrigins</code>（每行一个）</label>
+                  <textarea id="cfg-extraOrigins" class="text-input text-area" rows="2" placeholder="http://localhost:4080" spellcheck="false"></textarea>
+                </div>
+                <div class="field">
+                  <label for="cfg-trustedHosts">反代白名单 <code>trustedHosts</code>（每行一个）</label>
+                  <textarea id="cfg-trustedHosts" class="text-input text-area" rows="2" placeholder="dsh.example.local:8443" spellcheck="false"></textarea>
+                </div>
+              </div>
+
+              <div class="yaml-toggles">
+                <div class="control-group">
+                  <span class="control-label" id="cfg-mcp-label">MCP 工具加载 <code>mcpToolLoading</code></span>
+                  <div class="segmented" role="radiogroup" aria-labelledby="cfg-mcp-label" id="cfg-mcp-group">
+                    <button type="button" class="seg-item" role="radio" aria-checked="true" data-mcp-loading="eager">eager（默认）</button>
+                    <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-loading="on-demand">on-demand</button>
+                  </div>
+                </div>
+
+                <div class="switch-row">
+                  <label class="switch-field" for="cfg-autoStart">
+                    <input type="checkbox" id="cfg-autoStart" checked>
+                    <span><code>autoStart</code> 自动拉起守护服务</span>
+                  </label>
+                  <label class="switch-field" for="cfg-panelCompact">
+                    <input type="checkbox" id="cfg-panelCompact" checked>
+                    <span><code>panelCompact</code> 侧栏紧凑布局</span>
+                  </label>
+                </div>
+              </div>
+
+              <p class="field-error" id="yaml-error" hidden></p>
+            </form>
+
+            <div class="yaml-output">
+              <div class="code-box">
+                <div class="code-box-head">
+                  <span class="code-box-title">cordis.patch.yml 片段</span>
+                  <div class="code-box-actions">
+                    <label class="inline-check" for="cfg-include-defaults">
+                      <input type="checkbox" id="cfg-include-defaults">
+                      <span>输出完整项</span>
+                    </label>
+                    <button type="button" class="text-action" id="yaml-reset-btn">恢复默认</button>
+                    <button type="button" class="copy-btn" data-copy-target="yaml-result-code">复制</button>
+                  </div>
+                </div>
+                <pre><code id="yaml-result-code"></code></pre>
+              </div>
+              <p class="code-note">零改动时无需手动添加 <code>config</code> 字段；仅修改部分项时默认只输出非默认字段，勾选「输出完整项」可查看全部 9 项。</p>
+            </div>
+          </div>
+
+          <div class="table-scroll param-table-wrap">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th scope="col">配置项</th>
+                  <th scope="col">默认值</th>
+                  <th scope="col">说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code>port</code></td><td><code>4950</code></td><td>首次启动服务时的起始端口（1 到 65535），被占用时自动顺延</td></tr>
+                <tr><td><code>dataHome</code></td><td><code>BRANCH_LENS_HOME</code> 或 <code>~/.branch-lens</code></td><td>服务探活、配置与 MCP 共享的本机数据目录</td></tr>
+                <tr><td><code>autoStart</code></td><td><code>true</code></td><td>未检测到运行中的枝镜服务时自动拉起后台守护进程</td></tr>
+                <tr><td><code>defaultRepo</code></td><td>未设置</td><td>启动时默认打开的 Git 仓库绝对路径</td></tr>
+                <tr><td><code>panelCompact</code></td><td><code>true</code></td><td>在 DSH 侧栏打开面板时默认启用紧凑布局</td></tr>
+                <tr><td><code>dshUiOrigin</code></td><td><code>http://127.0.0.1:3080</code></td><td>本机 DSH 界面地址，默认同时允许 <code>http://localhost:3080</code></td></tr>
+                <tr><td><code>extraOrigins</code></td><td><code>[]</code></td><td>额外允许嵌入的本机 HTTP 来源，仅限 <code>127.0.0.1</code> 或 <code>localhost</code>，每项单写一个来源</td></tr>
+                <tr><td><code>trustedHosts</code></td><td><code>[]</code></td><td>反向代理场景下的额外 Host 白名单</td></tr>
+                <tr><td><code>mcpToolLoading</code></td><td><code>eager</code></td><td>MCP 工具加载策略，可选 <code>eager</code> 或 <code>on-demand</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Part B: AI 编程工具 MCP 接入 -->
+        <div class="lab-block" id="mcp-setup">
+          <div class="lab-header">
+            <h3>把枝镜 MCP 接入 AI 编程工具</h3>
+            <p class="prose">接入 <code>branch-lens mcp</code> 后，AI 可以直接读取页面红框批注、自行截图做视觉核查，并在完成开发后把分支说明和开发历程写回工作台。DSH 插件和枝镜内部派发的 Codex 任务已自动挂载，无需重复配置。</p>
+          </div>
+
+          <div class="mcp-toolbar">
+            <div class="control-group">
+              <span class="control-label" id="mcp-tool-label">选择 AI 工具</span>
+              <div class="segmented" role="tablist" aria-labelledby="mcp-tool-label" id="mcp-tool-tabs">
+                <button type="button" class="seg-item" role="tab" aria-selected="true" data-mcp-tool="codex">Codex CLI</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-mcp-tool="claude">Claude Code</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-mcp-tool="cursor">Cursor</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span class="control-label" id="mcp-mode-label">执行方式</span>
+              <div class="segmented" role="radiogroup" aria-labelledby="mcp-mode-label" id="mcp-mode-toggle">
+                <button type="button" class="seg-item" role="radio" aria-checked="true" data-mcp-mode="local">本地源码构建路径（当前可用）</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 发布后）</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="mcp-panel">
+            <div class="code-box">
+              <div class="code-box-head">
+                <span class="code-box-title" id="mcp-code-title">Codex CLI 接入命令</span>
+                <button type="button" class="copy-btn" data-copy-target="mcp-code-output">复制</button>
+              </div>
+              <pre><code id="mcp-code-output"></code></pre>
+            </div>
+            <p class="code-note" id="mcp-code-note"></p>
+          </div>
+
+          <div class="table-scroll">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th scope="col">能力分组</th>
+                  <th scope="col">内置 9 个 MCP 工具</th>
+                  <th scope="col">用途</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>读取任务与批注</td>
+                  <td><code>list_tasks</code> · <code>get_task</code> · <code>get_annotation</code></td>
+                  <td>读取工作台派发任务、红框坐标编号与人工修改意见</td>
+                </tr>
+                <tr>
+                  <td>视觉自查</td>
+                  <td><code>capture_preview</code> · <code>compare_visual</code></td>
+                  <td>触发预览路由截屏并对比视觉差异，验证改动未误伤页面</td>
+                </tr>
+                <tr>
+                  <td>进度与交付</td>
+                  <td><code>report_progress</code> · <code>complete_task</code></td>
+                  <td>向工作台实时上报执行阶段并在验收前标记完成</td>
+                </tr>
+                <tr>
+                  <td>分支与历程沉淀</td>
+                  <td><code>submit_branch_report</code> · <code>submit_project_chronicle</code></td>
+                  <td>由原开发 Agent 写入一手分支改动说明与里程碑历程</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- AGENTS.md 约定与可选 Vite 源码定位插件 -->
+          <div class="extras-grid">
+            <div class="extra-col">
+              <h4>在 <code>AGENTS.md</code> 约定一手交接说明</h4>
+              <p class="prose">在业务仓库的 <code>AGENTS.md</code> 里写上这条约定，让负责改代码的 Agent 收工时直接留下一手说明，减少事后对着 Diff 猜意图：</p>
+              <blockquote class="doc-quote">完成功能或修复后，用简体中文记录本次目标、主要改动、验证结果和未决问题，并对应到当前分支与提交；里程碑完成时可同步提交项目开发历程。</blockquote>
+              <div class="code-box">
+                <div class="code-box-head">
+                  <span class="code-box-title">命令行直接提交报告与历程</span>
+                  <button type="button" class="copy-btn" data-copy-target="agents-cli-code">复制</button>
+                </div>
+                <pre><code id="agents-cli-code">branch-lens report submit --file ./branch-report.md --ref feature/review
+branch-lens chronicle submit --file ./chronicle.md --format md</code></pre>
+              </div>
+            </div>
+
+            <div class="extra-col">
+              <h4>可选：Vite 源码定位插件（<code>branch-lens/vite</code>）</h4>
+              <p class="prose">安装 <code>npm i -D branch-lens typescript</code> 并挂载到 <code>vite.config.ts</code> 后，在实时对比页点选任意 UI 元素会自动附带精确的 <code>.tsx / .jsx</code> 路径与行列号。</p>
+              <div class="code-box">
+                <div class="code-box-head">
+                  <span class="code-box-title">vite.config.ts</span>
+                  <button type="button" class="copy-btn" data-copy-target="vite-plugin-code">复制</button>
+                </div>
+                <pre><code id="vite-plugin-code">import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import branchLensSourcePlugin from 'branch-lens/vite';
+
+export default defineConfig({
+  plugins: [branchLensSourcePlugin(), react()],
+});</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: 常见排障与卸载指南 -->
+    <section class="sheet-section" id="faq" aria-labelledby="faq-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="faq-title">常见排障与卸载说明</h2>
+          <p class="prose">覆盖本地构建安装、端口冲突、浏览器路径、macOS 安全拦截与卸载行为等高频问题。</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时报 npm 404（找不到 <code>branch-lens@^0.3.0</code>）怎么办？</span></summary>
+            <div class="faq-body">
+              <p class="prose">当前 <code>branch-lens</code> 与 <code>branch-lens-dsh</code> 尚未发布到公共 npm registry，而 <code>branch-lens-dsh</code> 依赖 <code>branch-lens@^0.3.0</code>。如果直接执行 <code>dsh plugin add branch-lens-dsh</code> 或只装插件单包，包管理器会向公网请求 <code>branch-lens</code> 导致 404。</p>
+              <p class="prose">解决方法是回到页面顶部的「GitHub 源码构建（当前推荐）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.3.0.tgz</code> 和 <code>branch-lens-dsh-0.3.0.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary><span class="faq-q">默认端口 <code>4950</code> 被占用会启动失败吗？多仓库同时用怎么办？</span></summary>
+            <div class="faq-body">
+              <p class="prose">不会失败。如果 <code>4950</code> 端口已被其他程序占用，枝镜会自动向后顺延寻找可用端口；你也可以通过环境变量 <code>BRANCH_LENS_PORT</code> 或 DSH 配置项 <code>port</code> 指定新的起始端口。</p>
+              <p class="prose">如果后台已经运行着枝镜实例，在另一个仓库执行 <code>branch-lens /path/to/other-repo</code>（或在 DSH 切换工作区）时，会直接复用现有单实例服务并平滑切换仓库，不会重复起服务占端口。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary><span class="faq-q">电脑上没有 Chrome，或 Chrome 装在自定义路径怎么处理？</span></summary>
+            <div class="faq-body">
+              <p class="prose">没有 Chrome 仍可使用分支树、代码 Diff、AI 解读、开发历程画布和左右实时预览。只有自动后台截图、响应式矩阵批量截屏和红框像素比对需要本机 Chrome、Edge、Brave 或 Chromium。</p>
+              <p class="prose">如果浏览器装在非默认位置，在启动前设置环境变量 <code>BRANCH_LENS_CHROME_PATH</code> 指向可执行文件绝对路径，或在枝镜「设置 → 本机环境」里重新检测即可。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary><span class="faq-q">macOS 打开 Electron 桌面端提示「未验证开发者」拦截怎么放行？</span></summary>
+            <div class="faq-body">
+              <p class="prose">本地通过 <code>npm run dist:desktop</code> 打包或 GitHub Releases 提供的未签名测试包会触发 macOS Gatekeeper 拦截。请先将 <code>BranchLens.app</code> 拖入「应用程序」文件夹并尝试双击打开一次，随后打开「系统设置 → 隐私与安全性」，在底部找到对应的枝镜拦截记录，点击「仍要打开」并按系统提示确认放行。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary><span class="faq-q">重启 DeepSeek Harness 后顶栏没看到枝镜入口，怎么排查？</span></summary>
+            <div class="faq-body">
+              <p class="prose">按顺序核查三处：第一，确认打开的是同一配置档（桌面版读 <code>~/.dsh/profiles/desktop/package.json</code>，网页版读 <code>~/.dsh/profiles/web/package.json</code>）；第二，检查该文件里 <code>dependencies</code> 同时包含 <code>branch-lens</code> 与 <code>branch-lens-dsh</code>，且 <code>dsh.profile.bundles</code> 数组中已加入 <code>"branch-lens-dsh"</code>，并在该目录执行过 <code>pnpm install</code>；第三，在终端运行 <code>branch-lens doctor</code>（源码目录为 <code>node dist/cli.js doctor</code>）确认 Node.js 20+ 与 Git 均正常就绪。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary><span class="faq-q">我的代码、截图和 API Key 会写进仓库或传到云端吗？</span></summary>
+            <div class="faq-body">
+              <p class="prose">不会。枝镜主服务严格只绑定 <code>127.0.0.1</code>，全部配置、API Key、快照缓存和任务记录都保存在本机 <code>~/.branch-lens</code>（或自定义 <code>BRANCH_LENS_HOME</code>），仅当前系统用户可读，绝不向业务仓库写入私密文件。DSH 全窗口工作台通过同源路径 <code>/branch-lens/?host=harness-page</code> 代理转发，自动拦截路径穿越和未鉴权 MCP 请求。只有你主动触发 AI 解读或派发 Codex 任务时，相关改动片段才会发送给你自己配置的模型接口。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary><span class="faq-q">怎么卸载 DSH 插件？卸载时会强杀后台正在跑的枝镜任务吗？</span></summary>
+            <div class="faq-body">
+              <p class="prose">不会强杀后台任务。卸载 DSH 插件只会撤销 DeepSeek Harness 里的顶栏入口、斜杠命令与代理注册，后台正在执行的枝镜服务与任务会继续平稳运行。</p>
+              <p class="prose">如需移除插件：在对应的 <code>~/.dsh/profiles/desktop/package.json</code>（或 <code>web/package.json</code>）中移除 <code>dsh.profile.bundles</code> 里的 <code>"branch-lens-dsh"</code> 以及 <code>dependencies</code> / <code>overrides</code> 中的相关条目，再运行 <code>pnpm install</code> 并重启 DSH（使用 <code>dsh</code> CLI 安装时可执行 <code>dsh plugin --profile web remove branch-lens-dsh</code>）。如需彻底清理本机缓存，再手动删除 <code>~/.branch-lens</code> 即可。</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>枝镜 BranchLens v0.3.0 · MIT License · 本指引严格对齐仓库源码与文档</p>
+      <p class="footer-links">
+        <a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/AlgernonStephen/branch-lens/releases" target="_blank" rel="noopener noreferrer">Releases 下载</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://github.com/liangmianya/dsh-synapse" target="_blank" rel="noopener noreferrer">致谢 dsh-synapse (MIT)</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
