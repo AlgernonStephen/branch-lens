@@ -13,6 +13,8 @@ const DEV_UI_ORIGINS: readonly string[] = [
 
 const EXTRA_ORIGIN_PATTERN = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/;
 
+export type ParentOriginsSource = readonly string[] | (() => readonly string[]);
+
 export function resolveDevMode(
     entryPath: string,
     env: Record<string, string | undefined> = process.env
@@ -1087,12 +1089,12 @@ function forward(req: http.IncomingMessage, port: number, headers: http.Outgoing
     });
 }
 
-export function createProxyHandler(upstreamPort: number, sessionCtx?: ProxySessionContext, allowedParentOrigins: readonly string[] = []) {
-    const bridgeScript = buildBridgeScript(allowedParentOrigins);
+export function createProxyHandler(upstreamPort: number, sessionCtx?: ProxySessionContext, allowedParentOrigins: ParentOriginsSource = []) {
     return async (req: http.IncomingMessage, res: http.ServerResponse) => {
         if (req.url === '/__branch_lens_bridge.js') {
+            const origins = typeof allowedParentOrigins === 'function' ? allowedParentOrigins() : allowedParentOrigins;
             res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' });
-            res.end(bridgeScript);
+            res.end(buildBridgeScript(origins));
             return;
         }
 
@@ -1178,7 +1180,7 @@ export async function createProxy(
     upstreamPort: number,
     port = 0,
     sessionCtx?: ProxySessionContext,
-    allowedParentOrigins: readonly string[] = [],
+    allowedParentOrigins: ParentOriginsSource = [],
     options: CreateProxyOptions = {}
 ) {
     const handle = createProxyHandler(upstreamPort, sessionCtx, allowedParentOrigins);

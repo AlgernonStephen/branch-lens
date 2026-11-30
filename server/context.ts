@@ -4,7 +4,7 @@ import { ConfigStore, dataHome } from './store/configStore.js';
 import { drainChronicleJobs } from './store/chronicleStore.js';
 import { git, inspectRepo, mapLimit, repoHash, resolveRefToSha, snapshotFolder } from './git/tree.js';
 import { InstancePool } from './runner/pool.js';
-import { buildAllowedParentOrigins } from './runner/proxy.js';
+import { buildAllowedParentOrigins, parseExtraParentOrigins } from './runner/proxy.js';
 import { RepoSessionStore } from './runner/sessionStore.js';
 import { analyzeBranchEvolution, branchAnalysisSettings, loadCachedBranchAnalyses, localNodeAnalysis } from './ai/branchAnalysis.js';
 import { resolveBranchReport } from './store/branchReportStore.js';
@@ -96,7 +96,8 @@ export interface AppContextOptions {
 
 export interface AppContext {
     serverPort: number;
-    allowedParentOrigins: readonly string[];
+    readonly allowedParentOrigins: readonly string[];
+    registerParentOrigin(origin: string): { origin: string; added: boolean };
     host: BranchLensHost;
     startedAt: string;
     cwd: string;
@@ -161,15 +162,28 @@ export function createAppContext(options: AppContextOptions): AppContext {
     const extraOrigins = Array.isArray(options.extraOrigins)
         ? [process.env.BRANCH_LENS_EXTRA_ORIGINS, ...options.extraOrigins].filter(origin => origin !== undefined && origin !== '').join(',')
         : options.extraOrigins;
-    const allowedParentOrigins = buildAllowedParentOrigins(serverPort, {
+    const allowedParentOrigins = [...buildAllowedParentOrigins(serverPort, {
         devMode: options.devMode,
         extraOrigins
-    });
+    })];
+    function registerParentOrigin(origin: string) {
+        const invalidOrigin = () => new HttpError(400, '参数 origin 必须为单个本机 HTTP 来源（127.0.0.1 或 localhost，端口 1–65535）');
+        let parsed: string[];
+        try {
+            parsed = parseExtraParentOrigins(origin);
+        } catch {
+            throw invalidOrigin();
+        }
+        if (parsed.length !== 1 || parsed[0] !== origin) throw invalidOrigin();
+        const added = !allowedParentOrigins.includes(origin);
+        if (added) allowedParentOrigins.push(origin);
+        return { origin, added };
+    }
     const store = new ConfigStore();
     const sessionStore = new RepoSessionStore();
     const pool = new InstancePool(
         sessionStore,
-        allowedParentOrigins,
+        () => allowedParentOrigins,
         options.poolTerminateOptions,
         options.poolAllocatePortFn,
         async hash => Object.entries((await store.read()).repoConfigs).find(([root]) => repoHash(root) === hash)?.[1]
@@ -531,6 +545,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
     return {
         serverPort,
         allowedParentOrigins,
+        registerParentOrigin,
         host: options.host ?? 'browser',
         startedAt: options.startedAt ?? new Date().toISOString(),
         cwd: options.cwd ?? process.cwd(),

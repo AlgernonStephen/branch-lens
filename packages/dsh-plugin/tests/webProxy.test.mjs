@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import http, { createServer, request } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -11,9 +11,10 @@ import { text } from 'node:stream/consumers';
 import { test } from 'node:test';
 import { tsImport } from 'tsx/esm/api';
 
-const { APP_VERSION } = await tsImport('../../../server/version.ts', import.meta.url);
+const { API_LEVEL, APP_VERSION } = await tsImport('../../../server/version.ts', import.meta.url);
 const { isTrustedHostHeader, registerWebProxy } = await tsImport('../src/webProxy.ts', import.meta.url);
-const { getLocalDshOrigin } = await tsImport('../src/config.ts', import.meta.url);
+const { Config, getLocalDshOrigin, resolveConfig } = await tsImport('../src/config.ts', import.meta.url);
+const { createRuntime } = await tsImport('../src/runtime.ts', import.meta.url);
 const hostPort = 3080;
 const host = `127.0.0.1:${hostPort}`;
 const health = { port: 4950, activeRepoPath: null, version: APP_VERSION };
@@ -51,9 +52,10 @@ test('仅将已绑定的合法本机 HTTP 来源加入嵌入来源', () => {
     }
 });
 
-function mountRoutes(port, runtime, trustedHosts = []) {
+function mountRoutes(port, runtime, trustedHosts = [], options = {}) {
     const routes = [];
     const webServer = {
+        ...options,
         get port() { return port(); },
         register(route) {
             routes.push(route);
@@ -106,8 +108,112 @@ test('代理入口保留查询，校验 Host，并在连接守护进程前拒绝
     }
     assert.equal((await dispatchMock(dispatch, '/branch-lens/path/../api/mcp/tasks')).code, 403);
     assert.equal((await dispatchMock(dispatch, '/branch-lens/../api/mcp/tasks')).code, 404);
+    for (const url of ['/branch-lens/api/dsh/register-origin', '/branch-lens/api/dsh/%72egister-origin']) {
+        const { code, body } = await dispatchMock(handler, url, { method: 'POST' });
+        assert.deepEqual([code, body], [403, { error: 'DSH 来源登记仅允许插件直连枝镜' }]);
+    }
     dispose.forEach(remove => remove());
     assert.equal(routes.length, 0);
+});
+
+async function reuseRuntime(t, getExtraOrigin, respond = () => new Response(null, { status: 204 })) {
+    const dataHome = await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-register-'));
+    t.after(() => rm(dataHome, { recursive: true, force: true }));
+    const info = { ...health, startedAt: new Date().toISOString(), apiLevel: API_LEVEL };
+    const ready = { ...info, ok: true, dataHome };
+    const setPid = async pid => {
+        await writeFile(path.join(dataHome, 'runtime.json'), JSON.stringify({ ...info, pid, token: 'fixture' }));
+        ready.pid = pid;
+    };
+    await setPid(process.pid);
+    const upstream = `http://127.0.0.1:${info.port}`;
+    const registrations = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        if (url === upstream + '/api/health') return Response.json(ready);
+        registrations.push({ url, options, pid: ready.pid });
+        return respond();
+    });
+    const runtime = createRuntime(resolveConfig(Config({ dataHome, autoStart: false })), getExtraOrigin);
+    const origins = () => registrations.map(({ options }) => JSON.parse(options.body).origin);
+    return { runtime, setPid, registrations, origins, upstream };
+}
+
+test('复用健康 4950 后自动报备，并发及后续请求去重，PID 更换后重新报备', async t => {
+    const origin = 'http://127.0.0.1:57560';
+    const alias = 'http://localhost:57560';
+    let bothConnected;
+    const connecting = new Promise(resolve => { bothConnected = resolve; });
+    let getOriginCalls = 0;
+    let finish;
+    const response = new Promise(resolve => { finish = resolve; });
+    const { runtime, registrations, origins, setPid, upstream } = await reuseRuntime(t, () => {
+        if (++getOriginCalls === 2) bothConnected();
+        return origin;
+    }, () => response.then(() => new Response(null, { status: 204 })));
+    const invalid = ['https://localhost:57560', `${origin},${alias}`, 'http://localhost:057560', 'http://evil.local:57560'];
+    const connections = Promise.all([runtime.connect(false, alias, ...invalid), runtime.connect(false, alias, origin)]);
+    await connecting;
+    finish();
+    assert.deepEqual((await connections).map(h => h.pid), [process.pid, process.pid]);
+    await runtime.connect(false, alias);
+    assert.deepEqual(origins(), [origin, alias]);
+    for (const { url, options } of registrations) {
+        assert.equal(url, upstream + '/api/dsh/register-origin');
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(options.headers, { 'Content-Type': 'application/json' });
+        assert.equal(options.redirect, 'error');
+        assert.ok(options.signal instanceof AbortSignal);
+    }
+    await setPid(process.ppid);
+    assert.equal((await runtime.connect(false, alias)).pid, process.ppid);
+    assert.deepEqual(origins(), [origin, alias, origin, alias]);
+});
+
+test('DSH 缺少 getOrigin 时使用已校验的本机 Host，远程 Host 和非 HTTP 来源不报备', async t => {
+    const remote = 'workbench.example:8443';
+    const { runtime, origins } = await reuseRuntime(t, () => undefined);
+    const { dispatch } = mountRoutes(() => hostPort, runtime, [remote]);
+    const status = '/branch-lens/dsh/status';
+    for (const host of [remote, `[::1]:${hostPort}`]) {
+        assert.equal((await dispatchMock(dispatch, status, { headers: { host } })).code, 200);
+    }
+    const secure = mountRoutes(() => hostPort, runtime, [], { protocol: 'https:' });
+    assert.equal((await dispatchMock(secure.dispatch, status)).code, 200);
+    assert.deepEqual(origins(), []);
+    assert.equal((await dispatchMock(dispatch, status, { headers: { host: 'localhost:65536' } })).code, 403);
+    assert.equal((await dispatchMock(dispatch, status, { headers: { host: `LOCALHOST:${hostPort}` } })).code, 200);
+    assert.deepEqual(origins(), [`http://localhost:${hostPort}`]);
+    assert.equal((await dispatchMock(dispatch, status)).code, 200);
+    assert.deepEqual(origins(), [`http://localhost:${hostPort}`, `http://${host}`]);
+});
+
+test('来源登记 404 不阻断代理，同一 PID 拒绝一次后跳过其他来源', async t => {
+    const origin = 'http://127.0.0.1:3080';
+    const { runtime, setPid, origins } = await reuseRuntime(t, () => origin, () => new Response(null, { status: 404 }));
+    const { dispatch } = mountRoutes(() => hostPort, runtime);
+    const status = '/branch-lens/dsh/status';
+    const alias = { headers: { host: `localhost:${hostPort}` } };
+    const responses = await Promise.all([dispatchMock(dispatch, status, alias), dispatchMock(dispatch, status)]);
+    assert.deepEqual(responses.map(({ code }) => code), [200, 200]);
+    assert.equal((await dispatchMock(dispatch, status, alias)).body.port, 4950);
+    assert.deepEqual(origins(), [origin]);
+    await setPid(process.ppid);
+    assert.equal((await dispatchMock(dispatch, status, alias)).code, 200);
+    assert.deepEqual(origins(), [origin, origin]);
+});
+
+test('来源登记临时 HTTP 失败和网络异常不阻断连接，下次连接重试', async t => {
+    const origin = 'http://localhost:57560';
+    let attempts = 0;
+    const { runtime, origins } = await reuseRuntime(t, () => origin, () => {
+        switch (++attempts) {
+            case 1: return new Response(null, { status: 503 });
+            case 2: throw new TypeError('连接中断');
+            default: return new Response(null, { status: 204 });
+        }
+    });
+    for (let i = 0; i < 4; i++) assert.equal((await runtime.connect()).port, 4950);
+    assert.deepEqual(origins(), [origin, origin, origin]);
 });
 
 async function workspaces(t) {

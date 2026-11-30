@@ -15,6 +15,7 @@ import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, Cre
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'ALL', path: '/api/*' },
     { method: 'GET', path: '/api/health' },
+    { method: 'POST', path: '/api/dsh/register-origin' },
     { method: 'GET', path: '/api/doctor' },
     { method: 'GET', path: '/api/config' },
     { method: 'PUT', path: '/api/config' },
@@ -203,6 +204,58 @@ test('HTML 与 SPA 回退响应只允许明确配置的本机来源嵌入', asyn
     for (const origin of ['https://example.com', 'http://localhost:3080; *', 'http://127.0.0.1:65536']) {
         assert.throws(() => createApp({ ...options, extraOrigins: [origin] }), /BRANCH_LENS_EXTRA_ORIGINS.*非法/);
     }
+});
+
+test('DSH 来源登记仅接受单个本机 HTTP 来源，并立即更新写保护与 HTML 嵌入策略', async t => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-dsh-origin-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    testEnv(t, 'BRANCH_LENS_HOME', path.join(root, 'home'));
+    await writeFile(path.join(root, 'index.html'), '<!doctype html>');
+    const { app, pool, taskRunner } = createApp({ serverPort: 4950, webRootDir: root, extraOrigins: '' });
+    await taskRunner.ensureRecovered();
+    const origin = 'http://127.0.0.1:57560';
+    const alias = 'http://localhost:57560';
+    const csp = 'content-security-policy';
+    const initialPolicy = (await app.request('/')).headers.get(csp);
+    assert.equal(initialPolicy, "frame-ancestors 'self' http://127.0.0.1:4950 http://localhost:4950");
+    const endpoint = '/api/dsh/register-origin';
+    const register = (value: unknown, headers?: Record<string, string>) => app.request(endpoint, {
+        method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ origin: value })
+    });
+    const write = (origin: string, site = 'same-site') => app.request('/api/config', {
+        method: 'PUT', headers: { 'content-type': 'application/json', origin, 'sec-fetch-site': site }, body: '{}'
+    });
+
+    assert.equal((await write(origin)).status, 403);
+    for (const invalid of [undefined, null, 4950, [origin], '', ` ${origin}`, `${origin}\n`, `${origin}/`, `${origin}?a=1`,
+        `${origin}#a`, `${origin},${alias}`, `,${origin}`, `${origin},`, 'http://example.com:57560',
+        'https://127.0.0.1:57560', 'http://[::1]:57560', 'http://localhost', 'http://localhost:0',
+        'http://localhost:65536', 'http://localhost:057560']) {
+        assert.equal((await register(invalid)).status, 400, JSON.stringify(invalid));
+    }
+    assert.equal((await register(origin, { origin: 'http://example.com:57560' })).status, 403);
+    assert.equal((await register(origin, { origin })).status, 403);
+    assert.equal((await register(origin, { 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.equal((await register(origin, {
+        origin: 'http://localhost:4950', 'sec-fetch-site': 'cross-site'
+    })).status, 403);
+    assert.equal((await register(origin, { 'content-type': 'text/plain' })).status, 415);
+    assert.equal((await app.request(endpoint, { method: 'POST' })).status, 415);
+    assert.equal((await app.request('/')).headers.get(csp), initialPolicy);
+
+    for (const value of [origin, alias]) {
+        for (const added of [true, false]) {
+            const response = await register(value);
+            assert.equal(response.status, 200);
+            assert.deepEqual(await response.json(), { ok: true, origin: value, added });
+        }
+    }
+    assert.deepEqual(pool.getAllowedParentOrigins().slice(-2), [origin, alias]);
+    assert.equal((await write(origin)).status, 200);
+    assert.equal((await write(alias, 'cross-site')).status, 200);
+    assert.equal((await app.request('/')).headers.get(csp), `${initialPolicy} ${origin} ${alias}`);
+    assert.equal((await register('http://localhost:80')).status, 200);
+    assert.equal((await write('http://localhost')).status, 200);
 });
 
 test('项目历程 HTTP 支持提交、缓存刷新、删除及事件广播', async t => {

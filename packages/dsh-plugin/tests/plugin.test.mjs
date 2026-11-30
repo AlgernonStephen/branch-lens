@@ -164,6 +164,7 @@ test('真实 Cordis 复用已运行服务时使用浏览器模式并按动作读
     const home = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-reuse-')));
     const ctx = new Context();
     const registries = mockRegistries(ctx);
+    mockWebServer(ctx);
     const port = 4950;
     const pid = process.pid;
     const startedAt = new Date().toISOString();
@@ -174,10 +175,15 @@ test('真实 Cordis 复用已运行服务时使用浏览器模式并按动作读
         { ref: 'main', isBase: true },
         { ref: 'feature/new', isCurrent: true }
     ];
-    t.mock.method(globalThis, 'fetch', async url => {
+    const registeredOrigins = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
         assert.equal(new URL(url).origin, origin);
         if (url === origin + '/api/health') {
             return Response.json({ ...common, ok: true, apiLevel: API_LEVEL, activeRepoPath: home });
+        }
+        if (url === origin + '/api/dsh/register-origin') {
+            registeredOrigins.push(JSON.parse(options.body).origin);
+            return Response.json({ ok: true, added: true });
         }
         assert.equal(url, origin + '/api/repo/tree?refresh=1');
         return Response.json({ repoPath: home, baseBranch: 'main', currentBranch: 'feature/new', branches });
@@ -186,6 +192,7 @@ test('真实 Cordis 复用已运行服务时使用浏览器模式并按动作读
         await writeFile(path.join(home, 'runtime.json'), JSON.stringify({ ...common, token: 'test-token' }));
         await ctx.plugin(plugin, { dataHome: home, defaultRepo: home, panelCompact: false });
         await waitFor(() => registries.commands.size === 4 && registries.tools.size === 1, '面板动作未注册');
+        assert.deepEqual(registeredOrigins, ['http://127.0.0.1:45891']);
         const tool = registries.tools.get('branch_lens_panel');
         const exec = { signal: new AbortController().signal };
         const { url } = await tool.execute({ action: 'compare', route: '/docs?a=1&surface=code' }, exec);
@@ -201,6 +208,7 @@ test('真实 Cordis 复用已运行服务时使用浏览器模式并按动作读
         const invalid = await invoke(registries.commands.get('bl-compare'), 'main..missing');
         assert.equal(invalid.kind, 'error');
         assert.match(invalid.text, /没有分支/);
+        assert.deepEqual(registeredOrigins, ['http://127.0.0.1:45891']);
     } finally {
         await ctx.fiber.dispose();
         await rm(home, { recursive: true, force: true });

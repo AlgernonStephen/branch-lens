@@ -37,6 +37,7 @@ interface Tools { register(definition: PanelTool): Disposer }
 
 export async function apply(ctx: HostContext, config: Config) {
     const settings = resolveConfig(config);
+    // 每次连接读取 DSH 已绑定的来源，Web 代理另传入请求实际使用的 Host。
     const runtime = createRuntime(settings, () => getLocalDshOrigin(ctx.get('webServer') as WebServer | undefined));
     ctx.inject(['webServer'], owner => {
         const webServer = owner.get('webServer') as WebServer;

@@ -29,7 +29,7 @@ export function createApp(options: AppContextOptions) {
         return c.json({ error: e.message || '服务器发生错误' }, 400);
     });
 
-    registerWriteProtection(app, ctx.allowedParentOrigins);
+    registerWriteProtection(app, () => ctx.allowedParentOrigins);
     registerHealth(app, ctx);
     registerDoctor(app, ctx);
     registerConfig(app, ctx);

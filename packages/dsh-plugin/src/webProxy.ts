@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import path from 'node:path';
 import type { HealthResponse, RepoTreeResponse } from 'branch-lens/launcher';
 import type { DshActiveContext } from './client/switchLayout.js';
+import type { createRuntime } from './runtime.js';
 
 interface WebRoute {
     kind: 'exact' | 'prefix';
@@ -54,15 +55,18 @@ export function isTrustedHostHeader(
     });
 }
 
-function forbiddenPath(pathname: string): boolean {
+function proxyPathError(pathname: string): string | undefined {
     // 检查原始路径的每层百分号编码，转发时仍保留原始编码及查询参数。
     for (;;) {
         const segments = pathname.replaceAll('\\', '/').split('/').filter(segment => segment && segment !== '.');
         if (segments.includes('..') || (segments[0]?.toLowerCase() === 'api' && segments[1]?.toLowerCase() === 'mcp')) {
-            return true;
+            return blocked;
+        }
+        if (segments.join('/') === 'api/dsh/register-origin') {
+            return 'DSH 来源登记仅允许插件直连枝镜';
         }
         const decoded = pathname.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-        if (decoded === pathname) return false;
+        if (decoded === pathname) return;
         pathname = decoded;
     }
 }
@@ -220,10 +224,11 @@ function proxy(req: IncomingMessage, res: ServerResponse, port: number, target: 
 }
 
 export function* registerWebProxy(
-    webServer: WebServer, runtime: { connect(): Promise<HealthResponse> }, trustedHosts: readonly string[]
+    webServer: WebServer, runtime: Pick<ReturnType<typeof createRuntime>, 'connect'>, trustedHosts: readonly string[]
 ) {
     const handler: WebRoute['handler'] = async (req, res) => {
-        if (!isTrustedHostHeader(req.headers.host, webServer.port, trustedHosts)) {
+        const host = req.headers.host;
+        if (!isTrustedHostHeader(host, webServer.port, trustedHosts)) {
             json(res, 403, { error: '不被信任的 Host' });
             return;
         }
@@ -237,8 +242,9 @@ export function* registerWebProxy(
             return;
         }
         const rest = pathname.slice(mount.length);
-        if (!pathname.startsWith(mount + '/') || forbiddenPath(rest)) {
-            json(res, 403, { error: blocked });
+        const pathError = pathname.startsWith(mount + '/') ? proxyPathError(rest) : blocked;
+        if (pathError) {
+            json(res, 403, { error: pathError });
             return;
         }
         const status = rest === '/dsh/status';
@@ -249,7 +255,8 @@ export function* registerWebProxy(
             return;
         }
         const write = req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
-        if (write && !sameOrigin(req.headers, webServer.protocol ?? 'http:')) {
+        const protocol = webServer.protocol ?? 'http:';
+        if (write && !sameOrigin(req.headers, protocol)) {
             json(res, 403, { error: sync ? '工作区同步仅允许同源请求' : '禁止跨站请求访问枝镜接口' });
             return;
         }
@@ -260,7 +267,7 @@ export function* registerWebProxy(
         }
         let health: HealthResponse;
         try {
-            health = await runtime.connect();
+            health = await runtime.connect(false, `${protocol}//${host!.toLowerCase()}`);
         } catch (error) {
             json(res, 503, { ok: false, error: `枝镜服务暂不可用：${(error as Error).message}` });
             return;

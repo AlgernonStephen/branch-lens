@@ -17,12 +17,21 @@ export const Config = Schema.object({
 
 export type Config = ReturnType<typeof Config>;
 
+export function parseLocalDshOrigin(origin: unknown): string | undefined {
+    if (typeof origin !== 'string') return;
+    try {
+        const parsed = parseExtraParentOrigins(origin);
+        if (parsed.length === 1 && parsed[0] === origin) return origin;
+    } catch {
+        // 忽略枝镜预览不支持的来源。
+    }
+}
+
 export function getLocalDshOrigin(webServer?: { getOrigin?(): string }) {
     try {
-        const origin = webServer?.getOrigin?.();
-        if (origin && parseExtraParentOrigins(origin)[0] === origin) return origin;
+        return parseLocalDshOrigin(webServer?.getOrigin?.());
     } catch {
-        // 跳过尚未绑定的动态端口以及枝镜预览不支持的 DSH 来源。
+        // DSH 尚未绑定动态端口时，getOrigin 会抛出异常。
     }
 }
 

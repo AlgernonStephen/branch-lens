@@ -174,7 +174,7 @@ test('真实 proxy 注入链路：交替以不同主页面 origin 启动后，HT
         // 1. 生产模式（2 个 origin）走真实 proxy 注入链路 + 交替主页面 Origin 请求
         const { app, pool, store } = createApp({ serverPort: 4955, devMode: false });
         await store.select(fakeRepo);
-        prodProxy = await createProxy(upstreamPort, 0, undefined, pool.getAllowedParentOrigins());
+        prodProxy = await createProxy(upstreamPort, 0, undefined, () => pool.getAllowedParentOrigins());
         const proxyBase = `http://127.0.0.1:${prodProxy.port}`;
 
         pool.start = async (_repo, ref): Promise<PreviewInstance> => ({
@@ -231,6 +231,13 @@ test('真实 proxy 注入链路：交替以不同主页面 origin 启动后，HT
         assert.match(script1, /window\.parent\.postMessage\(msg, origin\)/);
         assert.match(script1, /ev\.source !== window\.parent \|\| !PARENT_ORIGINS\.includes\(ev\.origin\)/);
         assert.doesNotMatch(script1, /postMessage\([^)]*['"]\*['"]\s*\)/);
+
+        const origin = 'http://127.0.0.1:57560';
+        const registration = await app.request('/api/dsh/register-origin', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origin })
+        });
+        assert.equal(registration.status, 200);
+        assert.deepEqual(extractInjectedOrigins(await fetchInjectedBridge(proxyBase)), [...extractInjectedOrigins(script1), origin]);
 
         // 2. 开发模式（4 个 origin）走真实 proxy 注入链路
         const { pool: devPool } = createApp({ serverPort: 4955, devMode: true });
@@ -542,6 +549,27 @@ async function proxyRequest(handle: ReturnType<typeof createProxyHandler>, url: 
     await handle(req as http.IncomingMessage, res as unknown as http.ServerResponse);
     return { status, headers: received, body: await body };
 }
+
+test('已创建的预览代理在下一次桥接脚本请求中读取新登记的 DSH 来源', async t => {
+    await testHome(t);
+    const { app, pool, taskRunner } = createApp({ serverPort: 4950, extraOrigins: '' });
+    await taskRunner.ensureRecovered();
+    const handle = createProxyHandler(9000, undefined, () => pool.getAllowedParentOrigins());
+    const bridge = () => proxyRequest(handle, '/__branch_lens_bridge.js');
+    const initial = await bridge();
+    const origins = extractInjectedOrigins(initial.body);
+    const origin = 'http://127.0.0.1:57560';
+    assert.ok(!origins.includes(origin));
+
+    const response = await app.request('/api/dsh/register-origin', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ origin })
+    });
+    assert.equal(response.status, 200);
+    const updated = await bridge();
+    assert.equal(updated.status, 200);
+    assert.equal(updated.headers['cache-control'], 'no-store');
+    assert.deepEqual(extractInjectedOrigins(updated.body), [...origins, origin]);
+});
 
 test('同一代理动态切换鉴权，真实 Cookie 覆盖旧 Cookie 与预置值，仅在变更后广播名称', async t => {
     const root = await testHome(t);

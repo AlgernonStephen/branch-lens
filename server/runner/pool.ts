@@ -10,7 +10,7 @@ import { terminateProcessTree, type TerminateProcessTreeOptions } from '../core/
 import { dataHome } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
 import { installDeps } from './deps.js';
-import { createProxy } from './proxy.js';
+import { createProxy, type ParentOriginsSource } from './proxy.js';
 import { findFreePort, previewCommand, PreviewPortInUse, spawnPreview } from './previewProcess.js';
 import type { RepoSessionStore } from './sessionStore.js';
 
@@ -70,14 +70,14 @@ export class InstancePool extends EventEmitter {
 
     constructor(
         private readonly sessionStore?: RepoSessionStore,
-        private readonly allowedParentOrigins: readonly string[] = [],
+        private readonly allowedParentOrigins: ParentOriginsSource = [],
         private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>,
         private readonly allocatePort = findFreePort,
         private readonly getRepoConfig?: (repoHash: string) => Promise<RepoOverrideConfig | undefined>
     ) { super(); }
 
     getAllowedParentOrigins(): readonly string[] {
-        return this.allowedParentOrigins;
+        return typeof this.allowedParentOrigins === 'function' ? this.allowedParentOrigins() : this.allowedParentOrigins;
     }
 
     private readonly onExit = () => {
@@ -234,7 +234,7 @@ export class InstancePool extends EventEmitter {
                         getRepoConfig: () => this.getRepoConfig ? this.getRepoConfig(target.sessionHash) : Promise.resolve(config),
                         onSessionUpdated: info => this.emit('session:update', info)
                     } : undefined,
-                    this.allowedParentOrigins);
+                    () => this.getAllowedParentOrigins());
                 signal.throwIfAborted();
                 proc.assertRunning();
                 i.proxyPort = run.proxy.port;

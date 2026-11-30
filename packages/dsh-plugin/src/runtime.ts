@@ -3,7 +3,7 @@ import {
     buildBranchLensUrl, connectOrStartDetached, probeHealthyRuntime,
     type BranchLensHost, type DeepLinkOptions, type HealthResponse, type RepoTreeResponse
 } from 'branch-lens/launcher';
-import type { ResolvedConfig } from './config.js';
+import { parseLocalDshOrigin, type ResolvedConfig } from './config.js';
 
 export const panelActions = {
     open: { label: '打开 BranchLens 面板', options: { mode: 'tree' } },
@@ -43,23 +43,81 @@ function currentTarget(tree: RepoTreeResponse): string {
     return dirty?.ref ?? current?.ref ?? '__working__';
 }
 
+function localOrigins(...candidates: (string | undefined)[]): string[] {
+    return [...new Set(candidates.map(parseLocalDshOrigin).filter(origin => origin !== undefined))];
+}
+
+interface OriginRegistrations {
+    supported?: boolean;
+    pending?: Promise<void>;
+    origins: Map<string, Promise<void>>;
+}
+
 export function createRuntime(config: ResolvedConfig, getExtraOrigin: () => string | undefined) {
     const host: BranchLensHost = config.panelCompact ? 'harness-panel' : 'browser';
     let starting: Promise<HealthResponse> | undefined;
+    const registrations = new Map<number, OriginRegistrations>();
 
-    async function connect(onLoad = false) {
+    function ensureOriginRegistered(health: HealthResponse, origin: string) {
+        let state = registrations.get(health.pid);
+        if (!state) {
+            state = { origins: new Map() };
+            registrations.set(health.pid, state);
+        }
+        if (state.supported === false) return;
+        const existing = state.origins.get(origin);
+        if (existing) return existing;
+
+        const registration = registerOrigin(state, health, origin);
+        state.origins.set(origin, registration);
+        // 接口能力未知时依次探测，旧版服务只需收到一次请求。
+        if (state.supported === undefined) state.pending = registration;
+        return registration;
+    }
+
+    async function registerOrigin(state: OriginRegistrations, health: HealthResponse, origin: string) {
+        await state.pending;
+        if (state.supported === false) return;
+        let response: Response | undefined;
+        try {
+            response = await fetch(serviceUrl(health) + '/api/dsh/register-origin', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ origin }), redirect: 'error', signal: AbortSignal.timeout(3000)
+            });
+        } catch {
+            // 连接和代理继续运行，下次连接再报备。
+        }
+        if (response?.status === 404) {
+            state.supported = false;
+            state.pending = undefined;
+            state.origins.clear();
+        } else if (response?.ok) {
+            state.supported ??= true;
+            state.pending = undefined;
+        } else {
+            state.origins.delete(origin);
+        }
+        void response?.body?.cancel().catch(() => {});
+    }
+
+    async function connect(onLoad = false, ...requestOrigins: string[]) {
         const { dataHome, port, autoStart, extraOrigins, defaultRepo } = config;
         const running = await probeHealthyRuntime({ dataHome });
-        if (running && (!onLoad || !autoStart)) return running;
-        if (!autoStart) throw new Error(offline);
-        if (!starting) {
-            const origin = getExtraOrigin();
-            starting = connectOrStartDetached({
-                dataHome, port, extraOrigins: origin ? [...new Set([...extraOrigins, origin])] : extraOrigins,
-                host, repo: running ? undefined : defaultRepo
-            }).then(result => result.health).finally(() => { starting = undefined; });
+        let health = running;
+        if (!health || (onLoad && autoStart)) {
+            if (!autoStart) throw new Error(offline);
+            if (!starting) {
+                const origin = getExtraOrigin();
+                starting = connectOrStartDetached({
+                    dataHome, port, extraOrigins: [...extraOrigins, ...localOrigins(origin, ...requestOrigins)],
+                    host, repo: running ? undefined : defaultRepo
+                }).then(result => result.health).finally(() => { starting = undefined; });
+            }
+            health = await starting;
         }
-        return starting;
+        await Promise.all(localOrigins(getExtraOrigin(), ...requestOrigins)
+            .map(origin => ensureOriginRegistered(health, origin)));
+        return health;
     }
 
     async function navigate(input: PanelInput, signal?: AbortSignal): Promise<PanelResult> {
