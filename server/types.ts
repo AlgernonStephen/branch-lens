@@ -318,6 +318,19 @@ export interface RepoOverrideConfig {
   auth?: RepoAuthConfig;
 }
 
+export type RepoAuthConfigUpdate = Omit<RepoAuthConfig, 'autoLogin'> & {
+  autoLogin?: { url: string; bodyJson?: string; tokenPath?: string; storageKey?: string } | null;
+};
+
+export type RepoConfigUpdate = Omit<RepoOverrideConfig, 'codexSessionMode' | 'devCommand' | 'installCommand' | 'baseBranch' | 'copyFiles' | 'auth'> & {
+  codexSessionMode?: CodexSessionMode | '';
+  devCommand?: string | null;
+  installCommand?: string | null;
+  baseBranch?: string | null;
+  copyFiles?: string[] | null;
+  auth?: RepoAuthConfigUpdate | null;
+};
+
 export interface RecentRepoItem {
   path: string;
   name: string;
@@ -851,6 +864,10 @@ export interface BranchDeletePlan {
   cacheDirs: string[];
   runningInstance: boolean;
   warnings: string[];
+  /** 默认删除是否可执行 */
+  canDelete?: boolean;
+  /** 强制删除也无法绕过的阻断原因 */
+  blockers?: string[];
 }
 
 export interface BranchDeleteRequest {

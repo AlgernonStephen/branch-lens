@@ -203,13 +203,13 @@ export class InstancePool extends EventEmitter {
     private async activate(run: PreviewRun, target: PreviewTarget, cwd: string, config: RepoOverrideConfig, hooks?: StartInstanceHooks) {
         const i = run.instance;
         const { signal } = run.controller;
+        const command = await previewCommand(cwd, config.devCommand);
         if (i.ref !== '__working__') {
             this.update(i, 'installing', '正在准备依赖');
             await hooks?.onInstallStart?.();
             await installDeps(target.repo, cwd, line => this.log(i, line), config.installCommand, signal);
         }
 
-        const command = await previewCommand(cwd, config.devCommand);
         const maxAttempts = 5;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             signal.throwIfAborted();

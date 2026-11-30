@@ -917,7 +917,9 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     } finally {
       delete window.branchLensDesktop;
       window.history.replaceState({}, '', '/');
-      useUiStore.setState({ desktopUpdateCheckSeq: 0 });
+      await act(async () => {
+        useUiStore.setState({ desktopUpdateCheckSeq: 0 });
+      });
     }
   });
 
@@ -954,5 +956,171 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     });
     expect(writeTextMock).toHaveBeenCalledWith('npm install -g @openai/codex');
     expect(copyBtn.textContent).toContain('已复制');
+  });
+
+  it('BL-QA-02: 清空已填的项目启动参数（devCommand / installCommand / baseBranch / copyFiles / autoLogin）显式下发空值不回弹', async () => {
+    const initialCfg = makeConfig({
+      repoConfig: {
+        devCommand: 'pnpm dev --port {port}',
+        installCommand: 'pnpm install --frozen-lockfile',
+        baseBranch: 'feat/checkout-redesign',
+        copyFiles: ['.env', '.env.local'],
+        maxConcurrentInstances: 4,
+        auth: {
+          mockAuthEnabled: false,
+          autoLogin: {
+            url: '/api/auth/login',
+            bodyJson: '{"username":"demo"}',
+            tokenPath: 'data.token',
+            storageKey: 'auth_token',
+          },
+        },
+      },
+    });
+    useRepoStore.setState({ config: initialCfg });
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'repo' });
+
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockImplementation(async () =>
+      makeConfig({
+        repoConfig: {
+          maxConcurrentInstances: 4,
+          auth: { mockAuthEnabled: false },
+        },
+      }),
+    );
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const devCmdInput = container.querySelector(
+      'input[placeholder="npx vite --port {port} --host 127.0.0.1 --strictPort"]',
+    ) as HTMLInputElement;
+    const installCmdInput = container.querySelector(
+      'input[placeholder="pnpm install --prefer-offline"]',
+    ) as HTMLInputElement;
+    const baseBranchInput = container.querySelector(
+      'input[placeholder="自动检测 main"]',
+    ) as HTMLInputElement;
+    const copyFilesInput = container.querySelector(
+      'input[placeholder=".env, .env.local"]',
+    ) as HTMLInputElement;
+    const autoUrlInput = container.querySelector(
+      'input[aria-label="自动登录接口路径"]',
+    ) as HTMLInputElement;
+
+    expect(devCmdInput.value).toBe('pnpm dev --port {port}');
+    expect(installCmdInput.value).toBe('pnpm install --frozen-lockfile');
+    expect(baseBranchInput.value).toBe('feat/checkout-redesign');
+    expect(copyFilesInput.value).toBe('.env, .env.local');
+    expect(autoUrlInput.value).toBe('/api/auth/login');
+
+    await act(async () => {
+      setInputValue(devCmdInput, '');
+      setInputValue(installCmdInput, '');
+      setInputValue(baseBranchInput, '');
+      setInputValue(copyFilesInput, '');
+      setInputValue(autoUrlInput, '');
+    });
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    const payload = updateSpy.mock.calls[0][0];
+    expect(payload.repoConfig?.devCommand).toBe('');
+    expect(payload.repoConfig?.installCommand).toBe('');
+    expect(payload.repoConfig?.baseBranch).toBe('');
+    expect(payload.repoConfig?.copyFiles).toEqual([]);
+    expect(payload.repoConfig?.auth?.autoLogin).toEqual({ url: '', bodyJson: '{}' });
+
+    // 保存后服务端返回清空后的配置，输入框保持为空不回弹
+    expect(devCmdInput.value).toBe('');
+    expect(installCmdInput.value).toBe('');
+    expect(baseBranchInput.value).toBe('');
+    expect(copyFilesInput.value).toBe('');
+    expect(autoUrlInput.value).toBe('');
+  });
+
+  it('BL-QA-19 & BL-QA-20: SettingsModal 具备 dialog/aria-modal 语义，按 Escape 消费事件仅关自身', async () => {
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const dialog = container.querySelector('.bl-modal') as HTMLElement;
+    expect(dialog.getAttribute('role')).toBe('dialog');
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+
+    const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      window.dispatchEvent(escEvent);
+    });
+    expect(escEvent.defaultPrevented).toBe(true);
+    expect(useUiStore.getState().settingsOpen).toBe(false);
+  });
+
+  it('BL-QA-21: AI 设置页校验 API BASE URL 协议，非法地址阻断保存与连通测试并展示简体中文提示', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    const testAiSpy = vi.spyOn(api, 'testAi').mockResolvedValue({
+      ok: true,
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      latencyMs: 90,
+    });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const baseUrlInput = container.querySelector('input[aria-label="API BASE URL"]') as HTMLInputElement;
+    expect(baseUrlInput).not.toBeNull();
+
+    for (const invalidUrl of ['javascript:alert(1)', 'ftp://example.com', 'not-a-valid-url']) {
+      await act(async () => {
+        setInputValue(baseUrlInput, invalidUrl);
+      });
+
+      const form = container.querySelector('form')!;
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(container.querySelector('[data-testid="ai-baseurl-error"]')?.textContent).toContain(
+        'http:// 或 https://',
+      );
+      expect(baseUrlInput.getAttribute('aria-invalid')).toBe('true');
+
+      const testBtn = Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === '测试连通',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        testBtn.click();
+      });
+      expect(testAiSpy).not.toHaveBeenCalled();
+    }
+
+    // 修正为合法 https:// 地址后错误立即消失，可正常测试与保存
+    await act(async () => {
+      setInputValue(baseUrlInput, 'https://api.example.com/v1');
+    });
+    expect(container.querySelector('[data-testid="ai-baseurl-error"]')).toBeNull();
+    expect(baseUrlInput.getAttribute('aria-invalid')).toBeNull();
+
+    const testBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '测试连通',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      testBtn.click();
+    });
+    expect(testAiSpy).toHaveBeenCalledTimes(1);
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy.mock.calls[0][0].ai?.baseUrl).toBe('https://api.example.com/v1');
   });
 });

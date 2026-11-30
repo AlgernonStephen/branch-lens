@@ -34,6 +34,7 @@ const aiAnswer = {
 async function fixture(t: TestContext) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-spotlight-'));
     testEnv(t, 'BRANCH_LENS_HOME', path.join(root, 'home'));
+    testEnv(t, 'OPENAI_API_KEY', undefined);
     t.after(async () => {
         clearSpotlightExplainCache();
         await rm(root, { recursive: true, force: true });
@@ -67,6 +68,21 @@ async function fixture(t: TestContext) {
     await configure({ provider: 'openai', model: 'fixture-model', apiKey: 'fixture-key' });
     return { repo, store, configure, write, base, target };
 }
+
+test('BL-QA-11 仅通过 OPENAI_API_KEY 提供密钥也会发送焦点解读请求', async t => {
+    const { repo, store, configure } = await fixture(t);
+    process.env.OPENAI_API_KEY = 'env-spotlight-key';
+    await configure({ provider: 'openai', model: 'fixture-model', baseUrl: 'https://ai.example/v1' });
+    assert.equal((await store.read()).ai.apiKey, undefined);
+    const fetch = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+        assert.equal(url, 'https://ai.example/v1/chat/completions');
+        assert.equal(new Headers(init.headers).get('authorization'), 'Bearer env-spotlight-key');
+        return Response.json({ choices: [{ message: { content: JSON.stringify(aiAnswer) } }] });
+    });
+    const result = await explainSpotlightDiff(repo, request, store);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.deepEqual([result.isFallback, result.provider, result.title], [false, 'openai/fixture-model', '保存设置按钮']);
+});
 
 test('REQ-035 AI 讲解使用有界源码线索，过滤路径并支持缓存和强制刷新', async t => {
     const { repo, store, configure, base, target } = await fixture(t);

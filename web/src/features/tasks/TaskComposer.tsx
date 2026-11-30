@@ -53,6 +53,11 @@ const TASK_MODE_OPTIONS: Array<{
   { id: 'plan-first', label: '先出方案', hint: '先只读分析定位并输出方案，经确认后再执行修改' },
 ];
 
+function formatRegionTitle(region: AnnotatedRegion): string {
+  const trimmed = region.title?.trim();
+  return trimmed || `未命名批注 #${region.id}`;
+}
+
 function buildDefaultInstruction(
   regions: AnnotatedRegion[],
   pickedElements?: PickedElement[],
@@ -60,7 +65,8 @@ function buildDefaultInstruction(
   const sections: string[] = [];
   if (regions.length > 0) {
     const lines = regions.map((r, idx) => {
-      const parts = [`${idx + 1}. 【区域 ${r.id} · ${r.title}】（${r.category}）${r.description}`];
+      const regionTitle = formatRegionTitle(r);
+      const parts = [`${idx + 1}. 【区域 ${r.id} · ${regionTitle}】（${r.category}）${r.description}`];
       if (r.beforeDesc || r.afterDesc) {
         parts.push(`   改前：${r.beforeDesc || '—'} → 改后：${r.afterDesc || '—'}`);
       }
@@ -144,7 +150,7 @@ export const TaskComposer: React.FC = () => {
     setTitle(
       draft.defaultTitle ||
         (draft.regions.length === 1
-          ? draft.regions[0].title
+          ? formatRegionTitle(draft.regions[0])
           : draft.regions.length > 1
             ? `修复 ${draft.regions.length} 处视觉批注`
             : picked.length === 1
@@ -383,7 +389,7 @@ export const TaskComposer: React.FC = () => {
                     color: 'var(--accent)',
                   }}
                 >
-                  #{r.id} {r.title}
+                  #{r.id} {formatRegionTitle(r)}
                 </span>
               ))}
             </div>
@@ -442,7 +448,13 @@ export const TaskComposer: React.FC = () => {
             id="bl-task-instruction"
             autoFocus
             value={instruction}
-            onChange={(e) => setInstruction(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setInstruction(next);
+              if (error === '请填写任务指令' && next.trim()) {
+                setError(null);
+              }
+            }}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !submitting && instruction.trim()) {
                 e.preventDefault();
@@ -498,7 +510,12 @@ export const TaskComposer: React.FC = () => {
             <LiquidSelect
               value={sourceRef}
               options={sourceBranchOptions}
-              onChange={setSourceRef}
+              onChange={(nextRef) => {
+                setSourceRef(nextRef);
+                if (error === '请选择源分支' && nextRef.trim()) {
+                  setError(null);
+                }
+              }}
               ariaLabel="基准源分支"
               placeholder="请选择源分支"
               size="md"
@@ -776,10 +793,18 @@ export const TaskComposer: React.FC = () => {
           sessionId={baseSessionId}
           sessionTitle={baseSessionTitle}
           onProjectIdChange={setProjectId}
-          onSessionModeChange={setSessionMode}
+          onSessionModeChange={(nextMode) => {
+            setSessionMode(nextMode);
+            if (nextMode === 'new' && error?.includes('Codex 对话 ID')) {
+              setError(null);
+            }
+          }}
           onSelectSession={(id, nextTitle) => {
             setBaseSessionId(id);
             setBaseSessionTitle(nextTitle);
+            if (id.trim() && error?.includes('Codex 对话 ID')) {
+              setError(null);
+            }
           }}
           onRefresh={() => setRefreshNonce((n) => n + 1)}
         />

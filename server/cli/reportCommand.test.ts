@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -10,6 +10,25 @@ import type { BranchAnalysis, RepoTreeResponse } from '../types.js';
 import { getStoredBranchReport } from '../store/branchReportStore.js';
 import { reportFixture } from '../test/reportFixture.js';
 import { runReportSubmitCli } from './reportCommand.js';
+
+test('BL-QA-14 report submit 拒绝 frontmatter 非法 SHA 并退出 1', async t => {
+    const f = await reportFixture(t);
+    const args = ['--import', 'tsx', 'server/cli.ts', 'report', 'submit', '--repo', f.repo, '--stdin'];
+    for (const field of ['headSha', 'baseSha']) {
+        const failed = spawnSync(process.execPath, args, {
+            input: `---\n${field}: not-a-valid-sha!!!\n---\n# 不应保存\n`, encoding: 'utf8', timeout: 10_000
+        });
+        assert.ifError(failed.error);
+        assert.equal(failed.status, 1);
+        assert.match(failed.stderr, new RegExp('提交分支说明失败.*' + field + '.*十六进制'));
+        assert.equal(await getStoredBranchReport(f.repo, 'main'), null);
+    }
+    execFileSync(process.execPath, args, {
+        input: `---\nheadSha: ${f.base.slice(0, 7)}\nbaseSha: ${f.base}\n---\n# 已验证\n`, encoding: 'utf8', timeout: 10_000
+    });
+    const report = await getStoredBranchReport(f.repo, 'main');
+    assert.deepEqual([report?.headSha, report?.baseSha], [f.base.slice(0, 7), f.base]);
+});
 
 test('report submit 从仓库子目录和文件离线提交，stdin 可默认当前分支', async t => {
     const f = await reportFixture(t);

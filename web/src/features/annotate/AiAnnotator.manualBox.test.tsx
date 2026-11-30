@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useAnnotationStore, useRepoStore, useUiStore } from '../../stores';
+import { readStoredManualRegions, useAnnotationStore, useRepoStore, useUiStore } from '../../stores';
 import type { AnnotatedRegion, AnnotationResult, BranchNode } from '../../types';
 import { AiAnnotator } from './AiAnnotator';
 
@@ -325,5 +325,117 @@ describe('BL-P1-04 & BL-P2-10 红框批注手动拉框 CRUD、勾选态文案与
     });
     expect(useUiStore.getState().settingsOpen).toBe(true);
     expect(useUiStore.getState().settingsTab).toBe('env');
+  });
+
+  it('BL-QA-27 & BL-QA-10: 清空手动批注标题回退「未命名批注 #N」、悬浮气泡带描边与阴影，且刷新重载后保留手动框', async () => {
+    const branches = [makeBranch('main', true), makeBranch('feat/ui')];
+    const result = makeAnnotation([makeAutoRegion(1)]);
+
+    await act(async () => {
+      root.render(
+        <AiAnnotator
+          branches={branches}
+          baseRef="main"
+          targetRef="feat/ui"
+          route="/dashboard"
+          onRouteChange={vi.fn()}
+          compareTargets={[]}
+          result={result}
+          loading={false}
+          progressText=""
+          error={null}
+          onBaseChange={vi.fn()}
+          onTargetChange={vi.fn()}
+          onRunAnnotate={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBackToLiveCompare={vi.fn()}
+          onBackToTree={vi.fn()}
+          onDispatchToCodex={vi.fn()}
+        />,
+      );
+    });
+
+    // 开启拉框并绘制一个手动批注 #02
+    const drawToggle = container.querySelector('[data-testid="annotate-manual-draw-toggle"]') as HTMLButtonElement;
+    await act(async () => {
+      drawToggle.click();
+    });
+    const stage = container.querySelector('[data-testid="annotator-stage"]') as HTMLDivElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+      right: 1000,
+      bottom: 500,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+    await act(async () => {
+      stage.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, clientY: 220, bubbles: true }));
+      window.dispatchEvent(new MouseEvent('mouseup', { clientX: 300, clientY: 220, bubbles: true }));
+    });
+
+    // 将标题清空为纯空白，列表与悬浮气泡均回退为「未命名批注 #2」
+    const titleInput = container.querySelector('input[aria-label="编辑批注 02 标题"]') as HTMLInputElement;
+    const descInput = container.querySelector('textarea[aria-label="编辑批注 02 修改意见"]') as HTMLTextAreaElement;
+    await act(async () => {
+      setInputValue(titleInput, '   ');
+      setInputValue(descInput, '刷新后应仍保留此意见');
+    });
+
+    const listItem = container.querySelector('[data-region-item="2"]') as HTMLElement;
+    expect(listItem.textContent).toContain('未命名批注 #2');
+    const checkbox = listItem.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(checkbox.getAttribute('aria-label')).toBe('选择区域 2：未命名批注 #2');
+
+    // RegionOverlay 悬浮标题气泡带描边和阴影，避免深色模式叠加白底截图融合
+    const tooltip = container.querySelector('[data-testid="region-tooltip-2"]') as HTMLElement;
+    expect(tooltip).not.toBeNull();
+    expect(tooltip.textContent).toContain('未命名批注 #2');
+    expect(tooltip.style.border).not.toBe('');
+    expect(tooltip.style.boxShadow).not.toBe('');
+
+    // 模拟刷新页面：重新从 localStorage 读回并重挂载 AiAnnotator
+    const persisted = readStoredManualRegions();
+    expect(persisted[result.cacheKey]).toHaveLength(1);
+    expect(persisted[result.cacheKey][0].description).toBe('刷新后应仍保留此意见');
+
+    await act(async () => {
+      root.unmount();
+    });
+    useAnnotationStore.setState({ manualRegionsByKey: readStoredManualRegions() });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <AiAnnotator
+          branches={branches}
+          baseRef="main"
+          targetRef="feat/ui"
+          route="/dashboard"
+          onRouteChange={vi.fn()}
+          compareTargets={[]}
+          result={result}
+          loading={false}
+          progressText=""
+          error={null}
+          onBaseChange={vi.fn()}
+          onTargetChange={vi.fn()}
+          onRunAnnotate={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBackToLiveCompare={vi.fn()}
+          onBackToTree={vi.fn()}
+          onDispatchToCodex={vi.fn()}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-region-item="2"][data-region-source="manual"]')).not.toBeNull();
+    expect(container.querySelector('[data-region-id="2"][data-region-source="manual"]')).not.toBeNull();
   });
 });

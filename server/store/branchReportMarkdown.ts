@@ -1,4 +1,5 @@
 import type { BranchChangeReport, DiffPlainHighlight } from '../types.js';
+import { HttpError } from '../http/errors.js';
 
 type ReportContent = Pick<BranchChangeReport, 'headline' | 'overview' | 'plainChanges' | 'contractChanges' | 'risks' | 'attentionPoints'>;
 type MarkdownMeta = Partial<ReportContent & Pick<BranchChangeReport, 'headSha' | 'baseSha' | 'baseRef' | 'agentName' | 'tags' | 'affectedRoutes' | 'requirementOrigin'>>;
@@ -8,7 +9,13 @@ function unquote(value: string) {
 }
 
 // 仅解释报告契约中的标量与一维列表，其他 Frontmatter 原样留在 Markdown 中。
-function frontmatter(header: string): MarkdownMeta {
+const gitSha = /^[0-9a-f]{7,40}$/i;
+
+function validateSha(field: 'headSha' | 'baseSha', value: string) {
+    if (!gitSha.test(value)) throw new HttpError(400, `分支说明的 ${field} 必须为 7 至 40 位十六进制 Git SHA`);
+}
+
+function frontmatter(header: string, validateShas: boolean): MarkdownMeta {
     const meta: MarkdownMeta = {};
     let list: string[] | undefined;
     for (const line of header.split('\n')) {
@@ -30,7 +37,13 @@ function frontmatter(header: string): MarkdownMeta {
                 }
                 break;
             case 'agent': case 'agentName': meta.agentName = unquote(value); break;
-            case 'headline': case 'headSha': case 'baseSha': case 'baseRef': case 'requirementOrigin': meta[key] = unquote(value); break;
+            case 'headSha': case 'baseSha': {
+                const sha = unquote(value);
+                if (validateShas && sha) validateSha(key, sha);
+                meta[key] = sha;
+                break;
+            }
+            case 'headline': case 'baseRef': case 'requirementOrigin': meta[key] = unquote(value); break;
         }
     }
     return meta;
@@ -64,11 +77,15 @@ function changeCard(text: string): DiffPlainHighlight {
     return { title, whatChanged: match?.[3] || text, userImpact: match?.[3] || title, category: '体验与逻辑优化' };
 }
 
-export function parseBranchReportMarkdown(markdown: string, meta: MarkdownMeta = {}) {
+export function parseBranchReportMarkdown(markdown: string, meta: MarkdownMeta = {}, validateShas = false) {
     const normalized = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     const header = /^---[ \t]*\n([\s\S]*?)^---[ \t]*(?:\n|$)/m.exec(normalized);
     const hasHeader = header?.index === 0;
-    const fields = hasHeader ? frontmatter(header[1]) : {};
+    const fields = hasHeader ? frontmatter(header[1], validateShas) : {};
+    if (validateShas) {
+        if (meta.headSha !== undefined) validateSha('headSha', meta.headSha);
+        if (meta.baseSha !== undefined) validateSha('baseSha', meta.baseSha);
+    }
     const body = hasHeader ? normalized.slice(header[0].length) : normalized;
     const sections = new Map<string, string[]>();
     let section = 'intro', title = '', fence = '';

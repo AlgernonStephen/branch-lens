@@ -179,6 +179,7 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
         const isHovered = hoveredId === region.id;
         const isManual = isManualRegion(region);
         const numLabel = String(region.id).padStart(2, '0');
+        const displayTitle = region.title.trim() || `未命名批注 #${region.id}`;
         const nearTop = region.normBox.y < 0.05;
         const nearRight = region.normBox.x + region.normBox.width > 0.62;
         const nearBottom = region.normBox.y + region.normBox.height > 0.84;
@@ -194,18 +195,23 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
             ? { bottom: -19, left: -1 }
             : { top: 2, right: 2 };
 
-        // 悬浮标题气泡避开编号角标与画布边界
+        // 悬浮标题气泡避开编号角标与画布边界，并附加描边与阴影避免深色模式在白底截图上融合
+        const tooltipChromeStyle: React.CSSProperties = {
+          background: 'var(--ink)',
+          color: 'var(--bg)',
+          border: '1px solid var(--border, rgba(15, 23, 42, 0.22))',
+          boxShadow:
+            '0 4px 12px rgba(15, 23, 42, 0.24), 0 1px 3px rgba(15, 23, 42, 0.14), inset 0 0 0 0.5px rgba(255, 255, 255, 0.14)',
+        };
         const tooltipStyle: React.CSSProperties =
           nearTop && nearBottom
             ? {
-                background: 'var(--ink)',
-                color: 'var(--bg)',
+                ...tooltipChromeStyle,
                 top: 24,
                 right: 2,
               }
             : {
-                background: 'var(--ink)',
-                color: 'var(--bg)',
+                ...tooltipChromeStyle,
                 right: nearRight ? 0 : undefined,
                 left: nearRight ? undefined : 0,
                 top: nearBottom ? -30 : undefined,
@@ -232,7 +238,7 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
             className={`bl-redbox absolute text-left transition-colors ${
               drawMode ? 'pointer-events-none' : 'cursor-pointer'
             } ${isSelected || isHovered ? 'z-20' : 'z-10'}`}
-            aria-label={`${isManual ? '手动批注' : '批注'} ${numLabel}：${region.title}`}
+            aria-label={`${isManual ? '手动批注' : '批注'} ${numLabel}：${displayTitle}`}
           >
             {/* 已删除区域：叠加原版虚影切片 + 细斜纹，无需按住空格即可一眼看清被移除的元素 */}
             {showDeletedGhost && region.normBox.width > 0 && region.normBox.height > 0 && (
@@ -280,11 +286,12 @@ export const RegionOverlay: React.FC<RegionOverlayProps> = ({
 
             {(isSelected || isHovered) && (
               <div
+                data-testid={`region-tooltip-${region.id}`}
                 className="bl-redbox-tag absolute whitespace-nowrap max-w-[260px] truncate px-2.5 py-1 text-xs font-medium pointer-events-none"
                 style={tooltipStyle}
               >
                 <span className="mono mr-1.5 opacity-75">{numLabel}</span>
-                {region.title}
+                {displayTitle}
               </div>
             )}
           </button>

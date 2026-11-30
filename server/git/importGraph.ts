@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type ts from 'typescript';
 import { loadOptionalTypeScript } from '../core/optionalTs.js';
-import { git, validRef } from './tree.js';
+import { git, resolveRefToSha } from './tree.js';
 
 const extensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.vue', '.css', '.scss', '.less'];
 const ignoredDir = /(?:^|\/)(?:\.[^/]+|node_modules|dist|build|out|output|outputs|coverage|target|vendor|test-results)(?:\/|$)/;
@@ -65,8 +65,8 @@ export async function readRepoSources(repo: string, ref = '__working__'): Promis
         }
         return { files, text };
     }
-    validRef(ref);
-    const tree = await git(repo, 'ls-tree', '-rz', ref);
+    const sha = await resolveRefToSha(repo, ref);
+    const tree = await git(repo, 'ls-tree', '-rz', sha);
     const files = new Set<string>();
     const blobs: [string, string][] = [];
     for (const record of tree.split('\0')) {

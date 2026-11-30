@@ -16,6 +16,18 @@ test('预览命令按平台选择 Vite 可执行文件和包管理器包装', as
     const windows = (command: string, args: string[]) =>
         ({ command: 'cmd.exe', args: ['/d', '/c', command, ...args], shell: false });
 
+    const guidance = /当前仓库.*「代码差异」.*「设置 → 项目启动参数」.*devCommand/;
+    for (const manifest of [undefined, '{}', '{"scripts":{"dev":" "}}', '{ broken json', 'null']) {
+        if (manifest !== undefined) await fs.writeFile(path.join(cwd, 'package.json'), manifest);
+        await assert.rejects(spec('darwin'), error => {
+            assert.ok(error instanceof Error);
+            assert.match(error.message, guidance);
+            assert.doesNotMatch(error.message, /npm error enoent/i);
+            return true;
+        }, manifest);
+        assert.deepEqual(await spec('win32', '启动 {port}'), { command: '启动 4444', args: [], shell: true });
+    }
+    await fs.writeFile(path.join(cwd, 'package.json'), JSON.stringify({ scripts: { dev: 'node server.mjs' } }));
     assert.deepEqual(await spec('win32'), windows('npm', ['run', 'dev', '--', ...port]));
     assert.deepEqual(await spec('darwin'), { command: 'npm', args: ['run', 'dev', '--', ...port], shell: false });
     await fs.writeFile(path.join(cwd, 'package.json'), JSON.stringify({ devDependencies: { vite: '*' } }));

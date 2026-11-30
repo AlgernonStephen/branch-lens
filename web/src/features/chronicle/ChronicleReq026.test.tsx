@@ -9,6 +9,8 @@ import {
   SWIMLANE_NODE_H,
   SWIMLANE_PHASE_HEADER_H,
   SWIMLANE_ROW_GAP,
+  SWIMLANE_STICKY_PILL_GUTTER_OFFSET,
+  SWIMLANE_STICKY_PILL_H,
   sanitizeChroniclePreviewText,
 } from './chronicleMeta';
 import { useTaskStore } from '../../stores/taskStore';
@@ -386,12 +388,23 @@ describe('REQ-026: 开发历程视觉精修（卡片去胶囊 + 抽屉瘦身 + 6
     expect(pills[0].getAttribute('data-trunk')).toBe('true');
     expect(pills[1].getAttribute('data-trunk')).toBe('false');
 
-    const expectedY0 = Math.round(30 + (SWIMLANE_PHASE_HEADER_H + 20 + SWIMLANE_NODE_H / 2) * 1 - 12);
-    const expectedY1 = Math.round(
-      30 + (SWIMLANE_PHASE_HEADER_H + 20 + (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) + SWIMLANE_NODE_H / 2) * 1 - 12,
+    const expectedY0 = Math.round(
+      30 + (SWIMLANE_PHASE_HEADER_H + 20 - SWIMLANE_STICKY_PILL_GUTTER_OFFSET) * 1 - SWIMLANE_STICKY_PILL_H / 2,
     );
+    const expectedY1 = Math.round(
+      30 +
+        (SWIMLANE_PHASE_HEADER_H + 20 + (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) - SWIMLANE_STICKY_PILL_GUTTER_OFFSET) *
+          1 -
+        SWIMLANE_STICKY_PILL_H / 2,
+    );
+    expect(stickyRail.getAttribute('data-placement')).toBe('lane-gutter');
     expect(pills[0].style.transform).toBe(`translate3d(0, ${expectedY0}px, 0)`);
     expect(pills[1].style.transform).toBe(`translate3d(0, ${expectedY1}px, 0)`);
+    // BL-QA-26: Sticky lane pills stay strictly above each lane's card top (never overlapping card body!)
+    const lane0CardTop = 30 + (SWIMLANE_PHASE_HEADER_H + 20);
+    const lane1CardTop = 30 + (SWIMLANE_PHASE_HEADER_H + 20 + SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
+    expect(expectedY0 + SWIMLANE_STICKY_PILL_H).toBeLessThanOrEqual(lane0CardTop);
+    expect(expectedY1 + SWIMLANE_STICKY_PILL_H).toBeLessThanOrEqual(lane1CardTop);
 
     // Case B: pan back to left origin (world rail visible) -> sticky rail hides (no double ghost labels)
     act(() => {
@@ -410,7 +423,9 @@ describe('REQ-026: 开发历程视觉精修（卡片去胶囊 + 抽屉瘦身 + 6
       handleRef.current?.restoreCamera({ x: -200, y: 15, zoom: 0.8 });
     });
     expect(stickyRail.getAttribute('data-visible')).toBe('true');
-    const scaledY0 = Math.round(15 + (SWIMLANE_PHASE_HEADER_H + 20 + SWIMLANE_NODE_H / 2) * 0.8 - 12);
+    const scaledY0 = Math.round(
+      15 + (SWIMLANE_PHASE_HEADER_H + 20 - SWIMLANE_STICKY_PILL_GUTTER_OFFSET) * 0.8 - SWIMLANE_STICKY_PILL_H / 2,
+    );
     expect(pills[0].style.transform).toBe(`translate3d(0, ${scaledY0}px, 0)`);
 
     // Case E: empty Lane 0 compacted (only branch node visible via status filter) -> NO data-trunk="true" sticky pill

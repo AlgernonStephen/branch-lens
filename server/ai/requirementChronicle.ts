@@ -264,10 +264,24 @@ function assignCommits(commits: HistoryCommit[], turns: Turn[], baseRef: string)
             const distance = Math.abs(date - start);
             if (!best || score > best.score || (score === best.score && distance < best.distance)) best = { turn, score, distance };
         }
-        if (best) {
-            best.turn.commits.push(commit);
-            assigned.set(commit.sha, best.turn);
+        if (best) assigned.set(commit.sha, best.turn);
+    }
+
+    // 报告可能只记录支线 tip。用它认领合并单元内尚未关联到真实对话的提交。
+    const reportByMerge = new Map<string, Turn>();
+    for (const commit of [...commits].reverse()) {
+        if (!commit.mergeUnit || reportByMerge.has(commit.mergeUnit)) continue;
+        const turn = assigned.get(commit.sha);
+        if (turn?.source === 'agent-report' && (turn.ref !== baseRef || commit.onTrunk) &&
+            turn.explicitShas?.some(sha => shaPrefix(commit.sha, sha))) {
+            reportByMerge.set(commit.mergeUnit, turn);
         }
+    }
+    for (const commit of commits) {
+        const turn = assigned.get(commit.sha) ?? (commit.mergeUnit ? reportByMerge.get(commit.mergeUnit) : undefined);
+        if (!turn) continue;
+        assigned.set(commit.sha, turn);
+        turn.commits.push(commit);
     }
     return assigned;
 }
@@ -280,7 +294,7 @@ function inferGitTurns(commits: HistoryCommit[], assigned: Map<string, Turn>, ba
         const number = requirementNumber(commit.subject) ?? requirementNumber(ref);
         const theme = /^(\w+\([^)]+\))!?\s*:/.exec(commit.subject)?.[1] ??
             commit.subject.toLowerCase().replace(/^\w+!?\s*:\s*/, '').split(/[\s：:，。/]+/).slice(0, 2).join(' ');
-        const key = number ? `req:${number}` : commit.mergeUnit ? `merge:${commit.mergeUnit}` :
+        const key = commit.mergeUnit ? `merge:${commit.mergeUnit}` : number ? `req:${number}` :
             theme && previous?.theme === `${ref}:${theme}` &&
                 Date.parse(commit.date) - Date.parse(previous.timestamp) <= twoHours ? previous.turn.id : `git:${commit.sha}`;
         let turn = groups.get(key);
@@ -297,6 +311,10 @@ function inferGitTurns(commits: HistoryCommit[], assigned: Map<string, Turn>, ba
 }
 
 function comparePair(commits: HistoryCommit[]) {
+    const merge = commits.find(commit => commit.mergeUnit === commit.sha);
+    if (merge?.parents.length === 2 && commits.every(commit => commit.mergeUnit === merge.sha)) {
+        return { baseRef: merge.parents[0], targetRef: merge.parents[1] };
+    }
     const shas = new Set(commits.map(commit => commit.sha));
     const parents = new Set(commits.flatMap(commit => commit.parents));
     const tips = commits.filter(commit => !parents.has(commit.sha));

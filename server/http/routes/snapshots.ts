@@ -6,12 +6,16 @@ import { dataHome } from '../../store/configStore.js';
 import { resolveRefToSha, repoHash } from '../../git/tree.js';
 import { capturePage } from '../../ai/capture.js';
 import type { BatchSnapshotItem } from '../../types.js';
+import { parseOptionalPreviewOptions, parseOptionalRefs, readJsonObjectBody } from '../body.js';
 
 export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/snapshots/batch', async (c) => {
         const gen = ctx.getRepoGeneration();
-        const input = await c.req.json(), r = await ctx.repo(), t = await ctx.tree(false), cfg = (await ctx.store.public()).repoConfig;
-        const refs: string[] = input.refs || t.branches.filter(b => !b.isWorkingTree).map(b => b.ref);
+        const body = await readJsonObjectBody(c.req);
+        const requestedRefs = parseOptionalRefs(body.refs);
+        const input = parseOptionalPreviewOptions(body);
+        const r = await ctx.repo(), t = await ctx.tree(false), cfg = (await ctx.store.public()).repoConfig;
+        const refs = requestedRefs ?? t.branches.filter(b => !b.isWorkingTree).map(b => b.ref);
         const result: BatchSnapshotItem[] = [];
         for (const [index, ref] of refs.entries()) {
             if (gen !== ctx.getRepoGeneration()) break;

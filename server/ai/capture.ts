@@ -2,9 +2,8 @@ import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { chromium, type Browser } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import type { RepoSessionData } from '../types.js';
-let browser: Promise<Browser> | undefined;
 const exec = promisify(execFile);
 const macBrowsers = [
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -91,78 +90,127 @@ export type DomElement = {
         height: number;
     };
 };
-export async function closeBrowser() {
-    if (browser) {
-        const b = await browser;
-        browser = undefined;
-        await b.close();
+async function launchChromium() {
+    const executablePath = await findChrome();
+    if (!executablePath) throw new Error('未找到 Chrome 或 Chromium，请设置 BRANCH_LENS_CHROME_PATH');
+    try {
+        return await chromium.launch({ executablePath, headless: true });
+    }
+    catch (error) {
+        throw new Error('无法启动截图浏览器，请检查 Chrome 或 Chromium 安装', { cause: error });
     }
 }
+
+export function createCaptureBrowser(launch: () => Promise<Browser>) {
+    let active: Browser | undefined;
+    let pending: Promise<Browser> | undefined;
+    async function discard(browser: Browser) {
+        if (active !== browser) return;
+        active = undefined;
+        await browser.close().catch(() => {});
+    }
+    return {
+        get() {
+            if (active?.isConnected()) return Promise.resolve(active);
+            active = undefined;
+            return pending ??= launch().then(browser => {
+                active = browser;
+                browser.once('disconnected', () => {
+                    if (active === browser) active = undefined;
+                });
+                return browser;
+            }).finally(() => { pending = undefined; });
+        },
+        discard,
+        async close() {
+            const browser = active ?? await pending;
+            if (browser) await discard(browser);
+        }
+    };
+}
+
+const captureBrowser = createCaptureBrowser(launchChromium);
+export const closeBrowser = captureBrowser.close;
 
 export async function capturePage(url: string, route: string, viewport: {
     width: number;
     height: number;
-}, session?: RepoSessionData | null) {
-    const executablePath = await findChrome();
-    if (!executablePath)
-        throw new Error('未找到 Chrome 或 Chromium，请设置 BRANCH_LENS_CHROME_PATH');
-    browser ||= chromium.launch({ executablePath, headless: true }).catch(e => {
-        browser = undefined;
-        throw e;
-    });
-    const b = await browser;
-    const context = await b.newContext({ viewport });
-    const target = new URL(route.startsWith('/') ? route : `/${route}`, url);
-    if (target.origin !== new URL(url).origin) {
-        await context.close();
+}, session?: RepoSessionData | null, browsers = captureBrowser): Promise<{ png: Buffer; dom: DomElement[] }> {
+    const source = new URL(url);
+    let target: URL;
+    try {
+        target = new URL(route.startsWith('/') ? route : `/${route}`, source);
+    }
+    catch {
         throw new Error('页面路径无效');
     }
-    if (session) {
-        const cookieEntries = Object.entries(session.cookies || {});
-        if (cookieEntries.length > 0) {
-            await context.addCookies(cookieEntries.map(([name, value]) => ({
-                name,
-                value,
-                url: target.origin
-            })));
+    if (target.origin !== source.origin) throw new Error('页面路径无效');
+    for (let attempt = 0; ; attempt++) {
+        const browser = await browsers.get();
+        let pageCreated = false;
+        try {
+            const context = await browser.newContext({ viewport });
+            try {
+                if (session) await applySession(context, target.origin, session);
+                const page = await context.newPage();
+                pageCreated = true;
+                return await captureScreenshot(page, target);
+            }
+            finally {
+                await context.close().catch(() => {});
+            }
         }
-        const local = session.localStorage || {};
-        const sess = session.sessionStorage || {};
-        if (Object.keys(local).length > 0 || Object.keys(sess).length > 0) {
-            await context.addInitScript(({ l, s }) => {
-                for (const [k, v] of Object.entries(l)) window.localStorage.setItem(k, v);
-                for (const [k, v] of Object.entries(s)) window.sessionStorage.setItem(k, v);
-            }, { l: local, s: sess });
+        catch (error) {
+            const closed = !browser.isConnected() || /(?:target page, context or browser|browser) has been closed/i.test(
+                error instanceof Error ? error.message : ''
+            );
+            if (closed && !pageCreated) {
+                await browsers.discard(browser);
+                if (attempt === 0) continue;
+            }
+            throw new Error(closed ? '截图浏览器已断开，请重试' : '截图失败，请检查预览页面是否可以正常加载', { cause: error });
         }
     }
-    const page = await context.newPage();
-    try {
-        await page.goto(target.href, { waitUntil: 'load', timeout: 30000 });
-        await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {
-        });
-        await page.evaluate(() => document.fonts.ready);
-        await page.waitForTimeout(350);
-        const dom: DomElement[] = await page.evaluate(() => Array.from(document.querySelectorAll('a,button,input,select,textarea,h1,h2,h3,h4,h5,h6,p,li,img,[role]')).map(e => {
-            const r = e.getBoundingClientRect();
-            const style = getComputedStyle(e);
-            return {
-                tag: e.tagName.toLowerCase(),
-                text: (e.textContent || e.getAttribute('aria-label') || e.getAttribute('alt') || '').trim().slice(0, 200),
-                role: e.getAttribute('role') || '',
-                className: typeof e.className === 'string' ? e.className : '',
-                rect: {
-                    x: r.x,
-                    y: r.y,
-                    width: r.width,
-                    height: r.height
-                },
-                visible: r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth && style.visibility !== 'hidden' && style.display !== 'none'
-            };
-        }).filter(e => e.visible && e.text).slice(0, 250).map(({ visible, ...e }) => e));
-        const png = await page.screenshot({ type: 'png', fullPage: false });
-        return { png, dom };
+}
+
+async function applySession(context: BrowserContext, origin: string, session: RepoSessionData) {
+    const cookieEntries = Object.entries(session.cookies);
+    if (cookieEntries.length > 0) {
+        await context.addCookies(cookieEntries.map(([name, value]) => ({ name, value, url: origin })));
     }
-    finally {
-        await context.close();
+    const local = session.localStorage;
+    const sess = session.sessionStorage;
+    if (Object.keys(local).length > 0 || Object.keys(sess).length > 0) {
+        await context.addInitScript(({ l, s }) => {
+            for (const [k, v] of Object.entries(l)) window.localStorage.setItem(k, v);
+            for (const [k, v] of Object.entries(s)) window.sessionStorage.setItem(k, v);
+        }, { l: local, s: sess });
     }
+}
+
+async function captureScreenshot(page: Page, target: URL) {
+    await page.goto(target.href, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {
+    });
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForTimeout(350);
+    const dom: DomElement[] = await page.evaluate(() => Array.from(document.querySelectorAll('a,button,input,select,textarea,h1,h2,h3,h4,h5,h6,p,li,img,[role]')).map(e => {
+        const r = e.getBoundingClientRect();
+        const style = getComputedStyle(e);
+        return {
+            tag: e.tagName.toLowerCase(),
+            text: (e.textContent || e.getAttribute('aria-label') || e.getAttribute('alt') || '').trim().slice(0, 200),
+            role: e.getAttribute('role') || '',
+            className: typeof e.className === 'string' ? e.className : '',
+            rect: {
+                x: r.x,
+                y: r.y,
+                width: r.width,
+                height: r.height
+            },
+            visible: r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth && style.visibility !== 'hidden' && style.display !== 'none'
+        };
+    }).filter(e => e.visible && e.text).slice(0, 250).map(({ visible, ...e }) => e));
+    const png = await page.screenshot({ type: 'png', fullPage: false });
+    return { png, dom };
 }

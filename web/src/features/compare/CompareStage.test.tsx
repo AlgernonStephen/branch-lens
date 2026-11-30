@@ -913,4 +913,73 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
       expect(container.querySelector('.bl-compare-toolbar-secondary')).toBeNull();
     }
   });
+
+  it('BL-QA-24 & BL-QA-30: .bl-frame 不硬编码白底避免深色玻璃透底，Space 闪看避开按钮/链接/对话框并在 window blur 自动复位', async () => {
+    const cssPath = path.resolve(__dirname, '../../styles/features/compare.css');
+    const cssText = fs.readFileSync(cssPath, 'utf8');
+    const frameBlock = cssText.match(/\.bl-frame\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(frameBlock).toContain('background: var(--surface);');
+    expect(frameBlock).not.toContain('#ffffff');
+    expect(cssText).toMatch(/\.bl-frame-body,\s*\n\.bl-frame iframe\s*\{\s*background:\s*#ffffff;/);
+
+    const instances: Record<string, PreviewInstance> = {
+      main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+    await act(async () => {
+      root.render(<CompareStage {...baseProps} instances={instances} />);
+    });
+
+    // 1. 焦点在 button / a / [role="dialog"] 内按 Space 不拦截也不进入闪看原版
+    const anyBtn = container.querySelector('button')!;
+    anyBtn.focus();
+    const btnEv = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true });
+    await act(async () => {
+      anyBtn.dispatchEvent(btnEv);
+    });
+    expect(btnEv.defaultPrevented).toBe(false);
+    expect(container.textContent).not.toContain('正在闪看原版');
+
+    const link = document.createElement('a');
+    link.href = '#test';
+    container.appendChild(link);
+    link.focus();
+    const linkEv = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true });
+    await act(async () => {
+      link.dispatchEvent(linkEv);
+    });
+    expect(linkEv.defaultPrevented).toBe(false);
+    expect(container.textContent).not.toContain('正在闪看原版');
+    link.remove();
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const dialogInner = document.createElement('div');
+    dialogInner.tabIndex = 0;
+    dialog.appendChild(dialogInner);
+    document.body.appendChild(dialog);
+    dialogInner.focus();
+    const dialogEv = new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true });
+    await act(async () => {
+      dialogInner.dispatchEvent(dialogEv);
+    });
+    expect(dialogEv.defaultPrevented).toBe(false);
+    expect(container.textContent).not.toContain('正在闪看原版');
+    dialog.remove();
+
+    // 2. 正常聚焦画布按住 Space 进入闪看原版，window blur 自动重置防止卡死
+    const [, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    iframeB.focus();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }));
+    });
+    expect(container.textContent).toContain('正在闪看原版');
+    expect(iframeB.getAttribute('aria-hidden')).toBe('true');
+
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'));
+    });
+    expect(container.textContent).not.toContain('正在闪看原版');
+    expect(iframeB.getAttribute('aria-hidden')).toBeNull();
+  });
 });

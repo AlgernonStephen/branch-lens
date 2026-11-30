@@ -242,8 +242,8 @@ export async function explainSpotlightDiff(
 ): Promise<SpotlightExplainResponse> {
     const { baseRef, targetRef, route, spotId, kind, label, elementA, elementB, refresh } = request;
     const base = resolveRefToSha(repoPath, baseRef);
-    const [baseSha, targetSha, config] = await Promise.all([
-        base, baseRef === targetRef ? base : resolveRefToSha(repoPath, targetRef), store.read()
+    const [baseSha, targetSha, effective] = await Promise.all([
+        base, baseRef === targetRef ? base : resolveRefToSha(repoPath, targetRef), store.effectiveAi()
     ]);
     const readDiff = deps.readDiff ?? getBranchDiff;
     const diffBase = baseRef === '__working__' ? baseRef : baseSha;
@@ -252,7 +252,7 @@ export async function explainSpotlightDiff(
     const workingDiff = workingSha ? await readDiff(repoPath, diffBase, diffTarget) : undefined;
     const fingerprint = workingDiff && hash([workingSha, [...workingDiff.files].sort((a, b) => a.path.localeCompare(b.path))
         .map(file => [file.path, file.status, file.additions, file.deletions])]);
-    const ai = { ...config.ai, apiKey: config.ai.apiKey?.trim() };
+    const ai = { ...effective, apiKey: effective.apiKey?.trim() };
     const aiKeyFingerprint = hash([ai.provider, ai.model, ai.baseUrl, ai.apiKey]);
     const snapshotKey = (element?: SpotlightElementSnapshot | null) => element ? Object.entries(element).sort(([a], [b]) => a.localeCompare(b)) : null;
     const key = hash([repoHash(repoPath), baseRef === '__working__' ? fingerprint : baseSha,

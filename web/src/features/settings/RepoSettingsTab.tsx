@@ -105,13 +105,21 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
             .split(/[,\n]/)
             .map((s) => s.trim())
             .filter(Boolean);
+          const trimmedDevCommand = devCommand.trim();
+          const trimmedInstallCommand = installCommand.trim();
+          const trimmedBaseBranch = baseBranch.trim();
           const trimmedAutoUrl = autoLoginUrl.trim();
           const trimmedMockUser = mockUserJson.trim();
 
           const hasPresetStorage = Object.keys(presetLocalStorage).length > 0;
           const hasRouteParams = Object.keys(routeParams).length > 0;
           const hadAuth = Boolean(config?.repoConfig?.auth);
+          const hadAutoLogin = Boolean(config?.repoConfig?.auth?.autoLogin);
           const hadRouteParams = Boolean(config?.repoConfig?.routeParams);
+          const hadDevCommand = config?.repoConfig?.devCommand !== undefined;
+          const hadInstallCommand = config?.repoConfig?.installCommand !== undefined;
+          const hadBaseBranch = config?.repoConfig?.baseBranch !== undefined;
+          const hadCopyFiles = config?.repoConfig?.copyFiles !== undefined;
 
           let auth: RepoAuthConfig | undefined;
           if (
@@ -138,15 +146,24 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
                         : {}),
                     },
                   }
-                : {}),
+                : hadAutoLogin
+                  ? {
+                      autoLogin: {
+                        url: '',
+                        bodyJson: '{}',
+                      },
+                    }
+                  : {}),
             };
           }
 
           return {
-            devCommand: devCommand.trim() || undefined,
-            installCommand: installCommand.trim() || undefined,
-            baseBranch: baseBranch.trim() || undefined,
-            copyFiles: copyFiles.length > 0 ? copyFiles : undefined,
+            ...(trimmedDevCommand || hadDevCommand ? { devCommand: trimmedDevCommand } : {}),
+            ...(trimmedInstallCommand || hadInstallCommand
+              ? { installCommand: trimmedInstallCommand }
+              : {}),
+            ...(trimmedBaseBranch || hadBaseBranch ? { baseBranch: trimmedBaseBranch } : {}),
+            ...(copyFiles.length > 0 || hadCopyFiles ? { copyFiles } : {}),
             maxConcurrentInstances: Math.max(1, Math.min(8, Number(maxConcurrent) || 4)),
             ...(hasRouteParams || hadRouteParams ? { routeParams } : {}),
             ...(auth ? { auth } : {}),

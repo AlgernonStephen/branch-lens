@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { appendFile, mkdir, readFile, readdir, stat, truncate, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { test, type TestContext } from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { discoverCodexConversations } from '../agent/codexSessionTurns.js';
 import { cleanUserPrompt, repoConversationMatcher } from '../agent/conversationFiles.js';
 import { discoverDshConversations } from '../agent/dshSessions.js';
 import { createApp } from '../app.js';
+import { runChronicleSubmitCli } from '../cli/chronicleCommand.js';
 import { getBranchDiff, repoHash } from '../git/tree.js';
 import { saveBranchReport } from '../store/branchReportStore.js';
 import { chronicleCacheFile, saveAgentChronicle } from '../store/chronicleStore.js';
@@ -250,6 +252,39 @@ test('还原已删除分支并保留真实锚点和差异，需求视图沿用 G
     const all = (await f.run('rev-list', 'main')).split('\n');
     assert.deepEqual(linked.sort(), all.sort());
     assert.ok(requirements.nodes.some(node => node.requirementMeta?.linkedRefs.includes('feat/x')));
+    assert.deepEqual(requirements.nodes.find(node => node.id === 'merge:' + merge)?.evidence.comparePair,
+        { baseRef: mainOnly, targetRef: tip });
+});
+
+test('BL-QA-05 外部 chronicle submit 按支线 tip 归并并保留并行合入的精确对比', async t => {
+    const f = await fixture(t);
+    const ref = 'feat/auth-login';
+    await f.run('switch', '-qc', ref);
+    const first = await f.commit('06:07', '新增登录表单', 'web/Login.tsx');
+    const tip = await f.commit('06:12', '补齐登录处理', 'server/login.ts');
+    await f.run('switch', '-q', 'main');
+    const p1 = await f.commit('06:17', '更新主干使用说明', 'docs/guide.md');
+    f.gitAt('06:20', 'merge', '--no-ff', '-q', ref);
+    const merge = await f.run('rev-parse', 'HEAD');
+    await f.run('branch', '-d', ref);
+    const pair = { baseRef: p1, targetRef: tip };
+    const before = await f.get('requirement');
+    assert.deepEqual(before.nodes.find(node => node.id === 'merge:' + merge)?.evidence.comparePair, pair);
+    const submitted = await runChronicleSubmitCli(['--repo', f.repo, '--stdin', '--format', 'json'], {
+        stdin: Readable.from([JSON.stringify({ entries: [{ ref, sha: tip.slice(0, 7),
+            requirementOrigin: '支持账号登录', summary: '登录表单与处理逻辑已交付' }] })]),
+        readRuntime: async () => null
+    });
+    const after = await f.get('requirement');
+    checkTopology(after);
+    const related = after.nodes.filter(node => node.ref === ref || node.evidence.commitShas.includes(merge));
+    assert.equal(related.length, 1);
+    assert.equal(related[0].origin.conversationSource, 'agent-report');
+    assert.equal(related[0].evidence.reportId, submitted?.id);
+    assert.equal(related[0].requirementOrigin, '支持账号登录');
+    assert.deepEqual(related[0].evidence.comparePair, pair);
+    assert.deepEqual(related[0].evidence.commitShas, [merge, tip, first]);
+    assert.ok(after.nodes.some(node => node.evidence.commitShas.includes(p1) && node.ref === 'main'));
 });
 
 const dshHeader = (id: string, cwd: string, extra = {}) => ({ type: 'session', version: 4, id, cwd, createdAt: at('08:00'), ...extra });

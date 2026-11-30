@@ -153,9 +153,8 @@ describe('REQ-020-WEB: DSH 顶栏入口双样式联动、bl:branch-count 同步�
 
     for (const host of ['browser', 'desktop', 'harness-panel'] as const) {
       window.history.replaceState({}, '', `/?host=${host}`);
-      useRepoStore.setState({ config: makeConfig({ host }), booting: false, repo: makeRepo(['main', 'feat/x']) });
-
       await act(async () => {
+        useRepoStore.setState({ config: makeConfig({ host }), booting: false, repo: makeRepo(['main', 'feat/x']) });
         root.render(
           <>
             <BridgeProbe />

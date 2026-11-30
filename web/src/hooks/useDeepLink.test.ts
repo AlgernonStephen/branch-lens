@@ -338,4 +338,33 @@ describe('REQ-010 useDeepLink URL 深链接白名单解析与单次直达跳转'
     });
     expect(useUiStore.getState().mode).toBe('tree');
   });
+
+  it('BL-QA-04: REQ-032 已删 --no-ff 合并分支精确 40 位 SHA 深链保留 base/target 而不被清空', async () => {
+    const baseSha = '1234567890abcdef1234567890abcdef12345678';
+    const targetSha = 'fedcba0987654321fedcba0987654321fedcba09';
+    const startSpy = vi.spyOn(api, 'startInstance').mockResolvedValue({} as never);
+    const targetsSpy = vi.spyOn(api, 'getCompareTargets').mockResolvedValue({
+      baseRef: baseSha,
+      targetRef: targetSha,
+      recommendedRoute: '/',
+      targets: [],
+      hasSavedSession: false,
+    });
+    window.history.replaceState(
+      {},
+      '',
+      `/?mode=compare&base=${baseSha}&target=${targetSha}&surface=code`,
+    );
+
+    await act(async () => {
+      root.render(React.createElement(DeepLinkHarness));
+    });
+
+    expect(useUiStore.getState().mode).toBe('compare');
+    expect(useCompareStore.getState().compareSurface).toBe('code');
+    expect(useCompareStore.getState().compareBaseRef).toBe(baseSha);
+    expect(useCompareStore.getState().compareTargetRef).toBe(targetSha);
+    expect(targetsSpy).toHaveBeenCalledWith(baseSha, targetSha);
+    expect(startSpy).not.toHaveBeenCalled();
+  });
 });

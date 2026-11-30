@@ -25,6 +25,8 @@ import {
   SWIMLANE_PHASE_HEADER_H,
   SWIMLANE_PHASE_HEADER_SUMMARY_H,
   SWIMLANE_ROW_GAP,
+  SWIMLANE_STICKY_PILL_GUTTER_OFFSET,
+  SWIMLANE_STICKY_PILL_H,
   computeSwimlaneLayout,
 } from './chronicleMeta';
 import {
@@ -309,19 +311,33 @@ describe('REQ-036: 对话节点主/副标题重排 & 每阶段/每天「说人�
     expect(gitCard.querySelector('[data-testid="chronicle-node-subtitle"]')).toBeNull();
     expect(gitCard.querySelector('.bl-ch-node-title-prompt')).toBeNull();
 
-    // 左侧粘性轨签与扩展后的 phaseHeaderHeight 严格对齐
+    // 左侧粘性轨签停靠在各泳道上方留白带，与扩展后的 phaseHeaderHeight 严格对齐且不遮挡卡片
     const stickyPills = Array.from(
       container.querySelectorAll<HTMLElement>('[data-testid="chronicle-sticky-lane-rail"] .bl-ch-sticky-lane-pill'),
     );
     expect(stickyPills.length).toBe(2);
     const expectedExpandedY0 = Math.round(
-      20 + (SWIMLANE_PHASE_HEADER_SUMMARY_H + 20 + SWIMLANE_NODE_H / 2) * 1 - 12,
+      20 +
+        (SWIMLANE_PHASE_HEADER_SUMMARY_H + 20 - SWIMLANE_STICKY_PILL_GUTTER_OFFSET) * 1 -
+        SWIMLANE_STICKY_PILL_H / 2,
     );
     const expectedExpandedY1 = Math.round(
-      20 + (SWIMLANE_PHASE_HEADER_SUMMARY_H + 20 + (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) + SWIMLANE_NODE_H / 2) * 1 - 12,
+      20 +
+        (SWIMLANE_PHASE_HEADER_SUMMARY_H +
+          20 +
+          (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) -
+          SWIMLANE_STICKY_PILL_GUTTER_OFFSET) *
+          1 -
+        SWIMLANE_STICKY_PILL_H / 2,
     );
     expect(stickyPills[0].style.transform).toBe(`translate3d(0, ${expectedExpandedY0}px, 0)`);
     expect(stickyPills[1].style.transform).toBe(`translate3d(0, ${expectedExpandedY1}px, 0)`);
+    expect(expectedExpandedY0 + SWIMLANE_STICKY_PILL_H).toBeLessThanOrEqual(
+      20 + SWIMLANE_PHASE_HEADER_SUMMARY_H + 20,
+    );
+    expect(expectedExpandedY1 + SWIMLANE_STICKY_PILL_H).toBeLessThanOrEqual(
+      20 + SWIMLANE_PHASE_HEADER_SUMMARY_H + 20 + SWIMLANE_NODE_H + SWIMLANE_ROW_GAP,
+    );
 
     // B. 远景短卡（zoom < 0.55）不渲染副标题
     act(() => {
@@ -457,7 +473,9 @@ describe('REQ-036: 对话节点主/副标题重排 & 每阶段/每天「说人�
 
     // 验证 localStorage 持久化恢复
     window.localStorage.setItem(SHOW_PHASE_SUMMARY_KEY, 'false');
-    useChronicleViewStore.getState().resetAll();
+    await act(async () => {
+      useChronicleViewStore.getState().resetAll();
+    });
     expect(useChronicleViewStore.getState().showPhaseSummary).toBe(false);
   });
 
@@ -563,5 +581,53 @@ describe('REQ-036: 对话节点主/副标题重排 & 每阶段/每天「说人�
     });
     const innerAtOrigin = container.querySelector<HTMLElement>('[data-phase-sticky-inner="true"]')!;
     expect(parseDx(innerAtOrigin.style.transform)).toBe(0);
+  });
+
+  it('5. BL-QA-26: 卡片摘要已以「改动」开头时不再重复拼接「改动 · 」前缀', () => {
+    const doublePrefixNode = makePromptNode({
+      id: 'req:double-prefix',
+      summary: '改动涉及 web/src/App.tsx 与 chronicle.css 等 2 个文件',
+      origin: { kind: 'agent-chronicle', conversationSource: 'dsh', label: 'DSH 对话' },
+    });
+    const normalSummaryNode = makePromptNode({
+      id: 'req:normal-summary',
+      summary: '补充了输入框校验与错误提示样式',
+      origin: { kind: 'agent-chronicle', conversationSource: 'dsh', label: 'DSH 对话' },
+    });
+    const phases: ChroniclePhase[] = [
+      {
+        id: 'date:2026-11-29',
+        order: 1,
+        title: '2026-11-29',
+        goal: '',
+        summary: '',
+        nodeIds: [doublePrefixNode.id, normalSummaryNode.id],
+      },
+    ];
+    act(() => {
+      root.render(
+        <ChronicleSwimlaneGraph
+          repoKey="req036-double-prefix"
+          baseBranch="main"
+          phases={phases}
+          nodes={[doublePrefixNode, normalSummaryNode]}
+          edges={[]}
+          selectedNodeId={null}
+          savedCamera={{ x: 24, y: 20, zoom: 1 }}
+          cameraInitialized={true}
+          onSelectNode={() => {}}
+        />,
+      );
+    });
+
+    const cardWithChange = container.querySelector('[data-chronicle-node-id="req:double-prefix"]') as HTMLElement;
+    const descWithChange = cardWithChange.querySelector('.bl-ch-node-origin') as HTMLElement;
+    expect(descWithChange.textContent).toBe('改动涉及 web/src/App.tsx 与 chronicle.css 等 2 个文件');
+    expect(descWithChange.textContent).not.toContain('改动 · 改动');
+    expect(descWithChange.querySelector('.bl-ch-origin-prefix-inline')).toBeNull();
+
+    const cardNormal = container.querySelector('[data-chronicle-node-id="req:normal-summary"]') as HTMLElement;
+    const descNormal = cardNormal.querySelector('.bl-ch-node-origin') as HTMLElement;
+    expect(descNormal.textContent).toBe('改动 · 补充了输入框校验与错误提示样式');
   });
 });

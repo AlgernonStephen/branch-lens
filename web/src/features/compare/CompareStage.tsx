@@ -552,10 +552,34 @@ export const CompareStage: React.FC<CompareStageProps> = ({
 
   useEffect(() => {
     if (compareSurface !== 'visual') return;
+    const isInteractiveOrDialogElement = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      const tag = el.tagName;
+      if (
+        tag === 'BUTTON' ||
+        tag === 'A' ||
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        el.isContentEditable
+      ) {
+        return true;
+      }
+      return Boolean(
+        el.closest('button, a, input, textarea, select, [contenteditable="true"], [role="dialog"]'),
+      );
+    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !e.repeat) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space' && !e.repeat && !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const targetEl =
+          (e.target instanceof HTMLElement ? e.target : null) ??
+          (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+        if (
+          isInteractiveOrDialogElement(targetEl) ||
+          document.querySelector('[role="dialog"][aria-modal="true"]')
+        ) {
+          return;
+        }
         e.preventDefault();
         setHoldingOriginal(true);
       }
@@ -563,11 +587,20 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setHoldingOriginal(false);
     };
+    const resetHolding = () => setHoldingOriginal(false);
+    const onVisibilityChange = () => {
+      if (document.hidden) setHoldingOriginal(false);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', resetHolding);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', resetHolding);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      setHoldingOriginal(false);
     };
   }, [compareSurface]);
 

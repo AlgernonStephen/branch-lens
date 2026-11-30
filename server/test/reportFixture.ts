@@ -4,9 +4,10 @@ import path from 'node:path';
 import type { TestContext } from 'node:test';
 import { git } from '../git/tree.js';
 
-export function testEnv(t: TestContext, name: string, value: string) {
+export function testEnv(t: TestContext, name: string, value: string | undefined) {
     const previous = process.env[name];
-    process.env[name] = value;
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
     t.after(() => {
         if (previous === undefined) delete process.env[name];
         else process.env[name] = previous;

@@ -309,6 +309,15 @@ test('MCP submit_branch_report 经内存传输校验令牌和 Origin，持久化
     });
     t.after(close);
     assert.equal((await client.callTool({ name: 'submit_branch_report', arguments: { ...input, ref: '../main' } })).isError, true);
+    for (const field of ['headSha', 'baseSha']) {
+        const invalid = 'INVALID_SHA_$$$';
+        for (const args of [{ ...input, [field]: invalid }, { ...input, markdown: `---\n${field}: ${invalid}\n---\n${input.markdown}` }]) {
+            const failed = await client.callTool({ name: 'submit_branch_report', arguments: args });
+            assert.equal(failed.isError, true);
+            assert.match((failed.content as { text: string }[])[0].text, new RegExp(field + '.*十六进制'));
+        }
+    }
+    assert.equal(events.length, 0);
     const result = await client.callTool({ name: 'submit_branch_report', arguments: input });
     assert.ok(!result.isError);
     const { report } = JSON.parse((result.content as { text: string }[])[0].text) as { report: BranchChangeReport };

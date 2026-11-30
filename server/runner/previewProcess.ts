@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
-import { existsSync, promises as fs } from 'node:fs';
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isPlainObject } from '../core/input.js';
+import { packageDependencies, readPackageManifest } from '../core/packageManifest.js';
 
 export function findFreePort(): Promise<number> {
     return new Promise((resolve, reject) => {
@@ -17,26 +19,21 @@ export function findFreePort(): Promise<number> {
     });
 }
 
-async function usesVite(cwd: string): Promise<boolean> {
-    try {
-        const pkg = JSON.parse(await fs.readFile(path.join(cwd, 'package.json'), 'utf8'));
-        return !!(pkg.dependencies?.vite || pkg.devDependencies?.vite);
-    }
-    catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-        throw error;
-    }
-}
-
 export async function previewCommand(cwd: string, override?: string, platform = process.platform) {
     if (override) {
         return (port: number) => ({ command: override.replaceAll('{port}', String(port)), args: [], shell: true });
     }
-    const vite = await usesVite(cwd);
+    const pkg = await readPackageManifest(cwd);
+    const vite = !!packageDependencies(pkg).vite;
+    const dev = isPlainObject(pkg?.scripts) ? pkg.scripts.dev : undefined;
+    if (!vite && (typeof dev !== 'string' || !dev.trim())) {
+        const reason = pkg ? '未检测到可用的前端开发脚本（scripts.dev）' : '未检测到有效的 package.json';
+        throw new Error(`当前仓库${reason}。可直接使用「代码差异」查看改动，或在「设置 → 项目启动参数」中配置自定义启动命令（devCommand）。`);
+    }
     const windows = platform === 'win32';
     const bin = path.join(cwd, 'node_modules', '.bin', windows ? 'vite.cmd' : 'vite');
-    const localVite = vite && existsSync(bin);
     return (port: number) => {
+        const localVite = vite && existsSync(bin);
         const args = vite ? (localVite ? [] : ['vite']) : ['run', 'dev', '--'];
         args.push('--port', String(port), '--host', '127.0.0.1');
         if (vite) args.push('--strictPort');

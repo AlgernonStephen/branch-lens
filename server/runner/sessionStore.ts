@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { createRepoLock } from '../core/repoLock.js';
+import { assertStringMap } from '../core/input.js';
 import { dataHome, writePrivateJson } from '../store/configStore.js';
 import type { RepoSessionData } from '../types.js';
 
@@ -11,10 +12,10 @@ const emptySession = (): RepoSessionData => ({
     updatedAt: new Date(0).toISOString()
 });
 
-type StorageInput = Partial<Pick<RepoSessionData, 'cookies' | 'localStorage' | 'sessionStorage'>>;
+type StorageInput = Partial<Record<'cookies' | 'localStorage' | 'sessionStorage', unknown>>;
 
 function mergeEntries(previous: Record<string, string>, input?: Record<string, string>) {
-    const changes = Object.entries(input ?? {}).filter(([key, value]) => typeof value === 'string' && previous[key] !== value);
+    const changes = Object.entries(input ?? {}).filter(([key, value]) => previous[key] !== value);
     return changes.length ? { ...previous, ...Object.fromEntries(changes) } : previous;
 }
 
@@ -98,7 +99,10 @@ export class RepoSessionStore {
             const next = { ...data };
             let changed = false;
             for (const field of ['localStorage', 'sessionStorage', 'cookies'] as const) {
-                next[field] = mergeEntries(data[field], input[field]);
+                const entries = input[field];
+                if (entries === undefined) continue;
+                assertStringMap(entries, `会话数据中的 ${field}`);
+                next[field] = mergeEntries(data[field], entries);
                 if (next[field] !== data[field]) changed = true;
             }
             return changed ? this.persist(hash, next) : data;

@@ -124,33 +124,37 @@ export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buf
         };
     }
     const requestSignal = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
-    let response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: requestSignal()
-    });
+    const request = async (payload: unknown) => {
+        const init = { method: 'POST', headers, body: JSON.stringify(payload), signal: requestSignal() };
+        try {
+            return await fetch(url, init);
+        }
+        catch (error) {
+            signal?.throwIfAborted();
+            throw new Error('无法连接到 AI 服务地址，请检查 API Base URL、网络或代理配置', { cause: error });
+        }
+    };
+    let response = await request(body);
     if (ai.provider === 'openai' && response.status === 400) {
         const { response_format: _ignored, ...retryBody } = body as Record<string, unknown>;
         await response.body?.cancel();
-        response = await fetch(url, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(retryBody),
-            signal: requestSignal()
-        });
+        response = await request(retryBody);
     }
     if (!response.ok) {
         let detail = '';
         try {
             const errJson: any = await response.json();
-            detail = errJson?.error?.message || errJson?.message || '';
+            const message = errJson?.error?.message || errJson?.message;
+            if (typeof message === 'string') detail = message;
         }
         catch {
         }
         throw new Error(`AI 服务请求失败（${response.status}${detail ? `：${detail.slice(0, 120)}` : ''}）`);
     }
-    const data: any = await response.json();
+    const data: any = await response.json().catch(error => {
+        signal?.throwIfAborted();
+        throw new Error('无法读取 AI 服务响应，请检查服务地址或网络连接', { cause: error });
+    });
     const text = ai.provider === 'gemini'
         ? data.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('')
         : ai.provider === 'anthropic'
@@ -158,7 +162,12 @@ export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buf
             : data.choices?.[0]?.message?.content;
     if (typeof text !== 'string' || !text.trim())
         throw new Error('AI 返回内容无效');
-    return JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
+    try {
+        return JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
+    }
+    catch (error) {
+        throw new Error('AI 返回内容不是有效的 JSON', { cause: error });
+    }
 }
 
 export async function analyzeBranchDiff(ai: AiConfigInput, input: {

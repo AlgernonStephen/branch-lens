@@ -351,7 +351,7 @@ export async function buildDshWorkspaceChronicle(repo: string, context?: DshActi
         const source = await discoverDshConversations(matches, { activeSessionId: context?.sessionId });
         const engineAvailable = !!settings && engineIsAvailable(settings);
         const fingerprint = createHash('sha256').update(JSON.stringify([
-            'humanized-v4', 'dsh-workspace', repo, context, source.signature, settings?.profile, settings?.ai.baseUrl, engineAvailable
+            'humanized-v5', 'dsh-workspace', repo, context, source.signature, settings?.profile, settings?.ai.baseUrl, engineAvailable
         ])).digest('hex');
         const onSaved = onChronicleSaved(repo, granularity, forceRefresh, options);
         if (store) {
@@ -424,13 +424,13 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     ]);
     const chronicle = resolved?.chronicle;
     const fingerprint = createHash('sha256').update(JSON.stringify([
-        'humanized-v4', granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl, engineAvailable,
+        'humanized-v5', granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl, engineAvailable,
         chronicle && [chronicle.id, chronicle.createdAt, chronicle.updatedAt, chronicle.headSha, resolved.stale],
         reports.map(report => [report.id, report.headSha, report.stale]),
         tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
             ...(granularity === 'commit' ? [] : [task.version])]),
         [...analyses].filter(([, analysis]) => targetShas.has(analysis.sha)).sort(([a], [b]) => a.localeCompare(b)), diffs,
-        ...(conversations ? ['req-trunk-v4', conversations.map(source => source.signature),
+        ...(conversations ? ['req-trunk-v5', conversations.map(source => source.signature),
             agentChronicles.map(({ chronicle }) => [chronicle.id, chronicle.createdAt, chronicle.updatedAt]),
             storedReports.map(report => report.id).sort()] : [])
     ])).digest('hex');

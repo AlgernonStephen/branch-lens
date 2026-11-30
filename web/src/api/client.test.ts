@@ -85,4 +85,32 @@ describe('api/client request() 与子路径前缀解析', () => {
 
     await expect(request('/api/repo/tree')).rejects.toThrow('请求失败 (502)');
   });
+
+  it('BL-QA-28: 非 JSON 的 HTML 网关页、英文堆栈与英文错误回退为清晰简体中文文案，同时保留合法中文纯文本', async () => {
+    // 1. 网关 502 HTML 页面不原样透出
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response('<html><body><h1>502 Bad Gateway</h1></body></html>', { status: 502 }),
+    ) as unknown as typeof fetch;
+    await expect(request('/api/repo/tree')).rejects.toThrow('服务暂时不可用（HTTP 502），请稍后重试');
+
+    // 2. 服务端英文堆栈不透出给 UI
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response('TypeError: Cannot read properties of undefined\n    at handler (/app/server.js:42:10)', {
+        status: 500,
+      }),
+    ) as unknown as typeof fetch;
+    await expect(request('/api/repo/tree')).rejects.toThrow('服务暂时不可用（HTTP 500），请稍后重试');
+
+    // 3. 4xx 纯英文文本（如 Express Cannot POST）回退清晰中文
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response('Cannot POST /api/unknown', { status: 404 }),
+    ) as unknown as typeof fetch;
+    await expect(request('/api/unknown')).rejects.toThrow('请求处理失败（HTTP 404），请稍后重试');
+
+    // 4. 合法简体中文纯文本原样保留
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response('当前分支尚未初始化，请先创建首次提交', { status: 400 }),
+    ) as unknown as typeof fetch;
+    await expect(request('/api/repo/select')).rejects.toThrow('当前分支尚未初始化，请先创建首次提交');
+  });
 });

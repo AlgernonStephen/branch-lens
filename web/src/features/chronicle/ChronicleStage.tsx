@@ -229,6 +229,19 @@ export const ChronicleStage: React.FC = () => {
   const preSearchCameraRef = useRef<CameraState | null>(null);
   const hasJumpedSearchRef = useRef(false);
   const prevRepoRef = useRef<{ repoPath: string; repoKey: string } | null>(null);
+  const copyFeedbackTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+        copyFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // BL-P2-16: Populate per-(repoPath, granularity) memory cache on fresh server responses
   useEffect(() => {
@@ -307,13 +320,14 @@ export const ChronicleStage: React.FC = () => {
     };
   }, [moreMenuOpen]);
 
-  // P1-6: Global "/" shortcut to focus quick search (respecting editable elements, IME, and Shift+/ for "?")
+  // P1-6 / BL-QA-19: Global "/" shortcut to focus quick search (respecting editable elements, IME, modal dialogs, and Shift+/ for "?")
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       if (e.key !== '/') return;
       if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;
       const input = searchInputRef.current;
       if (!input) return;
       e.preventDefault();
@@ -383,13 +397,15 @@ export const ChronicleStage: React.FC = () => {
     setRepoSelectedNodeId,
   ]);
 
-  // Escape 关闭详情抽屉（仅在画布未消费 Escape 取消手势时生效）
+  // Escape 关闭详情抽屉（仅在画布未消费 Escape 且无上层模态框打开时生效）
   useEffect(() => {
     if (!selectedNodeId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        setRepoSelectedNodeId(canvasKey, null);
+      if (e.key !== 'Escape') return;
+      if (e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]') !== null) {
+        return;
       }
+      setRepoSelectedNodeId(canvasKey, null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -632,8 +648,17 @@ export const ChronicleStage: React.FC = () => {
   const handleCopyMarkdown = async () => {
     if (!chronicle?.fullMarkdown) return;
     const ok = await copyTextToClipboard(chronicle.fullMarkdown);
+    if (!mountedRef.current) return;
     setCopyFeedback(ok ? 'copied' : 'failed');
-    window.setTimeout(() => setCopyFeedback('idle'), 2200);
+    if (copyFeedbackTimerRef.current !== null) {
+      window.clearTimeout(copyFeedbackTimerRef.current);
+    }
+    copyFeedbackTimerRef.current = window.setTimeout(() => {
+      copyFeedbackTimerRef.current = null;
+      if (mountedRef.current) {
+        setCopyFeedback('idle');
+      }
+    }, 2200);
   };
 
   const handleDownloadMarkdown = () => {

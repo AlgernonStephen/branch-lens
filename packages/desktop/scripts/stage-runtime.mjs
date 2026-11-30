@@ -14,7 +14,7 @@ function collect(directory) {
     const names = new Set([
         ...Object.keys(pkg.dependencies ?? {}),
         ...Object.keys(optional),
-        ...Object.keys(pkg.peerDependencies ?? {})
+        ...Object.keys(pkg.peerDependencies ?? {}).filter(name => pkg.peerDependenciesMeta?.[name]?.optional !== true)
     ]);
     for (const name of names) {
         const locations = resolveFrom.resolve.paths(name) ?? [];
@@ -22,7 +22,7 @@ function collect(directory) {
             .map(location => path.join(location, name))
             .find(location => existsSync(path.join(location, 'package.json')));
         if (!dependency) {
-            if (name in optional || pkg.peerDependenciesMeta?.[name]?.optional) continue;
+            if (name in optional) continue;
             throw new Error(`找不到 ${pkg.name} 的运行依赖 ${name}，请先执行 npm install。`);
         }
         if (installed.has(dependency)) continue;

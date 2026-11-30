@@ -193,6 +193,7 @@ export async function deleteBranch(
         const info = await buildDeletePlan(root, ref, deps);
         const { plan, hash, baseBranch, currentBranch, unmergedCount, remoteName, remoteBranch, remoteSha: localTrackedRemoteSha } = info;
 
+        if (plan.blockers.length) throw new HttpError(409, plan.blockers.join('；'));
         if (!plan.isMerged && !force) {
             throw new HttpError(
                 409,

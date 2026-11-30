@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { api } from '../../../api';
-import type { CompareSurface } from '../../../stores';
+import { useRepoStore, type CompareSurface } from '../../../stores';
 import type { SpotlightExplainRequest, SpotlightExplainResponse } from '../../../types';
 import { toSpotlightElementSnapshot, type LiveDiffSpot } from '../lib/computeLiveDiffs';
 import {
@@ -49,8 +49,20 @@ interface UseSpotlightExplainOptions {
 
 const MAX_CACHE_SIZE = 64;
 
-function buildCacheKey(req: SpotlightExplainRequest): string {
+export interface SpotlightExplainCacheContext {
+  repoPath?: string | null;
+  aiFingerprint?: string;
+  reloadNonce?: number;
+}
+
+export function buildSpotlightExplainCacheKey(
+  req: SpotlightExplainRequest,
+  ctx: SpotlightExplainCacheContext = {},
+): string {
   return JSON.stringify([
+    ctx.repoPath ?? '',
+    ctx.aiFingerprint ?? '',
+    ctx.reloadNonce ?? 0,
     req.baseRef,
     req.targetRef,
     req.route,
@@ -94,6 +106,13 @@ export function useSpotlightExplain({
   const [aiExplainMode, setAiExplainMode] = useState(false);
   const [hoveredSpotId, setHoveredSpotId] = useState<number | null>(null);
   const [activeExplain, setActiveExplain] = useState<ActiveSpotlightExplain | null>(null);
+
+  const repoPath = useRepoStore((s) => s.repo?.repoPath ?? null);
+  const aiFingerprint = useRepoStore((s) =>
+    s.config?.ai
+      ? `${s.config.ai.provider}|${s.config.ai.model}|${s.config.ai.baseUrl}|${s.config.ai.hasApiKey ? 1 : 0}`
+      : '',
+  );
 
   const cacheRef = useRef<Map<string, SpotlightExplainResponse>>(new Map());
   const abortRef = useRef<AbortController | null>(null);
@@ -147,12 +166,12 @@ export function useSpotlightExplain({
     }
   }, [picking, spotlightEnabled, aiExplainMode, disableAiExplainMode]);
 
-  // 路由、分支、刷新、非视觉舞台或暂停高亮（blend / single / 按住对比原版）时自动关闭浮窗与 hover
+  // 路由、分支、仓库、刷新、非视觉舞台或暂停高亮（blend / single / 按住对比原版）时自动关闭浮窗与 hover
   useEffect(() => {
     abortInFlight();
     setHoveredSpotId(null);
     setActiveExplain(null);
-  }, [route, baseRef, targetRef, reloadNonce, compareSurface, spotlightPaused, abortInFlight]);
+  }, [repoPath, route, baseRef, targetRef, reloadNonce, compareSurface, spotlightPaused, abortInFlight]);
 
   useEffect(() => {
     if (liveDiffs.length === 0) {
@@ -184,7 +203,11 @@ export function useSpotlightExplain({
         ...(refresh ? { refresh: true } : {}),
       };
 
-      const cacheKey = buildCacheKey(payload);
+      const cacheKey = buildSpotlightExplainCacheKey(payload, {
+        repoPath,
+        aiFingerprint,
+        reloadNonce,
+      });
       if (!refresh) {
         const hit = cacheRef.current.get(cacheKey);
         if (hit) {
@@ -240,7 +263,7 @@ export function useSpotlightExplain({
           );
         });
     },
-    [abortInFlight, baseRef, route, targetRef],
+    [abortInFlight, aiFingerprint, baseRef, reloadNonce, repoPath, route, targetRef],
   );
 
   const retryExplain = useCallback(

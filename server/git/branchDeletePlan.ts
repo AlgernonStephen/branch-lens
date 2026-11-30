@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
-import { git, repoHash } from './tree.js';
+import { chooseBaseBranch, git, repoHash } from './tree.js';
 import { HttpError } from '../http/errors.js';
 import type { BranchDeletePlan } from '../types.js';
 import type { HygieneRuntimeDeps } from './hygiene.js';
@@ -54,12 +54,7 @@ export async function inspectLocalBranches(root: string, baseBranchOverride?: st
         throw new HttpError(400, '仓库没有本地分支或提交');
     }
     const currentBranch = await git(root, 'branch', '--show-current');
-    const baseBranch = baseBranchOverride || ['main', 'master', currentBranch, branches[0].ref].find(
-        candidate => branches.some(b => b.ref === candidate)
-    )!;
-    if (!branches.some(b => b.ref === baseBranch)) {
-        throw new HttpError(400, `基础分支「${baseBranch}」不存在`);
-    }
+    const baseBranch = chooseBaseBranch(branches.map(branch => branch.ref), currentBranch, baseBranchOverride);
     return { branches, baseBranch, currentBranch };
 }
 
@@ -69,9 +64,9 @@ export async function listMergedBranches(root: string, baseBranch: string): Prom
 }
 
 async function listWorktrees(root: string): Promise<WorktreeEntry[]> {
-    const raw = await git(root, 'worktree', 'list', '--porcelain');
-    return raw.split('\n\n').map(block => {
-        const fields = block.split('\n');
+    const raw = await git(root, 'worktree', 'list', '--porcelain', '-z');
+    return raw.split('\0\0').filter(Boolean).map(block => {
+        const fields = block.split('\0');
         const value = (key: string) => fields.find(line => line.startsWith(key))?.slice(key.length) ?? '';
         return { path: value('worktree '), head: value('HEAD '), branch: value('branch ') };
     });
@@ -172,7 +167,7 @@ async function resolveUpstreamRemote(
 }
 
 interface InternalDeletePlan {
-    plan: BranchDeletePlan;
+    plan: BranchDeletePlan & { canDelete: boolean; blockers: string[] };
     hash: string;
     baseBranch: string;
     currentBranch: string;
@@ -230,7 +225,7 @@ export async function buildDeletePlan(
     }
 
     // 严格归属判断：绝不按 SHA 推断归属；仅移除按 slot 命名规则明确属于该 ref、
-    // 或由 pool 中该 ref 对应实例持有、或在 BranchLens 目录内直接检出该分支的 worktree。
+    // 或由 pool 中该 ref 对应实例持有的 worktree。
     // 仅仅 SHA 相同的 detached worktree 一律保留，并在 warnings 中明确提示。
     const ownedWorktrees = new Set<string>();
     const sameShaKeptWorktrees: string[] = [];
@@ -240,15 +235,14 @@ export async function buildDeletePlan(
         const wtCanonical = await canonicalPath(wt.path);
         if (wtCanonical === canonicalRoot)
             continue;
-        const isBranchLensWt = isInsideDir(wtCanonical, blProjectRoot);
         const matchesSlot = wtCanonical === expectedSlotPath;
         const matchesInstanceSlot = instanceWtCanonical !== null && wtCanonical === instanceWtCanonical;
         const matchesCheckedOutBranch = wt.branch === `refs/heads/${ref}`;
 
-        if (isBranchLensWt && (matchesSlot || matchesInstanceSlot || matchesCheckedOutBranch)) {
+        if (matchesSlot || matchesInstanceSlot) {
             ownedWorktrees.add(wtCanonical);
         }
-        else if (!isBranchLensWt && matchesCheckedOutBranch) {
+        else if (matchesCheckedOutBranch) {
             externalWorktrees.push(wt.path);
         }
         else if (wt.head === target.sha && !wt.branch) {
@@ -280,9 +274,7 @@ export async function buildDeletePlan(
     if (sameShaKeptWorktrees.length > 0) {
         warnings.push(`存在 ${sameShaKeptWorktrees.length} 个同 SHA 但非本分支专属的 detached worktree，将予以保留：${sameShaKeptWorktrees.join('、')}`);
     }
-    if (externalWorktrees.length > 0) {
-        warnings.push(`该分支正被外部 worktree 检出（${externalWorktrees.join('、')}），删除本地分支可能会失败`);
-    }
+    const blockers = externalWorktrees.map(dir => `该分支正在外部 worktree（${dir}）中检出，请先移除或切换该 worktree 后再删除`);
     if (upstream.hasRemote && upstream.remoteRef) {
         warnings.push(`存在关联的远程追踪分支 ${upstream.remoteRef}（仅在勾选删除远程分支时清理）`);
     }
@@ -297,7 +289,9 @@ export async function buildDeletePlan(
             worktrees,
             cacheDirs,
             runningInstance,
-            warnings
+            warnings,
+            blockers,
+            canDelete: blockers.length === 0 && isMerged
         },
         hash,
         baseBranch,

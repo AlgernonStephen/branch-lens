@@ -325,7 +325,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
           data-testid="annotator-stage"
           data-draw-mode={canDraw ? 'true' : undefined}
           onMouseDown={handleStageMouseDown}
-          className={`bl-frame bl-frame-primary relative w-full overflow-hidden bg-white select-none ${
+          className={`bl-frame bl-frame-primary bl-frame-body relative w-full overflow-hidden bg-white select-none ${
             canDraw ? 'cursor-crosshair' : ''
           }`}
           style={{

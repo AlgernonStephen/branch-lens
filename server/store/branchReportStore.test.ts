@@ -103,17 +103,39 @@ test('报告最后改动提交作为 SHA，双通道先比较鲜度再比较时�
     const fresh = await resolveBranchReport(f.repo, 'main');
     assert.deepEqual([fresh?.stale, fresh?.source], [false, 'cli']);
     assert.deepEqual(await listResolvedBranchReports(f.repo, [{ ref: 'main', sha: next }]), [fresh]);
-    await save(next.slice(0, 6));
+    const dir = path.join(f.home, 'branch-reports', repoHash(f.repo));
+    const [name] = await readdir(dir);
+    const file = path.join(dir, name);
+    await assert.rejects(save(next.slice(0, 6)), { status: 400, message: /headSha.*十六进制/ });
+    // 旧版本已落盘的短 SHA 仍按原来的鲜度规则读取。
+    await writeFile(file, JSON.stringify({ ...fresh, headSha: next.slice(0, 6) }));
     assert.equal((await resolveBranchReport(f.repo, 'main'))?.stale, true);
     await f.write('.branch-lens/branch-report.md', '---\nheadSha: ' + next + '\n---\n# 仓库更新版\n');
     await f.commit('更新仓库报告');
     const latest = await resolveRefToSha(f.repo, 'main');
-    const local = await save(latest.slice(0, 6));
+    const local = { ...await save(latest), headSha: latest.slice(0, 6) };
+    await writeFile(file, JSON.stringify(local));
     assert.equal((await resolveBranchReport(f.repo, 'main'))?.id, local.id);
-    const dir = path.join(f.home, 'branch-reports', repoHash(f.repo));
-    const [name] = await readdir(dir);
-    await writeFile(path.join(dir, name), JSON.stringify({ ...local, createdAt: '2001-01-01T00:00:00Z' }));
+    await writeFile(file, JSON.stringify({ ...local, createdAt: '2001-01-01T00:00:00Z' }));
     assert.equal((await resolveBranchReport(f.repo, 'main'))?.source, 'repo-file');
+});
+
+test('BL-QA-14 公共存储校验两个 SHA 字段，拦截被合法显式字段覆盖的无效 frontmatter', async t => {
+    const f = await reportFixture(t);
+    const initial = await saveBranchReport(f.repo, {
+        ref: 'main', headline: '合法报告', headSha: f.base.slice(0, 7), baseSha: f.base.toUpperCase()
+    });
+    assert.deepEqual([initial.headSha, initial.baseSha], [f.base.slice(0, 7), f.base.toUpperCase()]);
+    for (const field of ['headSha', 'baseSha']) {
+        for (const value of ['not-a-valid-sha!!!', 'abcdef', 'f'.repeat(41), ' ']) {
+            await assert.rejects(saveBranchReport(f.repo, { ref: 'main', headline: '无效报告', [field]: value }),
+                { status: 400, message: new RegExp(field + '.*十六进制') });
+        }
+        await assert.rejects(saveBranchReport(f.repo, {
+            ref: 'main', [field]: f.base, markdown: `---\n${field}: INVALID_SHA_$$$\n---\n# 无效报告`
+        }), { status: 400, message: new RegExp(field + '.*十六进制') });
+    }
+    assert.deepEqual(await getStoredBranchReport(f.repo, 'main'), initial);
 });
 
 test('工作区未跟踪和已修改报告使用工作区指纹，拒绝外部符号链接和工作区 SHA 前缀', async t => {
@@ -136,6 +158,12 @@ test('工作区未跟踪和已修改报告使用工作区指纹，拒绝外部�
     await symlink(outside, path.join(f.repo, file));
     assert.equal(await resolveBranchReport(f.repo, ref), null);
     const sha = await resolveRefToSha(f.repo, ref);
-    await saveBranchReport(f.repo, { ref, headSha: sha.slice(0, 12), headline: '旧工作区' });
+    await assert.rejects(saveBranchReport(f.repo, { ref, headSha: sha.slice(0, 12), headline: '旧工作区' }),
+        { status: 400, message: /headSha.*十六进制/ });
+    const report = await saveBranchReport(f.repo, { ref, headline: '工作区' });
+    assert.equal(report.headSha, sha);
+    const dir = path.join(f.home, 'branch-reports', repoHash(f.repo));
+    const [name] = await readdir(dir);
+    await writeFile(path.join(dir, name), JSON.stringify({ ...report, headSha: sha.slice(0, 12) }));
     assert.equal((await resolveBranchReport(f.repo, ref))?.stale, true);
 });

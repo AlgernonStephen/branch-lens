@@ -19,6 +19,8 @@ import type {
   ProjectChronicle,
   RepoTreeResponse,
 } from '../../types';
+import { SettingsModal } from '../settings/SettingsModal';
+import { Modal } from '../../ui/Modal';
 import { ChronicleDetailDrawer, stripChronicleSectionHeaders } from './ChronicleDetailDrawer';
 import { ChronicleStage } from './ChronicleStage';
 import { ChronicleSwimlaneGraph } from './ChronicleSwimlaneGraph';
@@ -880,5 +882,196 @@ describe('BranchLens v0.3.0 Chronicle 精修回归（BL-P1-07/08/10 & BL-P2-13/1
     });
     expect(container.textContent).toContain('历史分支与提交已不可用');
     expect(container.querySelector('[data-testid="chronicle-goto-code-diff"]')).toBeNull();
+  });
+
+  it('BL-QA-19 & BL-QA-20: 上层模态框（SettingsModal / Modal）打开时阻断 / 与 ? 快捷键，且单次 Esc 仅关弹窗不关底层详情抽屉', async () => {
+    vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(makeSimpleChronicle('branch'));
+    vi.spyOn(api, 'getDoctor').mockResolvedValue({
+      platform: 'darwin',
+      version: '0.3.0',
+      cwd: '/tmp/v030-repo',
+      cwdIsGitRepo: true,
+      cwdRepoPath: '/tmp/v030-repo',
+      activeRepoPath: '/tmp/v030-repo',
+      checks: [],
+    });
+    vi.spyOn(api, 'getHealth').mockResolvedValue({
+      ok: true,
+      name: 'branch-lens',
+      version: '0.3.0',
+      pid: 1,
+      port: 4950,
+      startedAt: '2026-11-28T00:00:00Z',
+      dataHome: '/tmp/.branch-lens',
+      activeRepoPath: '/tmp/v030-repo',
+      apiLevel: 1,
+      host: 'browser',
+    });
+    vi.spyOn(api, 'getCodexSessions').mockResolvedValue({
+      available: true,
+      codexHome: '/tmp/.codex',
+      repoPath: '/tmp/v030-repo',
+      matchedProjects: [],
+      allProjects: [],
+      sessions: [],
+    });
+    useRepoStore.setState({
+      config: {
+        activeRepoPath: '/tmp/v030-repo',
+        recentRepos: [],
+        repoConfig: {},
+        ai: {
+          provider: 'gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com',
+          model: 'gemini-2.5-flash',
+          hasApiKey: false,
+          apiKeyMasked: '',
+          autoAnalyzeNewBranches: true,
+        },
+        chromePath: null,
+      },
+    });
+    useUiStore.setState({ settingsOpen: false, settingsTab: 'env' });
+
+    let modalOpen = false;
+    const rerenderWithModal = async (openModal: boolean) => {
+      modalOpen = openModal;
+      await act(async () => {
+        root.render(
+          <>
+            <ChronicleStage />
+            <SettingsModal />
+            <Modal
+              open={modalOpen}
+              title="派发任务测试弹窗"
+              onClose={() => {
+                void rerenderWithModal(false);
+              }}
+            >
+              <div>弹窗内容</div>
+            </Modal>
+          </>,
+        );
+      });
+    };
+
+    await rerenderWithModal(false);
+    await flush();
+
+    // 1. 打开底层详情抽屉
+    await act(async () => {
+      (container.querySelector('[data-chronicle-node-id="branch:n1"]') as HTMLElement).click();
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="chronicle-detail-drawer"]')).not.toBeNull();
+
+    // 2. 打开 SettingsModal -> 按 ? 和 / 绝不能穿透打开快捷键浮层或抢焦搜索框
+    await act(async () => {
+      useUiStore.setState({ settingsOpen: true, settingsTab: 'env' });
+    });
+    await flush();
+    expect(container.querySelector('.bl-modal[role="dialog"][aria-modal="true"]')).not.toBeNull();
+
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '?', shiftKey: true, code: 'Slash', bubbles: true, cancelable: true }),
+      );
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '/', code: 'Slash', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="chronicle-shortcuts-popover"]')).toBeNull();
+    expect(document.activeElement).not.toBe(
+      container.querySelector('[data-testid="chronicle-search-input"]'),
+    );
+
+    // 3. 单次 Esc -> 仅关闭 SettingsModal，底层 ChronicleDetailDrawer 保持打开！
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(useUiStore.getState().settingsOpen).toBe(false);
+    expect(container.querySelector('[data-testid="chronicle-detail-drawer"]')).not.toBeNull();
+
+    // 4. 打开通用 Modal -> 按 / 与 ? 同样被阻断，单次 Esc 仅关 Modal 不关底层详情抽屉
+    await rerenderWithModal(true);
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '?', shiftKey: true, code: 'Slash', bubbles: true, cancelable: true }),
+      );
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '/', code: 'Slash', bubbles: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="chronicle-shortcuts-popover"]')).toBeNull();
+    expect(document.activeElement).not.toBe(
+      container.querySelector('[data-testid="chronicle-search-input"]'),
+    );
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(modalOpen).toBe(false);
+    expect(container.querySelector('[data-testid="chronicle-detail-drawer"]')).not.toBeNull();
+
+    // 5. 此时无上层弹窗，再次按 Esc 正常关闭详情抽屉
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="chronicle-detail-drawer"]')).toBeNull();
+  });
+
+  it('BL-QA-30: 复制 Markdown 提示定时器在重复触发与组件卸载时正确清理', async () => {
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+    vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(makeSimpleChronicle('branch'));
+
+    try {
+      await act(async () => {
+        root.render(<ChronicleStage />);
+        await Promise.resolve();
+      });
+
+      const moreBtn = container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        moreBtn.click();
+      });
+      const copyBtn = container.querySelector('[data-testid="chronicle-copy-md-btn"]') as HTMLButtonElement;
+
+      // 连续两次点击复制：第二次应先清理第一次未到期的定时器
+      await act(async () => {
+        copyBtn.click();
+        await Promise.resolve();
+      });
+      expect(container.querySelector('[data-testid="chronicle-copy-toast"]')?.textContent).toContain('已复制');
+
+      const clearsBeforeRepeat = clearTimeoutSpy.mock.calls.length;
+      await act(async () => {
+        copyBtn.click();
+        await Promise.resolve();
+      });
+      expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThan(clearsBeforeRepeat);
+
+      // 卸载组件应清理仍在等待中的复制反馈定时器，推进计时不报卸载后更新告警
+      const clearsBeforeUnmount = clearTimeoutSpy.mock.calls.length;
+      await act(async () => {
+        root.unmount();
+      });
+      expect(clearTimeoutSpy.mock.calls.length).toBeGreaterThan(clearsBeforeUnmount);
+
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      // Re-create root so afterEach unmount stays clean
+      root = createRoot(container);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -160,8 +160,16 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
         : isAiSummary
           ? 'ai'
           : 'summary';
+    const suppressRedundantChangePrefix =
+      descTone === 'summary' && /^改动/.test(previewDescText);
     const descPrefix =
-      descTone === 'origin' ? '由来 · ' : descTone === 'ai' ? 'AI 解读 · ' : '改动 · ';
+      descTone === 'origin'
+        ? '由来 · '
+        : descTone === 'ai'
+          ? 'AI 解读 · '
+          : suppressRedundantChangePrefix
+            ? ''
+            : '改动 · ';
     const absorbedCount = branchMeta?.absorbedTrunkCommits ?? 0;
     const reqPrimaryRef = reqMeta?.linkedRefs?.[0] || node.ref;
     const reqExtraRefsCount =
@@ -336,9 +344,11 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
               data-single-line={hasPromptTitle && cleanSubtitle ? 'true' : undefined}
               title={previewDescText}
             >
-              <span className="bl-ch-origin-prefix-inline" data-tone={descTone}>
-                {descPrefix}
-              </span>
+              {descPrefix && (
+                <span className="bl-ch-origin-prefix-inline" data-tone={descTone}>
+                  {descPrefix}
+                </span>
+              )}
               <span>{previewDescText}</span>
             </p>
           )}

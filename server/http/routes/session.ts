@@ -27,14 +27,10 @@ export function register(app: Hono, ctx: AppContext): void {
         return c.json({ hasSession, session });
     });
     app.post('/api/repo/session', async (c) => {
+        const { localStorage, sessionStorage, cookies } = await readJsonObjectBody(c.req, true);
         const r = await ctx.repo();
-        const body = await c.req.json().catch(() => ({}));
         const hash = repoHash(r);
-        const session = await ctx.sessionStore.mergeStorage(hash, {
-            localStorage: body.localStorage,
-            sessionStorage: body.sessionStorage,
-            cookies: body.cookies
-        });
+        const session = await ctx.sessionStore.mergeStorage(hash, { localStorage, sessionStorage, cookies });
         return c.json({ hasSession: await ctx.sessionStore.hasSession(hash), session });
     });
     app.delete('/api/repo/session', async (c) => {

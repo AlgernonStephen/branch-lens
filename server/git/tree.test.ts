@@ -7,7 +7,99 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { inspectRepo, getBranchDiff, getFilePatch } from './tree.js';
 import { classifyFile, isFrontendFile, isVisualFrontendFile, summarizeFileChanges } from './fileClassifier.js';
-import type { FileCategory } from '../types.js';
+import { createApp } from '../app.js';
+import { reportFixture } from '../test/reportFixture.js';
+import type { CompareTargetsResponse, DiffExplanationResult, FileCategory } from '../types.js';
+
+test('BL-QA-07 孤儿分支按两棵提交树对比，三个 HTTP 入口支持并拒绝失效引用', async t => {
+    const f = await reportFixture(t);
+    await f.run('checkout', '--orphan', 'gh-pages');
+    const unborn = await inspectRepo(f.repo);
+    assert.equal(unborn.currentBranch, 'gh-pages');
+    assert.equal(unborn.branches[0].ref, '__working__');
+    await f.run('rm', '-rf', '.');
+    await f.write('index.html', '<h1>独立站点</h1>\n');
+    const orphan = await f.commit('独立站点首个版本');
+    await f.run('checkout', 'main');
+    const diff = await getBranchDiff(f.repo, 'main', 'gh-pages');
+    assert.deepEqual(diff.files.map(({ path, status }) => [path, status]), [['index.html', 'A'], ['src/index.ts', 'D']]);
+    assert.match(diff.patch, /\+<h1>独立站点/);
+    assert.deepEqual(await getFilePatch(f.repo, 'main', 'gh-pages', 'index.html'), {
+        patch: (await getBranchDiff(f.repo, 'main', 'gh-pages', 'index.html')).patch, truncated: false
+    });
+    assert.equal((await getBranchDiff(f.repo, f.base, orphan)).patch, diff.patch);
+    for (const [base, target] of [['main', 'missing'], ['missing', 'gh-pages'], ['__working__', 'missing']]) {
+        await assert.rejects(getBranchDiff(f.repo, base, target), error => {
+            assert.ok(error instanceof Error);
+            assert.match(error.message, /找不到对比目标分支或提交/);
+            assert.doesNotMatch(error.message, /Command failed:/);
+            return true;
+        });
+    }
+    const { app, store, taskRunner, closeChronicleEnrichment } = createApp({ serverPort: 14950 });
+    t.after(closeChronicleEnrichment);
+    await taskRunner.ensureRecovered();
+    await store.select(f.repo);
+    await store.update({ ai: { provider: 'none' } });
+    const compare = (route: string, target: string) => route === 'diff-explain'
+        ? app.request('/api/repo/' + route, { method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ baseRef: 'main', targetRef: target }) })
+        : app.request(`/api/repo/${route}?base=main&target=${target}`);
+    const targets = await compare('compare-targets', 'gh-pages');
+    assert.equal(targets.status, 200);
+    assert.equal((await targets.json() as CompareTargetsResponse).changeSummary?.totalFiles, 2);
+    const raw = await compare('diff', 'gh-pages');
+    assert.equal(raw.status, 200);
+    assert.deepEqual(await raw.json(), JSON.parse(JSON.stringify(diff)));
+    const explanation = await compare('diff-explain', 'gh-pages');
+    assert.equal(explanation.status, 200);
+    assert.equal((await explanation.json() as DiffExplanationResult).targetSha, orphan);
+    for (const route of ['diff', 'compare-targets', 'diff-explain']) {
+        const response = await compare(route, 'missing');
+        assert.equal(response.status, 400, route);
+        const { error } = await response.json() as { error: string };
+        assert.match(error, /找不到|引用不存在/, route);
+        assert.doesNotMatch(error, /Command failed:/);
+    }
+});
+
+test('BL-QA-08 游离工作区显示实际 HEAD，只有同 SHA 的分支可作父节点', async t => {
+    const f = await reportFixture(t);
+    await f.run('branch', 'aaa-first');
+    await f.run('switch', '-qc', 'zzz-feature');
+    await f.write('src/feature.ts', 'export const feature = 1;\n');
+    const historical = await f.commit('历史功能提交');
+    await f.write('src/feature.ts', 'export const feature = 2;\n');
+    const feature = await f.commit('分支末端');
+    for (const [sha, expectedParent] of [[feature, 'zzz-feature'], [historical, null], [f.base, 'main']] as const) {
+        await f.run('checkout', '--detach', sha);
+        const tree = await inspectRepo(f.repo);
+        const working = tree.branches.find(node => node.isWorkingTree)!;
+        assert.equal(tree.currentBranch, '');
+        assert.equal(working.sha, sha);
+        const actual = (await f.run('log', '-1', '--format=%h%x00%s%x00%an%x00%cI', 'HEAD')).split('\0');
+        assert.deepEqual([working.shortSha, working.subject, working.author, working.date], actual);
+        assert.equal(working.parentBranch, expectedParent);
+    }
+});
+
+test('BL-QA-17 坏清单与已删除的基准分支不会影响仓库树', async t => {
+    const f = await reportFixture(t);
+    await f.run('branch', 'alternate');
+    await f.write('package.json', '{"devDependencies":{"vite":"*"}}');
+    assert.deepEqual([(await inspectRepo(f.repo, 'alternate')).baseBranch, (await inspectRepo(f.repo)).framework], ['alternate', 'vite']);
+    await f.run('branch', '-D', 'alternate');
+    for (const raw of ['{ broken json', 'null', '[]']) {
+        await f.write('package.json', raw);
+        const tree = await inspectRepo(f.repo, 'alternate');
+        assert.deepEqual([tree.baseBranch, tree.framework], ['main', 'unknown']);
+    }
+    await f.run('branch', '-m', 'master');
+    await f.run('switch', '-qc', 'work');
+    assert.equal((await inspectRepo(f.repo, 'alternate')).baseBranch, 'master');
+    await f.run('branch', '-D', 'master');
+    assert.equal((await inspectRepo(f.repo, 'alternate')).baseBranch, 'work');
+});
 test('真实仓库的分支关系、分叉点和工作区差异', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-test-'));
     const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();

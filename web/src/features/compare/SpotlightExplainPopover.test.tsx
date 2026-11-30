@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
-import { VIEWPORT_PRESETS } from '../../stores';
+import { VIEWPORT_PRESETS, useRepoStore } from '../../stores';
 import type {
   BranchNode,
   PreviewInstance,
@@ -11,6 +11,7 @@ import type {
   SpotlightExplainResponse,
 } from '../../types';
 import { CompareStage } from './CompareStage';
+import { buildSpotlightExplainCacheKey } from './hooks/useSpotlightExplain';
 import { computeExplainPopoverPosition, isVisibleCssColor } from './SpotlightExplainPopover';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -144,6 +145,58 @@ describe('REQ-035 SpotlightExplainPopover 纯函数定位与色值校验', () =>
     expect(isVisibleCssColor('rgba(0, 0, 0, 0)')).toBe(false);
     expect(isVisibleCssColor('rgba(255, 255, 255, 0.0)')).toBe(false);
     expect(isVisibleCssColor('')).toBe(false);
+  });
+
+  it('BL-QA-12: 640×800 窄视口走 bottom 时严格限制 maxHeight 使底栏不裁出视口，上方空间明显更大时优先翻转 top', () => {
+    // 1. 复现 repro-03 场景：640×800 窄窗、顶部偏中红框（下方空间 441px > 上方 256px）-> bottom + 动态 maxHeight
+    const narrowBottom = computeExplainPopoverPosition(
+      { left: 20, top: 280, width: 260, height: 55 },
+      368,
+      480,
+      640,
+      800,
+    );
+    expect(narrowBottom.placement).toBe('bottom');
+    expect(narrowBottom.top).toBe(347);
+    expect(narrowBottom.maxHeight).toBeLessThanOrEqual(480);
+    expect(narrowBottom.top + narrowBottom.maxHeight).toBeLessThanOrEqual(800 - 12);
+
+    // 2. 下方放不下完整浮窗且上方空间明显更大（上方 456px vs 下方 236px）-> 自动翻转到 top
+    const flipTop = computeExplainPopoverPosition(
+      { left: 20, top: 480, width: 260, height: 60 },
+      368,
+      440,
+      640,
+      800,
+    );
+    expect(flipTop.placement).toBe('top');
+    expect(flipTop.top).toBeGreaterThanOrEqual(12);
+    expect(flipTop.top + flipTop.maxHeight).toBeLessThanOrEqual(800 - 12);
+  });
+
+  it('BL-QA-30: buildSpotlightExplainCacheKey 包含 repoPath / aiFingerprint / reloadNonce，避免跨仓命中旧缓存', () => {
+    const req: SpotlightExplainRequest = {
+      baseRef: 'main',
+      targetRef: 'feat/ui',
+      route: '/',
+      spotId: 1,
+      kind: 'style',
+      label: '主标题',
+      sideClicked: 'b',
+    };
+    const keyRepoA = buildSpotlightExplainCacheKey(req, { repoPath: '/tmp/repo-a' });
+    const keyRepoB = buildSpotlightExplainCacheKey(req, { repoPath: '/tmp/repo-b' });
+    const keyAiChanged = buildSpotlightExplainCacheKey(req, {
+      repoPath: '/tmp/repo-a',
+      aiFingerprint: 'openai|gpt-4o||1',
+    });
+    const keyReloaded = buildSpotlightExplainCacheKey(req, {
+      repoPath: '/tmp/repo-a',
+      reloadNonce: 1,
+    });
+    expect(keyRepoA).not.toBe(keyRepoB);
+    expect(keyRepoA).not.toBe(keyAiChanged);
+    expect(keyRepoA).not.toBe(keyReloaded);
   });
 });
 
@@ -647,5 +700,89 @@ describe('REQ-035 CompareStage 实时对比红框「AI 讲解」交互闭环', (
       document.body.querySelector('[data-testid="spotlight-explain-popover"]')?.textContent ?? '';
     expect(popoverText).toContain('本地即时对比');
     expect(popoverText).toContain('本地即时分析：文字颜色与背景对比度调整。');
+  });
+
+  it('BL-QA-12 & BL-QA-30: 浮窗写入动态 maxHeight 且切换 repoPath 后绝不复用旧仓库的讲解缓存', async () => {
+    const prevRepo = useRepoStore.getState().repo;
+    const explainSpy = vi
+      .spyOn(api, 'explainSpotlightDiff')
+      .mockResolvedValueOnce(makeExplainResponse({ summary: '仓库 A 的红框讲解' }))
+      .mockResolvedValueOnce(makeExplainResponse({ summary: '仓库 B 的红框讲解' }));
+
+    try {
+      useRepoStore.setState({
+        repo: {
+          repoPath: '/tmp/repo-a',
+          repoHash: 'hash-a',
+          repoName: 'repo-a',
+          baseBranch: 'main',
+          currentBranch: 'main',
+          framework: 'vite',
+          packageManager: 'npm',
+          detectedDevCommand: 'npm run dev',
+          branches: [],
+          instances: {},
+        },
+      });
+      const { winB } = await mountWithTwoDiffs();
+      const aiBtn = container.querySelector<HTMLButtonElement>('[data-testid="live-diff-ai-explain-btn"]')!;
+      await act(async () => {
+        aiBtn.click();
+      });
+
+      const dispatchClick = async () => {
+        await act(async () => {
+          window.dispatchEvent(
+            new MessageEvent('message', {
+              source: winB,
+              origin: originB,
+              data: {
+                __bl: true,
+                slot: 'b',
+                type: 'bl:spotlight-click',
+                id: 1,
+                rect: { left: 20, top: 280, width: 260, height: 55 },
+                clientX: 100,
+                clientY: 300,
+              },
+            }),
+          );
+        });
+      };
+
+      await dispatchClick();
+      const popover = document.body.querySelector<HTMLElement>('[data-testid="spotlight-explain-popover"]');
+      expect(popover).not.toBeNull();
+      expect(popover?.style.maxHeight).toMatch(/^\d+px$/);
+      expect(popover?.textContent).toContain('仓库 A 的红框讲解');
+      expect(explainSpy).toHaveBeenCalledTimes(1);
+
+      // 切换仓库后再次点击相同 spotId，必须重新请求而非命中仓库 A 缓存
+      await act(async () => {
+        useRepoStore.setState({
+          repo: {
+            repoPath: '/tmp/repo-b',
+            repoHash: 'hash-b',
+            repoName: 'repo-b',
+            baseBranch: 'main',
+            currentBranch: 'main',
+            framework: 'vite',
+            packageManager: 'npm',
+            detectedDevCommand: 'npm run dev',
+            branches: [],
+            instances: {},
+          },
+        });
+      });
+      await dispatchClick();
+      expect(explainSpy).toHaveBeenCalledTimes(2);
+      expect(
+        document.body.querySelector('[data-testid="spotlight-explain-popover"]')?.textContent,
+      ).toContain('仓库 B 的红框讲解');
+    } finally {
+      await act(async () => {
+        useRepoStore.setState({ repo: prevRepo });
+      });
+    }
   });
 });

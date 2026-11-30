@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { text as readStream } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
-import { git, resolveRefToSha } from '../git/tree.js';
+import { git } from '../git/tree.js';
 import { BranchLensMcpClient, type McpHttpClientOptions } from '../mcp/client.js';
-import { saveBranchReport, validateReportRef } from '../store/branchReportStore.js';
+import { saveBranchReport } from '../store/branchReportStore.js';
 
-const usage = '用法：branch-lens report submit (--file <说明.md> | --stdin) [--repo <路径>] [--ref <分支>] [--base <基准>] [--agent <名称>] [--headline <标题>]';
+export const reportUsage = '用法：branch-lens report submit (--file <说明.md> | --stdin) [--repo <路径>] [--ref <分支>] [--base <基准>] [--agent <名称>] [--headline <标题>]';
 
 interface ReportCliOptions {
     stdin?: NodeJS.ReadableStream;
@@ -15,7 +15,7 @@ interface ReportCliOptions {
 
 export async function runReportSubmitCli(args: string[], options: ReportCliOptions = {}) {
     if (args.includes('--help') || args.includes('-h')) {
-        console.log(usage);
+        console.log(reportUsage);
         return;
     }
     const string = { type: 'string' } as const;
@@ -24,18 +24,18 @@ export async function runReportSubmitCli(args: string[], options: ReportCliOptio
         ({ values } = parseArgs({ args, options: { ref: string, base: string, agent: string, repo: string, headline: string,
             file: string, stdin: { type: 'boolean' } } }));
     } catch {
-        throw new Error('提交参数无效。' + usage);
+        throw new Error('提交参数无效。' + reportUsage);
     }
-    if (!!values.file === !!values.stdin) throw new Error('请选择 --file 或 --stdin 其中一种输入。' + usage);
+    if (!!values.file === !!values.stdin) throw new Error('请选择 --file 或 --stdin 其中一种输入。' + reportUsage);
     const root = await git(values.repo ?? process.cwd(), 'rev-parse', '--show-toplevel');
     const ref = values.ref ?? await git(root, 'branch', '--show-current');
     if (!ref) throw new Error('当前未检出分支，请通过 --ref 指定目标分支。');
     const markdown = values.file ? await readFile(values.file, 'utf8') : await readStream(options.stdin ?? process.stdin);
     const report = await saveBranchReport(root, {
         ref, source: 'cli', markdown,
-        ...(values.base !== undefined ? { baseRef: values.base, baseSha: await resolveRefToSha(root, validateReportRef(values.base)) } : {}),
+        ...(values.base !== undefined ? { baseRef: values.base } : {}),
         ...(values.agent ? { agentName: values.agent } : {}), ...(values.headline ? { headline: values.headline } : {})
-    });
+    }, { resolveBaseRef: values.base !== undefined });
     // CLI 和服务共享私有数据目录。只通知已落盘的版本，保留 cli 来源并避免写入另一活动仓库。
     const client = new BranchLensMcpClient({ getRuntime: options.readRuntime,
         fetchFn: (url, init) => (options.fetchFn ?? fetch)(url, { ...init, signal: AbortSignal.timeout(1500) }) });

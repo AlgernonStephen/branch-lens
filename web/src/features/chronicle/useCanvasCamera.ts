@@ -28,6 +28,8 @@ import {
   SWIMLANE_NODE_H,
   SWIMLANE_PHASE_HEADER_H,
   SWIMLANE_ROW_GAP,
+  SWIMLANE_STICKY_PILL_GUTTER_OFFSET,
+  SWIMLANE_STICKY_PILL_H,
 } from './chronicleMeta';
 
 const DRAG_THRESHOLD_PX = 5;
@@ -240,22 +242,24 @@ export function useCanvasCamera({
         stickyRail.setAttribute('data-visible', visStr);
         viewportRef.current?.setAttribute('data-sticky-rail', visStr);
         if (showSticky) {
-          const minY = 12;
+          const minY = 10;
           const maxY = vpSize.height - 58;
           const children = stickyRail.children;
           for (let i = 0; i < children.length; i += 1) {
             const pill = children[i] as HTMLElement;
             const idxAttr = pill.getAttribute('data-lane-index');
             const idx = idxAttr !== null ? Number(idxAttr) : i;
-            const worldCenterY =
+            // BL-QA-26: Anchor sticky lane pill in the blank horizontal gutter right above each lane row
+            // so it never overlaps visible node card bodies while panning or focusing the canvas.
+            const worldLaneTop =
               phaseHeaderHeightRef.current +
               20 +
-              idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP) +
-              SWIMLANE_NODE_H / 2;
-            const screenY = cam.y + worldCenterY * cam.zoom;
+              idx * (SWIMLANE_NODE_H + SWIMLANE_ROW_GAP);
+            const worldGutterCenterY = worldLaneTop - SWIMLANE_STICKY_PILL_GUTTER_OFFSET;
+            const screenY = cam.y + worldGutterCenterY * cam.zoom;
             const inBounds = screenY >= minY && screenY <= maxY;
             pill.setAttribute('data-in-bounds', inBounds ? 'true' : 'false');
-            pill.style.transform = `translate3d(0, ${Math.round(screenY - 12)}px, 0)`;
+            pill.style.transform = `translate3d(0, ${Math.round(screenY - SWIMLANE_STICKY_PILL_H / 2)}px, 0)`;
           }
         }
       }
@@ -1279,6 +1283,7 @@ export function useCanvasCamera({
       }
 
       if (isEditableElement(document.activeElement) || isEditableElement(event.target)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;
 
       const viewport = viewportRef.current;
       const active = document.activeElement;

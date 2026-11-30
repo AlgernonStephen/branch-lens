@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { createReadStream, promises as fs } from 'node:fs';
 import { classifyFile, summarizeFileChanges } from './fileClassifier.js';
+import { packageDependencies, readPackageManifest } from '../core/packageManifest.js';
 import type { BranchNode, BranchDiffResponse, ChangedFileStat, CommitBrief, RepoTreeResponse } from '../types.js';
 const exec = promisify(execFile);
 export async function gitRaw(repo: string, ...args: string[]) {
@@ -120,15 +121,19 @@ function diffArgs(base: string, target: string) {
     return target === '__working__' ? [base] : [`${base}...${target}`];
 }
 
-const fullCommitSha = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 async function readBranchDiff<T>(repo: string, base: string, target: string, read: (args: string[]) => Promise<T>) {
     try {
         return await read(diffArgs(base, target));
     } catch (error) {
-        // 历史合并的两棵独立提交树没有三点比较所需的共同祖先。
-        if ((error as { code?: number }).code !== 128 || !fullCommitSha.test(base) || !fullCommitSha.test(target) ||
-            await mergeBase(repo, base, target)) throw error;
-        return read([base, target]);
+        if ((error as { code?: number }).code !== 128) throw error;
+        const [left, right] = await Promise.all([base, target].map(ref => ref === '__working__' ? undefined : resolveRefToSha(repo, ref)))
+            .catch(cause => {
+                if (!(cause instanceof GitRefNotFoundError)) throw cause;
+                throw new GitRefNotFoundError(`找不到对比目标分支或提交（${base} / ${target}），请刷新分支列表后重试`);
+            });
+        // 两棵独立提交树没有三点比较所需的共同祖先。
+        if (left && right && !(await mergeBase(repo, left, right))) return read([left, right]);
+        throw error;
     }
 }
 
@@ -249,23 +254,22 @@ export async function getFilePatch(repo: string, base: string, target: string, f
 export async function getBranchDiff(repo: string, baseRef: string, targetRef: string, filePath?: string): Promise<BranchDiffResponse> {
     const refs = { baseRef, targetRef, selectedFile: filePath };
     if (baseRef === '__working__' && targetRef === baseRef) return { ...refs, files: [], patch: '', truncated: false };
-    const [{ args, tracked }, untracked] = await Promise.all([
-        readBranchDiff(repo, baseRef, targetRef, async args => ({ args, tracked: await files(repo, args) })),
-        untrackedPaths(repo, baseRef, targetRef)
-    ]);
-    const added = (await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'))).filter(f => f !== null);
-    const byPath = new Map([...tracked, ...added].map(f => [f.path, f]));
-    const result = await readPatch(repo, args, filePath, !!filePath && untracked.includes(filePath), filePath ? filePatchLimit : fullPatchLimit);
-    if (!filePath) {
-        for (const { path: p } of added) {
-            const remaining = fullPatchLimit - Buffer.byteLength(result.patch);
-            if (result.truncated || !remaining) { result.truncated = true; break; }
-            const next = await readPatch(repo, args, p, true, remaining);
-            result.patch += next.patch;
-            result.truncated = next.truncated;
+    return readBranchDiff(repo, baseRef, targetRef, async args => {
+        const [tracked, untracked] = await Promise.all([files(repo, args), untrackedPaths(repo, baseRef, targetRef)]);
+        const added = (await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'))).filter(f => f !== null);
+        const byPath = new Map([...tracked, ...added].map(f => [f.path, f]));
+        const result = await readPatch(repo, args, filePath, !!filePath && untracked.includes(filePath), filePath ? filePatchLimit : fullPatchLimit);
+        if (!filePath) {
+            for (const { path: p } of added) {
+                const remaining = fullPatchLimit - Buffer.byteLength(result.patch);
+                if (result.truncated || !remaining) { result.truncated = true; break; }
+                const next = await readPatch(repo, args, p, true, remaining);
+                result.patch += next.patch;
+                result.truncated = next.truncated;
+            }
         }
-    }
-    return { ...refs, files: [...byPath.values()], ...result };
+        return { ...refs, files: [...byPath.values()], ...result };
+    });
 }
 
 function nodeChanges(changedFiles: ChangedFileStat[]) {
@@ -273,6 +277,10 @@ function nodeChanges(changedFiles: ChangedFileStat[]) {
     const changeKind: BranchNode['changeKind'] = frontendFiles && backendFiles ? 'mixed' : frontendFiles ? 'frontend'
         : backendFiles ? 'backend' : totalFiles ? 'other' : 'none';
     return { changedFiles, changedFilesCount: totalFiles, changedFrontendFilesCount: frontendFiles, changedBackendFilesCount: backendFiles, changeKind };
+}
+
+export function chooseBaseBranch(branches: string[], current: string, override?: string): string {
+    return [override, 'main', 'master', current].find((ref): ref is string => !!ref && branches.includes(ref)) ?? branches[0];
 }
 
 export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -305,19 +313,9 @@ export async function inspectRepo(
     if (!records.length)
         throw new Error('仓库没有本地分支或提交');
     const current = await git(root, 'branch', '--show-current');
-    const base = overrideBaseBranch || ['main', 'master', current, records[0][0]].find(x => records.some(r => r[0] === x))!;
-    const baseSha = records.find(r => r[0] === base)?.[1];
-    if (!baseSha)
-        throw new Error('基础分支不存在');
-    let pkg: any = {};
-    try {
-        pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
-    }
-    catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
-            throw e;
-    }
-    const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+    const base = chooseBaseBranch(records.map(([ref]) => ref), current, overrideBaseBranch);
+    const baseSha = records.find(([ref]) => ref === base)![1];
+    const deps = packageDependencies(await readPackageManifest(root));
     const framework = deps.vite ? 'vite' : deps.next ? 'nextjs' : deps.nuxt ? 'nuxt' : 'unknown';
     let manager: RepoTreeResponse['packageManager'] = 'npm';
     for (const [f, m] of [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']] as const) {
@@ -446,7 +444,15 @@ export async function inspectRepo(
             visit(n);
         }
     }
-    const head = nodes.find(n => n.ref === current) || nodes[0];
+    const detached = current ? undefined : await git(root, 'log', '-1', '--format=%H%x00%h%x00%s%x00%an%x00%cI', 'HEAD')
+        .then(raw => {
+            const [sha, shortSha, subject, author, date] = raw.split('\0');
+            return { sha, shortSha, subject, author, date, relativeDate: relative(date) };
+        });
+    const head = detached
+        ? (baseNode.sha === detached.sha ? baseNode : nodes.find(node => node.sha === detached.sha))
+        : nodeByRef.get(current) ?? baseNode;
+    const workingHead = detached ?? head!;
     const trunkLogs = await git(root, 'log', '--first-parent', '-120', '--format=%H%x00%h%x00%s%x00%an%x00%aI', baseSha);
     const trunkCommits: CommitBrief[] = trunkLogs.split('\n').filter(Boolean).map(l => {
         const [sha, shortSha, subject, author, date] = l.split('\0');
@@ -465,13 +471,21 @@ export async function inspectRepo(
         return fileStat(row.slice(3), flag === '??' ? 'A' : flag);
     });
     const working: BranchNode = {
-        ...head,
+        ...(head ?? {
+            mergeBaseSha: null, mergeBaseShortSha: null, ahead: 0, behind: 0, aheadOfParent: 0, lane: 0, colorIndex: 0, recentCommits: []
+        }),
+        sha: workingHead.sha,
+        shortSha: workingHead.shortSha,
+        subject: workingHead.subject,
+        author: workingHead.author,
+        date: workingHead.date,
+        relativeDate: workingHead.relativeDate,
         ref: '__working__',
         label: '当前工作区（实时）',
         isWorkingTree: true,
         isCurrent: true,
         isBase: false,
-        parentBranch: current || head.ref,
+        parentBranch: current || head?.ref || null,
         ...nodeChanges(dirty),
         dirtyFilesCount: dirty.length
     };

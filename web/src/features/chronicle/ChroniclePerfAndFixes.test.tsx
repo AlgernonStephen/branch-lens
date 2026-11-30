@@ -545,11 +545,22 @@ describe('REQ-014 / REQ-015 / REQ-016 开发历程画布 60fps 架构、切仓�
 
     // 3. Cross-window SSE repo:update with different repoHash/repoPath resets chronicle automatically
     const repoCTree = makeRepoTree('/tmp/repo-c', 'hash-c', 'repo-c');
-    act(() => {
+    let resolveRepoC!: (v: ProjectChronicle) => void;
+    failSpy.mockImplementationOnce(
+      () =>
+        new Promise<ProjectChronicle>((resolve) => {
+          resolveRepoC = resolve;
+        }),
+    );
+    await act(async () => {
       dispatchServerEvent({ type: 'repo:update', data: repoCTree });
     });
     expect(useRepoStore.getState().repo?.repoPath).toBe('/tmp/repo-c');
     expect(useChronicleStore.getState().chronicle).toBeNull();
+    await act(async () => {
+      resolveRepoC(makeSimpleChronicle('/tmp/repo-c', 'repo-c'));
+      await Promise.resolve();
+    });
   });
 
   it('REQ-016 Part C: 前置(5提交)、同阶段中段、跨阶段中段(128提交)、尾置四类主干折叠胶囊几何零重叠且前置/尾置带主干虚线', async () => {

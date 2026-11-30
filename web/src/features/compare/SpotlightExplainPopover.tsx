@@ -16,9 +16,10 @@ export interface SpotlightExplainPopoverProps {
   onOpenCodeDiff?: (filePath?: string) => void;
 }
 
-interface PopoverPlacement {
+export interface PopoverPlacement {
   left: number;
   top: number;
+  maxHeight: number;
   placement: 'right' | 'left' | 'bottom' | 'top' | 'corner';
 }
 
@@ -38,6 +39,8 @@ const EDGE_PX = 12;
 const GAP_PX = 12;
 const DEFAULT_WIDTH = 368;
 const DEFAULT_HEIGHT = 380;
+const MAX_HEIGHT_CAP = 480;
+const MIN_COMFORT_HEIGHT = 200;
 
 const KIND_META: Record<
   ActiveSpotlightExplain['spot']['kind'],
@@ -139,47 +142,93 @@ export function computeExplainPopoverPosition(
 ): PopoverPlacement {
   const safeVw = vw > 0 ? vw : 1280;
   const safeVh = vh > 0 ? vh : 800;
+  const viewportMaxH = Math.max(120, Math.floor(safeVh - EDGE_PX * 2));
+  const capH = Math.min(MAX_HEIGHT_CAP, viewportMaxH);
+  const minUsableH = Math.min(MIN_COMFORT_HEIGHT, viewportMaxH);
   const effW = Math.min(popW, Math.max(240, safeVw - EDGE_PX * 2));
-  const effH = Math.min(popH, Math.max(180, safeVh - EDGE_PX * 2));
+  const effH = Math.min(popH, capH);
   const anchorRight = anchor.left + anchor.width;
   const anchorBottom = anchor.top + anchor.height;
 
   // 1. 优先放红框右侧
   if (safeVw - anchorRight - GAP_PX - EDGE_PX >= effW) {
+    const rawTop = Math.round(clamp(anchor.top - 12, EDGE_PX, safeVh - effH - EDGE_PX));
+    const availH = Math.max(minUsableH, Math.min(capH, Math.floor(safeVh - EDGE_PX - rawTop)));
+    const top = Math.round(Math.max(EDGE_PX, Math.min(rawTop, safeVh - EDGE_PX - availH)));
     return {
       left: Math.round(anchorRight + GAP_PX),
-      top: Math.round(clamp(anchor.top - 12, EDGE_PX, safeVh - effH - EDGE_PX)),
+      top,
+      maxHeight: Math.min(capH, Math.max(120, Math.floor(safeVh - EDGE_PX - top))),
       placement: 'right',
     };
   }
   // 2. 空间不足放左侧
   if (anchor.left - GAP_PX - EDGE_PX >= effW) {
+    const rawTop = Math.round(clamp(anchor.top - 12, EDGE_PX, safeVh - effH - EDGE_PX));
+    const availH = Math.max(minUsableH, Math.min(capH, Math.floor(safeVh - EDGE_PX - rawTop)));
+    const top = Math.round(Math.max(EDGE_PX, Math.min(rawTop, safeVh - EDGE_PX - availH)));
     return {
       left: Math.round(anchor.left - GAP_PX - effW),
-      top: Math.round(clamp(anchor.top - 12, EDGE_PX, safeVh - effH - EDGE_PX)),
+      top,
+      maxHeight: Math.min(capH, Math.max(120, Math.floor(safeVh - EDGE_PX - top))),
       placement: 'left',
     };
   }
-  // 3. 放下方
-  if (safeVh - anchorBottom - GAP_PX - EDGE_PX >= Math.min(effH, 220)) {
+
+  const spaceBelow = Math.floor(safeVh - anchorBottom - GAP_PX - EDGE_PX);
+  const spaceAbove = Math.floor(anchor.top - GAP_PX - EDGE_PX);
+  const minVertical = Math.min(effH, minUsableH);
+  const clampedLeft = Math.round(clamp(anchor.left, EDGE_PX, safeVw - effW - EDGE_PX));
+
+  const placeAbove = (): PopoverPlacement => {
+    const avail = Math.min(capH, Math.max(minUsableH, spaceAbove));
+    const renderedH = Math.min(effH, avail);
+    const top = Math.round(
+      clamp(anchor.top - GAP_PX - renderedH, EDGE_PX, safeVh - EDGE_PX - avail),
+    );
+    const maxHeight = Math.min(
+      capH,
+      Math.max(120, Math.min(avail, Math.floor(safeVh - EDGE_PX - top))),
+    );
     return {
-      left: Math.round(clamp(anchor.left, EDGE_PX, safeVw - effW - EDGE_PX)),
-      top: Math.round(anchorBottom + GAP_PX),
-      placement: 'bottom',
-    };
-  }
-  // 4. 放上方
-  if (anchor.top - GAP_PX - EDGE_PX >= Math.min(effH, 220)) {
-    return {
-      left: Math.round(clamp(anchor.left, EDGE_PX, safeVw - effW - EDGE_PX)),
-      top: Math.round(Math.max(EDGE_PX, anchor.top - GAP_PX - effH)),
+      left: clampedLeft,
+      top,
+      maxHeight,
       placement: 'top',
     };
+  };
+
+  const placeBelow = (): PopoverPlacement => {
+    const rawTop = Math.round(anchorBottom + GAP_PX);
+    const top =
+      safeVh - EDGE_PX - rawTop < minUsableH
+        ? Math.max(EDGE_PX, Math.round(safeVh - EDGE_PX - minUsableH))
+        : Math.max(EDGE_PX, rawTop);
+    const maxHeight = Math.min(capH, Math.max(120, Math.floor(safeVh - EDGE_PX - top)));
+    return {
+      left: clampedLeft,
+      top,
+      maxHeight,
+      placement: 'bottom',
+    };
+  };
+
+  // 3. 放下方：窄视口下方空间不足以容纳完整浮窗且上方空间明显更大时优先翻转到上方（BL-QA-12）
+  if (spaceBelow >= minVertical) {
+    if (spaceBelow < effH && spaceAbove >= minVertical && spaceAbove > spaceBelow + 40) {
+      return placeAbove();
+    }
+    return placeBelow();
+  }
+  // 4. 放上方
+  if (spaceAbove >= minVertical) {
+    return placeAbove();
   }
   // 5. 兜底右上安全停靠
   return {
     left: Math.round(Math.max(EDGE_PX, safeVw - effW - EDGE_PX)),
     top: EDGE_PX,
+    maxHeight: capH,
     placement: 'corner',
   };
 }
@@ -196,6 +245,7 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
   onOpenCodeDiff,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<PopoverPlacement | null>(null);
 
   const recomputePosition = useCallback(() => {
@@ -203,9 +253,23 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 800;
     const el = popoverRef.current;
+    const bodyEl = bodyRef.current;
     const popW = el && el.offsetWidth > 0 ? el.offsetWidth : Math.min(DEFAULT_WIDTH, vw - EDGE_PX * 2);
-    const popH = el && el.offsetHeight > 0 ? el.offsetHeight : Math.min(DEFAULT_HEIGHT, vh - EDGE_PX * 2);
-    setPosition(computeExplainPopoverPosition(activeExplain.anchorRect, popW, popH, vw, vh));
+    const bodyOverflow = bodyEl ? Math.max(0, bodyEl.scrollHeight - bodyEl.clientHeight) : 0;
+    const popH =
+      el && el.offsetHeight > 0
+        ? el.offsetHeight + bodyOverflow
+        : Math.min(DEFAULT_HEIGHT, vh - EDGE_PX * 2);
+    const next = computeExplainPopoverPosition(activeExplain.anchorRect, popW, popH, vw, vh);
+    setPosition((prev) =>
+      prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.maxHeight === next.maxHeight &&
+      prev.placement === next.placement
+        ? prev
+        : next,
+    );
   }, [activeExplain]);
 
   useLayoutEffect(() => {
@@ -215,7 +279,15 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
     }
     recomputePosition();
     window.addEventListener('resize', recomputePosition, { passive: true });
-    return () => window.removeEventListener('resize', recomputePosition);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && popoverRef.current) {
+      observer = new ResizeObserver(() => recomputePosition());
+      observer.observe(popoverRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', recomputePosition);
+      observer?.disconnect();
+    };
   }, [activeExplain, activeExplain?.loading, activeExplain?.data, recomputePosition]);
 
   // Esc 与点击浮窗外部区域关闭（iframe 内部点击另起 bl:spotlight-click 直接切换内容）
@@ -276,6 +348,7 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
+        maxHeight: `${pos.maxHeight}px`,
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
@@ -336,7 +409,7 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
       </div>
 
       {/* 3. 主体可滚动内容区 */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3 text-xs">
+      <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3 text-xs">
         {loading ? (
           <div data-testid="spotlight-explain-loading" className="space-y-3 py-1">
             <div className="flex items-center gap-2 text-[12px] font-medium" style={{ color: 'var(--accent)' }}>

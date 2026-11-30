@@ -43,6 +43,7 @@ export const RegionList: React.FC<RegionListProps> = ({
         const checked = checkedIds.includes(region.id);
         const manual = isManualRegion(region);
         const numLabel = String(region.id).padStart(2, '0');
+        const displayTitle = region.title.trim() || `未命名批注 #${region.id}`;
         return (
           <div
             key={region.id}
@@ -59,7 +60,7 @@ export const RegionList: React.FC<RegionListProps> = ({
                   type="checkbox"
                   checked={checked}
                   onChange={() => onToggleCheck(region.id)}
-                  aria-label={`选择区域 ${region.id}：${region.title}`}
+                  aria-label={`选择区域 ${region.id}：${displayTitle}`}
                   className="shrink-0 cursor-pointer"
                   style={{ accentColor: 'var(--accent)' }}
                 />
@@ -91,7 +92,7 @@ export const RegionList: React.FC<RegionListProps> = ({
                     className="text-[13px] truncate group-hover:underline underline-offset-4"
                     style={{ fontWeight: active ? 600 : 400 }}
                   >
-                    {region.title}
+                    {displayTitle}
                   </span>
                 </div>
                 <span className="mono text-[10px] shrink-0" style={{ color: 'var(--faint)' }}>

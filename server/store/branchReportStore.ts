@@ -16,13 +16,14 @@ const text = z.string().trim();
 const list = z.array(text.min(1));
 export const reportToolSchema = z.object({
     ref: z.string().min(1), baseRef: z.string().optional(), agentName: text.optional(),
+    headSha: text.optional(), baseSha: text.optional(),
     headline: text.optional(), overview: text.optional(), requirementOrigin: text.min(1).optional(),
     plainChanges: z.array(diffPlainHighlightSchema).optional(),
     contractChanges: list.optional(), risks: list.optional(), attentionPoints: list.optional(),
     affectedRoutes: list.optional(), tags: list.optional(), markdown: z.string().optional()
 });
 const inputSchema = reportToolSchema.extend({
-    source: reportSourceSchema.default('cli'), headSha: text.min(1).optional(), baseSha: text.min(1).optional()
+    source: reportSourceSchema.default('cli')
 });
 
 export const branchReportSchema = inputSchema.required({
@@ -30,6 +31,7 @@ export const branchReportSchema = inputSchema.required({
     contractChanges: true, risks: true, attentionPoints: true, markdown: true
 }).extend({
     source: reportSourceSchema, id: z.string(), repoHash: z.string(), createdAt: z.string(),
+    headSha: text.min(1), baseSha: text.min(1).optional(),
     stale: z.boolean().optional(), currentHeadSha: z.string().optional()
 });
 
@@ -47,17 +49,17 @@ function absent(error: unknown) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
-export async function saveBranchReport(repo: string, input: unknown): Promise<BranchChangeReport> {
+export async function saveBranchReport(repo: string, input: unknown, { resolveBaseRef = false } = {}): Promise<BranchChangeReport> {
     const parsed = inputSchema.safeParse(input);
     if (!parsed.success) throw new HttpError(400, `分支说明的 ${parsed.error.issues[0].path.join('.')} 字段无效`);
     const { ref, source, markdown = '', ...meta } = parsed.data;
     const file = reportFile(repo, ref);
-    const content = parseBranchReportMarkdown(markdown, meta);
+    const content = parseBranchReportMarkdown(markdown, meta, true);
     if (!content.headline) throw new HttpError(400, '请提供分支说明正文、标题、概述或业务变化');
     if (content.baseRef !== undefined) validateReportRef(content.baseRef);
     const [headSha, baseSha] = await Promise.all([
         content.headSha || resolveRefToSha(repo, ref),
-        content.baseSha || (content.baseRef ? resolveRefToSha(repo, content.baseRef) : undefined)
+        (resolveBaseRef ? undefined : content.baseSha) || (content.baseRef ? resolveRefToSha(repo, content.baseRef) : undefined)
     ]);
     const report: BranchChangeReport = {
         ...content, markdown: markdown.trim() ? markdown : renderBranchReportMarkdown(content),

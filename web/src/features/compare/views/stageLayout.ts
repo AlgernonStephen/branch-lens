@@ -115,13 +115,13 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
       ? { background: isAutoViewport ? undefined : 'var(--surface)' }
       : undefined,
     canvasInnerClass: showHoldingOriginal
-      ? `bl-frame bg-white ${isAutoViewport ? '' : 'mx-auto'}`
+      ? `bl-frame bl-frame-body bg-white ${isAutoViewport ? '' : 'mx-auto'}`
       : isSplitMode
         ? SplitView.containerClass
         : isSingleMode
           ? SingleView.containerClass
           : isOverlayReady
-            ? `bl-frame bl-frame-primary relative overflow-hidden bg-white select-none ${
+            ? `bl-frame bl-frame-primary bl-frame-body relative overflow-hidden bg-white select-none ${
                 isAutoViewport ? '' : 'mx-auto'
               }`
             : 'bl-split-grid w-full h-full grid grid-cols-2 gap-6 min-h-0 min-w-0',

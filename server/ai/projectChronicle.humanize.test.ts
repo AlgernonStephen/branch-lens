@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { createApp } from '../app.js';
+import { cleanUserPrompt } from '../agent/conversationFiles.js';
 import { TaskStore } from '../agent/taskStore.js';
 import { repoHash } from '../git/tree.js';
 import { saveBranchReport } from '../store/branchReportStore.js';
@@ -14,6 +15,22 @@ import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { ChronicleGranularity, ChronicleNode, ProjectChronicle } from '../types.js';
 import { chronicleTitleWithTag } from './chronicleHumanizer.js';
 import { buildProjectChronicle, type BuildChronicleOptions } from './projectChronicle.js';
+
+test('BL-QA-26 对话清洗去掉已闭合和尾部未闭合代码围栏，保留行内代码和中文', () => {
+    const prompt = [
+        '请修改 `server/ai/chronicle.ts` 中的行为。',
+        '```ts', 'export const skipped = true;', '```',
+        '检查 `refName` 的回退逻辑。',
+        '~~~typescript', 'const skippedAgain = 2;', '~~~~',
+        '这段中文保留，孤立反引号也应清掉 `',
+        '````typescript', '```', 'const tail = 3;'
+    ].join('\r\n');
+    const cleaned = cleanUserPrompt(prompt);
+    assert.equal(cleaned, '请修改 server/ai/chronicle.ts 中的行为。 检查 refName 的回退逻辑。 这段中文保留，孤立反引号也应清掉');
+    assert.doesNotMatch(cleaned, /[`~]|skipped|typescript|tail/);
+    assert.equal(cleanUserPrompt('```code``` 仍是同一行的标识符'), 'code 仍是同一行的标识符');
+    assert.equal(cleanUserPrompt('保留说明\n```ts'), '保留说明');
+});
 
 type InputNode = {
     id: string; ref: string; rawTitle: string; summary: string; hasRecordedRequirement: boolean; requirementOrigin?: string;

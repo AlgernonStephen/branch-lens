@@ -8,6 +8,7 @@ import type {
   BranchAnalysis,
   DshActiveContext,
   PreviewInstance,
+  RepoConfigUpdate,
   RepoOverrideConfig,
   RepoTreeResponse,
 } from '../types';
@@ -15,6 +16,19 @@ import { registerStoreBridge, storeBridge } from './shared';
 import { useUiStore } from './uiStore';
 
 export type DshLayoutMode = 'split' | 'fullscreen';
+
+// 单调递增序号：用于拦截跨仓切换与并发刷新引起的过期响应串台（BL-QA-03）
+let repoSwitchSeq = 0;
+let treeLoadSeq = 0;
+let selectRepoSeq = 0;
+
+function isDifferentRepo(
+  prev: RepoTreeResponse | null,
+  next: RepoTreeResponse | null,
+): boolean {
+  if (!prev || !next) return false;
+  return prev.repoPath !== next.repoPath || prev.repoHash !== next.repoHash;
+}
 
 export function isNoGitCommitsRepo(repo: RepoTreeResponse | null | undefined): boolean {
   if (!repo) return false;
@@ -50,7 +64,7 @@ export interface RepoState {
   cleanWorktrees: () => Promise<void>;
   saveSettings: (payload: {
     ai?: AiConfigInput;
-    repoConfig?: RepoOverrideConfig;
+    repoConfig?: RepoOverrideConfig | RepoConfigUpdate;
     agent?: Partial<AgentConfig>;
   }) => Promise<void>;
   clearSession: () => Promise<void>;
@@ -84,11 +98,16 @@ export const useRepoStore = create<RepoState>((set, get) => ({
 
   setDshLayoutMode: (dshLayoutMode) => set({ dshLayoutMode }),
 
-  applyRepoTreeSnapshot: (tree) =>
+  applyRepoTreeSnapshot: (tree) => {
+    if (isDifferentRepo(get().repo, tree)) {
+      repoSwitchSeq += 1;
+      treeLoadSeq += 1;
+    }
     set({
       repo: tree,
       instances: tree.instances || {},
-    }),
+    });
+  },
 
   upsertInstance: (inst) =>
     set((state) => ({
@@ -151,29 +170,52 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     }),
 
   loadRepoTree: async (forceRefresh = false) => {
+    const mySwitchSeq = repoSwitchSeq;
+    const myTreeSeq = ++treeLoadSeq;
     set({ refreshing: true });
     useUiStore.getState().setGlobalError(null);
     try {
       const tree = await api.getRepoTree(forceRefresh);
+      if (mySwitchSeq !== repoSwitchSeq || myTreeSeq !== treeLoadSeq) {
+        return;
+      }
+      const prevRepo = get().repo;
+      const repoChanged = isDifferentRepo(prevRepo, tree);
       set({
         repo: tree,
         instances: tree.instances || {},
       });
-      // 默认把主干预选为 A 原版，用户再点任意 1 个分支即可成对开启对比（也可点掉重选任意两分支）
-      storeBridge.syncCompareWithTree?.(tree);
+      if (repoChanged) {
+        storeBridge.resetChronicleState?.();
+        storeBridge.resetSnapshotState?.();
+        storeBridge.resetAnalysisState?.();
+        storeBridge.resetCompareSelection?.(tree.baseBranch);
+        storeBridge.clearAnnotation?.();
+        storeBridge.resetTaskState?.();
+      } else {
+        // 默认把主干预选为 A 原版，用户再点任意 1 个分支即可成对开启对比（也可点掉重选任意两分支）
+        storeBridge.syncCompareWithTree?.(tree);
+      }
     } catch (err) {
+      if (mySwitchSeq !== repoSwitchSeq || myTreeSeq !== treeLoadSeq) {
+        return;
+      }
       const message = err instanceof Error ? err.message : String(err);
       if (!message.includes('尚未选择')) {
         useUiStore.getState().setGlobalError(message);
       }
     } finally {
-      set({ refreshing: false });
+      if (mySwitchSeq === repoSwitchSeq && myTreeSeq === treeLoadSeq) {
+        set({ refreshing: false });
+      }
     }
   },
 
   loadInitial: async () => {
+    const mySwitchSeq = repoSwitchSeq;
     try {
       const cfg = await api.getConfig();
+      if (mySwitchSeq !== repoSwitchSeq) return;
       set({ config: cfg });
       storeBridge.syncMockAuthEnabled?.(!!cfg.repoConfig?.auth?.mockAuthEnabled);
       if (cfg.repoConfig?.defaultRoute) {
@@ -181,10 +223,12 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       }
       if (cfg.activeRepoPath) {
         await get().loadRepoTree();
+        if (mySwitchSeq !== repoSwitchSeq) return;
         void storeBridge.loadTasks?.();
       }
       void storeBridge.refreshAgentStatus?.();
     } catch (err) {
+      if (mySwitchSeq !== repoSwitchSeq) return;
       useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
     } finally {
       set({ booting: false });
@@ -192,16 +236,22 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
 
   selectRepo: async (repoPath) => {
+    const mySelectSeq = ++selectRepoSeq;
     useUiStore.getState().setGlobalError(null);
-    // 先使旧仓库在途 chronicle 请求失效，但暂不清空 chronicle，避免停留在历程页时提前按旧仓库重拉
+    const tree = await api.selectRepo(repoPath);
+    if (mySelectSeq !== selectRepoSeq) return;
+
+    // 切仓成功后再推进序号使旧仓在途请求失效并重置各域状态（BL-QA-03 & BL-QA-18）
+    repoSwitchSeq += 1;
+    treeLoadSeq += 1;
     storeBridge.invalidateChronicleRequest?.();
     storeBridge.resetSnapshotState?.();
     storeBridge.resetAnalysisState?.();
     storeBridge.resetTaskState?.();
-    const tree = await api.selectRepo(repoPath);
     set({
       repo: tree,
       instances: tree.instances || {},
+      refreshing: false,
     });
     storeBridge.resetChronicleState?.();
     storeBridge.resetCompareSelection?.(tree.baseBranch);
@@ -211,6 +261,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       useUiStore.getState().setMode('tree');
     }
     const cfg = await api.getConfig();
+    if (mySelectSeq !== selectRepoSeq) return;
     set({ config: cfg });
     storeBridge.syncMockAuthEnabled?.(!!cfg.repoConfig?.auth?.mockAuthEnabled);
     if (cfg.repoConfig?.defaultRoute) {
@@ -221,6 +272,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   },
 
   ensureStart: async (ref, shaOverride, labelOverride) => {
+    const mySwitchSeq = repoSwitchSeq;
     const node = get().repo?.branches.find((b) => b.ref === ref);
     try {
       const inst = await api.startInstance({
@@ -228,52 +280,70 @@ export const useRepoStore = create<RepoState>((set, get) => ({
         sha: shaOverride ?? node?.sha,
         label: labelOverride ?? node?.label ?? ref,
       });
+      if (mySwitchSeq !== repoSwitchSeq) return;
       set((state) => ({
         instances: { ...state.instances, [inst.ref]: inst },
       }));
     } catch (err) {
+      if (mySwitchSeq !== repoSwitchSeq) return;
       useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
     }
   },
 
   stopBranch: async (ref) => {
+    const mySwitchSeq = repoSwitchSeq;
     try {
       await api.stopInstance({ ref });
-      set({ instances: await api.getInstances() });
+      const instances = await api.getInstances();
+      if (mySwitchSeq !== repoSwitchSeq) return;
+      set({ instances });
     } catch (err) {
+      if (mySwitchSeq !== repoSwitchSeq) return;
       useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
     }
   },
 
   stopAll: async () => {
+    const mySwitchSeq = repoSwitchSeq;
     try {
       await api.stopInstance({ all: true });
-      set({ instances: await api.getInstances() });
+      const instances = await api.getInstances();
+      if (mySwitchSeq !== repoSwitchSeq) return;
+      set({ instances });
     } catch (err) {
+      if (mySwitchSeq !== repoSwitchSeq) return;
       useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
     }
   },
 
   cleanWorktrees: async () => {
+    const mySwitchSeq = repoSwitchSeq;
     set({ cleaning: true });
     try {
       await api.cleanWorktrees();
-      set({ instances: await api.getInstances() });
+      const instances = await api.getInstances();
+      if (mySwitchSeq !== repoSwitchSeq) return;
+      set({ instances });
     } catch (err) {
+      if (mySwitchSeq !== repoSwitchSeq) return;
       useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
     } finally {
-      set({ cleaning: false });
+      if (mySwitchSeq === repoSwitchSeq) {
+        set({ cleaning: false });
+      }
     }
   },
 
   saveSettings: async (payload) => {
     const hasRepo = !!get().repo;
-    const updated = await api.updateConfig(payload);
+    const mySwitchSeq = repoSwitchSeq;
+    const updated = await api.updateConfig(payload as Parameters<typeof api.updateConfig>[0]);
+    if (mySwitchSeq !== repoSwitchSeq) return;
     set({ config: updated });
     storeBridge.syncMockAuthEnabled?.(!!updated.repoConfig?.auth?.mockAuthEnabled);
     storeBridge.markChronicleStale?.();
     void storeBridge.refreshAgentStatus?.();
-    if (hasRepo) await get().loadRepoTree();
+    if (hasRepo) await get().loadRepoTree(true);
   },
 
   clearSession: async () => {

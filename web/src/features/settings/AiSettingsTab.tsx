@@ -15,6 +15,22 @@ import {
   PROVIDER_DEFAULTS,
 } from './presets';
 
+export const INVALID_AI_BASE_URL_MESSAGE = 'API Base URL 必须为合法的 http:// 或 https:// 地址';
+
+export function validateAiBaseUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return INVALID_AI_BASE_URL_MESSAGE;
+    }
+    return null;
+  } catch {
+    return INVALID_AI_BASE_URL_MESSAGE;
+  }
+}
+
 export interface AiSettingsTabHandle {
   getPayload: () => AiConfigInput;
   resetAfterSave: () => void;
@@ -37,6 +53,7 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
     const [autoAnalyzeNewBranches, setAutoAnalyzeNewBranches] = useState(true);
     const [testingAi, setTestingAi] = useState(false);
     const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+    const [baseUrlError, setBaseUrlError] = useState<string | null>(null);
 
     useEffect(() => {
       if (!config || !open) return;
@@ -50,23 +67,34 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
       setClearKey(false);
       setAutoAnalyzeNewBranches(config.ai.autoAnalyzeNewBranches !== false);
       setTestResult(null);
+      setBaseUrlError(null);
     }, [config, open]);
 
     useImperativeHandle(
       ref,
       () => ({
-        getPayload: () => ({
-          provider,
-          explainSourceMode,
-          ...(provider === 'codex-agent'
-            ? {}
-            : {
-                baseUrl: baseUrl.trim(),
-                model: model.trim(),
-                ...(clearKey ? { apiKey: '' } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-              }),
-          autoAnalyzeNewBranches,
-        }),
+        getPayload: () => {
+          if (provider !== 'none' && provider !== 'codex-agent') {
+            const urlErr = validateAiBaseUrl(baseUrl);
+            if (urlErr) {
+              setBaseUrlError(urlErr);
+              throw new Error(urlErr);
+            }
+          }
+          setBaseUrlError(null);
+          return {
+            provider,
+            explainSourceMode,
+            ...(provider === 'codex-agent'
+              ? {}
+              : {
+                  baseUrl: baseUrl.trim(),
+                  model: model.trim(),
+                  ...(clearKey ? { apiKey: '' } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+                }),
+            autoAnalyzeNewBranches,
+          };
+        },
         resetAfterSave: () => {
           setApiKey('');
           setClearKey(false);
@@ -80,12 +108,22 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
       setBaseUrl(PROVIDER_DEFAULTS[next].baseUrl);
       setModel(PROVIDER_DEFAULTS[next].model);
       setTestResult(null);
+      setBaseUrlError(null);
     };
 
     const codexModelLabel = config?.agent?.codexModel || 'gpt-6.2-astra';
     const codexEffortLabel = config?.agent?.codexReasoningEffort || 'high';
 
     const handleTestAi = async () => {
+      if (provider !== 'codex-agent' && provider !== 'none') {
+        const urlErr = validateAiBaseUrl(baseUrl);
+        if (urlErr) {
+          setBaseUrlError(urlErr);
+          setTestResult({ ok: false, text: urlErr });
+          return;
+        }
+      }
+      setBaseUrlError(null);
       setTestingAi(true);
       setTestResult(null);
       try {
@@ -280,6 +318,7 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
                       onClick={() => {
                         setModel(p.id);
                         setBaseUrl(p.baseUrl);
+                        setBaseUrlError(null);
                       }}
                       className="text-[11px] px-2 py-0.5 rounded-full transition-colors"
                       style={{
@@ -296,14 +335,37 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
             </div>
 
             <div>
-              <label className="caps block mb-1">API BASE URL</label>
+              <label htmlFor="bl-ai-base-url" className="caps block mb-1">
+                API BASE URL
+              </label>
               <input
+                id="bl-ai-base-url"
                 type="text"
+                aria-label="API BASE URL"
+                aria-invalid={baseUrlError ? 'true' : undefined}
                 value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setBaseUrl(next);
+                  if (baseUrlError && !validateAiBaseUrl(next)) {
+                    setBaseUrlError(null);
+                  }
+                  setTestResult(null);
+                }}
+                onBlur={() => setBaseUrlError(validateAiBaseUrl(baseUrl))}
                 placeholder={PROVIDER_DEFAULTS[provider].baseUrl}
                 className="sheet-input w-full h-8 text-xs mono"
               />
+              {baseUrlError && (
+                <div
+                  role="alert"
+                  data-testid="ai-baseurl-error"
+                  className="mt-1 text-[11.5px]"
+                  style={{ color: 'var(--redline, #dc2626)' }}
+                >
+                  {baseUrlError}
+                </div>
+              )}
             </div>
           </>
         )}

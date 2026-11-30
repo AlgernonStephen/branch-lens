@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import {
+  isCommitShaRef,
   useCompareStore,
   useRepoStore,
   useUiStore,
@@ -88,7 +89,10 @@ function resolveRepoRef(repo: RepoTreeResponse, candidate: string | undefined): 
   if (!candidate) return null;
   if (repo.branches.some((b) => b.ref === candidate)) return candidate;
   const trunk = repo.trunkCommits?.find((c) => c.sha === candidate || c.shortSha === candidate);
-  return trunk ? trunk.sha : null;
+  if (trunk) return trunk.sha;
+  // REQ-032: 已删除 --no-ff 合并分支的精确历史提交 SHA 不在 branches/trunkCommits 中，应原样保留
+  if (isCommitShaRef(candidate)) return candidate;
+  return null;
 }
 
 export function applyDeepLink(params: DeepLinkParams, repo: RepoTreeResponse): void {

@@ -36,10 +36,25 @@ const userRequest = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/iu;
 const metadataBlock = /<(ADDITIONAL_METADATA|CONTEXT_SUMMARY|SYSTEM_MESSAGE|environment_context|INSTRUCTIONS|attached_file)\b[^>]*>[\s\S]*?<\/\1\s*>/giu;
 const uploadedFile = /(?:file:\/\/)?\/Users\/[^\s<>"'`()[\]]*?\/\.user_uploaded\/[^\s<>"'`()[\]，。！？；、]+/gu;
 
+function removeCodeFences(value: string): string {
+    let fence = '';
+    const lines: string[] = [];
+    for (const line of value.split(/\r?\n/u)) {
+        const marker = /^[ \t]*(`{3,}|~{3,})(.*)$/u.exec(line);
+        if (fence) {
+            if (marker?.[1].startsWith(fence) && !marker[2].trim()) fence = '';
+        } else if (marker && !marker[2].includes(marker[1][0])) {
+            fence = marker[1];
+        } else {
+            lines.push(line);
+        }
+    }
+    return lines.join('\n');
+}
+
 export function cleanUserPrompt(value: unknown, limit = 400): string {
     if (typeof value !== 'string') return '';
-    const clean = (userRequest.exec(value)?.[1] ?? value)
-        .replace(metadataBlock, '\n')
+    const clean = removeCodeFences((userRequest.exec(value)?.[1] ?? value).replace(metadataBlock, '\n'))
         .replace(/!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/gu, ' ')
         .replace(/\[[^\]\n]*\]\((?:file:\/\/)?\/Users\/[^)\n]*\/\.user_uploaded\/[^)\n]*\)/gu, ' ')
         .replace(/(["'`])(?:file:\/\/)?\/Users\/[^\n"'`]*\/\.user_uploaded\/[^\n"'`]+\1/gu, ' ')
@@ -47,7 +62,9 @@ export function cleanUserPrompt(value: unknown, limit = 400): string {
         .replace(/<<ImageDisplayed>>|\[Image #\d+\]/gu, ' ')
         .replace(/<\/?[a-z][\w:-]*(?:\s+[^<>]*)?\s*\/?>/giu, '')
         .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gmu, '')
-        .replace(/(\*\*|__|~~|`{1,3})([^\n]+?)\1/gu, '$2')
+        .replace(/(`+)([^`\n]+)\1/gu, '$2')
+        .replace(/`+/gu, '')
+        .replace(/(\*\*|__|~~)([^\n]+?)\1/gu, '$2')
         .replace(/(^|\s)\*([^*\n]+)\*(?=$|[\s，。！？、])/gu, '$1$2');
     return limit === Infinity ? clean.trim().replace(/\s+/gu, ' ') : excerpt(clean, limit);
 }

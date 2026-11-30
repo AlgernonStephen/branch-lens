@@ -111,6 +111,7 @@ const ShortcutsHelpButton: React.FC = React.memo(() => {
       const isQuestionKey = e.key === '?' || (e.shiftKey && (e.code === 'Slash' || e.key === '/'));
       if (!isQuestionKey) return;
       if (isEditableTarget(document.activeElement) || isEditableTarget(e.target)) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;
       if (
         e.target instanceof Element &&
         e.target.closest('[role="dialog"]') !== null &&
@@ -143,6 +144,7 @@ const ShortcutsHelpButton: React.FC = React.memo(() => {
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);

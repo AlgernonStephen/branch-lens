@@ -8,7 +8,8 @@ import os from 'node:os';
 import { createApp } from '../app.js';
 import { deleteBranch, undoBranchDelete, type UndoDeleteRecord } from './hygiene.js';
 import { prepareWorktree, removeWorktreeUnlocked } from './worktree.js';
-import { git, repoHash } from './tree.js';
+import { git, repoHash, snapshotFolder } from './tree.js';
+import { buildDeletePlan } from './branchDeletePlan.js';
 import { HttpError } from '../http/errors.js';
 import { BRANCH_DELETED_START_CANCEL_MSG } from '../runner/pool.js';
 import type { BusEvent } from '../events/bus.js';
@@ -124,6 +125,59 @@ test('布尔参数强校验：force 与 deleteRemote 拒绝字符串/数字/null
     finally {
         await fx.cleanup();
     }
+});
+
+test('BL-QA-09/17 外部 worktree 在删除预检中硬阻断，已删除的基准分支回退到 main', async t => {
+    const f = await setupFixtureRepo();
+    t.after(f.cleanup);
+    const { app, store, pool, closeChronicleEnrichment } = createApp({ serverPort: 14950 });
+    t.after(closeChronicleEnrichment);
+    await store.select(f.repoDir);
+    await store.update({ repoConfig: { baseBranch: 'deleted-base' } });
+    const ref = 'feat/occupied';
+    await git(f.repoDir, 'branch', ref);
+    await git(f.repoDir, 'push', '-u', 'origin', ref);
+    const remoteSha = await git(f.bareRemote, 'rev-parse', 'refs/heads/' + ref);
+    const worktree = path.join(await realpath(f.root), 'external worktree');
+    await git(f.repoDir, 'worktree', 'add', worktree, ref);
+    const snapshot = path.join(f.tempHome, 'snapshots', f.hash, snapshotFolder(ref, remoteSha));
+    await mkdir(snapshot, { recursive: true });
+    const thumbnail = path.join(snapshot, 'thumbnail.png');
+    await writeFile(thumbnail, '缓存数据');
+    const undoFile = path.join(f.tempHome, 'projects', f.hash, 'undo.json');
+    try {
+        const deps = { pool, baseBranchOverride: 'deleted-base' };
+        const plan = await buildDeletePlan(f.repoDir, ref, deps);
+        assert.equal(plan.baseBranch, 'main');
+        assert.equal(plan.plan.isMerged, true);
+        assert.equal(plan.plan.canDelete, false);
+        assert.equal(plan.plan.blockers.length, 1);
+        assert.match(plan.plan.blockers[0], /正在外部 worktree.*请先移除或切换/);
+        assert.ok(plan.plan.blockers[0].includes(worktree));
+        assert.ok(plan.plan.cacheDirs.includes(snapshot));
+        assert.deepEqual(plan.plan.worktrees, []);
+        const readRemoteSha = t.mock.fn(async () => remoteSha);
+        const writePendingUndo = t.mock.fn(async () => {});
+        const request = { ref, force: true, deleteRemote: true };
+        await assert.rejects(deleteBranch(f.repoDir, request, { ...deps, hooks: { readRemoteSha, writePendingUndo } }),
+            { status: 409, message: plan.plan.blockers[0] });
+        assert.equal(readRemoteSha.mock.callCount(), 0);
+        assert.equal(writePendingUndo.mock.callCount(), 0);
+        const response = await app.request('/api/branches/delete', { method: 'POST',
+            headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) });
+        assert.equal(response.status, 409);
+        assert.deepEqual(await response.json(), { error: plan.plan.blockers[0] });
+        assert.equal(await readFile(thumbnail, 'utf8'), '缓存数据');
+        assert.equal(await git(f.repoDir, 'rev-parse', 'refs/heads/' + ref), remoteSha);
+        assert.equal(await git(f.bareRemote, 'rev-parse', 'refs/heads/' + ref), remoteSha);
+        assert.equal(await pathExists(undoFile), false);
+    }
+    finally {
+        await git(f.repoDir, 'worktree', 'remove', '--force', worktree);
+    }
+    const unblocked = await buildDeletePlan(f.repoDir, ref, { pool, baseBranchOverride: 'deleted-base' });
+    assert.equal(unblocked.plan.canDelete, true);
+    assert.deepEqual(unblocked.plan.blockers, []);
 });
 
 test('delete-plan 纯只读、已合并分支删除与缓存清理、同 SHA detached worktree 保留、撤销恢复与 409', async () => {
@@ -589,12 +643,12 @@ test('8 步删除流程故障注入（②、④、⑤、⑥、⑦、⑧ 失败�
         const retry6 = await deleteBranch(fx.repoDir, { ref: 'fail/step6', deleteRemote: true }, { pool });
         assert.equal(retry6.ref, 'fail/step6');
 
-        // --- 第 ⑦ 步（删本地分支，真实外部 worktree 阻断）失败 → 远程已删、本地仍在，解除后重试幂等且保留远程撤销提示 ---
+        // --- 第 ⑦ 步（删本地分支，注入 Git 写入失败）→ 远程已删、本地仍在，重试幂等且保留远程撤销提示 ---
         const b7 = await createBranchWithFixtures('fail/step7', true);
-        const externalWt = path.join(fx.root, 'external-wt-7');
-        gitSync(fx.repoDir, ['worktree', 'add', externalWt, 'fail/step7']);
         await assert.rejects(
-            () => deleteBranch(fx.repoDir, { ref: 'fail/step7', deleteRemote: true }, { pool }),
+            () => deleteBranch(fx.repoDir, { ref: 'fail/step7', deleteRemote: true }, {
+                pool, hooks: { deleteLocalBranch: async () => { throw new Error('Git 无法写入本地引用'); } }
+            }),
             (err: unknown) => {
                 assert.ok(err instanceof HttpError);
                 assert.equal(err.details?.failedStep, 'delete-local-branch');
@@ -605,7 +659,6 @@ test('8 步删除流程故障注入（②、④、⑤、⑥、⑦、⑧ 失败�
             }
         );
         assert.equal(gitSync(fx.repoDir, ['rev-parse', 'refs/heads/fail/step7']), b7.sha);
-        gitSync(fx.repoDir, ['worktree', 'remove', '--force', externalWt]);
         const retry7 = await deleteBranch(fx.repoDir, { ref: 'fail/step7', deleteRemote: true }, { pool });
         const undo7 = await undoBranchDelete(fx.repoDir, retry7.undoToken, {});
         assert.equal(undo7.restored, true);
@@ -660,7 +713,7 @@ test('确定性并发测试：安装依赖过程中删除分支（中止子进�
 
         const startPromise1 = pool.start(fx.repoDir, 'feat/race-install', {
             waitReady: true,
-            config: { installCommand: fakeInstallCmd }
+            config: { installCommand: fakeInstallCmd, devCommand: 'node preview.mjs' }
         });
 
         // 确定性等待：假安装子进程已真正启动并输出 PID

@@ -760,12 +760,13 @@ export const ChronicleCanvasContent: React.FC<ChronicleCanvasContentProps> = Rea
           })}
         </div>
 
-        {/* REQ-026：视口左侧粘性轨道标签（由 useCanvasCamera 在 pan/zoom 帧同帧直写 translate3d，零 React 重渲染） */}
+        {/* REQ-026 / BL-QA-26：视口左侧粘性轨道标签（停靠在各轨道上方留白带不压卡片主体，由 useCanvasCamera 同帧直写 translate3d，零 React 重渲染） */}
         <div
           ref={stickyRailRef}
           className="bl-ch-sticky-lane-rail"
           data-testid="chronicle-sticky-lane-rail"
           data-visible="false"
+          data-placement="lane-gutter"
           aria-hidden="true"
         >
           {layout.laneLabels.map((label, idx) => (
