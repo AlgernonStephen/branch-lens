@@ -24,10 +24,10 @@
       'common.copied': '已复制到剪贴板',
 
       'hero.title': '一棵分支树，看清每个版本。',
-      'hero.subtitle': '把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：默认清爽关闭，点开一键抓全部分支缩略图；点选两版开启实时对比，直接自动捕捉所有页面差异。',
+      'hero.subtitle': '把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：一键用 AI 分析全部分支、按需抓全分支缩略图；点选两版开启实时对比，自动标出干净红框并点一下让 AI 讲清差别。',
       'hero.cta': '下载 macOS 桌面版',
       'hero.meta': 'macOS 14+ · Apple Silicon · 或终端运行',
-      'hero.diffBanner': '已自动捕捉 5 处页面差异 · 双边红框实时联动',
+      'hero.diffBanner': '已自动捕捉 3 处页面差异 · 点击红框即可让 AI 解读',
 
       'cmp.split': '并排',
       'cmp.curtain': '卷帘',
@@ -35,9 +35,17 @@
       'cmp.onion': '叠图',
       'cmp.routeChip': '总览工作台 /Dashboard',
       'cmp.scanning': '↻ 正在自动捕捉页面差异…',
-      'cmp.found': '✦ 发现 5 处页面差异',
+      'cmp.found': '✦ 发现 3 处页面差异',
       'cmp.jumpIdle': '定位差异 ↓',
       'cmp.syncOn': '同步联动: 开',
+      'cmp.clickTip2': '✦ 点击 AI 讲解 #2',
+      'cmp.aiKind': '视觉升级',
+      'cmp.aiTitle': 'Hero 看板视觉层次与主色',
+      'cmp.aiSummary': '主横幅由静态灰白卡片升级为高对比科技蓝渐变，核心通过率 98.4% 更醒目。',
+      'cmp.baseA': '原版 A',
+      'cmp.branchB': '对比版 B',
+      'cmp.aiDescA': '白底静态卡片，标题深黑，通过率 94.1%。',
+      'cmp.aiDescB': '蓝青渐变高亮卡片，白字反差，通过率 98.4%。',
 
       'chrome.tree': '分支树',
       'chrome.compare': '实时对比',
@@ -57,13 +65,16 @@
       'bt.aiAll': '✦ AI 分析全部分支',
       'bt.autoAi': '新分支自动分析：开',
       'bt.cleanup': '分支清理建议',
-      'bt.statusIdle': '缩略图默认关闭',
-      'bt.statusDone': '已完成 (2/2): feat/billing-webhook',
+      'bt.statusIdle': '6 个分支 · 等待 AI 分析或抓图',
+      'bt.statusAiDone': 'AI 摘要已就绪 (2/2)',
+      'bt.statusDone': '缩略图已完成 (2/2)',
       'bt.badgeA': 'A 原版',
       'bt.badgeB': 'B 对比',
       'bt.trunkMsg': 'merge: 合入企业 SSO 鉴权模块',
+      'bt.leftRaw': 'feat(hero): upgrade dashboard banner & CTA...',
+      'bt.rightRaw': 'feat(billing): add webhook HMAC verify...',
       'bt.leftAi': '升级看板 Hero 视觉层次、主按钮胶囊态...',
-      'bt.rightAi': '新增计费 Webhook HMAC-SHA256 验...',
+      'bt.rightAi': '新增计费 Webhook HMAC-SHA256 验签...',
       'bt.explainBtn': '✦ 解读',
       'bt.btnCompare': '对比 →',
       'bt.btnAnnotate': '批注',
@@ -74,9 +85,10 @@
       'bt.dockAnnotate': '开启红框批注 →',
       'bt.dockLaunched': '✓ 已进入红框批注',
 
-      'reel.s0': '01 一键抓缩略图',
-      'reel.s1': '02 开启实时对比',
-      'reel.s2': '03 自动捕捉差异',
+      'reel.s0': '01 AI 分析分支',
+      'reel.s1': '02 一键抓缩略图',
+      'reel.s2': '03 开启实时对比',
+      'reel.s3': '04 捕捉差异与 AI 解读',
       'reel.hint': '点选步骤可随时跳段查看',
 
       'compare.title': '选好两版，拉卷帘、圈红框都能直接干。',
@@ -153,10 +165,10 @@
       'common.copied': 'Copied to clipboard',
 
       'hero.title': 'One branch tree. Every UI at a glance.',
-      'hero.subtitle': 'See every Git branch on a Liquid Glass topology tree. Toggle thumbnails to capture every branch at once, click Open Compare, and watch BranchLens auto-capture every visual diff.',
+      'hero.subtitle': 'See every Git branch on a Liquid Glass topology tree. Analyze all branches with AI, capture thumbnails on demand, open live compare, and click any clean red diff box for instant AI explanation.',
       'hero.cta': 'Download for macOS',
       'hero.meta': 'macOS 14+ · Apple Silicon · or launch via CLI',
-      'hero.diffBanner': 'Auto-captured 5 visual diffs · Live synced highlights',
+      'hero.diffBanner': '3 clean visual diffs captured · Click any box for AI Explain',
 
       'cmp.split': 'Split',
       'cmp.curtain': 'Curtain',
@@ -164,9 +176,17 @@
       'cmp.onion': 'Onion',
       'cmp.routeChip': 'Dashboard /Dashboard',
       'cmp.scanning': '↻ Auto-capturing visual diffs…',
-      'cmp.found': '✦ 5 visual diffs captured',
+      'cmp.found': '✦ 3 visual diffs captured',
       'cmp.jumpIdle': 'Next diff ↓',
       'cmp.syncOn': 'Sync Scroll: On',
+      'cmp.clickTip2': '✦ Click AI Explain #2',
+      'cmp.aiKind': 'Visual upgrade',
+      'cmp.aiTitle': 'Hero banner hierarchy & palette',
+      'cmp.aiSummary': 'Upgraded from static neutral card to vivid blue-cyan gradient highlighting 98.4% pass rate.',
+      'cmp.baseA': 'Base A',
+      'cmp.branchB': 'Branch B',
+      'cmp.aiDescA': 'Neutral white card, dark ink, 94.1% pass rate.',
+      'cmp.aiDescB': 'Blue-cyan gradient banner, white ink, 98.4% pass rate.',
 
       'chrome.tree': 'Tree',
       'chrome.compare': 'Compare',
@@ -186,11 +206,14 @@
       'bt.aiAll': '✦ AI Analyze All',
       'bt.autoAi': 'Auto-Analyze: On',
       'bt.cleanup': 'Cleanup',
-      'bt.statusIdle': 'Thumbnails off by default',
-      'bt.statusDone': 'Done (2/2): feat/billing-webhook',
+      'bt.statusIdle': '6 branches · Ready for AI analysis',
+      'bt.statusAiDone': 'AI summaries ready (2/2)',
+      'bt.statusDone': 'Thumbnails ready (2/2)',
       'bt.badgeA': 'A Base',
       'bt.badgeB': 'B Compare',
       'bt.trunkMsg': 'merge: enterprise SSO auth baseline',
+      'bt.leftRaw': 'feat(hero): upgrade dashboard banner & CTA...',
+      'bt.rightRaw': 'feat(billing): add webhook HMAC verify...',
       'bt.leftAi': 'Upgraded Hero hierarchy & pill primary CTA...',
       'bt.rightAi': 'Added billing Webhook HMAC-SHA256 check...',
       'bt.explainBtn': '✦ Explain',
@@ -203,9 +226,10 @@
       'bt.dockAnnotate': 'Open Annotate →',
       'bt.dockLaunched': '✓ Annotator Ready',
 
-      'reel.s0': '01 Batch Thumbnails',
-      'reel.s1': '02 Open Live Compare',
-      'reel.s2': '03 Auto-Capture Diffs',
+      'reel.s0': '01 AI Analyze Tree',
+      'reel.s1': '02 Batch Thumbnails',
+      'reel.s2': '03 Open Live Compare',
+      'reel.s3': '04 Diff & AI Explain',
       'reel.hint': 'Click any step to jump camera',
 
       'compare.title': 'Pick two branches. Curtain, annotate, or inspect.',
@@ -553,7 +577,9 @@
     heroZone.addEventListener('pointerleave', () => heroZone.classList.remove('is-hovering'));
   }
 
-  // ==================== 2. Flagship Hero: 1:1 Real Branch Tree -> Open Compare -> Auto-Capture Diffs ====================
+  // ==================== 2. Flagship Hero: 4-Act Branch Tree Complete Reel ====================
+  // Act 1: AI Analyze All Branches -> Act 2: Batch Thumbnails -> Act 3: Pick & Open Live Compare
+  // -> Act 4: Clean Auto-Diff Scan + Click Red Box for Instant AI Explanation!
   const camVp = document.getElementById('hero-camera-vp');
   const camRig = document.getElementById('hero-camera-rig');
   const treeStage = document.getElementById('bl-tree-stage');
@@ -562,7 +588,16 @@
   const blCompareView = document.getElementById('bl-compare-view');
   const heroCmpBadge = document.getElementById('hero-cmp-badge');
   const heroCmpJump = document.getElementById('hero-cmp-jump');
+  const heroCmpAiBtn = document.getElementById('hero-cmp-ai-btn');
   const heroDiffTarget2 = document.getElementById('hero-diff-target-2');
+  const heroAiPopover = document.getElementById('hero-ai-popover');
+  const btAiAllBtn = document.getElementById('bt-ai-all-btn');
+  const btLeftTag = document.getElementById('bt-left-tag');
+  const btRightTag = document.getElementById('bt-right-tag');
+  const btLeftSummary = document.getElementById('bt-left-summary');
+  const btRightSummary = document.getElementById('bt-right-summary');
+  const btLeftExplain = document.getElementById('bt-left-explain');
+  const btRightExplain = document.getElementById('bt-right-explain');
   const btThumbToggle = document.getElementById('bt-thumb-toggle');
   const btStatusText = document.getElementById('bt-status-text');
   const btCardLeft = document.getElementById('bt-card-left');
@@ -652,19 +687,60 @@
 
   function resetCompareDiffSpots() {
     blCompareView?.classList.remove('is-scanning');
-    blCompareView?.querySelectorAll('[data-hdiff]').forEach((el) => el.classList.remove('is-detected', 'is-focused'));
+    blCompareView?.querySelectorAll('[data-hdiff]').forEach((el) => el.classList.remove('is-detected', 'is-focused', 'is-tip-on'));
+    heroCmpAiBtn?.classList.remove('is-solid-blue');
+    heroAiPopover?.classList.remove('is-open');
+    heroAiPopover?.setAttribute('aria-hidden', 'true');
     if (heroCmpBadge) heroCmpBadge.textContent = t('cmp.scanning');
     if (heroCmpJump) heroCmpJump.textContent = t('cmp.jumpIdle');
+  }
+
+  function applyRawCommitsInstant() {
+    btAiAllBtn?.classList.remove('is-on');
+    if (btAiAllBtn) btAiAllBtn.textContent = t('bt.aiAll');
+    if (btLeftTag) { btLeftTag.className = 'bl-ai-tag is-raw'; btLeftTag.textContent = 'git'; }
+    if (btRightTag) { btRightTag.className = 'bl-ai-tag is-raw'; btRightTag.textContent = 'git'; }
+    if (btLeftSummary) btLeftSummary.textContent = t('bt.leftRaw');
+    if (btRightSummary) btRightSummary.textContent = t('bt.rightRaw');
+    btLeftExplain?.classList.add('is-dim');
+    btLeftExplain?.classList.remove('is-glow');
+    btRightExplain?.classList.add('is-dim');
+    btRightExplain?.classList.remove('is-glow');
+  }
+
+  function applyAiSummaryLeft() {
+    btCardLeft?.classList.remove('is-ai-loading');
+    if (btLeftTag) { btLeftTag.className = 'bl-ai-tag'; btLeftTag.textContent = '+ AI'; }
+    if (btLeftSummary) btLeftSummary.textContent = t('bt.leftAi');
+    btLeftExplain?.classList.remove('is-dim');
+    btLeftExplain?.classList.add('is-glow');
+  }
+
+  function applyAiSummaryRight() {
+    btCardRight?.classList.remove('is-ai-loading');
+    if (btRightTag) { btRightTag.className = 'bl-ai-tag'; btRightTag.textContent = '+ AI'; }
+    if (btRightSummary) btRightSummary.textContent = t('bt.rightAi');
+    btRightExplain?.classList.remove('is-dim');
+    btRightExplain?.classList.add('is-glow');
+  }
+
+  function applyAiAllReadyInstant() {
+    btAiAllBtn?.classList.remove('is-on');
+    if (btAiAllBtn) btAiAllBtn.textContent = t('bt.aiAll');
+    applyAiSummaryLeft();
+    applyAiSummaryRight();
+    if (btStatusText) btStatusText.textContent = t('bt.statusAiDone');
   }
 
   function resetTreeScene() {
     setHeroViewMode('tree');
     resetCompareDiffSpots();
+    applyRawCommitsInstant();
     treeStage?.classList.remove('is-thumbs-on');
     btThumbToggle?.classList.remove('is-on');
     if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOff');
     if (btStatusText) btStatusText.textContent = t('bt.statusIdle');
-    [btCardLeft, btCardRight].forEach((c) => c?.classList.remove('is-capturing', 'is-thumb-ready', 'is-picked'));
+    [btCardLeft, btCardRight].forEach((c) => c?.classList.remove('is-ai-loading', 'is-capturing', 'is-thumb-ready', 'is-picked'));
     btArmLeft?.classList.remove('is-accent');
     btJunction?.classList.remove('is-accent');
     if (btDockB) {
@@ -678,6 +754,7 @@
   }
 
   function applyThumbsReadyInstant() {
+    applyAiAllReadyInstant();
     treeStage?.classList.add('is-thumbs-on');
     btThumbToggle?.classList.add('is-on');
     if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOn');
@@ -704,34 +781,37 @@
 
     const zh = state.lang === 'zh';
     const isNarrow = (camVp.clientWidth || 1112) < 620;
-    const zTight = isNarrow ? 1.18 : 1.46;
-    const zMid = isNarrow ? 1.15 : 1.38;
+    const zTight = isNarrow ? 1.16 : 1.44;
+    const zMid = isNarrow ? 1.14 : 1.32;
 
-    const markHeroDiff = (id, focus = false) => {
+    const markHeroDiff = (id, focus = false, tip = false) => {
       blCompareView?.querySelectorAll(`[data-hdiff="${id}"]`).forEach((el) => {
         el.classList.add('is-detected');
         if (focus) el.classList.add('is-focused');
+        if (tip) el.classList.add('is-tip-on');
       });
     };
     const clearHeroFocus = () => {
-      blCompareView?.querySelectorAll('.bl-cmp-focus-box.is-focused').forEach((el) => el.classList.remove('is-focused'));
+      blCompareView?.querySelectorAll('.bl-cmp-focus-box').forEach((el) => el.classList.remove('is-focused', 'is-tip-on'));
     };
 
     if (prefersReducedMotion) {
       setHeroViewMode('compare');
-      [1, 2, 5].forEach((n) => markHeroDiff(n, n === 2));
+      [1, 2, 3].forEach((n) => markHeroDiff(n, n === 2));
+      heroCmpAiBtn?.classList.add('is-solid-blue');
+      heroAiPopover?.classList.add('is-open');
       if (heroCmpBadge) heroCmpBadge.textContent = t('cmp.found');
-      if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (2/5) ↓' : 'Focus (2/5) ↓';
-      setReelStep(2);
+      if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (2/3) ↓' : 'Focus (2/3) ↓';
+      setReelStep(3);
       return;
     }
 
     const schedule = (ms, fn) => heroTimers.push(setTimeout(fn, ms));
 
-    // Act 3: LIVE transition to 1:1 `实时对比` screen -> scan beam -> auto-capture 5 diffs -> camera zoom onto #2 Hero diff!
-    const runBeat2 = (offsetMs) => {
+    // Act 4: Live In-Window `实时对比` -> Clean Scan (3 exact boxes!) -> Click `✦ AI 讲解 · 点红框` -> Click `#2` -> Popover Opens!
+    const runBeat3 = (offsetMs) => {
       schedule(offsetMs, () => {
-        setReelStep(2);
+        setReelStep(3);
         applyThumbsReadyInstant();
         applyPickedPairInstant();
         setHeroViewMode('compare');
@@ -740,117 +820,155 @@
         camCursor?.classList.remove('is-visible');
       });
 
-      // Optical scan beam sweeps across both real Aurora Studio panes!
-      schedule(offsetMs + 280, () => {
-        blCompareView?.classList.add('is-scanning');
-      });
-      schedule(offsetMs + 820, () => markHeroDiff(1));
-      schedule(offsetMs + 1150, () => markHeroDiff(2));
-      schedule(offsetMs + 1480, () => {
-        markHeroDiff(5);
+      // Optical scan beam sweeps across both clean unboxed Aurora Studio pages!
+      schedule(offsetMs + 260, () => blCompareView?.classList.add('is-scanning'));
+      schedule(offsetMs + 760, () => markHeroDiff(1));
+      schedule(offsetMs + 1060, () => markHeroDiff(2));
+      schedule(offsetMs + 1360, () => {
+        markHeroDiff(3);
         if (heroCmpBadge) heroCmpBadge.textContent = t('cmp.found');
-        if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (1/5) ↓' : 'Focus (1/5) ↓';
+        if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (1/3) ↓' : 'Focus (1/3) ↓';
+      });
+
+      // Cursor tracks to `✦ AI 讲解 · 点红框` and arms it (Apple Blue)!
+      schedule(offsetMs + 1820, () => {
+        const ptAi = moveCursorToEl(heroCmpAiBtn, 0.5, 0.55);
+        setCamera(zMid, ptAi.x - 40, ptAi.y + 52, 0.64, 0.24);
+      });
+      schedule(offsetMs + 2520, () => {
+        pulseCameraClick();
+        heroCmpAiBtn?.classList.add('is-solid-blue');
+      });
+
+      // Cursor glides smoothly onto Red Box #2 (Hero banner) -> Both A & B highlight + crimson tooltip -> CLICK!
+      schedule(offsetMs + 3020, () => {
+        const ptBox2 = moveCursorToEl(heroDiffTarget2, 0.45, 0.52);
+        clearHeroFocus();
+        markHeroDiff(2, true, true);
+        setCamera(1.0, 550, 220);
+        if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (2/3) ↓' : 'Focus (2/3) ↓';
+      });
+      schedule(offsetMs + 3780, () => {
+        pulseCameraClick();
+        heroDiffTarget2?.classList.remove('is-tip-on');
+        heroAiPopover?.classList.add('is-open');
+        heroAiPopover?.setAttribute('aria-hidden', 'false');
         fixBanner?.classList.add('is-visible');
       });
 
-      // Mouse tracks to `定位差异 (1/5) ↓` and clicks to jump to #2 Hero upgrade!
-      schedule(offsetMs + 1950, () => {
-        const ptJump = moveCursorToEl(heroCmpJump, 0.5, 0.58);
-        setCamera(zMid, ptJump.x - 40, ptJump.y + 42, 0.62, 0.24);
-      });
-      schedule(offsetMs + 2650, () => {
-        pulseCameraClick();
-        clearHeroFocus();
-        markHeroDiff(2, true);
-        if (heroCmpJump) heroCmpJump.textContent = zh ? '定位差异 (2/5) ↓' : 'Focus (2/5) ↓';
+      // Gentle close-up zoom framing the popped-open AI Explain card + #2 Hero banner cleanly!
+      schedule(offsetMs + 4380, () => {
+        setCamera(isNarrow ? 1.08 : 1.18, 490, 225, 0.48, 0.5);
       });
 
-      // Camera tracks smoothly down onto #2 Hero diff box close-up!
-      schedule(offsetMs + 3150, () => {
-        const ptDiff = moveCursorToEl(heroDiffTarget2, 0.52, 0.54);
-        setCamera(zMid + 0.06, ptDiff.x, ptDiff.y, 0.56, 0.48);
-      });
-
-      // Pull back smoothly to 1.0x wide compare panorama, hold cleanly, then loop back to Branch Tree!
-      schedule(offsetMs + 4850, () => {
+      // Pull back smoothly to 1.0x, hold cleanly, then seamlessly loop back to Act 1!
+      schedule(offsetMs + 6350, () => {
         setCamera(1.0, 550, 220);
         camCursor?.classList.remove('is-visible');
       });
-
-      schedule(offsetMs + 6400, () => {
+      schedule(offsetMs + 7600, () => {
         if (heroVisible) runHeroReel(0);
       });
     };
 
-    // Act 2: Pick `[3] feat/hero-redesign` (B 对比 lights up + blue spine!) -> Track & click `开启实时对比 →`!
-    const runBeat1 = (offsetMs) => {
+    // Act 3: Pick `[3] feat/hero-redesign` (B 对比 + glowing blue fiber spine!) -> Click `开启实时对比 →`!
+    const runBeat2 = (offsetMs) => {
       schedule(offsetMs, () => {
-        setReelStep(1);
+        setReelStep(2);
         setHeroViewMode('tree');
         applyThumbsReadyInstant();
         const ptCard = moveCursorToEl(btCardLeft, 0.56, 0.42);
         setCamera(zTight, ptCard.x + 30, ptCard.y, 0.46, 0.52);
       });
-
-      schedule(offsetMs + 880, () => {
+      schedule(offsetMs + 860, () => {
         pulseCameraClick();
         applyPickedPairInstant();
       });
-
-      // Track straight down to vibrant Apple Blue `开启实时对比 →` button in bottom 3D Dock!
-      schedule(offsetMs + 1650, () => {
+      schedule(offsetMs + 1620, () => {
         const ptCmp = moveCursorToEl(btDockCompare, 0.52, 0.55);
-        setCamera(zMid, ptCmp.x, ptCmp.y - 24, 0.52, 0.68);
+        setCamera(zMid, ptCmp.x, ptCmp.y - 26, 0.52, 0.68);
       });
-
-      schedule(offsetMs + 2520, () => {
+      schedule(offsetMs + 2460, () => {
         pulseCameraClick();
         btDockCompare?.classList.add('is-pressed');
         schedule(170, () => btDockCompare?.classList.remove('is-pressed'));
       });
+      runBeat3(offsetMs + 2920);
+    };
 
-      runBeat2(offsetMs + 2980);
+    // Act 2: Zoom In onto `缩略图：关` -> Click -> Zoom Out as real clean Aurora Studio thumbnails expand!
+    const runBeat1 = (offsetMs) => {
+      schedule(offsetMs, () => {
+        setReelStep(1);
+        setHeroViewMode('tree');
+        applyAiAllReadyInstant();
+        const ptToggle = moveCursorToEl(btThumbToggle, 0.55, 0.55);
+        setCamera(zTight, ptToggle.x + 60, ptToggle.y + 34, 0.38, 0.28);
+      });
+      schedule(offsetMs + 840, () => {
+        pulseCameraClick();
+        btThumbToggle?.classList.add('is-on');
+        if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOn');
+        treeStage.classList.add('is-thumbs-on');
+        if (btStatusText) btStatusText.textContent = zh ? '正在抓取缩略图 (1/2)…' : 'Capturing thumbnails (1/2)…';
+        btCardLeft?.classList.add('is-capturing');
+      });
+      schedule(offsetMs + 1540, () => {
+        setCamera(1.0, 550, 220);
+      });
+      schedule(offsetMs + 1960, () => {
+        btCardLeft?.classList.remove('is-capturing');
+        btCardLeft?.classList.add('is-thumb-ready');
+        btCardRight?.classList.add('is-capturing');
+        if (btStatusText) btStatusText.textContent = zh ? '正在抓取缩略图 (2/2)…' : 'Capturing thumbnails (2/2)…';
+      });
+      schedule(offsetMs + 2660, () => {
+        btCardRight?.classList.remove('is-capturing');
+        btCardRight?.classList.add('is-thumb-ready');
+        if (btStatusText) btStatusText.textContent = t('bt.statusDone');
+      });
+      runBeat2(offsetMs + 3480);
     };
 
     if (startAtBeat === 1) { runBeat1(80); return; }
     if (startAtBeat === 2) { runBeat2(80); return; }
+    if (startAtBeat === 3) { runBeat3(80); return; }
 
-    // Act 1: Wide 1.0x (thumbs OFF!) -> Zoom In onto `缩略图：关` -> Click -> Zoom Out as real screenshots expand!
+    // Act 1: Wide 1.0x (Raw commits, thumbs OFF!) -> Zoom In onto `✦ AI 分析全部分支` -> Click -> Live AI Summaries Populate!
     setReelStep(0);
-    moveCursorToEl(btCardLeft, 0.65, 0.35);
+    moveCursorToEl(btCardLeft, 0.5, 0.45);
 
     schedule(420, () => {
-      const ptToggle = moveCursorToEl(btThumbToggle, 0.55, 0.55);
-      setCamera(zTight, ptToggle.x + 60, ptToggle.y + 34, 0.38, 0.28);
+      const ptAiAll = moveCursorToEl(btAiAllBtn, 0.52, 0.55);
+      setCamera(zTight, ptAiAll.x + 16, ptAiAll.y + 42, 0.48, 0.28);
     });
 
     schedule(1220, () => {
       pulseCameraClick();
-      btThumbToggle?.classList.add('is-on');
-      if (btThumbToggle) btThumbToggle.textContent = t('bt.thumbsOn');
-      treeStage.classList.add('is-thumbs-on');
-      if (btStatusText) btStatusText.textContent = zh ? '正在抓取 (1/2): feat/hero-redesign' : 'Capturing (1/2): feat/hero-redesign';
-      btCardLeft?.classList.add('is-capturing');
+      btAiAllBtn?.classList.add('is-on');
+      if (btAiAllBtn) btAiAllBtn.textContent = zh ? '↻ AI 分析中 (1/2)…' : '↻ Analyzing (1/2)…';
+      if (btStatusText) btStatusText.textContent = zh ? '正在分析全部分支变更…' : 'Analyzing all branches…';
+      btCardLeft?.classList.add('is-ai-loading');
     });
 
     schedule(1920, () => {
       setCamera(1.0, 550, 220);
     });
 
-    schedule(2360, () => {
-      btCardLeft?.classList.remove('is-capturing');
-      btCardLeft?.classList.add('is-thumb-ready');
-      btCardRight?.classList.add('is-capturing');
-      if (btStatusText) btStatusText.textContent = zh ? '正在抓取 (2/2): feat/billing-webhook' : 'Capturing (2/2): feat/billing-webhook';
+    schedule(2280, () => {
+      applyAiSummaryLeft();
+      btCardRight?.classList.add('is-ai-loading');
+      if (btAiAllBtn) btAiAllBtn.textContent = zh ? '↻ AI 分析中 (2/2)…' : '↻ Analyzing (2/2)…';
     });
 
-    schedule(3050, () => {
-      btCardRight?.classList.remove('is-capturing');
-      btCardRight?.classList.add('is-thumb-ready');
-      if (btStatusText) btStatusText.textContent = t('bt.statusDone');
+    schedule(2980, () => {
+      applyAiSummaryRight();
+      btAiAllBtn?.classList.remove('is-on');
+      if (btAiAllBtn) btAiAllBtn.textContent = t('bt.aiAll');
+      if (btStatusText) btStatusText.textContent = t('bt.statusAiDone');
     });
 
-    runBeat1(3900);
+    runBeat1(3820);
   }
 
   reelBtns.forEach((btn) => btn.addEventListener('click', () => runHeroReel(Number(btn.dataset.reelStep))));
@@ -1311,27 +1429,31 @@
               <span class="bl-pill-sm is-red" id="scan-badge">${zh ? '↻ 正在扫描双边页面差异…' : '↻ Scanning both pages…'}</span>
               <span class="bl-pill-sm is-blue" id="scan-jump-btn">${zh ? '定位差异 ↓' : 'Next diff ↓'}</span>
             </div>
-            <span class="mono" style="color:var(--bl-faint);">A feat/midnight-console ⇄ B main</span>
+            <span class="mono" style="color:var(--bl-faint);">A main ⇄ B feat/hero-redesign</span>
           </div>
           <div style="position:relative;">
             <div class="scan-beam" aria-hidden="true"></div>
-            <div class="real-split-grid" style="height:312px;">
+            <div class="real-split-grid" style="height:316px;">
               <div class="bl-pane-card">
-                <div class="bl-pane-head"><span>A feat/midnight-console</span><small>${t('compare.openExt')}</small></div>
-                <div class="explain-pane-body">
-                  <img src="./assets/real/pane-midnight.jpg" alt="Real Branch A scan" />
-                  <div class="scan-spot" data-scan-spot="1" style="top:11%;left:2%;width:21%;height:11%;"></div>
-                  <div class="scan-spot" data-scan-spot="2" style="top:42%;left:4%;width:92%;height:26%;"></div>
-                  <div class="scan-spot" data-scan-spot="3" style="top:70%;left:6%;width:24%;height:11%;"></div>
+                <div class="bl-pane-head"><span>A main</span><small>${t('compare.openExt')}</small></div>
+                <div class="bl-cmp-pane-body">
+                  <div class="bl-cmp-img-stage">
+                    <img src="./assets/real/clean-main.jpg" alt="Clean Aurora Studio Branch A scan" />
+                    <div class="bl-cmp-focus-box" data-scan-spot="1" style="top:2.0%;left:88.0%;width:10.8%;height:6.2%;"><span class="bl-cmp-num">1</span></div>
+                    <div class="bl-cmp-focus-box" data-scan-spot="2" style="top:10.2%;left:17.0%;width:81.8%;height:16.4%;"><span class="bl-cmp-num">2</span></div>
+                    <div class="bl-cmp-focus-box" data-scan-spot="3" style="top:28.0%;left:17.0%;width:81.8%;height:16.0%;"><span class="bl-cmp-num">3</span></div>
+                  </div>
                 </div>
               </div>
               <div class="bl-pane-card">
-                <div class="bl-pane-head"><span>B main</span><small>${t('compare.openExt')}</small></div>
-                <div class="explain-pane-body">
-                  <img src="./assets/real/pane-main.jpg" alt="Real Branch B scan" />
-                  <div class="scan-spot" data-scan-spot="1" style="top:11%;left:2%;width:21%;height:11%;"></div>
-                  <div class="scan-spot" data-scan-spot="2" style="top:42%;left:4%;width:92%;height:26%;"></div>
-                  <div class="scan-spot" data-scan-spot="3" style="top:70%;left:6%;width:24%;height:11%;"></div>
+                <div class="bl-pane-head"><span>B feat/hero-redesign</span><small>${t('compare.openExt')}</small></div>
+                <div class="bl-cmp-pane-body">
+                  <div class="bl-cmp-img-stage">
+                    <img src="./assets/real/clean-hero.jpg" alt="Clean Aurora Studio Branch B scan" />
+                    <div class="bl-cmp-focus-box" data-scan-spot="1" style="top:2.0%;left:88.0%;width:10.8%;height:6.2%;"><span class="bl-cmp-num">1</span></div>
+                    <div class="bl-cmp-focus-box" data-scan-spot="2" style="top:10.2%;left:17.0%;width:81.8%;height:16.4%;"><span class="bl-cmp-num">2</span></div>
+                    <div class="bl-cmp-focus-box" data-scan-spot="3" style="top:28.0%;left:17.0%;width:81.8%;height:16.0%;"><span class="bl-cmp-num">3</span></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1343,23 +1465,23 @@
       const jumpBtn = document.getElementById('scan-jump-btn');
       const cursor = document.getElementById('showcase-cursor');
       const mark = (n, focus = false) => card?.querySelectorAll(`[data-scan-spot="${n}"]`).forEach((el) => { el.classList.add('is-detected'); if (focus) el.classList.add('is-focused'); });
-      const clearF = () => card?.querySelectorAll('.scan-spot.is-focused').forEach((el) => el.classList.remove('is-focused'));
+      const clearF = () => card?.querySelectorAll('.bl-cmp-focus-box.is-focused').forEach((el) => el.classList.remove('is-focused'));
 
       if (prefersReducedMotion) {
-        [1, 2, 3].forEach((n) => mark(n, n === 1));
-        if (badge) badge.textContent = zh ? '✦ 发现 12 处页面差异' : '✦ Found 12 diffs';
+        [1, 2, 3].forEach((n) => mark(n, n === 2));
+        if (badge) badge.textContent = zh ? '✦ 发现 3 处页面差异' : '✦ Found 3 visual diffs';
       } else {
         showcaseStepTimers.push(setTimeout(() => card?.classList.add('is-scanning'), 180));
-        showcaseStepTimers.push(setTimeout(() => mark(1), 1000));
-        showcaseStepTimers.push(setTimeout(() => mark(2), 1350));
+        showcaseStepTimers.push(setTimeout(() => mark(1), 950));
+        showcaseStepTimers.push(setTimeout(() => mark(2), 1300));
         showcaseStepTimers.push(setTimeout(() => {
           mark(3);
-          if (badge) badge.textContent = zh ? '✦ 发现 12 处页面差异' : '✦ Found 12 diffs';
-          if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (1/12) ↓' : 'Focus (1/12) ↓';
-        }, 1700));
-        showcaseStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, jumpBtn, 0.5, 0.6), 2200));
-        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(1, true); }, showcaseStepTimers), 2850));
-        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(3, true); if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (6/12) ↓' : 'Focus (6/12) ↓'; }, showcaseStepTimers), 4150));
+          if (badge) badge.textContent = zh ? '✦ 发现 3 处页面差异' : '✦ Found 3 visual diffs';
+          if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (1/3) ↓' : 'Focus (1/3) ↓';
+        }, 1650));
+        showcaseStepTimers.push(setTimeout(() => moveStageCursor(card, cursor, jumpBtn, 0.5, 0.6), 2150));
+        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(2, true); if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (2/3) ↓' : 'Focus (2/3) ↓'; }, showcaseStepTimers), 2800));
+        showcaseStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => { clearF(); mark(3, true); if (jumpBtn) jumpBtn.textContent = zh ? '定位差异 (3/3) ↓' : 'Focus (3/3) ↓'; }, showcaseStepTimers), 4100));
       }
       scheduleNextShowcase(meta.dur);
       return;

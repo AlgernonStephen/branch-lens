@@ -54,7 +54,7 @@
       <div class="hero-header">
         <h1 class="hero-title" data-i18n="hero.title">一棵分支树，看清每个版本。</h1>
         <p class="hero-sub" data-i18n="hero.subtitle">
-          把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：默认清爽关闭，点开一键抓全部分支缩略图；点选两版开启实时对比，直接自动捕捉所有页面差异。
+          把仓库里所有 Git 分支画成一棵液态玻璃拓扑树：一键用 AI 分析全部分支、按需抓全分支缩略图；点选两版开启实时对比，自动标出干净红框并点一下让 AI 讲清差别。
         </p>
 
         <div class="hero-cta-wrap">
@@ -135,7 +135,7 @@
                     <span class="bl-ctrl-input" data-i18n="bt.search">筛选分支或提交...</span>
                     <span class="bl-ctrl-pill" id="bt-thumb-toggle" data-i18n="bt.thumbsOff">缩略图：关</span>
                     <span class="bl-ctrl-pill hide-sm" data-i18n="bt.refresh">刷新快照</span>
-                    <span class="bl-ctrl-pill is-blue hide-sm" data-i18n="bt.aiAll">✦ AI 分析全部分支</span>
+                    <span class="bl-ctrl-pill is-blue" id="bt-ai-all-btn" data-i18n="bt.aiAll">✦ AI 分析全部分支</span>
                     <span class="bl-ctrl-pill hide-sm" data-i18n="bt.autoAi">新分支自动分析：开</span>
                     <span class="bl-ctrl-pill hide-sm" data-i18n="bt.cleanup">分支清理建议</span>
                   </div>
@@ -174,16 +174,16 @@
 
                       <div class="bl-node-ai-row">
                         <span class="bl-node-ai-text">
-                          <span class="bl-ai-tag">+ AI</span>
-                          <span data-i18n="bt.leftAi">升级看板 Hero 视觉层次、主按钮胶囊态...</span>
+                          <span class="bl-ai-tag is-raw" id="bt-left-tag">git</span>
+                          <span id="bt-left-summary" data-i18n="bt.leftRaw">feat(hero): upgrade dashboard banner &amp; CTA...</span>
                         </span>
-                        <span class="bl-explain-btn" data-i18n="bt.explainBtn">✦ 解读</span>
+                        <span class="bl-explain-btn is-dim" id="bt-left-explain" data-i18n="bt.explainBtn">✦ 解读</span>
                       </div>
 
                       <div class="bl-thumb-wrap">
                         <div class="bl-thumb-frame">
                           <div class="tree-spinner"></div>
-                          <img class="bl-thumb-img" src="./assets/real/thumb-hero-redesign.jpg" alt="feat/hero-redesign live thumbnail" />
+                          <img class="bl-thumb-img" src="./assets/real/clean-hero.jpg" alt="feat/hero-redesign live thumbnail" />
                         </div>
                       </div>
 
@@ -220,16 +220,16 @@
 
                       <div class="bl-node-ai-row">
                         <span class="bl-node-ai-text">
-                          <span class="bl-ai-tag">+ AI</span>
-                          <span data-i18n="bt.rightAi">新增计费 Webhook HMAC-SHA256 验...</span>
+                          <span class="bl-ai-tag is-raw" id="bt-right-tag">git</span>
+                          <span id="bt-right-summary" data-i18n="bt.rightRaw">feat(billing): add webhook HMAC verify...</span>
                         </span>
-                        <span class="bl-explain-btn" data-i18n="bt.explainBtn">✦ 解读</span>
+                        <span class="bl-explain-btn is-dim" id="bt-right-explain" data-i18n="bt.explainBtn">✦ 解读</span>
                       </div>
 
                       <div class="bl-thumb-wrap">
                         <div class="bl-thumb-frame">
                           <div class="tree-spinner"></div>
-                          <img class="bl-thumb-img" src="./assets/real/thumb-billing.jpg" alt="feat/billing-webhook live thumbnail" />
+                          <img class="bl-thumb-img" src="./assets/real/clean-main.jpg" alt="feat/billing-webhook live thumbnail" />
                         </div>
                       </div>
 
@@ -259,7 +259,7 @@
                 </div>
               </div>
 
-              <!-- Act 3: 1:1 Authentic In-Window Live Compare + Auto-Diff Capture Screen! -->
+              <!-- Act 4: 1:1 Authentic In-Window Live Compare + Clean Auto-Diff Boxes + Click Box for AI Explain! -->
               <div class="bl-compare-view" id="bl-compare-view" aria-hidden="true">
                 <div class="bl-subbar">
                   <div class="bl-subbar-group">
@@ -279,11 +279,11 @@
                 <div class="bl-subbar">
                   <div class="bl-subbar-group">
                     <span class="bl-pill-sm mono">/Dashboard</span>
-                    <span class="bl-pill-sm is-blue" data-i18n="cmp.routeChip">总览工作台 /Dashboard</span>
+                    <span class="bl-pill-sm is-red" id="hero-cmp-badge" data-i18n="cmp.scanning">↻ 正在自动捕捉页面差异…</span>
                   </div>
                   <div class="bl-subbar-group">
-                    <span class="bl-pill-sm is-red" id="hero-cmp-badge" data-i18n="cmp.scanning">↻ 正在自动捕捉页面差异…</span>
                     <span class="bl-pill-sm" id="hero-cmp-jump" data-i18n="cmp.jumpIdle">定位差异 ↓</span>
+                    <span class="bl-pill-sm" id="hero-cmp-ai-btn" data-i18n="explain.aiBtn">✦ AI 讲解 · 点红框</span>
                     <span class="bl-pill-sm is-blue hide-sm" data-i18n="cmp.syncOn">同步联动: 开</span>
                   </div>
                 </div>
@@ -296,10 +296,18 @@
                       <small data-i18n="compare.openExt">独立打开 ↗</small>
                     </div>
                     <div class="bl-cmp-pane-body">
-                      <img src="./assets/real/pane-aurora-main.jpg" alt="Aurora Studio Branch A main" />
-                      <div class="bl-cmp-focus-box" data-hdiff="1" style="top:3%;left:34%;width:63%;height:17%;"></div>
-                      <div class="bl-cmp-focus-box" data-hdiff="2" style="top:21%;left:34%;width:63%;height:26%;"></div>
-                      <div class="bl-cmp-focus-box" data-hdiff="5" style="top:49%;left:34%;width:63%;height:28%;"></div>
+                      <div class="bl-cmp-img-stage">
+                        <img src="./assets/real/clean-main.jpg" alt="Aurora Studio Branch A main clean" />
+                        <div class="bl-cmp-focus-box" data-hdiff="1" style="top:2.0%;left:91.0%;width:7.8%;height:6.2%;">
+                          <span class="bl-cmp-num">1</span>
+                        </div>
+                        <div class="bl-cmp-focus-box" data-hdiff="2" style="top:10.2%;left:17.0%;width:81.8%;height:16.4%;">
+                          <span class="bl-cmp-num">2</span>
+                        </div>
+                        <div class="bl-cmp-focus-box" data-hdiff="3" style="top:28.0%;left:17.0%;width:81.8%;height:16.0%;">
+                          <span class="bl-cmp-num">3</span>
+                        </div>
+                      </div>
                     </div>
                   </div>
                   <div class="bl-pane-card">
@@ -308,10 +316,53 @@
                       <small data-i18n="compare.openExt">独立打开 ↗</small>
                     </div>
                     <div class="bl-cmp-pane-body">
-                      <img src="./assets/real/pane-aurora-hero.jpg" alt="Aurora Studio Branch B feat/hero-redesign" />
-                      <div class="bl-cmp-focus-box" data-hdiff="1" style="top:3%;left:34%;width:63%;height:17%;"></div>
-                      <div class="bl-cmp-focus-box" data-hdiff="2" id="hero-diff-target-2" style="top:21%;left:34%;width:63%;height:26%;"></div>
-                      <div class="bl-cmp-focus-box" data-hdiff="5" style="top:49%;left:34%;width:63%;height:28%;"></div>
+                      <div class="bl-cmp-img-stage">
+                        <img src="./assets/real/clean-hero.jpg" alt="Aurora Studio Branch B feat/hero-redesign clean" />
+                        <div class="bl-cmp-focus-box" data-hdiff="1" style="top:2.0%;left:88.0%;width:10.8%;height:6.2%;">
+                          <span class="bl-cmp-num">1</span>
+                        </div>
+                        <div class="bl-cmp-focus-box" data-hdiff="2" id="hero-diff-target-2" style="top:10.2%;left:17.0%;width:81.8%;height:16.4%;">
+                          <span class="bl-cmp-num">2</span>
+                          <span class="bl-cmp-click-tip" data-i18n="cmp.clickTip2">✦ 点击 AI 讲解 #2</span>
+                        </div>
+                        <div class="bl-cmp-focus-box" data-hdiff="3" style="top:28.0%;left:17.0%;width:81.8%;height:16.0%;">
+                          <span class="bl-cmp-num">3</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 1:1 Real BranchLens Frosted Glass AI Explain Popover Inside Act 4 -->
+                <div class="hero-ai-popover" id="hero-ai-popover" aria-hidden="true">
+                  <div class="rep-head">
+                    <span class="rep-num">#2</span>
+                    <span class="rep-kind" data-i18n="cmp.aiKind">视觉升级</span>
+                    <span class="rep-title" data-i18n="cmp.aiTitle">Hero 看板视觉层次与主色</span>
+                  </div>
+                  <div class="rep-meta-row">
+                    <span>A main ↔ B feat/hero-redesign</span>
+                    <span class="rep-local-pill">Dashboard.tsx</span>
+                  </div>
+                  <div class="rep-summary-callout" data-i18n="cmp.aiSummary">
+                    主横幅由静态灰白卡片升级为高对比科技蓝渐变，核心通过率 98.4% 更醒目。
+                  </div>
+                  <div class="rep-ab-grid">
+                    <div class="rep-ab-card">
+                      <div class="rep-ab-label" data-i18n="cmp.baseA">原版 A</div>
+                      <p class="rep-ab-text" data-i18n="cmp.aiDescA">白底静态卡片，标题深黑，通过率 94.1%。</p>
+                      <div class="rep-swatches">
+                        <span class="rep-swatch"><span class="rep-dot" style="background:#ffffff;"></span>#ffffff</span>
+                        <span class="rep-swatch"><span class="rep-dot" style="background:#111827;"></span>#111827</span>
+                      </div>
+                    </div>
+                    <div class="rep-ab-card is-b">
+                      <div class="rep-ab-label" data-i18n="cmp.branchB">对比版 B</div>
+                      <p class="rep-ab-text" data-i18n="cmp.aiDescB">蓝青渐变高亮卡片，白字反差，通过率 98.4%。</p>
+                      <div class="rep-swatches">
+                        <span class="rep-swatch"><span class="rep-dot" style="background:#1d5cff;"></span>#1d5cff</span>
+                        <span class="rep-swatch"><span class="rep-dot" style="background:#0ea5e9;"></span>#0ea5e9</span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -327,12 +378,13 @@
             </div>
           </div>
 
-          <!-- Sleek Window Footer Control Bar -->
+          <!-- Sleek Window Footer Control Bar (4 Complete Acts!) -->
           <div class="hero-win-footer">
             <div class="reel-bar" role="group" aria-label="Branch tree demo steps">
-              <button type="button" class="reel-step-btn" data-reel-step="0" aria-pressed="true" data-i18n="reel.s0">01 一键抓缩略图</button>
-              <button type="button" class="reel-step-btn" data-reel-step="1" aria-pressed="false" data-i18n="reel.s1">02 开启实时对比</button>
-              <button type="button" class="reel-step-btn" data-reel-step="2" aria-pressed="false" data-i18n="reel.s2">03 自动捕捉差异</button>
+              <button type="button" class="reel-step-btn" data-reel-step="0" aria-pressed="true" data-i18n="reel.s0">01 AI 分析分支</button>
+              <button type="button" class="reel-step-btn" data-reel-step="1" aria-pressed="false" data-i18n="reel.s1">02 一键抓缩略图</button>
+              <button type="button" class="reel-step-btn" data-reel-step="2" aria-pressed="false" data-i18n="reel.s2">03 开启实时对比</button>
+              <button type="button" class="reel-step-btn" data-reel-step="3" aria-pressed="false" data-i18n="reel.s3">04 捕捉差异与 AI 解读</button>
             </div>
             <div class="win-foot-right">
               <span class="win-foot-hint" data-i18n="reel.hint">点选步骤可随时跳段查看</span>
@@ -448,16 +500,10 @@
                 </div>
                 <div class="explain-pane-body">
                   <img src="./assets/real/pane-forest.jpg" alt="Branch B feat/forest-editorial real preview" />
-                  <!-- Interactive Hotspot Overlays Matching Exact Red Boxes in Real Screenshot -->
-                  <button type="button" class="real-hotspot is-active" data-hotspot="0" style="top:11%;left:2%;width:21%;height:9%;" aria-label="Diff #1">
-                    <span class="real-hotspot-tag">1</span>
-                  </button>
-                  <button type="button" class="real-hotspot" data-hotspot="1" style="top:42%;left:4%;width:92%;height:26%;" aria-label="Diff #3">
-                    <span class="real-hotspot-tag">3</span>
-                  </button>
-                  <button type="button" class="real-hotspot" data-hotspot="2" style="top:68%;left:6%;width:24%;height:11%;" aria-label="Diff #5">
-                    <span class="real-hotspot-tag">5</span>
-                  </button>
+                  <!-- Clean non-doubled interactive hit zones over real screenshot's #1, #3, #5 boxes -->
+                  <button type="button" class="real-hotspot is-active" data-hotspot="0" style="top:11.5%;left:2%;width:15%;height:8.5%;" aria-label="Diff #1"></button>
+                  <button type="button" class="real-hotspot" data-hotspot="1" style="top:42.5%;left:4%;width:92%;height:26%;" aria-label="Diff #3"></button>
+                  <button type="button" class="real-hotspot" data-hotspot="2" style="top:69.5%;left:7%;width:18%;height:9.5%;" aria-label="Diff #5"></button>
                 </div>
               </div>
 
