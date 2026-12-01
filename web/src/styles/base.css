@@ -40,7 +40,7 @@
    苹果式柔光流体背景与空间浮现动效（预烘焙柔边渐变，零实时 filter: blur 模糊重绘）
    ========================================================================== */
 
-/* 苹果式空间浮现与级联入场（结束帧严格置为 transform: none 以免形成独立 backdrop-root 阻断毛玻璃折射） */
+/* 苹果式空间浮现与级联入场（结束帧严格置为 transform: none 以保持轻量静态合成层） */
 @keyframes bl-stage-in {
   0% {
     opacity: 0;
@@ -249,71 +249,31 @@
 }
 
 /* ==========================================================================
-   3D 追光液态玻璃表面（Tilt + Specular Glare + Press Squish）
+   轻量液态玻璃微悬停表面（REQ-048：纯 CSS GPU 合成，零 3D perspective / rAF / 追光重绘）
    ========================================================================== */
 .bl-tilt-surface {
-  --rx: 0deg;
-  --ry: 0deg;
-  --gx: 50%;
-  --gy: 0%;
   transform: none;
   transition:
-    transform 0.42s var(--spring-out),
-    box-shadow 0.36s var(--spring-out),
-    border-color 0.22s ease,
-    background 0.25s ease;
+    transform 0.24s var(--spring-out),
+    box-shadow 0.28s var(--spring-out),
+    border-color 0.2s ease,
+    background 0.22s ease;
 }
 
-.bl-tilt-surface[data-hovered="true"] {
-  transform: perspective(1050px) rotateX(var(--rx)) rotateY(var(--ry)) translate3d(0, -4px, 8px);
-  transition:
-    transform 0.14s ease-out,
-    box-shadow 0.32s var(--spring-out),
-    border-color 0.2s ease;
-  will-change: transform;
+.bl-tilt-surface:hover {
+  transform: translateY(-2px);
 }
 
 .bl-tilt-surface:active {
-  transform: perspective(1050px) rotateX(0deg) rotateY(0deg) scale(0.984) !important;
+  transform: scale(0.99);
   transition: transform 0.1s ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bl-tilt-surface[data-hovered="true"] {
-    transform: translateY(-2px);
-    will-change: auto;
+  .bl-tilt-surface:hover,
+  .bl-tilt-surface:active {
+    transform: none;
   }
-}
-
-.bl-specular-glare {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    320px circle at var(--gx) var(--gy),
-    rgba(255, 255, 255, 0.68) 0%,
-    rgba(255, 255, 255, 0.18) 36%,
-    transparent 70%
-  );
-  mix-blend-mode: overlay;
-  transition: opacity 0.32s ease;
-  z-index: 2;
-}
-
-[data-theme="dark"] .bl-specular-glare {
-  background: radial-gradient(
-    320px circle at var(--gx) var(--gy),
-    rgba(255, 255, 255, 0.26) 0%,
-    rgba(160, 205, 255, 0.08) 38%,
-    transparent 70%
-  );
-  mix-blend-mode: screen;
-}
-
-.bl-tilt-surface[data-hovered="true"] .bl-specular-glare {
-  opacity: 1;
 }
 
 /* ==========================================================================

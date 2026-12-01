@@ -78,8 +78,6 @@
   border-radius: 20px;
   padding: 18px 22px;
   background: var(--glass-bg-strong);
-  backdrop-filter: blur(30px) saturate(210%);
-  -webkit-backdrop-filter: blur(30px) saturate(210%);
   box-shadow: var(--glass-shadow);
 }
 
@@ -95,11 +93,9 @@
   border-radius: 14px;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
-  backdrop-filter: blur(22px) saturate(190%);
-  -webkit-backdrop-filter: blur(22px) saturate(190%);
   box-shadow:
     0 2px 10px rgba(15, 23, 42, 0.04),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-doctor-cap-card {
@@ -279,8 +275,17 @@
 [data-style="glass"] .bl-chrome-hint {
   border-left-width: 1px;
   border-radius: 14px;
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  background: linear-gradient(180deg, rgba(255, 251, 240, 0.94) 0%, rgba(254, 246, 224, 0.90) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 4px 14px -6px rgba(180, 83, 9, 0.14);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-chrome-hint {
+  background: linear-gradient(180deg, rgba(54, 40, 20, 0.92) 0%, rgba(38, 28, 15, 0.88) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(251, 191, 36, 0.16),
+    0 6px 18px -6px rgba(0, 0, 0, 0.48);
 }
 
 .bl-chrome-hint[data-inline="bar"] {
@@ -382,8 +387,6 @@
   border-radius: 24px;
   padding: 28px 30px;
   background: var(--glass-bg-strong);
-  backdrop-filter: blur(32px) saturate(210%);
-  -webkit-backdrop-filter: blur(32px) saturate(210%);
   box-shadow: var(--glass-shadow);
 }
 

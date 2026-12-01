@@ -382,9 +382,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
                 data-testid="thumb-updating-overlay"
                 className="absolute inset-0 flex items-center justify-center px-3"
                 style={{
-                  background: 'rgba(15, 23, 42, 0.36)',
-                  backdropFilter: 'blur(3px)',
-                  WebkitBackdropFilter: 'blur(3px)',
+                  background: 'rgba(15, 23, 42, 0.44)',
                 }}
               >
                 <span

@@ -12,9 +12,35 @@
   --accent-soft: rgba(0, 113, 227, 0.10);
   --redline: #d70015;
   --redline-soft: rgba(215, 0, 21, 0.10);
-  /* 降低不透明度至 0.50–0.66，让背后游走的柔光云团真实折射进毛玻璃！ */
-  --glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.66) 0%, rgba(255, 255, 255, 0.38) 55%, rgba(246, 250, 255, 0.52) 100%);
-  --glass-bg-strong: linear-gradient(145deg, rgba(255, 255, 255, 0.80) 0%, rgba(250, 252, 255, 0.58) 100%);
+  /* REQ-048 多层光学液态玻璃表面（零实时 backdrop-filter，保留冰白晶透层次与底层云团微光） */
+  --glass-bg: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(247, 250, 255, 0.78) 56%,
+    rgba(242, 247, 255, 0.84) 100%
+  );
+  --glass-bg-strong: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(248, 251, 255, 0.89) 58%,
+    rgba(243, 248, 255, 0.92) 100%
+  );
+  --glass-bg-overlay: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.97) 0%,
+    rgba(248, 251, 255, 0.94) 58%,
+    rgba(243, 248, 255, 0.96) 100%
+  );
+  --glass-bar-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.93) 0%,
+    rgba(246, 250, 255, 0.87) 100%
+  );
+  --glass-subbar-bg: linear-gradient(
+    180deg,
+    rgba(251, 253, 255, 0.91) 0%,
+    rgba(243, 248, 255, 0.86) 100%
+  );
   --glass-border: rgba(255, 255, 255, 0.88);
   /* 精简多层立体光学阴影：保持顶部 1.5px 镜面高光与柔和纵深，避免超大模糊半径拖慢光栅化 */
   --glass-shadow:
@@ -52,8 +78,34 @@
   --accent-soft: rgba(41, 151, 255, 0.16);
   --redline: #ff453a;
   --redline-soft: rgba(255, 69, 58, 0.16);
-  --glass-bg: linear-gradient(145deg, rgba(52, 58, 74, 0.50) 0%, rgba(22, 25, 34, 0.38) 58%, rgba(36, 42, 58, 0.46) 100%);
-  --glass-bg-strong: linear-gradient(145deg, rgba(54, 60, 76, 0.72) 0%, rgba(24, 27, 36, 0.64) 100%);
+  --glass-bg: linear-gradient(
+    145deg,
+    rgba(42, 49, 66, 0.85) 0%,
+    rgba(22, 26, 37, 0.79) 58%,
+    rgba(29, 35, 49, 0.83) 100%
+  );
+  --glass-bg-strong: linear-gradient(
+    148deg,
+    rgba(38, 45, 62, 0.93) 0%,
+    rgba(22, 27, 39, 0.89) 58%,
+    rgba(27, 33, 47, 0.92) 100%
+  );
+  --glass-bg-overlay: linear-gradient(
+    155deg,
+    rgba(32, 38, 52, 0.97) 0%,
+    rgba(20, 24, 34, 0.95) 58%,
+    rgba(25, 30, 42, 0.96) 100%
+  );
+  --glass-bar-bg: linear-gradient(
+    180deg,
+    rgba(30, 36, 50, 0.93) 0%,
+    rgba(19, 23, 34, 0.89) 100%
+  );
+  --glass-subbar-bg: linear-gradient(
+    180deg,
+    rgba(25, 30, 43, 0.91) 0%,
+    rgba(17, 21, 31, 0.87) 100%
+  );
   --glass-border: rgba(255, 255, 255, 0.20);
   --glass-shadow:
     0 0 0 0.5px rgba(0, 0, 0, 0.6),

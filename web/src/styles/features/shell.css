@@ -10,39 +10,37 @@
 
 [data-style="glass"] .bl-topbar {
   height: 64px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.58) 100%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
-  backdrop-filter: blur(18px) saturate(165%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.72);
+  background: var(--glass-bar-bg);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
   box-shadow:
-    0 1px 0 rgba(15, 23, 42, 0.06),
-    0 10px 30px -12px rgba(15, 23, 42, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    0 1px 0 rgba(255, 255, 255, 0.72),
+    0 8px 24px -12px rgba(20, 42, 86, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-topbar {
-  background: linear-gradient(180deg, rgba(32, 36, 46, 0.72) 0%, rgba(18, 20, 28, 0.56) 100%);
+  background: var(--glass-bar-bg);
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
-    0 10px 32px -10px rgba(0, 0, 0, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    0 8px 26px -10px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
-/* 开发历程页（60fps 画布模式）：顶栏切换为轻量静态光学渐变，避免 34px 实时 blur 拖慢画布合成 */
+/* 开发历程页（60fps 画布模式）：保持统一轻量光学渐变，收敛底边投影以减少画布交界干扰 */
 [data-style="glass"] .bl-root[data-mode="chronicle"] .bl-topbar {
   background: linear-gradient(180deg, rgba(250, 252, 255, 0.94) 0%, rgba(240, 245, 253, 0.90) 100%);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
   border-bottom: 1px solid rgba(145, 164, 188, 0.28);
-  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.06);
+  box-shadow:
+    0 1px 0 rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-root[data-mode="chronicle"] .bl-topbar {
   background: linear-gradient(180deg, rgba(28, 33, 45, 0.95) 0%, rgba(19, 23, 33, 0.92) 100%);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
   border-bottom: 1px solid rgba(188, 210, 243, 0.14);
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+  box-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .bl-brand-title {
@@ -1168,13 +1166,11 @@
   justify-content: center;
   padding: 24px;
   pointer-events: none;
-  background: rgba(15, 23, 42, 0.24);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: rgba(15, 23, 42, 0.30);
 }
 
 [data-theme="dark"] .bl-drop-overlay {
-  background: rgba(6, 8, 14, 0.56);
+  background: rgba(5, 8, 15, 0.62);
 }
 
 .bl-drop-overlay-card {
@@ -1239,6 +1235,14 @@
   animation: bl-spin 0.75s linear infinite;
 }
 
+.bl-modal-backdrop {
+  background: rgba(15, 23, 42, 0.38);
+}
+
+[data-theme="dark"] .bl-modal-backdrop {
+  background: rgba(4, 6, 12, 0.62);
+}
+
 .bl-modal {
   background: var(--bg);
   border: 1.5px solid var(--rule);
@@ -1246,21 +1250,22 @@
 
 [data-style="glass"] .bl-modal {
   border-radius: 26px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: blur(20px) saturate(170%);
-  backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: var(--glass-bg-overlay);
   box-shadow:
+    0 0 0 0.5px rgba(15, 23, 42, 0.08),
     0 16px 40px rgba(15, 23, 42, 0.16),
-    0 40px 88px -16px rgba(15, 23, 42, 0.24),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.96);
+    0 36px 76px -16px rgba(20, 42, 86, 0.22),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.98);
   animation: bl-modal-in 0.34s var(--spring) both;
 }
 
 [data-style="glass"][data-theme="dark"] .bl-modal {
+  border-color: rgba(255, 255, 255, 0.16);
   box-shadow:
-    0 20px 56px rgba(0, 0, 0, 0.68),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.24);
+    0 0 0 0.5px rgba(0, 0, 0, 0.72),
+    0 20px 52px rgba(0, 0, 0, 0.68),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.18);
 }
 
 .bl-modal-head {
@@ -1326,8 +1331,6 @@
   border-radius: 26px;
   padding: 36px 40px;
   background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: blur(32px) saturate(210%);
-  backdrop-filter: blur(32px) saturate(210%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
 }
@@ -1363,21 +1366,22 @@
 
 [data-style="glass"] .bl-toast {
   border-radius: 20px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg-strong);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  background: var(--glass-bg-overlay);
   box-shadow:
+    0 0 0 0.5px rgba(15, 23, 42, 0.08),
     0 12px 32px -4px rgba(15, 23, 42, 0.16),
-    0 24px 56px -12px rgba(20, 42, 86, 0.2),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.92);
+    0 24px 52px -12px rgba(20, 42, 86, 0.20),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96);
   animation: bl-modal-in 0.28s var(--spring) both;
 }
 
 [data-style="glass"][data-theme="dark"] .bl-toast {
+  border-color: rgba(255, 255, 255, 0.16);
   box-shadow:
-    0 16px 44px rgba(0, 0, 0, 0.65),
-    inset 0 1.5px 1px rgba(255, 255, 255, 0.22);
+    0 0 0 0.5px rgba(0, 0, 0, 0.72),
+    0 16px 44px rgba(0, 0, 0, 0.66),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.18);
 }
 
 .bl-codex-badge {
@@ -1506,8 +1510,17 @@
 [data-style="glass"] .bl-chrome-hint {
   border-left-width: 1px;
   border-radius: 14px;
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
-  backdrop-filter: blur(18px) saturate(180%);
+  background: linear-gradient(180deg, rgba(255, 251, 240, 0.94) 0%, rgba(254, 246, 224, 0.90) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 4px 14px -6px rgba(180, 83, 9, 0.14);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-chrome-hint {
+  background: linear-gradient(180deg, rgba(54, 40, 20, 0.92) 0%, rgba(38, 28, 15, 0.88) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(251, 191, 36, 0.16),
+    0 6px 18px -6px rgba(0, 0, 0, 0.48);
 }
 
 .bl-chrome-hint[data-inline="bar"] {
@@ -1523,15 +1536,15 @@
 }
 
 [data-style="glass"] .bl-subbar {
-  background: rgba(255, 255, 255, 0.54);
-  -webkit-backdrop-filter: blur(28px) saturate(200%);
-  backdrop-filter: blur(28px) saturate(200%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.68);
+  background: var(--glass-subbar-bg);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-subbar {
-  background: rgba(26, 29, 38, 0.56);
+  background: var(--glass-subbar-bg);
   border-bottom-color: rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .bl-frame {

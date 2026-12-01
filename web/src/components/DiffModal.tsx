@@ -107,8 +107,7 @@ export const DiffModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-6 backdrop-blur-sm"
-      style={{ background: 'rgba(15, 20, 30, 0.36)' }}
+      className="bl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-6"
       onClick={onClose}
     >
       <div
