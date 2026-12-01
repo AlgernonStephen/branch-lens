@@ -206,12 +206,11 @@ function startDesktop() {
             onError: error => reportError('无法保存窗口设置', error)
         });
         const captureBounds = () => {
-            if (!win.isDestroyed()) state.bounds = win.getNormalBounds();
+            if (win.isDestroyed()) return null;
+            state.bounds = win.getNormalBounds();
+            return state;
         };
-        const schedulePersistBounds = () => {
-            captureBounds();
-            statePersister.schedule(state);
-        };
+        const schedulePersistBounds = () => statePersister.schedule(captureBounds);
         persistBounds = () => {
             captureBounds();
             statePersister.flushSync(state);
@@ -245,7 +244,11 @@ function startDesktop() {
         win.on('close', event => {
             const action = decideCloseAction({ closeBehavior: state.closeBehavior, reusedServer: server.reused, isQuitting: quitting });
             if (action === 'allow') {
-                schedulePersistBounds();
+                try {
+                    persistBounds?.();
+                } catch (error) {
+                    reportError('无法保存窗口设置', error);
+                }
                 return;
             }
             event.preventDefault();

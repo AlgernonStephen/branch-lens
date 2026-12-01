@@ -10,6 +10,7 @@ export interface DesktopState {
     bounds: WindowBounds;
     closeBehavior: CloseBehavior;
 }
+type DesktopStateSource = DesktopState | (() => DesktopState | null);
 
 let asyncWriteCounter = 0;
 
@@ -71,7 +72,7 @@ export async function writeDesktopStateAsync(
 }
 
 export interface DesktopStatePersister {
-    schedule: (state: DesktopState) => void;
+    schedule: (state: DesktopStateSource) => void;
     flush: () => Promise<void>;
     flushSync: (state?: DesktopState) => void;
     cancel: () => void;
@@ -90,7 +91,7 @@ export function createDesktopStatePersister(
     const writeAsync = options?.writeAsync ?? writeDesktopStateAsync;
     const writeSync = options?.writeSync ?? writeDesktopState;
 
-    let latestState: DesktopState | null = null;
+    let latestState: DesktopStateSource | null = null;
     let latestSeq = 0;
     let dirty = false;
     let disposed = false;
@@ -104,16 +105,25 @@ export function createDesktopStatePersister(
         }
     };
 
+    const resolveState = (source: DesktopStateSource): DesktopState | null => {
+        if (typeof source !== 'function') return source;
+        const state = source();
+        return state === null ? null : normalizeState(state);
+    };
+
     const enqueueWrite = (): Promise<void> => {
         if (disposed || !dirty || !latestState) return inFlight;
-        const snapshot = latestState;
+        const source = latestState;
         const seq = latestSeq;
         dirty = false;
 
         inFlight = inFlight.then(async () => {
             if (disposed || seq !== latestSeq) return;
             try {
-                await writeAsync(dataHome, snapshot, () => !disposed && seq === latestSeq);
+                const snapshot = resolveState(source);
+                if (snapshot !== null) {
+                    await writeAsync(dataHome, snapshot, () => !disposed && seq === latestSeq);
+                }
             } catch (error) {
                 if (seq === latestSeq && !disposed) {
                     dirty = true;
@@ -125,9 +135,9 @@ export function createDesktopStatePersister(
     };
 
     return {
-        schedule(state: DesktopState) {
+        schedule(state) {
             if (disposed) return;
-            latestState = normalizeState(state);
+            latestState = typeof state === 'function' ? state : normalizeState(state);
             latestSeq += 1;
             dirty = true;
             clearTimer();
@@ -152,9 +162,9 @@ export function createDesktopStatePersister(
                 latestSeq += 1;
             }
             if (!dirty || !latestState) return;
-            const snapshot = latestState;
+            const snapshot = resolveState(latestState);
             dirty = false;
-            writeSync(dataHome, snapshot);
+            if (snapshot !== null) writeSync(dataHome, snapshot);
         },
         cancel() {
             clearTimer();

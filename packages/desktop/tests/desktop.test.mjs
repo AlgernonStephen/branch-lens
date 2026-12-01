@@ -22,6 +22,7 @@ const {
     decideCloseAction,
     MIN_WINDOW_WIDTH,
     MIN_WINDOW_HEIGHT,
+    STATE_WRITE_DEBOUNCE_MS,
     readDesktopState,
     writeDesktopState,
     writeDesktopStateAsync
@@ -503,4 +504,67 @@ test('Phase 3.4 state: 窗口位置异步防抖合并写盘，before-quit 同步
         bounds: { x: 20, y: 20, width: 1520, height: 900 },
         closeBehavior: 'quit'
     });
+});
+
+test('连续调度 50 次只在防抖到期后读取一次最新窗口状态', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const home = mkdtempSync(path.join(tmpdir(), 'branch-lens-desktop-state-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const persister = createDesktopStatePersister(home);
+    const state = { bounds: { x: 10, y: 20, width: 900, height: 700 }, closeBehavior: 'ask' };
+    const getState = t.mock.fn(() => state);
+
+    for (let i = 0; i < 50; i++) {
+        t.mock.timers.tick(5);
+        persister.schedule(getState);
+    }
+    assert.equal(getState.mock.callCount(), 0);
+    state.bounds = { x: 30, y: 40, width: 1320, height: 860 };
+    state.closeBehavior = 'minimize-to-tray';
+    t.mock.timers.tick(STATE_WRITE_DEBOUNCE_MS - 1);
+    await Promise.resolve();
+    assert.equal(getState.mock.callCount(), 0);
+
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    assert.equal(getState.mock.callCount(), 1);
+    await persister.flush();
+    assert.equal(getState.mock.callCount(), 1);
+    assert.deepEqual(readDesktopState(home), state);
+});
+
+test('显式异步 flush 读取延迟状态，返回 null 时保留已有文件', async t => {
+    const home = mkdtempSync(path.join(tmpdir(), 'branch-lens-desktop-state-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const file = path.join(home, 'desktop-state.json');
+    const contents = JSON.stringify({ bounds: { width: 900, height: 700 }, closeBehavior: 'ask' });
+    writeFileSync(file, contents);
+    const onError = t.mock.fn();
+    const persister = createDesktopStatePersister(home, { onError });
+    const getState = t.mock.fn(() => null);
+
+    persister.schedule(getState);
+    await persister.flush();
+
+    assert.equal(getState.mock.callCount(), 1);
+    assert.equal(onError.mock.callCount(), 0);
+    assert.equal(readFileSync(file, 'utf8'), contents);
+});
+
+test('flushSync 立即保存显式状态并取消已调度的读取', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const home = mkdtempSync(path.join(tmpdir(), 'branch-lens-desktop-state-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const persister = createDesktopStatePersister(home);
+    const getState = t.mock.fn(() => ({ bounds: { width: 900, height: 700 }, closeBehavior: 'ask' }));
+    const state = { bounds: { x: 50, y: 60, width: 1480, height: 920 }, closeBehavior: 'quit' };
+
+    persister.schedule(getState);
+    persister.flushSync(state);
+    assert.deepEqual(readDesktopState(home), state);
+
+    t.mock.timers.tick(STATE_WRITE_DEBOUNCE_MS);
+    await persister.flush();
+    assert.equal(getState.mock.callCount(), 0);
+    assert.deepEqual(readDesktopState(home), state);
 });
