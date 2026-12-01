@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>枝镜 BranchLens v0.3.8 安装与上手指引</title>
-  <meta name="description" content="BranchLens（枝镜）v0.3.8 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、Electron 客户端、YAML 配置生成与 MCP 接入。">
+  <title>枝镜 BranchLens v0.4.0 安装与上手指引</title>
+  <meta name="description" content="BranchLens（枝镜）v0.4.0 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、macOS 原生 Chrome 轻壳（.dmg）、YAML 配置生成与 MCP 接入。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261201d">
+  <link rel="stylesheet" href="./styles.css?v=20261201e">
 </head>
 <body>
   <a class="skip-link" href="#install">跳到安装指引</a>
@@ -43,7 +43,7 @@
       <div class="container">
         <div class="opening-grid">
           <div class="opening-main">
-            <h1 id="page-title">安装并配置枝镜 v0.3.8</h1>
+            <h1 id="page-title">安装并配置枝镜 v0.4.0</h1>
             <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>，三端形态共用同一本机单实例。</p>
           </div>
           <dl class="prereq-strip" aria-label="基础运行前提">
@@ -52,8 +52,8 @@
               <dd>Node.js 20+ 与 Git</dd>
             </div>
             <div class="prereq-cell">
-              <dt>截图浏览器</dt>
-              <dd>本机 Chrome / Edge / Brave</dd>
+              <dt>轻壳与抓图内核</dt>
+              <dd>本机 Chrome / Edge / Brave / Arc</dd>
             </div>
             <div class="prereq-cell">
               <dt>网络与数据</dt>
@@ -70,7 +70,7 @@
                 <button type="button" class="seg-item" role="tab" aria-selected="true" data-target="dsh-desktop">DSH 桌面版插件</button>
                 <button type="button" class="seg-item" role="tab" aria-selected="false" data-target="dsh-web">DSH 网页版插件</button>
                 <button type="button" class="seg-item" role="tab" aria-selected="false" data-target="cli">命令行工作台 (CLI)</button>
-                <button type="button" class="seg-item" role="tab" aria-selected="false" data-target="desktop">Electron 桌面端</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-target="desktop">macOS 原生 Chrome 轻壳（.dmg）</button>
               </div>
             </div>
 
@@ -78,7 +78,7 @@
               <span class="control-label" id="source-label">获取来源</span>
               <div class="segmented" role="tablist" aria-labelledby="source-label" id="source-tabs">
                 <button type="button" class="seg-item" role="tab" aria-selected="true" data-source="source">GitHub 源码构建（本地 tgz）</button>
-                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.3.8）</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.4.0）</button>
               </div>
             </div>
 
@@ -113,7 +113,7 @@
                   <tr>
                     <td>Node.js 运行时</td>
                     <td class="cell-core">核心</td>
-                    <td>需要 Node.js 20+（Electron 桌面端内置运行时，无需全局 Node 即可浏览仓库）</td>
+                    <td>需要 Node.js 20+（CLI、DSH 插件与 macOS 原生 Chrome 轻壳均复用本机 Node.js 运行时）</td>
                   </tr>
                   <tr>
                     <td>Git 版本控制</td>
@@ -127,8 +127,8 @@
                   </tr>
                   <tr>
                     <td>Chrome / Chromium</td>
-                    <td class="cell-opt">可选</td>
-                    <td>用于自动截图、响应式矩阵批量截屏与红框像素比对，可用 <code>BRANCH_LENS_CHROME_PATH</code> 指定</td>
+                    <td class="cell-opt">轻壳 / 抓图</td>
+                    <td>用于驱动 macOS 原生轻壳独立应用窗口、自动截图、响应式矩阵批量截屏与红框像素比对（支持 Chrome / Canary / Edge / Brave / Arc），可用 <code>BRANCH_LENS_CHROME_PATH</code> 指定</td>
                   </tr>
                   <tr>
                     <td>Codex CLI</td>
@@ -532,7 +532,7 @@
               <span class="control-label" id="mcp-mode-label">执行方式</span>
               <div class="segmented" role="radiogroup" aria-labelledby="mcp-mode-label" id="mcp-mode-toggle">
                 <button type="button" class="seg-item" role="radio" aria-checked="true" data-mcp-mode="local">本地源码构建路径</button>
-                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.3.8）</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.4.0）</button>
               </div>
             </div>
           </div>
@@ -630,10 +630,10 @@ export default defineConfig({
 
         <div class="faq-list">
           <details class="faq-item" open>
-            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.3.8</code> 或需要离线本地安装怎么办？</span></summary>
+            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.4.0</code> 或需要离线本地安装怎么办？</span></summary>
             <div class="faq-body">
-              <p class="prose"><code>v0.3.8</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.3.8</code> 导致 404。</p>
-              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.3.8）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.3.8.tgz</code> 和 <code>branch-lens-dsh-0.3.8.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
+              <p class="prose"><code>v0.4.0</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.4.0</code> 导致 404。</p>
+              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.4.0）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.4.0.tgz</code> 和 <code>branch-lens-dsh-0.4.0.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
             </div>
           </details>
 
@@ -648,15 +648,15 @@ export default defineConfig({
           <details class="faq-item">
             <summary><span class="faq-q">电脑上没有 Chrome，或 Chrome 装在自定义路径怎么处理？</span></summary>
             <div class="faq-body">
-              <p class="prose">没有 Chrome 仍可使用分支树、代码 Diff、AI 解读、开发历程画布和左右实时预览。只有自动后台截图、响应式矩阵批量截屏和红框像素比对需要本机 Chrome、Edge、Brave 或 Chromium。</p>
+              <p class="prose">没有 Chrome 仍可使用分支树、代码 Diff、AI 解读、开发历程画布和左右实时预览（macOS 原生轻壳在未检测到本机 Chrome / Edge / Brave / Arc 时也会自动温和回退到系统默认浏览器）。安装上述任意 Chromium 浏览器即可获得独立无地址栏应用窗口、自动后台截图、响应式矩阵批量截屏与红框像素比对。</p>
               <p class="prose">如果浏览器装在非默认位置，在启动前设置环境变量 <code>BRANCH_LENS_CHROME_PATH</code> 指向可执行文件绝对路径，或在枝镜「设置 → 本机环境」里重新检测即可。</p>
             </div>
           </details>
 
           <details class="faq-item">
-            <summary><span class="faq-q">macOS 打开 Electron 桌面端提示「未验证开发者」拦截怎么放行？</span></summary>
+            <summary><span class="faq-q">macOS 打开原生 Chrome 轻壳（.dmg）提示「未验证开发者」拦截怎么放行？</span></summary>
             <div class="faq-body">
-              <p class="prose">本地通过 <code>npm run dist:desktop</code> 打包或 GitHub Releases 提供的未签名测试包会触发 macOS Gatekeeper 拦截。请先将 <code>BranchLens.app</code> 拖入「应用程序」文件夹并尝试双击打开一次，随后打开「系统设置 → 隐私与安全性」，在底部找到对应的枝镜拦截记录，点击「仍要打开」并按系统提示确认放行。</p>
+              <p class="prose">本地通过 <code>npm run dist:desktop</code> 打包（默认 ad-hoc 签名）或未公证测试包可能会触发 macOS Gatekeeper 拦截。请先将 <code>BranchLens.app</code> 拖入「应用程序」文件夹并尝试双击打开一次，随后打开「系统设置 → 隐私与安全性」，在底部找到对应的枝镜拦截记录，点击「仍要打开」并按系统提示确认放行。</p>
             </div>
           </details>
 
@@ -688,7 +688,7 @@ export default defineConfig({
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>枝镜 BranchLens v0.3.8 · MIT License · 本指引严格对齐仓库源码与文档</p>
+      <p>枝镜 BranchLens v0.4.0 · MIT License · 本指引严格对齐仓库源码与文档</p>
       <p class="footer-links">
         <a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <span aria-hidden="true">·</span>
@@ -840,6 +840,6 @@ export default defineConfig({
     </div>
   </div>
 
-  <script src="./app.js?v=20261201d"></script>
+  <script src="./app.js?v=20261201e"></script>
 </body>
 </html>

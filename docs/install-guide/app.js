@@ -14,7 +14,7 @@
   const STORAGE_KEY = 'branch-lens-install-progress-v1';
 
   /* ========================================================================
-     1. 安装向导数据（严格对齐 BranchLens v0.3.8 仓库现状与 README）
+     1. 安装向导数据（严格对齐 BranchLens v0.4.0 仓库现状与 README）
      ======================================================================== */
 
   function buildProfilePatchCommand(profile) {
@@ -24,8 +24,8 @@ const os = require("node:os");
 const path = require("node:path");
 const file = path.join(os.homedir(), ".dsh", "profiles", "${profile}", "package.json");
 const packs = path.join(os.homedir(), ".branch-lens", "dsh-local-packs");
-const bl = "file:" + path.join(packs, "branch-lens-0.3.8.tgz");
-const dsh = "file:" + path.join(packs, "branch-lens-dsh-0.3.8.tgz");
+const bl = "file:" + path.join(packs, "branch-lens-0.4.0.tgz");
+const dsh = "file:" + path.join(packs, "branch-lens-dsh-0.4.0.tgz");
 const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
 pkg.dependencies = { ...pkg.dependencies, "branch-lens": bl, "branch-lens-dsh": dsh };
 pkg.pnpm = { ...pkg.pnpm, overrides: { ...(pkg.pnpm && pkg.pnpm.overrides), "branch-lens": bl } };
@@ -44,16 +44,16 @@ console.log("已更新", file);
     return `// ~/.dsh/profiles/${profile}/package.json 关键字段（请将 /Users/你的用户名 替换为本机真实路径）
 {
   "dependencies": {
-    "branch-lens": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-0.3.8.tgz",
-    "branch-lens-dsh": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-dsh-0.3.8.tgz"
+    "branch-lens": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-0.4.0.tgz",
+    "branch-lens-dsh": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-dsh-0.4.0.tgz"
   },
   "pnpm": {
     "overrides": {
-      "branch-lens": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-0.3.8.tgz"
+      "branch-lens": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-0.4.0.tgz"
     }
   },
   "overrides": {
-    "branch-lens": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-0.3.8.tgz"
+    "branch-lens": "file:/Users/你的用户名/.branch-lens/dsh-local-packs/branch-lens-0.4.0.tgz"
   },
   "dsh": {
     "profile": {
@@ -67,7 +67,7 @@ console.log("已更新", file);
     'dsh-desktop:source': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>本地双 .tgz 打包路径（离线 / 源码调试）</strong>：<code>v0.3.8</code> 已同时支持 npm 官方安装与本地 <code>.tgz</code> 两种方式。从源码本地安装时，因插件依赖 <code>branch-lens@^0.3.8</code>，请先同时打包两个 <code>.tgz</code> 到 <code>~/.branch-lens/dsh-local-packs/</code> 再写入桌面版配置档，确保依赖全部走本地解析。',
+        '<strong>本地双 .tgz 打包路径（离线 / 源码调试）</strong>：<code>v0.4.0</code> 已同时支持 npm 官方安装与本地 <code>.tgz</code> 两种方式。从源码本地安装时，因插件依赖 <code>branch-lens@^0.4.0</code>，请先同时打包两个 <code>.tgz</code> 到 <code>~/.branch-lens/dsh-local-packs/</code> 再写入桌面版配置档，确保依赖全部走本地解析。',
       steps: [
         {
           id: 'clone-build',
@@ -83,7 +83,7 @@ npm --workspace branch-lens-dsh run build`
         {
           id: 'pack-tgz',
           title: '打包本地双 .tgz 到统一缓存目录',
-          desc: '将 branch-lens-0.3.8.tgz 与 branch-lens-dsh-0.3.8.tgz 一起打包到 ~/.branch-lens/dsh-local-packs/，后续升级只需重新覆盖打包即可。',
+          desc: '将 branch-lens-0.4.0.tgz 与 branch-lens-dsh-0.4.0.tgz 一起打包到 ~/.branch-lens/dsh-local-packs/，后续升级只需重新覆盖打包即可。',
           codeTitle: 'Shell · 生成本地双 .tgz',
           code: `mkdir -p ~/.branch-lens/dsh-local-packs
 npm pack --pack-destination ~/.branch-lens/dsh-local-packs
@@ -124,7 +124,7 @@ pnpm install
     'dsh-desktop:npm': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>npm 官方一键安装（v0.3.8）</strong>：已支持直接从 npm 安装 <code>branch-lens@0.3.8</code> 与 <code>branch-lens-dsh@0.3.8</code>；如需离线安装或源码二次开发，可切换左侧「GitHub 源码构建（本地 tgz）」。',
+        '<strong>npm 官方一键安装（v0.4.0）</strong>：已支持直接从 npm 安装 <code>branch-lens@0.4.0</code> 与 <code>branch-lens-dsh@0.4.0</code>；如需离线安装或源码二次开发，可切换左侧「GitHub 源码构建（本地 tgz）」。',
       steps: [
         {
           id: 'add-plugin',
@@ -154,7 +154,7 @@ pnpm install
     'dsh-web:source': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>本地双 .tgz 打包路径（离线 / 源码调试）</strong>：针对 DeepSeek Harness 网页版（<code>web</code> 配置档），通过本地双 <code>.tgz</code> 写入 <code>~/.dsh/profiles/web/package.json</code>，确保离线或源码开发时全部依赖走本地解析（公网环境也可直接切换右侧 npm <code>0.3.8</code> 一键安装）。',
+        '<strong>本地双 .tgz 打包路径（离线 / 源码调试）</strong>：针对 DeepSeek Harness 网页版（<code>web</code> 配置档），通过本地双 <code>.tgz</code> 写入 <code>~/.dsh/profiles/web/package.json</code>，确保离线或源码开发时全部依赖走本地解析（公网环境也可直接切换右侧 npm <code>0.4.0</code> 一键安装）。',
       steps: [
         {
           id: 'clone-build',
@@ -170,7 +170,7 @@ npm --workspace branch-lens-dsh run build`
         {
           id: 'pack-tgz',
           title: '打包本地双 .tgz 到 ~/.branch-lens/dsh-local-packs/',
-          desc: '同时打包主包与 DSH 插件包，确保内部依赖 branch-lens@^0.3.8 走本地文件解析。',
+          desc: '同时打包主包与 DSH 插件包，确保内部依赖 branch-lens@^0.4.0 走本地文件解析。',
           codeTitle: 'Shell · 生成本地双 .tgz',
           code: `mkdir -p ~/.branch-lens/dsh-local-packs
 npm pack --pack-destination ~/.branch-lens/dsh-local-packs
@@ -214,7 +214,7 @@ dsh web --patch ./packages/dsh-plugin/cordis.patch.yml`
     'dsh-web:npm': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>npm 官方一键安装（v0.3.8）</strong>：已支持直接从 npm 安装 <code>branch-lens-dsh@0.3.8</code> 并自动拉取 <code>branch-lens@^0.3.8</code>；如需离线部署或源码调试，可切换左侧「GitHub 源码构建（本地 tgz）」。',
+        '<strong>npm 官方一键安装（v0.4.0）</strong>：已支持直接从 npm 安装 <code>branch-lens-dsh@0.4.0</code> 并自动拉取 <code>branch-lens@^0.4.0</code>；如需离线部署或源码调试，可切换左侧「GitHub 源码构建（本地 tgz）」。',
       steps: [
         {
           id: 'add-web',
@@ -238,7 +238,7 @@ dsh --profile web`
     'cli:source': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>源码构建与本地注册</strong>：源码构建后用 <code>npm link</code> 注册全局 <code>branch-lens</code> 命令，或者直接通过 <code>node dist/cli.js</code> 启动；如需直接免构建体验，也可切换右侧 npm <code>0.3.8</code> 一键安装。',
+        '<strong>源码构建与本地注册</strong>：源码构建后用 <code>npm link</code> 注册全局 <code>branch-lens</code> 命令，或者直接通过 <code>node dist/cli.js</code> 启动；如需直接免构建体验，也可切换右侧 npm <code>0.4.0</code> 一键安装。',
       steps: [
         {
           id: 'clone-build',
@@ -287,7 +287,7 @@ branch-lens --help`
     'cli:npm': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>npm 官方一键安装（v0.3.8）</strong>：已支持通过 <code>npx branch-lens</code> 或 <code>npm i -g branch-lens</code> 直接安装使用；如需离线打包或修改源码，可切换左侧「GitHub 源码构建（本地 tgz）」。',
+        '<strong>npm 官方一键安装（v0.4.0）</strong>：已支持通过 <code>npx branch-lens</code> 或 <code>npm i -g branch-lens</code> 直接安装使用；如需离线打包或修改源码，可切换左侧「GitHub 源码构建（本地 tgz）」。',
       steps: [
         {
           id: 'npx-run',
@@ -313,76 +313,83 @@ branch-lens --help`
     'desktop:source': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>独立客户端（免常驻终端）</strong>：Electron 客户端内置 Node.js 运行时，支持原生文件夹选择器和直接拖入仓库目录。既可以直接从 GitHub Releases 下载安装包，也可以按以下步骤在本地打包。',
+        '<strong>macOS 原生 Chrome 轻壳（约 7 MB .dmg / 解压约 29 MB）</strong>：采用 Apple Swift 6 菜单栏原生轻壳 + 复用本机 Chrome（或 Canary / Edge / Brave / Arc）内核与 Node.js 20+，无地址栏独立应用窗口运行，支持 macOS 菜单栏常驻、原生文件夹选择、Dock 拖入仓库以及「设置 → 关于」应用内一键远程更新（自动校验 SHA-256 并原子替换重启）。',
       steps: [
         {
           id: 'clone-install',
-          title: '克隆仓库并安装依赖',
-          desc: '本地打包建议使用 Node.js 22 与 npm。',
+          title: '确认本机前置环境并安装源码依赖',
+          desc: '需要 Apple Swift 6（Xcode 或 Command Line Tools）、Node.js 20+、npm 以及本机 Chrome / Edge / Brave / Arc。',
           codeTitle: 'Shell · 准备源码与依赖',
           code: `git clone https://github.com/AlgernonStephen/branch-lens.git
 cd branch-lens
 npm ci`
         },
         {
-          id: 'build-start',
-          title: '构建并本地直接启动 Electron 桌面端',
-          desc: '如需先试跑再决定是否打安装包，可直接运行桌面端工作区。',
-          codeTitle: 'Shell · 构建并运行',
-          code: `npm run build:desktop
-npm --workspace branch-lens-desktop run start`
-        },
-        {
           id: 'dist-pkg',
-          title: '生成 macOS DMG 或 Windows 安装包',
-          desc: '打包产物默认输出在 packages/desktop/release/ 目录。首次构建会自动拉取 Electron 打包组件。',
-          codeTitle: 'Shell · 生成平台安装包',
-          code: `# macOS Apple Silicon (ARM64 DMG)
+          title: '构建原生轻壳并生成约 7 MB 的 macOS ARM64 DMG',
+          desc: '打包产物默认输出在 packages/desktop/release/，包含约 7 MB 的 BranchLens-0.4.0-arm64.dmg（解压 .app 约 29 MB）、.sha256 校验文件与 latest-mac.json。',
+          codeTitle: 'Shell · 打包并校验原生轻壳',
+          code: `# 构建前端、服务端与 Swift 6 原生轻壳并输出 ARM64 DMG
 npm run dist:desktop
 
-# Windows x64 (NSIS 安装向导)
-npm run dist:desktop:win`
+# 校验打包产物与签名完整性
+npm --workspace branch-lens-desktop run verify:packaged`
+        },
+        {
+          id: 'build-start',
+          title: '本地启动打包好的原生轻壳应用',
+          desc: '直接打开刚打出的 BranchLens.app，顶部菜单栏会出现枝镜图标，并以无地址栏独立窗口打开工作台。',
+          codeTitle: 'Shell · 本地试跑',
+          code: `npm --workspace branch-lens-desktop run start`
         },
         {
           id: 'macos-gatekeeper',
-          title: 'macOS 未签名应用首次放行步骤',
+          title: 'macOS 本地 ad-hoc 签名应用首次放行步骤',
           desc: '将 BranchLens.app 拖入「应用程序」文件夹并双击尝试打开。若系统拦截提示未验证开发者，请打开「系统设置 → 隐私与安全性」，在下方找到枝镜的拦截记录并点击「仍要打开」完成确认。',
           codeTitle: '路径核对 · 打开系统放行入口',
           code: `open "x-apple.systempreferences:com.apple.preference.security"`
         }
       ],
       footnoteHtml:
-        '退出桌面端时只会停止由该客户端拉起的服务，若连接的是由 CLI 或 DSH 启动的共享服务则会保持其继续运行。'
+        '退出桌面轻壳时只会停止由该轻壳拉起的服务，若复用 CLI 或 DSH 已启动的共享服务则会保持其继续运行；后续可在菜单栏「检查并更新…」或「设置 → 关于」一键远程更新。'
     },
 
     'desktop:npm': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>GitHub Releases 预构建下载（v0.3.8）</strong>：Electron 桌面客户端不通过 npm 全局安装，请前往 GitHub Releases 页面下载 <code>BranchLens-0.3.8-arm64.dmg</code>（macOS Apple Silicon 开箱即用，不依赖系统全局 Node.js）或 Windows 安装包。',
+        '<strong>GitHub Releases 直接下载（v0.4.0 · 约 7 MB .dmg）</strong>：macOS 原生 Chrome 轻壳不通过 npm 全局安装，请前往 GitHub Releases 页面下载 <code>BranchLens-0.4.0-arm64.dmg</code>（Apple Silicon，约 7 MB 安装包 / 解压约 29 MB，告别 300 MB 臃肿客户端）。需本机已装 Node.js 20+ 与 Chrome / Edge / Brave / Arc，首次启动自动检测环境。',
       steps: [
         {
           id: 'download-release',
-          title: '前往 GitHub Releases 下载最新安装包',
-          desc: '在发布页按系统下载 BranchLens-0.3.8-arm64.dmg（macOS ARM64）或 Windows x64 NSIS 安装程序。',
+          title: '前往 GitHub Releases 下载约 7 MB 的原生轻壳安装包',
+          desc: '在发布页下载 BranchLens-0.4.0-arm64.dmg（macOS Apple Silicon，附同目录 .sha256 校验文件）。',
           codeTitle: '下载页面地址',
           code: `https://github.com/AlgernonStephen/branch-lens/releases`
         },
         {
           id: 'allow-macos',
-          title: '安装并完成 macOS 首次放行（如为未签名构建）',
-          desc: 'macOS 将 BranchLens.app 拖到「应用程序」后首次打开若遇拦截，前往「系统设置 → 隐私与安全性 → 仍要打开」放行；Windows 运行安装向导按提示选择安装目录即可。',
+          title: '拖入「应用程序」并启动（支持菜单栏常驻与 Dock 拖入目录）',
+          desc: '双击挂载 DMG 后将 BranchLens.app 拖到「应用程序」启动。如为未公证测试包触发系统拦截，前往「系统设置 → 隐私与安全性 → 仍要打开」放行即可。',
           codeTitle: 'macOS 快速打开隐私与安全性面板',
           code: `open "x-apple.systempreferences:com.apple.preference.security"`
         },
         {
           id: 'open-repo',
-          title: '打开或拖入本地 Git 仓库',
-          desc: '启动后可直接将项目文件夹拖进窗口，或通过欢迎页与「帮助 → 本机环境检查」核对 Git 与浏览器路径。',
+          title: '开箱 4 步引导确认 Chrome 与 Node.js 20+ 环境并打开项目',
+          desc: '首次启动第 1 步会自动确认 Node.js 20+、Git、包管理器与本机 Chrome / Edge / Brave / Arc 内核（未装 Chrome 也会温和回退系统默认浏览器不阻断使用），随后可点击原生「选择文件夹…」或直接把项目拖到 Dock 图标。',
           codeTitle: '本机数据目录（与 CLI / DSH 共享）',
           code: `~/.branch-lens`
+        },
+        {
+          id: 'remote-update',
+          title: '应用内一键远程更新（自动校验 SHA-256 并原子替换重启）',
+          desc: '发现新版本时顶栏设置按钮会出现静默微蓝点；点击 macOS 菜单栏「检查并更新…」或进入「设置 → 关于」即可一键下载、校验 SHA-256 完整性并自动原子替换重启（目录不可写时自动挂载 DMG 供访达覆盖）。',
+          codeTitle: '可选：用 Homebrew 安装本机 Google Chrome',
+          code: `brew install --cask google-chrome`
         }
       ],
-      footnoteHtml: ''
+      footnoteHtml:
+        '退出桌面轻壳只会停止由本次轻壳启动的服务；独立浏览器配置与数据目录均保存在 <code>~/.branch-lens</code>（可通过 <code>BRANCH_LENS_HOME</code> 自定义）。'
     }
   };
 
@@ -484,8 +491,8 @@ npm run dist:desktop:win`
     if (!npmBtn) return;
     npmBtn.textContent =
       activeTarget === 'desktop'
-        ? 'GitHub Releases 直接下载'
-        : 'npm 官方一键安装（0.3.8）';
+        ? 'GitHub Releases 直接下载（~7 MB DMG）'
+        : 'npm 官方一键安装（0.4.0）';
   }
 
   function updateProgressReadout(route) {
@@ -1251,7 +1258,7 @@ npm run dist:desktop:win`
       note: '请先确保枝镜主服务在运行，并将 /path/to/branch-lens 替换为本机仓库绝对路径；若自定义了 BRANCH_LENS_HOME，两端需保持一致。枝镜内部派发的 Codex 任务已自动挂载，无需重复添加。'
     },
     'codex:npx': {
-      title: 'Codex CLI 接入命令（npm 0.3.8）',
+      title: 'Codex CLI 接入命令（npm 0.4.0）',
       code: 'codex mcp add branch-lens -- npx -y branch-lens mcp',
       note: '枝镜内部派发的 Codex 任务已自动挂载该 MCP 服务；若要在独立终端里的 Codex CLI 中读取枝镜批注与提交分支报告，可执行此命令。'
     },
@@ -1261,7 +1268,7 @@ npm run dist:desktop:win`
       note: '将 /path/to/branch-lens 替换为本机已完成 npm run build 的仓库路径。接入后 Claude Code 可直接调用 9 个枝镜 MCP 工具。'
     },
     'claude:npx': {
-      title: 'Claude Code 接入命令（npm 0.3.8）',
+      title: 'Claude Code 接入命令（npm 0.4.0）',
       code: 'claude mcp add branch-lens -- npx -y branch-lens mcp',
       note: '先确保枝镜主服务已启动；若自定义了 BRANCH_LENS_HOME，两端环境变量需保持一致。'
     },
@@ -1278,7 +1285,7 @@ npm run dist:desktop:win`
       note: '将以上内容写入项目根目录的 .cursor/mcp.json，并替换 /path/to/branch-lens 为本机真实仓库路径。'
     },
     'cursor:npx': {
-      title: 'Cursor 项目配置 .cursor/mcp.json（npm 0.3.8）',
+      title: 'Cursor 项目配置 .cursor/mcp.json（npm 0.4.0）',
       code: `{
   "mcpServers": {
     "branch-lens": {
@@ -1358,7 +1365,7 @@ npm run dist:desktop:win`
 
   const GUIDE_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const GUIDE_MAX_URL_LENGTH = 6000;
-  const GUIDE_VERSION = 'v0.3.8';
+  const GUIDE_VERSION = 'v0.4.0';
   const GUIDE_MAX_ATTACHMENTS = 4;
   const GUIDE_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
   const GUIDE_MAX_IMAGE_BYTES = 4 * 1024 * 1024;

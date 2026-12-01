@@ -20,7 +20,7 @@
   <meta name="twitter:description" content="一棵分支树看清每个版本：AI 大白话解读、双栏实时对比、红框批注派 Codex 返工。100% 本地运行，MIT 开源免费。" />
   <meta name="twitter:image" content="https://algernonstephen.github.io/branch-lens/assets/og-card.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261201d" />
+  <link rel="stylesheet" href="./styles.css?v=20261201e" />
 </head>
 <body>
   <!-- Sticky Website Header + Persistent Sliding Soft-Blue Active Nav Pill -->
@@ -114,7 +114,7 @@
             </a>
           </div>
           <div class="hero-cmd-line">
-            <span data-i18n="hero.meta">macOS 14+ · Apple Silicon · 或终端直接跑</span>
+            <span data-i18n="hero.meta">约 7 MB 原生超轻壳（解压 ~29 MB）· 复用本机 Chrome 内核 · 或终端直接跑</span>
             <button type="button" class="hero-copy-cmd" id="hero-copy-btn" data-copy="npx branch-lens">
               <span>npx branch-lens</span>
               <span data-i18n="common.copy">复制</span>
@@ -702,9 +702,9 @@
         <!-- 2-Column Bento: Standalone Setup vs DeepSeek Harness -->
         <div class="bento-grid">
           <article class="bento-card">
-            <h3 class="bento-title" data-i18n="bento.leftTitle">桌面客户端，或浏览器直接跑</h3>
+            <h3 class="bento-title" data-i18n="bento.leftTitle">约 7 MB 原生轻壳，或浏览器直接跑</h3>
             <p class="bento-desc" data-i18n="bento.leftDesc">
-              macOS 可以直接下验签版 .dmg，习惯终端就敲一行 npx branch-lens。第一次打开带 4 步轻向导，连刚 init 的空仓库也会贴心提醒。
+              约 7 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端）· 复用本机 Chrome 内核 · 支持应用内一键远程更新。复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境；习惯终端也可一行 npx branch-lens。
             </p>
             <div class="bento-media">
               <img src="./assets/setup-wizard.png" alt="BranchLens 4-step interactive onboarding wizard" loading="lazy" />
@@ -756,7 +756,7 @@
             class="btn-primary-hero"
             data-i18n="closing.cta"
           >
-            前往 GitHub Releases 下载 v0.3.8
+            前往 GitHub Releases 下载 v0.4.0
           </a>
         </div>
       </div>
@@ -795,7 +795,7 @@
             <h4 class="footer-col-title" data-i18n="footer.colResources">开源与获取</h4>
             <ul class="footer-links">
               <li><a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
-              <li><a href="https://github.com/AlgernonStephen/branch-lens/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">macOS .dmg 安装包</a></li>
+              <li><a href="https://github.com/AlgernonStephen/branch-lens/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">macOS 原生轻壳 (.dmg)</a></li>
               <li><a href="https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin" target="_blank" rel="noopener noreferrer" data-i18n="footer.dshPlugin">DeepSeek Harness 插件</a></li>
               <li><a href="https://algernonstephen.github.io/branch-lens/install-guide/" target="_blank" rel="noopener noreferrer" data-i18n="footer.installGuide">完整安装指引</a></li>
               <li><a href="https://github.com/AlgernonStephen/branch-lens/issues" data-feedback-trigger="footer" data-i18n="footer.issues">反馈与提建议</a></li>
@@ -984,6 +984,6 @@
   </div>
 
   <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=20261201d"></script>
+  <script src="./app.js?v=20261201e"></script>
 </body>
 </html>
