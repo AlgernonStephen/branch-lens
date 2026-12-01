@@ -102,7 +102,7 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
         instances: {},
       },
       config: {
-        version: '0.3.5',
+        version: '0.3.6',
         host: 'browser',
         dataHome: '/Users/alice/.branch-lens',
         activeRepoPath: '/Users/alice/private-app',
@@ -167,7 +167,7 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
     expect(previewEl).not.toBeNull();
     const previewText = previewEl.textContent ?? '';
 
-    expect(previewText).toContain('v0.3.5');
+    expect(previewText).toContain('v0.3.6');
     expect(previewText).toContain('浏览器工作台 (browser)');
     expect(previewText).toContain('macOS');
     expect(previewText).toContain('1440x900');
@@ -224,7 +224,7 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
       }
     }
     for (const output of [previewText, copiedMd, decodedUrl]) {
-      expect(output).toContain('v0.3.5');
+      expect(output).toContain('v0.3.6');
       expect(output).toContain('macOS');
       expect(output).toContain('1440x900');
       expect(output).toContain('实时对比');
@@ -317,7 +317,7 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
 
   it('超长描述自动触发 URL 长度截断保护（总长 <= 6000）并保留截断提示与脱敏环境，同时正确归一宿主与引导页模块', () => {
     const dshEnv = collectSanitizedEnvSummary({
-      version: '0.3.5',
+      version: '0.3.6',
       host: 'harness-page',
       platform: 'Win32',
       userAgent: 'Windows NT 10.0',
@@ -328,7 +328,7 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
       onboardingOpen: true,
     });
     expect(dshEnv).toEqual({
-      version: 'v0.3.5',
+      version: 'v0.3.6',
       host: 'dsh',
       hostLabel: 'DeepSeek Harness 插件 (dsh)',
       os: 'Windows',
@@ -337,7 +337,7 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
     });
 
     const desktopEnv = collectSanitizedEnvSummary({
-      version: '0.3.5',
+      version: '0.3.6',
       host: 'desktop',
       platform: 'Linux x86_64',
       viewportWidth: 1280,

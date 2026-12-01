@@ -1,5 +1,12 @@
 # 更新日志
 
+## [0.3.6] - 2026-12-01
+
+- **全端「反馈」入口与脱敏提交弹窗（REQ-046）** · 统一将反馈汇流至公开匿名仓库 `AlgernonStephen/branch-lens/issues`：
+  - **工作台 / 插件 / 桌面端 / DSH**：顶栏右侧轻功能区新增「反馈」入口（800px 窄屏与 DSH 紧凑态自动收入溢出菜单不挤爆顶栏），「设置 → 关于」新增「提交反馈」按钮；弹窗采用 `React.lazy` 独立懒加载，支持「Bug 反馈 / 功能建议 / 体验优化」三选一胶囊、默认勾选且可展开预览的白名单脱敏运行环境（仅含版本、宿主模式、OS、视口与当前模块，严禁泄露本地路径、仓库名、分支名、源码或密钥）、URL 6000 字符安全截断与 `noopener,noreferrer` 新窗打开，并提供「复制 Markdown」离线兜底。
+  - **官网与安装指南**：官网顶栏/页脚接入支持中/英双语即时切换的 Cupertino 冰川玻璃反馈弹窗，安装指南顶栏/页脚接入 Drawing Sheet 工程图纸风反馈弹窗，并顺手消除安装指南残留原生 `<select>` 控件、同步刷新静态资源缓存参数。
+  - **GitHub 规范化模板**：新增 `.github/ISSUE_TEMPLATE/{bug_report.yml,feature_request.yml,config.yml}` 与仓库 `triage` 标签，自动为提交的 Issue 打标归类，便于每日 AI 反馈巡检解析与去重。
+
 ## [0.3.5] - 2026-12-01
 
 - **依赖秒开底层三件套（REQ-045，默认普惠生效）** · 新增按 `lockhash` 索引的独立依赖快照池（`~/.branch-lens/projects/<hash>/deps-cache/<lockhash>/node_modules`，带元数据与每仓默认 4 条 LRU 淘汰、原子发布与防符号链接逃逸）；依赖复用依次检查「主仓库 `node_modules` → 本仓 `deps-cache/<lockhash>` → 同仓已有其他本地 worktree」，macOS 下走 `cp -c -R` APFS 零拷贝秒级复用。遇新锁文件时不再对着空目录全量联网重装，改为 APFS 种子克隆打底 + `--prefer-offline`（npm 同步 `--no-audit --no-fund`）增量安装并自动沉淀快照；同时支持安全清理旧版按 SHA 命名的废弃孤儿 worktree，释放无效磁盘空间。

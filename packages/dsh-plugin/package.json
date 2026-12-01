@@ -1,6 +1,6 @@
 {
   "name": "branch-lens-dsh",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "DeepSeek Harness 的 BranchLens（枝镜）连接插件",
   "type": "module",
   "license": "MIT",
@@ -42,7 +42,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0",
-    "branch-lens": "^0.3.5"
+    "branch-lens": "^0.3.6"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.1.0",

@@ -4,7 +4,7 @@ import type { BranchLensHost } from '../../types';
 export const GITHUB_ISSUES_URL = 'https://github.com/AlgernonStephen/branch-lens/issues';
 export const GITHUB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
 export const MAX_ISSUE_URL_LENGTH = 6000;
-export const DEFAULT_FEEDBACK_VERSION = '0.3.5';
+export const DEFAULT_FEEDBACK_VERSION = '0.3.6';
 
 export type FeedbackKind = 'bug' | 'feature' | 'ux';
 export type SanitizedHost = 'browser' | 'desktop' | 'dsh';
