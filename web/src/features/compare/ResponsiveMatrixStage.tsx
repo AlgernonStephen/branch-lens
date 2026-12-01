@@ -25,6 +25,11 @@ import type {
   ResponsiveViewportSpec,
 } from '../../types';
 import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
+import {
+  buildStageCacheKey,
+  matrixStageCache,
+  type MatrixLayerId,
+} from './lib/stageCache';
 
 const MATRIX_VIEWPORT_ORDER: ReadonlyArray<{ id: ViewportPreset['id']; label: string }> = [
   { id: 'mobile', label: '手机' },
@@ -44,7 +49,7 @@ const EMPTY_ROUTES: DiscoveredPageRoute[] = [];
 const MAX_ROUTES = 6;
 const MAX_CELLS = 12;
 
-type MatrixLayer = 'annotated' | 'diff' | 'target' | 'base';
+type MatrixLayer = MatrixLayerId;
 
 const LAYER_OPTIONS: ReadonlyArray<{ id: MatrixLayer; label: string }> = [
   { id: 'annotated', label: '红框标注' },
@@ -94,6 +99,19 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
   const annotateProgress = useAnnotationStore((s) => s.annotateProgress);
   const setAnnotateProgress = useAnnotationStore((s) => s.setAnnotateProgress);
   const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
+  const repoHash = useRepoStore((s) => s.repo?.repoHash ?? null);
+  const baseSha = useRepoStore(
+    (s) => (baseRef ? s.repo?.branches.find((b) => b.ref === baseRef)?.sha ?? null : null),
+  );
+  const targetSha = useRepoStore(
+    (s) => (targetRef ? s.repo?.branches.find((b) => b.ref === targetRef)?.sha ?? null : null),
+  );
+  const stageCacheKey = useMemo(
+    () => buildStageCacheKey(repoHash, baseRef, targetRef, baseSha, targetSha),
+    [repoHash, baseRef, targetRef, baseSha, targetSha],
+  );
+  const stageCacheKeyRef = useRef<string | null>(stageCacheKey);
+  stageCacheKeyRef.current = stageCacheKey;
 
   const routeOptions = useMemo(() => {
     const seen = new Map<string, { route: string; label: string }>();
@@ -118,23 +136,51 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
     return initial;
   }, [route, compareTargets]);
 
-  const [selectedRoutes, setSelectedRoutes] = useState<string[]>(defaultSelectedRoutes);
-  const [selectedViewportIds, setSelectedViewportIds] = useState<string[]>(DEFAULT_VIEWPORT_IDS);
-  const [layer, setLayer] = useState<MatrixLayer>('annotated');
+  const [selectedRoutes, setSelectedRoutes] = useState<string[]>(() => {
+    const cached = stageCacheKey ? matrixStageCache.get(stageCacheKey) : undefined;
+    return cached?.selectedRoutes.length ? cached.selectedRoutes : defaultSelectedRoutes;
+  });
+  const [selectedViewportIds, setSelectedViewportIds] = useState<string[]>(() => {
+    const cached = stageCacheKey ? matrixStageCache.get(stageCacheKey) : undefined;
+    return cached?.selectedViewportIds.length ? cached.selectedViewportIds : DEFAULT_VIEWPORT_IDS;
+  });
+  const [layer, setLayer] = useState<MatrixLayer>(() => {
+    const cached = stageCacheKey ? matrixStageCache.get(stageCacheKey) : undefined;
+    return cached?.layer ?? 'annotated';
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<ResponsiveMatrixResult | null>(null);
+  const [result, setResult] = useState<ResponsiveMatrixResult | null>(() => {
+    const cached = stageCacheKey ? matrixStageCache.get(stageCacheKey) : undefined;
+    return cached?.result ?? null;
+  });
 
   const reqSeqRef = useRef(0);
+  const prevPairKeyRef = useRef(`${baseRef ?? ''}::${targetRef ?? ''}::${stageCacheKey ?? ''}`);
 
-  // 切换对比分支对时重置结果与错误，并同步最新候选路由默认勾选项
+  // 切换对比分支对时优先命中模块级 LRU 缓存；未命中则重置结果与错误，并同步最新候选路由默认勾选项
   useEffect(() => {
+    const nextPairKey = `${baseRef ?? ''}::${targetRef ?? ''}::${stageCacheKey ?? ''}`;
+    if (prevPairKeyRef.current === nextPairKey) return;
+    prevPairKeyRef.current = nextPairKey;
     reqSeqRef.current += 1;
     setLoading(false);
     setError(null);
-    setResult(null);
-    setSelectedRoutes(defaultSelectedRoutes);
-  }, [baseRef, targetRef]);
+    const cached = stageCacheKey ? matrixStageCache.get(stageCacheKey) : undefined;
+    if (cached) {
+      setResult(cached.result);
+      setSelectedRoutes(
+        cached.selectedRoutes.length > 0 ? cached.selectedRoutes : defaultSelectedRoutes,
+      );
+      setSelectedViewportIds(
+        cached.selectedViewportIds.length > 0 ? cached.selectedViewportIds : DEFAULT_VIEWPORT_IDS,
+      );
+      setLayer(cached.layer);
+    } else {
+      setResult(null);
+      setSelectedRoutes(defaultSelectedRoutes);
+    }
+  }, [baseRef, targetRef, stageCacheKey, defaultSelectedRoutes]);
 
   // 路由列表更新时清理失效项；若全部有效则保持原引用避免多余重渲染
   useEffect(() => {
@@ -178,6 +224,9 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
   const handleRunMatrix = async (forceRefresh: boolean) => {
     if (!canRun || !baseRef || !targetRef) return;
     const seq = ++reqSeqRef.current;
+    const keyAtCall = stageCacheKeyRef.current;
+    const routesSnapshot = [...selectedRoutes];
+    const viewportsSnapshot = [...selectedViewportIds];
     setLoading(true);
     setError(null);
     setAnnotateProgress(`准备抓取 ${comboCount} 个响应式矩阵格子…`);
@@ -191,6 +240,14 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
       });
       if (seq !== reqSeqRef.current) return;
       setResult(res);
+      if (keyAtCall) {
+        matrixStageCache.set(keyAtCall, {
+          result: res,
+          selectedRoutes: routesSnapshot,
+          selectedViewportIds: viewportsSnapshot,
+          layer,
+        });
+      }
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));

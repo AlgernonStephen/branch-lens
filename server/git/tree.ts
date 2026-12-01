@@ -1,8 +1,9 @@
+import { loadCommitGraph, type CommitGraph } from './commitGraph.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { createReadStream, promises as fs } from 'node:fs';
+import { createReadStream, promises as fs, type Stats } from 'node:fs';
 import { classifyFile, summarizeFileChanges } from './fileClassifier.js';
 import { packageDependencies, readPackageManifest } from '../core/packageManifest.js';
 import type { BranchNode, BranchDiffResponse, ChangedFileStat, CommitBrief, RepoTreeResponse } from '../types.js';
@@ -14,7 +15,12 @@ export async function git(repo: string, ...args: string[]) {
     return (await gitRaw(repo, ...args)).trimEnd();
 }
 
-export function mergeBase(repo: string, left: string, right: string) {
+export async function mergeBase(repo: string, left: string, right: string, graph?: CommitGraph | null) {
+    if (graph?.has(left) && graph.has(right)) {
+        const bases = graph.mergeBases(left, right);
+        // Git 在多个等价合并基点中有自己的选择顺序。
+        if (bases.length < 2) return bases[0] ?? '';
+    }
     return git(repo, 'merge-base', left, right).catch(error => {
         if (error.code === 1) return '';
         throw error;
@@ -46,16 +52,28 @@ export function validRef(ref: string) {
         throw new Error('无效的 Git 引用');
 }
 
+const workingDigests = new Map<string, { statKey: string; digest: string }>();
+
 async function workingFileDigest(repo: string, file: string) {
     const fullPath = path.join(repo, file);
-    const stat = await fs.lstat(fullPath).catch((error: NodeJS.ErrnoException) => {
+    const stat = await fs.lstat(fullPath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
     });
     if (stat?.isSymbolicLink()) return fs.readlink(fullPath);
     if (!stat?.isFile()) return '';
+    const statKey = `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    const hit = workingDigests.get(fullPath);
+    workingDigests.delete(fullPath);
+    if (hit?.statKey === statKey) {
+        workingDigests.set(fullPath, hit);
+        return hit.digest;
+    }
     const digest = createHash('sha256');
     for await (const chunk of createReadStream(fullPath)) digest.update(chunk);
-    return digest.digest('hex');
+    const hex = digest.digest('hex');
+    workingDigests.set(fullPath, { statKey, digest: hex });
+    if (workingDigests.size > 2000) workingDigests.delete(workingDigests.keys().next().value!);
+    return hex;
 }
 
 export class GitRefNotFoundError extends Error {}
@@ -163,12 +181,12 @@ function readGitDiff(repo: string, args: string[], limit: number, noIndex = fals
     });
 }
 
-async function withUntrackedFile<T>(repo: string, file: string, regular: (fullPath: string) => Promise<T>, symlink: (target: string) => T) {
+async function withUntrackedFile<T>(repo: string, file: string, regular: (fullPath: string, stat: Stats) => Promise<T>, symlink: (target: string) => T) {
     const fullPath = path.join(repo, file);
     try {
         const stat = await fs.lstat(fullPath);
         if (stat.isSymbolicLink()) return symlink(await fs.readlink(fullPath));
-        if (stat.isFile()) return await regular(fullPath);
+        if (stat.isFile()) return await regular(fullPath, stat);
         return null;
     }
     catch (error) {
@@ -178,7 +196,8 @@ async function withUntrackedFile<T>(repo: string, file: string, regular: (fullPa
     }
 }
 
-async function countUntrackedLines(fullPath: string) {
+async function countUntrackedLines(fullPath: string, stat: Stats) {
+    if (stat.size > 2 * 1024 * 1024) return 0;
     let lines = 0;
     // 与 Git 的二进制探测窗口一致（8000 字节）。
     let probeBytes = 8000;
@@ -251,25 +270,67 @@ export async function getFilePatch(repo: string, base: string, target: string, f
     });
 }
 
+async function readChangedFiles(repo: string, args: string[], baseRef: string, targetRef: string) {
+    const [tracked, untracked] = await Promise.all([files(repo, args), untrackedPaths(repo, baseRef, targetRef)]);
+    const added = (await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'))).filter(f => f !== null);
+    const byPath = new Map([...tracked, ...added].map(f => [f.path, f]));
+    return { changedFiles: [...byPath.values()], untracked: added.map(f => f.path) };
+}
+
+function tryResolveDiffCacheKey(repo: string, ref: string) {
+    const resolved = ref === '__working__' ? resolveRefToSha(repo, ref)
+        : git(repo, 'rev-parse', '--verify', '--quiet', ref);
+    return resolved.catch(() => null);
+}
+
+const changedFilesCache = new Map<string, Awaited<ReturnType<typeof readChangedFiles>>>();
+
+async function branchFileStats(repo: string, baseRef: string, targetRef: string) {
+    validRef(baseRef);
+    validRef(targetRef);
+    const [baseKey, targetKey] = await Promise.all([tryResolveDiffCacheKey(repo, baseRef), tryResolveDiffCacheKey(repo, targetRef)]);
+    const key = baseKey && targetKey ? `${repoHash(repo)}\0${baseKey}\0${targetKey}` : null;
+    if (key) {
+        const hit = changedFilesCache.get(key);
+        if (hit) {
+            changedFilesCache.delete(key);
+            changedFilesCache.set(key, hit);
+            return hit;
+        }
+    }
+    // 将统计与解析出的对象绑定，避免引用移动时把新提交的统计缓存到旧提交。
+    const base = key && baseRef !== '__working__' ? baseKey! : baseRef;
+    const target = key && targetRef !== '__working__' ? targetKey! : targetRef;
+    const stats = await readBranchDiff(repo, base, target, args => readChangedFiles(repo, args, baseRef, targetRef));
+    if (key) {
+        changedFilesCache.set(key, stats);
+        if (changedFilesCache.size > 64) changedFilesCache.delete(changedFilesCache.keys().next().value!);
+    }
+    return stats;
+}
+
+export async function getBranchChangedFiles(repo: string, baseRef: string, targetRef: string): Promise<ChangedFileStat[]> {
+    if (baseRef === '__working__' && targetRef === baseRef) return [];
+    return (await branchFileStats(repo, baseRef, targetRef)).changedFiles.map(file => ({ ...file }));
+}
+
 export async function getBranchDiff(repo: string, baseRef: string, targetRef: string, filePath?: string): Promise<BranchDiffResponse> {
     const refs = { baseRef, targetRef, selectedFile: filePath };
     if (baseRef === '__working__' && targetRef === baseRef) return { ...refs, files: [], patch: '', truncated: false };
-    return readBranchDiff(repo, baseRef, targetRef, async args => {
-        const [tracked, untracked] = await Promise.all([files(repo, args), untrackedPaths(repo, baseRef, targetRef)]);
-        const added = (await mapLimit(untracked, 6, p => untrackedStat(repo, p, baseRef === '__working__'))).filter(f => f !== null);
-        const byPath = new Map([...tracked, ...added].map(f => [f.path, f]));
-        const result = await readPatch(repo, args, filePath, !!filePath && untracked.includes(filePath), filePath ? filePatchLimit : fullPatchLimit);
-        if (!filePath) {
-            for (const { path: p } of added) {
+    const { changedFiles, untracked } = await branchFileStats(repo, baseRef, targetRef);
+    const result = filePath ? await getFilePatch(repo, baseRef, targetRef, filePath)
+        : await readBranchDiff(repo, baseRef, targetRef, async args => {
+            const result = await readPatch(repo, args, undefined, false, fullPatchLimit);
+            for (const p of untracked) {
                 const remaining = fullPatchLimit - Buffer.byteLength(result.patch);
                 if (result.truncated || !remaining) { result.truncated = true; break; }
                 const next = await readPatch(repo, args, p, true, remaining);
                 result.patch += next.patch;
                 result.truncated = next.truncated;
             }
-        }
-        return { ...refs, files: [...byPath.values()], ...result };
-    });
+            return result;
+        });
+    return { ...refs, files: changedFiles.map(file => ({ ...file })), ...result };
 }
 
 function nodeChanges(changedFiles: ChangedFileStat[]) {
@@ -277,6 +338,10 @@ function nodeChanges(changedFiles: ChangedFileStat[]) {
     const changeKind: BranchNode['changeKind'] = frontendFiles && backendFiles ? 'mixed' : frontendFiles ? 'frontend'
         : backendFiles ? 'backend' : totalFiles ? 'other' : 'none';
     return { changedFiles, changedFilesCount: totalFiles, changedFrontendFilesCount: frontendFiles, changedBackendFilesCount: backendFiles, changeKind };
+}
+
+export function branchHeadsSignature(branches: ReadonlyArray<{ ref: string; sha: string }>, current: string) {
+    return branches.map(({ ref, sha }) => `${ref}\0${sha}\0${ref === current ? '*' : ' '}\0`).sort().join('\n');
 }
 
 export function chooseBaseBranch(branches: string[], current: string, override?: string): string {
@@ -305,14 +370,17 @@ export async function inspectRepo(
     repoPath: string,
     overrideBaseBranch?: string,
     cacheMetaLookup?: (ref: string, sha: string) => unknown,
-    taskBranchMap?: ReadonlyMap<string, TaskBranchLink>
+    taskBranchMap?: ReadonlyMap<string, TaskBranchLink>,
+    graphOptions?: Parameters<typeof loadCommitGraph>[1]
 ): Promise<RepoTreeResponse> {
     const root = await git(repoPath, 'rev-parse', '--show-toplevel');
     const raw = await git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(subject)%00%(authorname)%00%(committerdate:iso-strict)', 'refs/heads');
     const records = raw.split('\n').filter(Boolean).map(l => l.split('\0'));
     if (!records.length)
         throw new Error('仓库没有本地分支或提交');
-    const current = await git(root, 'branch', '--show-current');
+    const [current, graph] = await Promise.all([
+        git(root, 'branch', '--show-current'), loadCommitGraph(root, graphOptions)
+    ]);
     const base = chooseBaseBranch(records.map(([ref]) => ref), current, overrideBaseBranch);
     const baseSha = records.find(([ref]) => ref === base)![1];
     const deps = packageDependencies(await readPackageManifest(root));
@@ -329,13 +397,20 @@ export async function inspectRepo(
     }
     const nodes: BranchNode[] = await mapLimit(records, 6, async ([ref, sha, subject, author, date]) => {
         const isBaseRef = ref === base;
-        const [mb, counts] = isBaseRef
-            ? [sha, '0\t0']
-            : await Promise.all([
-                mergeBase(root, baseSha, sha),
-                git(root, 'rev-list', '--left-right', '--count', `${baseSha}...${sha}`)
-            ]);
-        const [behind, ahead] = counts.split(/\s+/).map(Number);
+        let mb = sha, behind = 0, ahead = 0;
+        if (!isBaseRef) {
+            if (graph?.has(baseSha) && graph.has(sha)) {
+                mb = await mergeBase(root, baseSha, sha, graph);
+                ({ behind, ahead } = graph.leftRightCount(baseSha, sha));
+            } else {
+                const [baseCommit, counts] = await Promise.all([
+                    mergeBase(root, baseSha, sha),
+                    git(root, 'rev-list', '--left-right', '--count', `${baseSha}...${sha}`)
+                ]);
+                mb = baseCommit;
+                [behind, ahead] = counts.split(/\s+/).map(Number);
+            }
+        }
         // 仅在相对主干存在增量提交时用 `--name-only` 快速统计改动文件（不解析文件正文）
         const changed = isBaseRef || ahead === 0 ? [] : mb ? await fastChangedFiles(root, `${mb}..${sha}`) :
             (await git(root, 'ls-tree', '-r', '--name-only', '-z', sha)).split('\0').filter(Boolean).map(file => fileStat(file, 'A'));
@@ -367,28 +442,28 @@ export async function inspectRepo(
             ...meta
         };
     });
-    // Bounded parallel ancestor detection using `for-each-ref --merged` (O(N) without saturating macOS fork queue).
     const baseNode = nodes.find(x => x.isBase)!;
     const nodeByRef = new Map(nodes.map(x => [x.ref, x]));
-    await mapLimit(nodes.filter(n => !n.isBase), 6, async (n) => {
-        const mergedRaw = await git(root, 'for-each-ref', `--merged=${n.sha}`, '--format=%(refname:lstrip=2)', 'refs/heads');
-        const candidates = mergedRaw
-            .split('\n')
-            .filter(Boolean)
-            .map(ref => nodeByRef.get(ref))
-            .filter((c): c is BranchNode => !!c && c !== n && !c.isBase && c.sha !== n.sha);
+    const minAhead = nodes.reduce((min, n) => !n.isBase && n.ahead > 0 ? Math.min(min, n.ahead) : min, Infinity);
+    const ordered = [...nodes].sort((a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
+    // 更近的真祖先必须有相对主干的独有提交，且其数量必须少于子分支。
+    await mapLimit(nodes.filter(n => !n.isBase && n.ahead > 1 && minAhead < n.ahead), 6, async (n) => {
+        const eligible = ordered.filter(c => !c.isBase && c.sha !== n.sha && c.ahead > 0 && c.ahead < n.ahead);
+        const inMemory = graph?.has(n.sha) && eligible.every(c => graph.has(c.sha)) ? graph : null;
+        const merged = inMemory ? null : new Set((await git(root, 'for-each-ref', `--merged=${n.sha}`,
+            '--format=%(refname:lstrip=2)', 'refs/heads')).split('\n'));
+        const candidates = eligible.filter(c => inMemory ? inMemory.isAncestor(c.sha, n.sha) : merged!.has(c.ref));
         let best = baseNode;
         let bestDistance = n.ahead;
-        if (candidates.length > 0) {
-            const distances = await Promise.all(candidates.map(async (c) => ({
-                c,
-                distance: Number(await git(root, 'rev-list', '--count', `${c.sha}..${n.sha}`))
-            })));
-            for (const { c, distance } of distances) {
-                if (distance < bestDistance) {
-                    best = c;
-                    bestDistance = distance;
-                }
+        const distances = await mapLimit(candidates, 4, async (c) => ({
+            c,
+            distance: inMemory ? inMemory.countExclusive(c.sha, n.sha)
+                : Number(await git(root, 'rev-list', '--count', `${c.sha}..${n.sha}`))
+        }));
+        for (const { c, distance } of distances) {
+            if (distance < bestDistance) {
+                best = c;
+                bestDistance = distance;
             }
         }
         n.parentBranch = best.ref;
@@ -413,10 +488,13 @@ export async function inspectRepo(
                 if (sourceNode && sourceNode.ref !== n.ref) {
                     n.parentBranch = sourceNode.ref;
                     try {
-                        const mb = await git(root, 'merge-base', sourceNode.sha, n.sha);
+                        const inMemory = graph?.has(sourceNode.sha) && graph.has(n.sha) ? graph : null;
+                        const mb = await mergeBase(root, sourceNode.sha, n.sha, inMemory);
+                        if (!mb) return;
                         n.mergeBaseSha = mb;
                         n.mergeBaseShortSha = mb.slice(0, 7);
-                        n.aheadOfParent = Number(await git(root, 'rev-list', '--count', `${mb}..${n.sha}`)) || 0;
+                        n.aheadOfParent = inMemory ? inMemory.countExclusive(mb, n.sha)
+                            : Number(await git(root, 'rev-list', '--count', `${mb}..${n.sha}`)) || 0;
                     }
                     catch {
                     }

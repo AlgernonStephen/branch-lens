@@ -83,7 +83,7 @@
   height: 1.5px;
   background: var(--ink);
   opacity: 0.42;
-  transition: all 0.32s var(--spring);
+  transition: background 0.24s ease, opacity 0.24s ease, box-shadow 0.24s ease;
 }
 
 .bl-arm-line[data-picked="true"] {
@@ -112,7 +112,6 @@
   opacity: 1;
   background: linear-gradient(90deg, #0071e3, #47a8ff);
   box-shadow: 0 0 12px rgba(0, 113, 227, 0.42);
-  animation: bl-arm-pulse 2.4s ease-in-out infinite;
 }
 
 /* 中央 3D 晶莹球体交点珠 */
@@ -121,7 +120,7 @@
   height: 10px;
   background: var(--bg);
   border: 1.5px solid var(--ink);
-  transition: all 0.32s var(--spring);
+  transition: transform 0.28s var(--spring), background 0.24s ease, border-color 0.24s ease, box-shadow 0.24s ease;
 }
 
 .bl-junction[data-accent="true"] {
@@ -203,12 +202,14 @@
 
 [data-style="glass"] .bl-trunk-node {
   border-radius: 22px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(32px) saturate(210%);
-  -webkit-backdrop-filter: blur(32px) saturate(210%);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(246, 250, 255, 0.84) 100%);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
   padding: 13px 26px;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-trunk-node {
+  background: linear-gradient(145deg, rgba(46, 52, 68, 0.88) 0%, rgba(24, 28, 38, 0.84) 100%);
 }
 
 [data-style="glass"] .bl-trunk-node[data-hovered="true"] {
@@ -226,15 +227,15 @@
 
 [data-style="glass"] .bl-trunk-node[data-pick="b"] {
   border: 1.5px solid var(--accent);
-  background: linear-gradient(145deg, rgba(0, 113, 227, 0.14) 0%, rgba(255, 255, 255, 0.72) 100%);
+  background: linear-gradient(145deg, rgba(226, 240, 255, 0.94) 0%, rgba(255, 255, 255, 0.90) 100%);
   box-shadow: var(--glass-shadow-active);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-trunk-node[data-pick="b"] {
-  background: linear-gradient(145deg, rgba(41, 151, 255, 0.24) 0%, rgba(30, 35, 48, 0.68) 100%);
+  background: linear-gradient(145deg, rgba(32, 66, 112, 0.88) 0%, rgba(26, 32, 46, 0.86) 100%);
 }
 
-/* 左右支线 3D 液态玻璃卡片 */
+/* 左右支线 3D 液态玻璃卡片（光学半透明渐变 + 镜面边 + 柔和阴影，零实时 backdrop-filter） */
 .bl-branch-node {
   position: relative;
   overflow: hidden;
@@ -256,11 +257,23 @@
 [data-style="glass"] .bl-branch-node {
   border-radius: 22px;
   padding: 18px 22px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(32px) saturate(215%);
-  -webkit-backdrop-filter: blur(32px) saturate(215%);
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(246, 250, 255, 0.78) 58%,
+    rgba(242, 247, 255, 0.84) 100%
+  );
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-branch-node {
+  background: linear-gradient(
+    145deg,
+    rgba(44, 50, 66, 0.84) 0%,
+    rgba(22, 26, 36, 0.78) 58%,
+    rgba(30, 35, 48, 0.82) 100%
+  );
 }
 
 /* 液态玻璃静态对角折光层 */
@@ -296,22 +309,28 @@
 
 [data-style="glass"] .bl-branch-node[data-pick="a"] {
   border: 1.5px solid rgba(29, 29, 31, 0.36);
-  background: var(--glass-bg-strong);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94) 0%, rgba(246, 250, 255, 0.88) 100%);
   box-shadow: var(--glass-shadow-hover);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-branch-node[data-pick="a"] {
   border-color: rgba(255, 255, 255, 0.48);
+  background: linear-gradient(145deg, rgba(52, 59, 76, 0.92) 0%, rgba(26, 30, 42, 0.88) 100%);
 }
 
 [data-style="glass"] .bl-branch-node[data-pick="b"] {
   border: 1.5px solid var(--accent);
-  background: linear-gradient(145deg, rgba(0, 113, 227, 0.14) 0%, rgba(255, 255, 255, 0.68) 60%, rgba(235, 245, 255, 0.72) 100%);
+  background: linear-gradient(
+    145deg,
+    rgba(226, 240, 255, 0.94) 0%,
+    rgba(255, 255, 255, 0.90) 60%,
+    rgba(235, 245, 255, 0.92) 100%
+  );
   box-shadow: var(--glass-shadow-active);
 }
 
 [data-style="glass"][data-theme="dark"] .bl-branch-node[data-pick="b"] {
-  background: linear-gradient(145deg, rgba(41, 151, 255, 0.24) 0%, rgba(28, 33, 46, 0.66) 100%);
+  background: linear-gradient(145deg, rgba(32, 66, 112, 0.88) 0%, rgba(26, 32, 46, 0.86) 100%);
 }
 
 /* 序号微凹玻璃槽 */
@@ -477,8 +496,6 @@
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.96);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(248, 250, 255, 0.97) 100%);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
   box-shadow:
     0 0 0 0.5px rgba(15, 23, 42, 0.08),
     0 10px 26px -4px rgba(15, 23, 42, 0.14),

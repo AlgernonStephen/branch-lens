@@ -40,6 +40,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
   const [rejectFeedback, setRejectFeedback] = useState('');
   const [busyAction, setBusyAction] = useState<'approve' | 'edit' | 'reject' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [rawMarkdownOpen, setRawMarkdownOpen] = useState(false);
 
   useEffect(() => {
     setSubMode('none');
@@ -47,6 +48,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
     setRejectFeedback('');
     setBusyAction(null);
     setLocalError(null);
+    setRawMarkdownOpen(false);
   }, [task.id, task.version]);
 
   if (!hasPlan) return null;
@@ -281,16 +283,27 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
           )}
 
           {rawMarkdown && (
-            <details className="pt-1" style={{ borderTop: '1px dashed var(--hair)' }}>
+            <details
+              open={rawMarkdownOpen}
+              onToggle={(e) => setRawMarkdownOpen(e.currentTarget.open)}
+              className="pt-1"
+              style={{ borderTop: '1px dashed var(--hair)' }}
+            >
               <summary
+                onClick={(e) => {
+                  e.preventDefault();
+                  setRawMarkdownOpen((v) => !v);
+                }}
                 className="cursor-pointer select-none text-[11px] font-medium"
                 style={{ color: 'var(--muted)' }}
               >
                 查看 Markdown 方案原文
               </summary>
-              <div className="mt-1.5">
-                <SafeMarkdown content={rawMarkdown} />
-              </div>
+              {rawMarkdownOpen && (
+                <div className="mt-1.5">
+                  <SafeMarkdown content={rawMarkdown} />
+                </div>
+              )}
             </details>
           )}
         </div>

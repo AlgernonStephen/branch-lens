@@ -1,16 +1,15 @@
-import React, { Suspense } from 'react';
+/// <reference types="vite/client" />
+import React, { Suspense, useEffect, useState } from 'react';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
 import { ToastStack } from '../ui/ToastStack';
 import { DiffModal } from '../components/DiffModal';
-import { LogDrawer } from '../components/LogDrawer';
 import { TopBar } from '../features/shell/TopBar';
-import { TaskPanel } from '../features/tasks/TaskPanel';
 import { BranchDeleteModal } from '../features/tree/BranchDeleteModal';
 import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
 import { useDesktopBridge } from '../hooks/useDesktopBridge';
 import { useHarnessPageBridge } from '../hooks/useDshSwitchStyle';
 import { useServerEvents } from '../hooks/useServerEvents';
-import { useRepoStore, useTaskStore, useUiStore } from '../stores';
+import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../stores';
 import { useBootstrap } from './useBootstrap';
 import {
   AiAnnotatorContainer,
@@ -20,17 +19,46 @@ import {
   EmptyRepoView,
 } from './WorkspaceViews';
 
+// 离开实时对比 ModeTab 后的最大后台保活空闲时间（5 分钟），超时自动卸载释放 iframe 内存
+export const COMPARE_KEEP_ALIVE_TTL_MS = 5 * 60 * 1000;
+
+const LazyLogDrawer = React.lazy(() =>
+  Promise.all([
+    import('../styles/features/logs.css'),
+    import('../components/LogDrawer'),
+  ]).then(([, m]) => ({ default: m.LogDrawer })),
+);
+const LazyTaskPanel = React.lazy(() =>
+  Promise.all([
+    import('../styles/features/tasks.css'),
+    import('../features/tasks/TaskPanel'),
+  ]).then(([, m]) => ({ default: m.TaskPanel })),
+);
 const LazySettingsModal = React.lazy(() =>
-  import('../features/settings/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+  Promise.all([
+    import('../styles/features/settings.css'),
+    import('../styles/features/doctor.css'),
+    import('../features/settings/SettingsModal'),
+  ]).then(([, , m]) => ({ default: m.SettingsModal })),
 );
 const LazyTaskComposer = React.lazy(() =>
-  import('../features/tasks/TaskComposer').then((m) => ({ default: m.TaskComposer })),
+  Promise.all([
+    import('../styles/features/tasks.css'),
+    import('../styles/features/settings.css'),
+    import('../features/tasks/TaskComposer'),
+  ]).then(([, , m]) => ({ default: m.TaskComposer })),
 );
 const LazyVerificationModal = React.lazy(() =>
-  import('../features/tasks/VerificationView').then((m) => ({ default: m.VerificationModal })),
+  Promise.all([
+    import('../styles/features/tasks.css'),
+    import('../features/tasks/VerificationView'),
+  ]).then(([, m]) => ({ default: m.VerificationModal })),
 );
 const LazyPrDraftModalHost = React.lazy(() =>
-  import('../features/tasks/PrDraftModal').then((m) => ({ default: m.PrDraftModalHost })),
+  Promise.all([
+    import('../styles/features/tasks.css'),
+    import('../features/tasks/PrDraftModal'),
+  ]).then(([, m]) => ({ default: m.PrDraftModalHost })),
 );
 
 export default function App() {
@@ -41,6 +69,8 @@ export default function App() {
 
   const visualStyle = useUiStore((s) => s.visualStyle);
   const mode = useUiStore((s) => s.mode);
+  const logOpen = useUiStore((s) => s.logOpen);
+  const taskPanelOpen = useUiStore((s) => s.taskPanelOpen);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
   const onboardingOpen = useUiStore((s) => s.onboardingOpen);
   const composerDraft = useTaskStore((s) => s.composerDraft);
@@ -56,6 +86,41 @@ export default function App() {
   const closeDeleteBranchModal = useUiStore((s) => s.closeDeleteBranchModal);
   const booting = useRepoStore((s) => s.booting);
   const repo = useRepoStore((s) => s.repo);
+  const compareBaseRef = useCompareStore((s) => s.compareBaseRef);
+  const compareTargetRef = useCompareStore((s) => s.compareTargetRef);
+
+  // 二级保活状态：记录已懒挂载 CompareStage 的 repoHash；切仓、清空对比分支对或离场满 5 分钟即卸载
+  const repoHash = repo?.repoHash ?? null;
+  const hasComparePair = Boolean(compareBaseRef && compareTargetRef);
+  const [warmCompareRepoHash, setWarmCompareRepoHash] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!repoHash || booting || onboardingOpen) {
+      setWarmCompareRepoHash(null);
+      return;
+    }
+    if (mode === 'compare') {
+      setWarmCompareRepoHash(repoHash);
+      return;
+    }
+    if (warmCompareRepoHash !== repoHash || !hasComparePair) {
+      if (warmCompareRepoHash !== null) {
+        setWarmCompareRepoHash(null);
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setWarmCompareRepoHash(null);
+    }, COMPARE_KEEP_ALIVE_TTL_MS);
+    return () => window.clearTimeout(timer);
+  }, [repoHash, booting, onboardingOpen, mode, hasComparePair, warmCompareRepoHash]);
+
+  const shouldMountCompare = Boolean(
+    repoHash &&
+      !booting &&
+      !onboardingOpen &&
+      (mode === 'compare' || (warmCompareRepoHash === repoHash && hasComparePair)),
+  );
 
   const activeDeleteRef = deleteBranchQueue
     ? deleteBranchQueue.refs[deleteBranchQueue.index] ?? null
@@ -97,10 +162,26 @@ export default function App() {
       ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
           {mode === 'tree' && <BranchTreeContainer />}
-          {mode === 'compare' && <CompareStageContainer />}
+          {shouldMountCompare && (
+            <div
+              key={repo.repoHash}
+              data-testid="compare-keepalive-host"
+              data-active={mode === 'compare' ? 'true' : 'false'}
+              aria-hidden={mode !== 'compare' ? 'true' : undefined}
+              className={
+                mode === 'compare' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'
+              }
+            >
+              <CompareStageContainer active={mode === 'compare'} />
+            </div>
+          )}
           {mode === 'annotate' && <AiAnnotatorContainer />}
           {mode === 'chronicle' && <ChronicleStageContainer />}
-          <LogDrawer />
+          {logOpen && (
+            <Suspense fallback={null}>
+              <LazyLogDrawer />
+            </Suspense>
+          )}
         </div>
       )}
 
@@ -126,7 +207,11 @@ export default function App() {
           <LazyTaskComposer />
         </Suspense>
       )}
-      <TaskPanel />
+      {taskPanelOpen && (
+        <Suspense fallback={null}>
+          <LazyTaskPanel />
+        </Suspense>
+      )}
       {verificationTaskId && (
         <Suspense fallback={null}>
           <LazyVerificationModal />

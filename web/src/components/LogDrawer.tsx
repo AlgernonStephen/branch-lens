@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRepoStore, useUiStore } from '../stores';
+
+const EMPTY_LOGS: string[] = [];
 
 export const LogDrawer: React.FC = () => {
   const open = useUiStore((s) => s.logOpen);
@@ -11,9 +13,12 @@ export const LogDrawer: React.FC = () => {
   const onClose = useCallback(() => setLogOpen(false), [setLogOpen]);
   const onStopInstance = (ref: string) => void stopBranch(ref);
   const onStopAll = () => void stopAll();
-  const list = Object.values(instances).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+  const list = useMemo(
+    () => Object.values(instances).sort((a, b) => b.lastUsedAt - a.lastUsedAt),
+    [instances],
+  );
   const [activeRef, setActiveRef] = useState<string>('');
-  const logEndRef = useRef<HTMLDivElement>(null);
+  const logContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!activeRef && list.length > 0) {
@@ -21,15 +26,30 @@ export const LogDrawer: React.FC = () => {
     } else if (activeRef && !instances[activeRef] && list.length > 0) {
       setActiveRef(list[0].ref);
     }
-  }, [list.length, activeRef, instances]);
+  }, [list, activeRef, instances]);
 
-  const current = activeRef ? instances[activeRef] : list[0];
+  const current = activeRef ? instances[activeRef] ?? list[0] : list[0];
+  const currentRef = current?.ref ?? '';
+  const currentLogs = useRepoStore((s) =>
+    currentRef
+      ? s.instanceLogsByRef[currentRef] ?? s.instances[currentRef]?.logs ?? EMPTY_LOGS
+      : EMPTY_LOGS,
+  );
 
   useEffect(() => {
-    if (open) {
-      logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!open) return;
+    const scrollToBottom = () => {
+      const el = logContainerRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      const rafId = requestAnimationFrame(scrollToBottom);
+      return () => cancelAnimationFrame(rafId);
     }
-  }, [open, current?.logs.length]);
+    scrollToBottom();
+  }, [open, currentRef, currentLogs]);
 
   useEffect(() => {
     if (!open) return;
@@ -113,19 +133,22 @@ export const LogDrawer: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-5 py-3 mono text-xs leading-5" style={{ color: 'var(--muted)' }}>
+      <div
+        ref={logContainerRef}
+        className="flex-1 overflow-y-auto px-5 py-3 mono text-xs leading-5"
+        style={{ color: 'var(--muted)' }}
+      >
         {!current ? (
           <div style={{ color: 'var(--faint)' }}>启动任意分支预览服务后，此处实时输出构建与运行日志。</div>
-        ) : current.logs.length === 0 ? (
+        ) : currentLogs.length === 0 ? (
           <div>{current.statusMessage}</div>
         ) : (
-          current.logs.map((line, i) => (
+          currentLogs.map((line, i) => (
             <div key={i} className="whitespace-pre-wrap break-all">
               {line}
             </div>
           ))
         )}
-        <div ref={logEndRef} />
       </div>
     </div>
   );

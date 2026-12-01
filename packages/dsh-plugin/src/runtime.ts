@@ -1,6 +1,6 @@
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import {
-    buildBranchLensUrl, connectOrStartDetached, probeHealthyRuntime,
+    buildBranchLensUrl, connectOrStartDetached, probeHealthyRuntime, runtimeFilePath,
     type BranchLensHost, type DeepLinkOptions, type HealthResponse, type RepoTreeResponse
 } from 'branch-lens/launcher';
 import { parseLocalDshOrigin, type ResolvedConfig } from './config.js';
@@ -56,7 +56,32 @@ interface OriginRegistrations {
 export function createRuntime(config: ResolvedConfig, getExtraOrigin: () => string | undefined) {
     const host: BranchLensHost = config.panelCompact ? 'harness-panel' : 'browser';
     let starting: Promise<HealthResponse> | undefined;
+    let cached: { health: HealthResponse; expiresAt: number; statKey: string } | undefined;
+    let probing: { statKey: string; result: Promise<HealthResponse | null> } | undefined;
     const registrations = new Map<number, OriginRegistrations>();
+
+    function invalidate() {
+        cached = undefined;
+        probing = undefined;
+    }
+
+    async function probe() {
+        const file = runtimeFilePath(config.dataHome);
+        const info = await stat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error;
+        });
+        const statKey = `${file}\0${info ? `${info.ino}:${info.size}:${info.mtimeNs}` : ''}`;
+        if (cached?.statKey === statKey && cached.expiresAt > Date.now()) return cached.health;
+        if (probing?.statKey === statKey) return probing.result;
+
+        cached = undefined;
+        const result = probeHealthyRuntime({ dataHome: config.dataHome }).then(health => {
+            if (health && info && probing?.result === result) cached = { health, expiresAt: Date.now() + 10_000, statKey };
+            return health;
+        }).finally(() => { if (probing?.result === result) probing = undefined; });
+        probing = { statKey, result };
+        return result;
+    }
 
     function ensureOriginRegistered(health: HealthResponse, origin: string) {
         let state = registrations.get(health.pid);
@@ -100,9 +125,20 @@ export function createRuntime(config: ResolvedConfig, getExtraOrigin: () => stri
         void response?.body?.cancel().catch(() => {});
     }
 
+    async function registerOrigins(health: HealthResponse, requestOrigins: string[]) {
+        await Promise.all(localOrigins(getExtraOrigin(), ...requestOrigins)
+            .map(origin => ensureOriginRegistered(health, origin)));
+        return health;
+    }
+
+    async function connectIfRunning(...requestOrigins: string[]) {
+        const health = await probe();
+        return health && registerOrigins(health, requestOrigins);
+    }
+
     async function connect(onLoad = false, ...requestOrigins: string[]) {
         const { dataHome, port, autoStart, extraOrigins, defaultRepo } = config;
-        const running = await probeHealthyRuntime({ dataHome });
+        const running = await probe();
         let health = running;
         if (!health || (onLoad && autoStart)) {
             if (!autoStart) throw new Error(offline);
@@ -115,13 +151,13 @@ export function createRuntime(config: ResolvedConfig, getExtraOrigin: () => stri
             }
             health = await starting;
         }
-        await Promise.all(localOrigins(getExtraOrigin(), ...requestOrigins)
-            .map(origin => ensureOriginRegistered(health, origin)));
-        return health;
+        return registerOrigins(health, requestOrigins);
     }
 
     async function navigate(input: PanelInput, signal?: AbortSignal): Promise<PanelResult> {
         signal?.throwIfAborted();
+        // 面板操作需要读取守护进程当前所选仓库，避免删除或切换仓库后使用旧上下文。
+        invalidate();
         const health = await connect();
         signal?.throwIfAborted();
         const origin = serviceUrl(health);
@@ -135,6 +171,7 @@ export function createRuntime(config: ResolvedConfig, getExtraOrigin: () => stri
                     body: JSON.stringify({ repoPath }), signal
                 });
                 activeRepoPath = selected.repoPath;
+                invalidate();
             }
         }
         let { base, target } = input;
@@ -156,7 +193,7 @@ export function createRuntime(config: ResolvedConfig, getExtraOrigin: () => stri
         return { url, text: `[${action.label}](${url})` };
     }
 
-    return { connect, navigate };
+    return { connect, navigate, invalidate, connectIfRunning };
 }
 
 export type Navigate = ReturnType<typeof createRuntime>['navigate'];

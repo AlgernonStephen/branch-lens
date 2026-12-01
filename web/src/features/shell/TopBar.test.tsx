@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import React, { Profiler, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
 import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import { LiveDiffPanel } from '../compare/LiveDiffPanel';
+import { LogDrawer } from '../../components/LogDrawer';
 import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
 import { TopBar } from './TopBar';
 
@@ -62,6 +63,7 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
           hasApiKey: false,
           apiKeyMasked: '',
           autoAnalyzeNewBranches: false,
+          autoPreloadAi: false,
         },
         agent: {
           codexModel: 'gpt-6.2-astra',
@@ -480,5 +482,113 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     expect(paths[1].getAttribute('d')).toBe(BRAND_LOGO_BRANCH_PATH);
     expect(paths[0].getAttribute('fill')).toContain('--bl-logo-trunk');
     expect(paths[1].getAttribute('fill')).toContain('--bl-logo-branch');
+  });
+
+  it('Phase 1 渲染隔离: 高频 instance:log 推送绝不触发 TopBar 重渲染，仅运行中实例数量变化时更新', async () => {
+    useRepoStore.setState({
+      instances: {
+        'feat-a': {
+          id: 'i1',
+          ref: 'feat-a',
+          sha: 'aaa',
+          label: 'feat-a',
+          status: 'starting',
+          statusMessage: '启动中',
+          upstreamPort: 4410,
+          proxyPort: 4411,
+          previewUrl: 'http://127.0.0.1:4411',
+          worktreePath: null,
+          startedAt: 1,
+          lastUsedAt: 1,
+          logs: ['boot'],
+        },
+      },
+      instanceLogsByRef: { 'feat-a': ['boot'] },
+    });
+
+    const phases: string[] = [];
+    await act(async () => {
+      root.render(
+        <Profiler
+          id="topbar"
+          onRender={(_id, phase) => {
+            phases.push(phase);
+          }}
+        >
+          <TopBar />
+        </Profiler>,
+      );
+    });
+    expect(phases).toEqual(['mount']);
+    expect(container.querySelector('.bl-count-badge-accent')?.textContent).toBe('1');
+
+    // 连续写入大量实例日志：TopBar 渲染次数必须保持为 1（零打穿）
+    await act(async () => {
+      useRepoStore.getState().appendInstanceLog('feat-a', 'vite building...');
+      useRepoStore.getState().appendInstanceLogsBatch({
+        'feat-a': ['chunk-1', 'chunk-2', 'ready in 120ms'],
+      });
+    });
+    expect(phases).toEqual(['mount']);
+
+    // 实例状态从 starting -> ready（runningCount 仍为 1）也不触发无谓重渲染
+    await act(async () => {
+      useRepoStore.getState().upsertInstance({
+        ...useRepoStore.getState().instances['feat-a'],
+        status: 'ready',
+      });
+    });
+    expect(phases).toEqual(['mount']);
+
+    // 实例停止（runningCount 1 -> 0）才正常触发更新并移除角标
+    await act(async () => {
+      useRepoStore.getState().upsertInstance({
+        ...useRepoStore.getState().instances['feat-a'],
+        status: 'stopped',
+      });
+    });
+    expect(phases.length).toBeGreaterThan(1);
+    expect(container.querySelector('.bl-count-badge-accent')).toBeNull();
+  });
+
+  it('Phase 1 LogDrawer: 优先从 instanceLogsByRef 展示实时日志并支持兜底 inst.logs', async () => {
+    useUiStore.setState({ logOpen: true });
+    useRepoStore.setState({
+      instances: {
+        'feat-log': {
+          id: 'i-log',
+          ref: 'feat-log',
+          sha: 'aaa',
+          label: 'feat-log',
+          status: 'ready',
+          statusMessage: '就绪',
+          upstreamPort: 4410,
+          proxyPort: 4411,
+          previewUrl: 'http://127.0.0.1:4411',
+          worktreePath: null,
+          startedAt: 1,
+          lastUsedAt: 100,
+          logs: ['fallback-boot-line'],
+        },
+      },
+      instanceLogsByRef: {},
+    });
+
+    await act(async () => {
+      root.render(<LogDrawer />);
+    });
+    // 未写入 instanceLogsByRef 时兜底展示 inst.logs
+    expect(container.textContent).toContain('fallback-boot-line');
+
+    // 写入 instanceLogsByRef 后实时展示增量日志，且不改写 instances
+    const instancesRef = useRepoStore.getState().instances;
+    await act(async () => {
+      useRepoStore.getState().appendInstanceLogsBatch({
+        'feat-log': ['live-stream-line-1', 'live-stream-line-2'],
+      });
+    });
+    expect(useRepoStore.getState().instances).toBe(instancesRef);
+    expect(container.textContent).toContain('live-stream-line-1');
+    expect(container.textContent).toContain('live-stream-line-2');
   });
 });

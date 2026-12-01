@@ -246,7 +246,10 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     let switchStyle = readSwitchStyle(storage);
     let layoutMode = readLayoutMode(storage);
     let splitRatio = readSplitRatio(storage);
-    let splitDrag: { pointer: number; x: number; startWidth: number; startRatio: number } | undefined;
+    let splitDrag: { pointer: number; x: number; startWidth: number; startRatio: number; previewed: boolean } | undefined;
+    let splitDragFrame = 0;
+    let pendingSplitWidth: number | undefined;
+    let dispatchingResize = false;
     let manual = readSwitchPosition(storage);
     let drag: { pointer: number; x: number; y: number; start: Position; moved: boolean } | undefined;
     let suppressNextClick = false;
@@ -368,8 +371,11 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         if (countFetching) return;
         countFetching = true;
         try {
-            const response = await window.fetch('branch-lens/api/repo/tree', { signal });
-            if (!response?.ok) return;
+            const response = await window.fetch('branch-lens/api/repo/tree', {
+                headers: { 'x-branch-lens-passive': '1' },
+                signal
+            });
+            if (!response?.ok || response.status === 204 || (response.status !== undefined && response.status !== 200)) return;
             const data = await response.json();
             if (!signal.aborted && branchCount === null) {
                 setBranchCount(Array.isArray(data?.branches) ? data.branches.length : 0);
@@ -405,25 +411,39 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     }
 
     const root = document.documentElement;
-    function setHostSplit(widthPx?: number) {
+    function notifyHostResize() {
+        dispatchingResize = true;
+        try {
+            window.dispatchEvent(new Event('resize'));
+        } finally {
+            dispatchingResize = false;
+        }
+    }
+    function setHostSplit(widthPx?: number, { notify = true } = {}) {
+        let changed = false;
         if (widthPx === undefined) {
-            if (!root.hasAttribute(splitAttribute) && !root.style.getPropertyValue(splitWidthProperty)) return;
-            root.removeAttribute(splitAttribute);
-            root.style.removeProperty(splitWidthProperty);
+            if (root.hasAttribute(splitAttribute) || root.style.getPropertyValue(splitWidthProperty)) {
+                root.removeAttribute(splitAttribute);
+                root.style.removeProperty(splitWidthProperty);
+                changed = true;
+            }
         } else {
             const width = `${widthPx}px`;
-            if (root.getAttribute(splitAttribute) === 'true' && root.style.getPropertyValue(splitWidthProperty) === width) return;
-            root.style.setProperty(splitWidthProperty, width);
-            root.setAttribute(splitAttribute, 'true');
+            if (root.getAttribute(splitAttribute) !== 'true' || root.style.getPropertyValue(splitWidthProperty) !== width) {
+                root.style.setProperty(splitWidthProperty, width);
+                root.setAttribute(splitAttribute, 'true');
+                changed = true;
+            }
         }
-        window.dispatchEvent(new Event('resize'));
+        if (changed && notify) notifyHostResize();
+        return changed;
     }
     function syncFrameLayout() {
         if (!overlay.hidden) frame?.contentWindow?.postMessage({
             source: 'branch-lens-dsh', type: 'bl:layout-mode', mode: overlay.dataset.layout
         }, window.location.origin);
     }
-    function renderLayout() {
+    function renderLayout({ notifyResize = true } = {}) {
         if (pillLayout.hidden !== overlay.hidden) pillLayout.hidden = overlay.hidden;
         const viewportWidth = window.innerWidth;
         const split = computeSplitWidth(viewportWidth, splitRatio);
@@ -431,7 +451,7 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         if (!showSplit) finishSplitDrag(false);
         if (overlay.hidden) {
             delete overlay.dataset.layout;
-            setHostSplit();
+            setHostSplit(undefined, { notify: notifyResize });
             return;
         }
         const mode = showSplit ? 'split' : 'fullscreen';
@@ -448,7 +468,7 @@ export function mountWorkbench(ctx: WorkbenchContext) {
             splitter.setAttribute('aria-valuenow', String(split.widthPx));
             splitter.setAttribute('aria-valuetext', `枝镜宽 ${split.widthPx} 像素，对话宽 ${split.leftChatPx} 像素`);
         }
-        setHostSplit(showSplit ? split.widthPx : undefined);
+        setHostSplit(showSplit ? split.widthPx : undefined, { notify: notifyResize });
         if (changed) syncFrameLayout();
     }
     function setLayoutMode(mode: WorkbenchLayoutMode) {
@@ -460,14 +480,22 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     pillLayout.addEventListener('click', () => {
         setLayoutMode(overlay.dataset.layout === 'split' ? 'fullscreen' : 'split');
     }, { signal });
-    function setSplitWidth(width: number) {
+    function setSplitWidth(width: number, { notifyResize = true } = {}) {
         const viewportWidth = window.innerWidth;
         splitRatio = computeSplitWidth(viewportWidth, width / viewportWidth).widthPx / viewportWidth;
-        renderLayout();
+        renderLayout({ notifyResize });
+    }
+    function cancelSplitDragFrame() {
+        if (splitDragFrame) {
+            window.cancelAnimationFrame(splitDragFrame);
+            splitDragFrame = 0;
+        }
+        pendingSplitWidth = undefined;
     }
     function finishSplitDrag(save: boolean) {
         if (!splitDrag) return;
         const { pointer, startRatio } = splitDrag;
+        cancelSplitDragFrame();
         splitDrag = undefined;
         delete overlay.dataset.resizing;
         window.removeEventListener('pointermove', moveSplitDrag, true);
@@ -477,20 +505,45 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         if (save) writeSplitRatio(storage, splitRatio);
         else splitRatio = startRatio;
     }
+    function flushSplitDrag() {
+        splitDragFrame = 0;
+        if (!splitDrag || pendingSplitWidth === undefined) return;
+        const width = pendingSplitWidth;
+        pendingSplitWidth = undefined;
+        splitDrag.previewed = true;
+        setSplitWidth(width, { notifyResize: false });
+    }
     function moveSplitDrag(event: PointerEvent) {
-        if (splitDrag?.pointer === event.pointerId) setSplitWidth(splitDrag.startWidth - (event.clientX - splitDrag.x));
+        if (splitDrag?.pointer !== event.pointerId) return;
+        pendingSplitWidth = splitDrag.startWidth - (event.clientX - splitDrag.x);
+        if (!splitDragFrame) {
+            splitDragFrame = window.requestAnimationFrame(flushSplitDrag);
+        }
     }
     function endSplitDrag(event: PointerEvent) {
         if (splitDrag?.pointer !== event.pointerId) return;
-        if (event.type === 'pointerup') moveSplitDrag(event);
-        finishSplitDrag(event.type === 'pointerup');
-        renderLayout();
+        const dragInfo = splitDrag;
+        const save = event.type === 'pointerup';
+        if (save) {
+            const finalWidth = dragInfo.startWidth - (event.clientX - dragInfo.x);
+            cancelSplitDragFrame();
+            setSplitWidth(finalWidth, { notifyResize: false });
+        }
+        finishSplitDrag(save);
+        renderLayout({ notifyResize: false });
+        const finalWidthPx = overlay.dataset.layout === 'split'
+            ? computeSplitWidth(window.innerWidth, splitRatio).widthPx
+            : undefined;
+        if (finalWidthPx !== dragInfo.startWidth || dragInfo.previewed) {
+            notifyHostResize();
+        }
     }
     splitter.addEventListener('pointerdown', event => {
         if (event.button !== 0 || splitDrag || overlay.dataset.layout !== 'split') return;
         splitDrag = {
             pointer: event.pointerId, x: event.clientX, startRatio: splitRatio,
-            startWidth: computeSplitWidth(window.innerWidth, splitRatio).widthPx
+            startWidth: computeSplitWidth(window.innerWidth, splitRatio).widthPx,
+            previewed: false
         };
         splitter.setPointerCapture(event.pointerId);
         overlay.dataset.resizing = 'true';
@@ -695,6 +748,7 @@ export function mountWorkbench(ctx: WorkbenchContext) {
     workbench.addEventListener('click', openWorkbench, { signal });
     window.addEventListener('keydown', onShortcut, { signal, capture: true });
     window.addEventListener('resize', () => {
+        if (dispatchingResize) return;
         renderLayout();
         scheduleLayout();
     }, { signal });
@@ -722,32 +776,157 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         dismissSynapse();
     }, { signal, capture: true });
 
-    const observer = new MutationObserver(records => {
-        if (!overlay.hidden && document.querySelector(visibleSynapseOverlay)) setView(false);
-        if (records.some(record => record.type === 'attributes' &&
-            record.target === document.body && record.attributeName === 'data-ds-dark-theme')) {
-            const nextTheme = readHostTheme();
-            if (nextTheme !== lastHostTheme) syncHostTheme();
+    const synapseHostSelector = '.dsh-synapse-host, .dsh-synapse-switch, .dsh-synapse-overlay';
+    let observedSynapseSwitch: Element | null = null;
+    let observedSynapseOverlay: Element | null = null;
+    let synapseScanTimer = 0;
+
+    const synapseNodeObserver = new MutationObserver(records => {
+        if (!overlay.hidden && observedSynapseOverlay && !observedSynapseOverlay.hasAttribute('hidden')) {
+            setView(false);
         }
-        const isSynapse = (node: Node) => node instanceof Element &&
-            (node.matches(synapseSwitch) || node.querySelector(synapseSwitch) !== null);
-        if (records.some(record => record.type === 'childList'
-            ? [...record.addedNodes, ...record.removedNodes].some(isSynapse)
-            : record.target === document.documentElement || (record.target as Element).matches(synapseSwitch))) {
+        if (records.some(record => record.target === observedSynapseSwitch)) {
             scheduleLayout();
         }
     });
-    observer.observe(document.documentElement, {
-        subtree: true, childList: true, attributes: true,
-        attributeFilter: ['class', 'style', 'hidden', 'data-fullscreen', 'data-ds-dark-theme']
+
+    function rebindSynapseNodeObserver() {
+        synapseNodeObserver.disconnect();
+        if (observedSynapseSwitch?.isConnected) {
+            synapseNodeObserver.observe(observedSynapseSwitch, {
+                attributes: true,
+                attributeFilter: ['class', 'style', 'hidden']
+            });
+        }
+        if (observedSynapseOverlay?.isConnected) {
+            synapseNodeObserver.observe(observedSynapseOverlay, {
+                attributes: true,
+                attributeFilter: ['hidden']
+            });
+        }
+    }
+
+    function syncSynapseObservers(relayout = true) {
+        if (signal.aborted) return;
+        const nextSwitch = document.querySelector(synapseSwitch);
+        const nextOverlay = document.querySelector(synapseOverlay);
+        const switchChanged = nextSwitch !== observedSynapseSwitch;
+        const overlayChanged = nextOverlay !== observedSynapseOverlay;
+        if (switchChanged || overlayChanged) {
+            observedSynapseSwitch = nextSwitch;
+            observedSynapseOverlay = nextOverlay;
+            rebindSynapseNodeObserver();
+            if (overlayChanged && nextOverlay) {
+                bindFrameShortcut(nextOverlay.querySelector<HTMLIFrameElement>('iframe'));
+            }
+            if (relayout && switchChanged) {
+                scheduleLayout();
+            }
+        }
+        if (!overlay.hidden && nextOverlay && !nextOverlay.hasAttribute('hidden')) {
+            setView(false);
+        }
+    }
+
+    function scheduleSynapseScan() {
+        if (synapseScanTimer || signal.aborted) return;
+        synapseScanTimer = window.setTimeout(() => {
+            synapseScanTimer = 0;
+            syncSynapseObservers(true);
+        }, 150);
+    }
+
+    // 宿主深浅色变化：仅监听 document.body 的 data-ds-dark-theme 属性（subtree: false）
+    const themeObserver = new MutationObserver(() => {
+        const nextTheme = readHostTheme();
+        if (nextTheme !== lastHostTheme) syncHostTheme();
     });
+    themeObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: ['data-ds-dark-theme'],
+        subtree: false
+    });
+
+    // 全屏状态变化：仅监听 document.documentElement 的 data-fullscreen 属性（subtree: false）
+    const fullscreenObserver = new MutationObserver(() => {
+        scheduleLayout();
+    });
+    fullscreenObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-fullscreen'],
+        subtree: false
+    });
+
+    // Synapse 存在性探测：仅监听 childList，不监听全树 class/style/hidden；
+    // body 直系 Synapse 节点即时绑定，其余子树（含挂在 #root 内）150ms 合帧检测
+    const isDirectSynapseNode = (node: Node) =>
+        node instanceof Element && node.matches(synapseHostSelector);
+    const domObserver = new MutationObserver(records => {
+        const switchConnected = observedSynapseSwitch?.isConnected ?? false;
+        const overlayConnected = observedSynapseOverlay?.isConnected ?? false;
+        if (switchConnected && overlayConnected) return;
+
+        let immediateBodySynapse =
+            (observedSynapseSwitch !== null && !switchConnected) ||
+            (observedSynapseOverlay !== null && !overlayConnected);
+        let hasSubtreeChildChange = false;
+
+        if (!immediateBodySynapse) {
+            for (const record of records) {
+                if (record.target === host || host.contains(record.target)) continue;
+                if (record.target === document.body) {
+                    for (const node of record.addedNodes) {
+                        if (node === host || node === menu) continue;
+                        if (isDirectSynapseNode(node)) {
+                            immediateBodySynapse = true;
+                            break;
+                        }
+                        hasSubtreeChildChange = true;
+                    }
+                    if (!immediateBodySynapse) {
+                        for (const node of record.removedNodes) {
+                            if (node === host || node === menu) continue;
+                            if (isDirectSynapseNode(node)) {
+                                immediateBodySynapse = true;
+                                break;
+                            }
+                            hasSubtreeChildChange = true;
+                        }
+                    }
+                } else {
+                    hasSubtreeChildChange = true;
+                }
+                if (immediateBodySynapse) break;
+            }
+        }
+
+        if (immediateBodySynapse) {
+            if (synapseScanTimer) {
+                window.clearTimeout(synapseScanTimer);
+                synapseScanTimer = 0;
+            }
+            syncSynapseObservers(true);
+            return;
+        }
+        if (hasSubtreeChildChange) {
+            scheduleSynapseScan();
+        }
+    });
+    domObserver.observe(document.body, { childList: true, subtree: true });
+    syncSynapseObservers(false);
+
     renderStyle();
     arrange();
     const convergeLater = window.setTimeout(() => convergeMount(host, pill, style, menu), 500);
     function dispose() {
         if (signal.aborted) return;
         lifetime.abort();
-        observer.disconnect();
+        themeObserver.disconnect();
+        fullscreenObserver.disconnect();
+        synapseNodeObserver.disconnect();
+        domObserver.disconnect();
+        window.clearTimeout(synapseScanTimer);
+        synapseScanTimer = 0;
         finishSplitDrag(false);
         setHostSplit();
         window.clearTimeout(convergeLater);

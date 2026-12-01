@@ -692,8 +692,6 @@ test('确定性并发测试：安装依赖过程中删除分支（中止子进�
     try {
         // --- 场景 1：确定性屏障保证删除发生在慢速安装依赖执行中 ---
         gitSync(fx.repoDir, ['branch', 'feat/race-install', 'main']);
-        const slot1 = createHash('sha256').update('feat/race-install').digest('hex').slice(0, 16);
-        const wt1Path = path.join(fx.tempHome, 'projects', fx.hash, 'worktrees', slot1);
         const pidFile = path.join(fx.root, 'install.pid');
 
         const installSpawned = deferred<number>();
@@ -720,6 +718,9 @@ test('确定性并发测试：安装依赖过程中删除分支（中止子进�
         installPid = await installSpawned.promise;
         pool.off('instance:log', onLog);
         assert.equal(isProcessAlive(installPid), true);
+        const wt1Path = pool.instances.get('feat/race-install')?.worktreePath;
+        assert.ok(wt1Path);
+        const slot1 = path.basename(wt1Path);
         assert.equal(await pathExists(wt1Path), true);
 
         // 在安装进行中发起删除：stopUnlocked 必须 abort 并等安装子进程完全退出，再移除 worktree
@@ -736,8 +737,9 @@ test('确定性并发测试：安装依赖过程中删除分支（中止子进�
 
         // --- 场景 2：删除已持有锁，启动请求在锁前屏障处排队（发生在删除第 ③ 步之后）→ 锁释放后重查 ref 失败，无残留 worktree ---
         gitSync(fx.repoDir, ['branch', 'feat/race-queued', 'main']);
-        const slot2 = createHash('sha256').update('feat/race-queued').digest('hex').slice(0, 16);
-        const wt2Path = path.join(fx.tempHome, 'projects', fx.hash, 'worktrees', slot2);
+        const worktreesDir = path.dirname(wt1Path);
+        const slotsBefore = (await readdir(worktreesDir)).sort();
+        const registeredBefore = gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']);
 
         const enteredLocalDelete = deferred();
         const releaseLocalDelete = deferred();
@@ -775,8 +777,8 @@ test('确定性并发测试：安装依赖过程中删除分支（中止子进�
         assert.equal(delRes2.ref, 'feat/race-queued');
         assert.equal(startRes2.status, 'error');
         assert.equal(startRes2.error, BRANCH_DELETED_START_CANCEL_MSG);
-        assert.equal(await pathExists(wt2Path), false);
-        assert.doesNotMatch(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), new RegExp(slot2));
+        assert.deepEqual((await readdir(worktreesDir)).sort(), slotsBefore);
+        assert.equal(gitSync(fx.repoDir, ['worktree', 'list', '--porcelain']), registeredBefore);
         assert.equal(pool.instances.has('feat/race-queued'), false);
 
         await pool.stopAll();

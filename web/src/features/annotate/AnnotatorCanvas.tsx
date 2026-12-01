@@ -76,6 +76,8 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
 }) => {
   const [dragBox, setDragBox] = useState<DragBoxState | null>(null);
   const dragBoxRef = useRef<DragBoxState | null>(null);
+  const dragRectRef = useRef<DOMRect | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const isDragging = dragBox !== null;
   const canDraw = Boolean(
     drawMode &&
@@ -89,30 +91,79 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
   useEffect(() => {
     if (!canDraw) {
       dragBoxRef.current = null;
+      dragRectRef.current = null;
       setDragBox(null);
     }
   }, [canDraw]);
 
   useEffect(() => {
     if (!isDragging || !result || !onCreateManualRegion) return;
+    let rafId: number | null = null;
+    let pendingPoint: { clientX: number; clientY: number } | null = null;
 
-    const handleMove = (e: MouseEvent) => {
+    const applyMovePoint = (clientX: number, clientY: number) => {
       const current = dragBoxRef.current;
-      const rect = stageRef.current?.getBoundingClientRect();
+      const cached = dragRectRef.current;
+      const rect =
+        cached && cached.width > 0 && cached.height > 0
+          ? cached
+          : stageRef.current?.getBoundingClientRect() ?? null;
       if (!current || !rect || rect.width <= 0 || rect.height <= 0) return;
-      const curX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-      const curY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-      const next: DragBoxState = { ...current, curX, curY, width: rect.width, height: rect.height };
+      dragRectRef.current = rect;
+      const curX = Math.max(0, Math.min(rect.width, clientX - rect.left));
+      const curY = Math.max(0, Math.min(rect.height, clientY - rect.top));
+      const next: DragBoxState = {
+        ...current,
+        curX,
+        curY,
+        width: rect.width,
+        height: rect.height,
+      };
       dragBoxRef.current = next;
-      setDragBox(next);
+      const previewEl = previewRef.current;
+      if (previewEl) {
+        previewEl.style.left = `${(Math.min(next.startX, next.curX) / next.width) * 100}%`;
+        previewEl.style.top = `${(Math.min(next.startY, next.curY) / next.height) * 100}%`;
+        previewEl.style.width = `${(Math.abs(next.curX - next.startX) / next.width) * 100}%`;
+        previewEl.style.height = `${(Math.abs(next.curY - next.startY) / next.height) * 100}%`;
+      } else {
+        setDragBox(next);
+      }
     };
 
-    const handleUp = (e: MouseEvent) => {
+    const handleMove = (e: MouseEvent | PointerEvent) => {
+      pendingPoint = { clientX: e.clientX, clientY: e.clientY };
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (pendingPoint) {
+          const pt = pendingPoint;
+          pendingPoint = null;
+          applyMovePoint(pt.clientX, pt.clientY);
+        }
+      });
+    };
+
+    const handleResize = () => {
+      dragRectRef.current = stageRef.current?.getBoundingClientRect() ?? null;
+    };
+
+    const handleUp = (e: MouseEvent | PointerEvent) => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingPoint = null;
       const current = dragBoxRef.current;
+      const cachedRect = dragRectRef.current;
       dragBoxRef.current = null;
+      dragRectRef.current = null;
       setDragBox(null);
       if (!current) return;
-      const rect = stageRef.current?.getBoundingClientRect();
+      const rect =
+        cachedRect && cachedRect.width > 0 && cachedRect.height > 0
+          ? cachedRect
+          : stageRef.current?.getBoundingClientRect() ?? null;
       const stageW = rect && rect.width > 0 ? rect.width : current.width;
       const stageH = rect && rect.height > 0 ? rect.height : current.height;
       const endX =
@@ -149,19 +200,31 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
       onCreateManualRegion({ box, normBox });
     };
 
+    window.addEventListener('pointermove', handleMove);
     window.addEventListener('mousemove', handleMove);
+    window.addEventListener('pointerup', handleUp);
     window.addEventListener('mouseup', handleUp);
+    window.addEventListener('resize', handleResize);
     return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('mouseup', handleUp);
+      window.removeEventListener('resize', handleResize);
     };
   }, [isDragging, result, stageRef, onCreateManualRegion]);
 
-  const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!canDraw || e.button !== 0) return;
+  const handleStageDragStart = (
+    e: React.PointerEvent<HTMLDivElement> | React.MouseEvent<HTMLDivElement>,
+  ) => {
+    if (!canDraw || e.button !== 0 || dragBoxRef.current) return;
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return;
     e.preventDefault();
+    dragRectRef.current = rect;
     const startX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
     const startY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
     const initial: DragBoxState = {
@@ -324,15 +387,19 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
           ref={stageRef}
           data-testid="annotator-stage"
           data-draw-mode={canDraw ? 'true' : undefined}
-          onMouseDown={handleStageMouseDown}
+          onPointerDown={handleStageDragStart}
+          onMouseDown={handleStageDragStart}
           className={`bl-frame bl-frame-primary bl-frame-body relative w-full overflow-hidden bg-white select-none ${
             canDraw ? 'cursor-crosshair' : ''
           }`}
-          style={{
-            aspectRatio: `${result.imageSize.width} / ${result.imageSize.height}`,
-            borderColor: effectiveMode === 'original' ? 'var(--accent)' : undefined,
-            cursor: canDraw ? 'crosshair' : undefined,
-          }}
+          style={
+            {
+              aspectRatio: `${result.imageSize.width} / ${result.imageSize.height}`,
+              borderColor: effectiveMode === 'original' ? 'var(--accent)' : undefined,
+              cursor: canDraw ? 'crosshair' : undefined,
+              '--bl-slider-pos': `${sliderPos}%`,
+            } as React.CSSProperties
+          }
         >
           {effectiveMode === 'slider' ? (
             <>
@@ -342,7 +409,10 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
                 draggable={false}
                 className="absolute inset-0 w-full h-full object-contain"
               />
-              <div className="absolute inset-0" style={{ clipPath: `inset(0 0 0 ${sliderPos}%)` }}>
+              <div
+                className="absolute inset-0"
+                style={{ clipPath: 'inset(0 0 0 var(--bl-slider-pos, 50%))' }}
+              >
                 <img
                   src={resolveApiUrl(result.targetImageUrl)}
                   alt="新版截图"
@@ -363,8 +433,16 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
                 onHoverRegion={onHoverRegion}
               />
               <div
-                onMouseDown={onDragSliderStart}
-                style={{ left: `${sliderPos}%`, background: 'var(--accent)' }}
+                data-testid="annotator-slider-handle"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onDragSliderStart();
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onDragSliderStart();
+                }}
+                style={{ left: 'var(--bl-slider-pos, 50%)', background: 'var(--accent)' }}
                 className="absolute top-0 bottom-0 w-[2px] -ml-[1px] cursor-ew-resize z-30"
               >
                 <div
@@ -393,13 +471,32 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
             </>
           ) : (
             <>
+              {/* 双图预载叠加：按 Space 闪看原版时仅切换 opacity/visibility，避免重改 img.src 导致闪屏与重新解码 */}
               <img
-                src={resolveApiUrl(
-                  effectiveMode === 'original' ? result.baseImageUrl : result.targetImageUrl,
-                )}
-                alt="对比截图"
+                src={resolveApiUrl(result.targetImageUrl)}
+                alt="新版截图"
+                data-testid="annotator-target-image"
+                data-visible={effectiveMode !== 'original' ? 'true' : 'false'}
+                aria-hidden={effectiveMode === 'original' || undefined}
                 draggable={false}
                 className="w-full h-full object-contain block"
+                style={{
+                  opacity: effectiveMode === 'original' ? 0 : 1,
+                  visibility: effectiveMode === 'original' ? 'hidden' : 'visible',
+                }}
+              />
+              <img
+                src={resolveApiUrl(result.baseImageUrl)}
+                alt="原版截图"
+                data-testid="annotator-base-image"
+                data-visible={effectiveMode === 'original' ? 'true' : 'false'}
+                aria-hidden={effectiveMode !== 'original' || undefined}
+                draggable={false}
+                className="absolute inset-0 w-full h-full object-contain block pointer-events-none"
+                style={{
+                  opacity: effectiveMode === 'original' ? 1 : 0,
+                  visibility: effectiveMode === 'original' ? 'visible' : 'hidden',
+                }}
               />
               <RegionOverlay
                 regions={result.regions}
@@ -419,6 +516,7 @@ export const AnnotatorCanvas: React.FC<AnnotatorCanvasProps> = ({
 
           {previewStyle && (
             <div
+              ref={previewRef}
               data-testid="manual-draw-preview"
               className="absolute pointer-events-none z-40"
               style={{

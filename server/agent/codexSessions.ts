@@ -87,6 +87,33 @@ async function fileVersion(file: string) {
     return s && `${s.ino}/${s.size}/${s.mtimeNs}/${s.ctimeNs}`;
 }
 
+export async function codexIndexVersion(dbPath: string) {
+    const [db, wal] = await Promise.all([fileVersion(dbPath), fileVersion(dbPath + '-wal')]);
+    return db ? JSON.stringify([db, wal]) : undefined;
+}
+
+export function cacheCodexIndex<T>(read: (dbPath: string) => Promise<T>) {
+    const cache = new Map<string, { version: string; result: Promise<T> }>();
+    return async (dbPath: string) => {
+        const version = await codexIndexVersion(dbPath);
+        const hit = cache.get(dbPath);
+        cache.delete(dbPath);
+        if (hit && hit.version === version) {
+            cache.set(dbPath, hit);
+            return hit.result;
+        }
+        if (!version) return read(dbPath);
+        const entry = { version, result: read(dbPath) };
+        cache.set(dbPath, entry);
+        if (cache.size > 8) cache.delete(cache.keys().next().value!);
+        try { return await entry.result; }
+        catch (error) {
+            if (cache.get(dbPath) === entry) cache.delete(dbPath);
+            throw error;
+        }
+    };
+}
+
 export class CodexSnapshotUnavailable extends Error {}
 
 function requireReadonlySqlite() {
@@ -117,7 +144,7 @@ export async function withCodexSnapshot<T>(dbPath: string, read: (snapshot: stri
     }
 }
 
-async function readIndex(dbPath: string) {
+const readIndex = cacheCodexIndex(async (dbPath: string) => {
     requireReadonlySqlite();
     const file = await open(dbPath, 'r');
     const header = Buffer.alloc(20);
@@ -126,7 +153,7 @@ async function readIndex(dbPath: string) {
     // 会话选择接口保留对非 WAL 索引的读取行为，数据库独占时继续回退到 rollout。
     if (header[18] !== 2 && header[19] !== 2) return readDatabase(dbPath);
     return withCodexSnapshot(dbPath, readDatabase);
-}
+});
 
 export async function codexStatePath(home: string) {
     const files = await readdir(home);

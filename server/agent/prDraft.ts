@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { explainBranchDiff } from '../ai/diffExplain.js';
+import { explainBranchDiff, peekBranchDiffExplain } from '../ai/diffExplain.js';
 import { classifyFile } from '../git/fileClassifier.js';
-import { getBranchDiff, git, localBranchExists, repoHash, validRef } from '../git/tree.js';
+import { getBranchChangedFiles, git, localBranchExists, repoHash, validRef } from '../git/tree.js';
 import { parseOptionalBoolean } from '../http/body.js';
 import { HttpError } from '../http/errors.js';
 import { getStoredBranchReport, isReportFresh, resolveBranchReport } from '../store/branchReportStore.js';
@@ -51,7 +51,7 @@ async function taskFiles(root: string, task: AgentTask): Promise<ChangedFileStat
     const sha = await git(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${task.taskBranch}`).catch(error => {
         if (error.code !== 1) throw error;
     });
-    return sha ? (await getBranchDiff(root, task.sourceRef, sha)).files : [];
+    return sha ? getBranchChangedFiles(root, task.sourceRef, sha) : [];
 }
 
 async function readAnnotation(hash: string, key: string): Promise<AnnotationResult> {
@@ -137,22 +137,35 @@ export async function generatePrDraft(repoPath: string, req: PrDraftRequest, dep
         changedFiles = await taskFiles(root, task);
     } else {
         ({ baseRef, targetRef } = source);
-        changedFiles = (await getBranchDiff(root, baseRef, targetRef)).files;
+        changedFiles = await getBranchChangedFiles(root, baseRef, targetRef);
     }
 
     const verification = normalizeVerification(task?.verification);
     const annotation = key ? await readAnnotation(hash, key) : verification?.annotation;
     const assets = annotation ? await annotationAssets(hash, annotation) : [];
     let explanation: DiffExplanationResult | undefined;
+    let aiExplainStatus: PrDraftResult['aiExplainStatus'];
     let attribution: { headline: string; agentName: string; attentionPoints: string[] } | undefined;
     if (!task && includeExplain && changedFiles.length) {
-        try {
-            explanation = await (deps.explainDiffFn ?? explainBranchDiff)(root, baseRef, targetRef, deps.store, false);
-            if (explanation.sourceKind === 'external-agent' && explanation.plainSummary && explanation.agentName) {
-                attribution = { ...explanation.plainSummary, agentName: explanation.agentName };
+        parseOptionalBoolean(req.fastMode, 'fastMode');
+        if (req.fastMode === false || (deps.explainDiffFn && req.fastMode === undefined)) {
+            try {
+                explanation = await (deps.explainDiffFn ?? explainBranchDiff)(root, baseRef, targetRef, deps.store, false);
+            } catch {
+                // 讲解是可选信息，草稿仍使用已读取的 Git 差异。
             }
-        } catch {
-            // 讲解是可选信息，草稿仍使用已读取的 Git 差异。
+        } else {
+            const peek = await peekBranchDiffExplain(root, baseRef, targetRef, deps.store);
+            explanation = peek.cached;
+            if (!explanation && (await deps.store.effectiveAi()).explainSourceMode !== 'builtin') {
+                const report = await resolveBranchReport(root, targetRef);
+                if (report && !report.stale) attribution = report;
+            }
+            aiExplainStatus = explanation || attribution ? 'ready' : !peek.aiConfigured ? 'static'
+                : peek.status === 'in-flight' ? 'in-flight' : 'pending';
+        }
+        if (explanation?.sourceKind === 'external-agent' && explanation.plainSummary && explanation.agentName) {
+            attribution = { ...explanation.plainSummary, agentName: explanation.agentName };
         }
     } else if (includeExplain && (!task || (task.taskBranch && ['done', 'accepted'].includes(task.status)))
         && (await deps.store.effectiveAi()).explainSourceMode !== 'builtin') {
@@ -184,6 +197,11 @@ export async function generatePrDraft(repoPath: string, req: PrDraftRequest, dep
         if (attribution.attentionPoints.length) lines.push('', '验收要点', '', ...attribution.attentionPoints.map(point => '- ' + inline(point)));
     }
     if (explanation?.overview) lines.push('', inline(explanation.overview));
+    else if (aiExplainStatus) {
+        const additions = changedFiles.reduce((sum, file) => sum + file.additions, 0);
+        const deletions = changedFiles.reduce((sum, file) => sum + file.deletions, 0);
+        lines.push('', `共改动 ${changedFiles.length} 个文件，新增 ${additions} 行，删除 ${deletions} 行。`);
+    }
 
     const details = verificationDetails(verification, annotation, task?.context);
     if (details.length) lines.push('', '## 视觉验收与对比', '', ...details.map(item => `- ${inline(item)}`));
@@ -209,6 +227,10 @@ export async function generatePrDraft(repoPath: string, req: PrDraftRequest, dep
     const now = new Date();
     const result: PrDraftResult = {
         title, markdown, baseRef, targetRef, changedFiles, assets, createdAt: now.toISOString(),
+        ...(aiExplainStatus ? {
+            aiExplainStatus, aiPending: aiExplainStatus === 'in-flight' || aiExplainStatus === 'pending',
+            ...(explanation ? { diffExplain: explanation } : {})
+        } : {}),
         ...(task ? { taskId: task.id } : {}), ...(details.length ? { verificationSummary: details.join('\n') } : {})
     };
     if (save) {

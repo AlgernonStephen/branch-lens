@@ -1,22 +1,24 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { discoverCodexConversations } from '../agent/codexSessionTurns.js';
-import { repoConversationMatcher } from '../agent/conversationFiles.js';
-import { discoverDshConversations } from '../agent/dshSessions.js';
+import { codexConversationSignature, discoverCodexConversations } from '../agent/codexSessionTurns.js';
+import { canonicalFile, repoConversationMatcher } from '../agent/conversationFiles.js';
+import { discoverDshConversations, dshConversationSignature } from '../agent/dshSessions.js';
 import type { TaskStore } from '../agent/taskStore.js';
 import { buildChronicleGraph } from '../git/chronicleGraph.js';
+import { classifyFile } from '../git/fileClassifier.js';
 import { git, inspectRepo, repoHash, resolveRefToSha } from '../git/tree.js';
 import { listResolvedBranchReports, listStoredBranchReports } from '../store/branchReportStore.js';
 import { cancelChronicleJob, chronicleCacheFile, chronicleNodeCacheFile, finishChronicleJob, getChronicleJob, resolveAgentChronicles,
     startChronicleJob, withChronicleCacheLock } from '../store/chronicleStore.js';
-import { chronicleNodeKey, lookupChronicleNodeCache, updateChronicleNodeCache } from '../store/chronicleNodeCache.js';
+import { chronicleFileStatKey, chronicleNodeKey, lookupChronicleNodeCache, updateChronicleNodeCache } from '../store/chronicleNodeCache.js';
 import { parseBranchReportMarkdown } from '../store/branchReportMarkdown.js';
-import { writePrivateJson, type ConfigStore } from '../store/configStore.js';
+import { dataHome, writePrivateJson, type ConfigStore } from '../store/configStore.js';
 import { normalizeVerification } from '../types.js';
 import type {
     AgentChronicleEntryInput, AgentChroniclePhaseInput, AgentTask, BranchAnalysis, BranchChangeReport, ChronicleNode,
-    ChronicleGranularity, ChronicleOriginKind, ChroniclePhase, DiffExplanationResult, DshActiveContext, ProjectChronicle, StoredAgentChronicle
+    ChronicleGranularity, ChronicleOriginKind, ChroniclePhase, DiffExplanationResult, DshActiveContext, ProjectChronicle,
+    RepoTreeResponse, StoredAgentChronicle
 } from '../types.js';
 import { branchAnalysisSettings, loadCachedBranchAnalyses } from './branchAnalysis.js';
 import { synthesizeProjectChronicleWithCodex } from './codexExplain.js';
@@ -274,6 +276,7 @@ export interface BuildChronicleOptions {
     onEnriched?: (repoPath: string, granularity: ChronicleGranularity) => void | Promise<void>;
     signal?: AbortSignal;
     enricher?: ChronicleEnricher;
+    getTree?: () => Promise<RepoTreeResponse>;
 }
 
 type Settings = Awaited<ReturnType<typeof branchAnalysisSettings>>;
@@ -303,7 +306,7 @@ function publishChronicleJob(root: string, file: string, preview: ProjectChronic
     onSaved: (() => void | Promise<void>) | undefined, build: (signal: AbortSignal) => Promise<{
         result: ProjectChronicle;
         saveNodeCache?: () => Promise<void>;
-    }>) {
+    }>, fastSig?: string) {
     return startChronicleJob(file, preview, options.signal, onSaved, async (signal, notify) => {
         const { result, saveNodeCache } = await build(signal);
         if (signal.aborted) return { ...preview, aiEnriching: false, aiPendingCount: 0 };
@@ -312,6 +315,7 @@ function publishChronicleJob(root: string, file: string, preview: ProjectChronic
             await saveNodeCache?.();
             if (signal.aborted) return false;
             await writePrivateJson(file, result);
+            if (fastSig) rememberChronicle(file, fastSig, await chronicleFileStatKey(file), result);
             finishChronicleJob(file);
             return true;
         });
@@ -320,17 +324,17 @@ function publishChronicleJob(root: string, file: string, preview: ProjectChronic
     });
 }
 
-function chronicleResponse(prepared: PreparedChronicle, forceRefresh: boolean, options: BuildChronicleOptions) {
+function chronicleResponse(prepared: PreparedChronicle, options: BuildChronicleOptions) {
     if ('result' in prepared) return prepared.result;
-    if (!forceRefresh && options.asyncEnrich) {
+    if (options.asyncEnrich) {
         void prepared.job.completion.catch(() => console.error('开发历程后台润色未能完成'));
         return prepared.job.preview;
     }
     return prepared.job.completion;
 }
 
-function onChronicleSaved(root: string, granularity: ChronicleGranularity, forceRefresh: boolean, options: BuildChronicleOptions) {
-    return !forceRefresh && options.asyncEnrich && options.onEnriched ?
+function onChronicleSaved(root: string, granularity: ChronicleGranularity, options: BuildChronicleOptions) {
+    return options.asyncEnrich && options.onEnriched ?
         () => options.onEnriched!(root, granularity) : undefined;
 }
 
@@ -338,7 +342,7 @@ export async function buildProjectChronicle(repoPath: string, store: ConfigStore
     forceRefresh = false, granularity: ChronicleGranularity = 'commit', options: BuildChronicleOptions = {}): Promise<ProjectChronicle> {
     const root = await git(repoPath, 'rev-parse', '--show-toplevel');
     const prepared = await withChronicleCacheLock(root, () => prepareChronicle(root, store, taskStore, forceRefresh, granularity, options));
-    return chronicleResponse(prepared, forceRefresh, options);
+    return chronicleResponse(prepared, options);
 }
 
 export async function buildDshWorkspaceChronicle(repo: string, context?: DshActiveContext, store?: ConfigStore,
@@ -353,7 +357,7 @@ export async function buildDshWorkspaceChronicle(repo: string, context?: DshActi
         const fingerprint = createHash('sha256').update(JSON.stringify([
             'humanized-v5', 'dsh-workspace', repo, context, source.signature, settings?.profile, settings?.ai.baseUrl, engineAvailable
         ])).digest('hex');
-        const onSaved = onChronicleSaved(repo, granularity, forceRefresh, options);
+        const onSaved = onChronicleSaved(repo, granularity, options);
         if (store) {
             const job = reuseChronicleJob(file, fingerprint, onSaved);
             if (job) return { job };
@@ -391,7 +395,58 @@ export async function buildDshWorkspaceChronicle(repo: string, context?: DshActi
         });
         return { job };
     });
-    return chronicleResponse(prepared, forceRefresh, options);
+    return chronicleResponse(prepared, options);
+}
+
+const recentChronicles = new Map<string, { fastSig: string; key: string; data: ProjectChronicle }>();
+
+function rememberChronicle(file: string, fastSig: string, key: string | undefined, data: ProjectChronicle) {
+    recentChronicles.delete(file);
+    if (!key) return;
+    recentChronicles.set(file, { fastSig, key, data });
+    if (recentChronicles.size > 16) recentChronicles.delete(recentChronicles.keys().next().value!);
+}
+
+async function jsonDirectorySignature(directory: string) {
+    const files = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    });
+    return Promise.all(files.filter(file => file.endsWith('.json')).sort().map(async file =>
+        [file, await chronicleFileStatKey(path.join(directory, file))]));
+}
+
+async function chronicleDocumentSignature(root: string, relative: string, head: string) {
+    const file = path.join(root, relative);
+    const stat = await chronicleFileStatKey(file);
+    if (!stat) return;
+    const canonical = await canonicalFile(file);
+    if (!canonical?.startsWith(root + path.sep)) return;
+    const trackedPath = path.relative(root, canonical);
+    const dirty = await git(root, '--no-optional-locks', '--literal-pathspecs', 'status', '--porcelain',
+        '--ignored', '--untracked-files=all', '--', trackedPath);
+    return [stat, dirty || await git(root, '--literal-pathspecs', 'log', '-1', '--format=%H%x00%cI', head, '--', trackedPath)];
+}
+
+async function gitChronicleSignature(root: string) {
+    const refs = await git(root, 'for-each-ref', '--format=%(refname:short)%00%(objectname)%00%(HEAD)%00%(*objectname)', 'refs/heads', 'refs/tags');
+    const head = refs.split('\n').find(row => row.split('\0')[2] === '*')?.split('\0')[1] ?? await git(root, 'rev-parse', 'HEAD');
+    return { refs, head };
+}
+
+async function chronicleTree(root: string, options: BuildChronicleOptions, baseBranch?: string) {
+    if (!options.getTree) return inspectRepo(root, baseBranch);
+    const tree = await options.getTree();
+    // 切仓可能与旧请求重叠，另一个仓库的树不能写入当前缓存。
+    if (tree.repoPath !== root) return inspectRepo(root, baseBranch);
+    // 树缓存的提交拓扑可复用，工作区文件清单须反映当前 Git 状态。
+    const status = await git(root, '--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '--no-renames', '-z');
+    const changedFiles = status.split('\0').filter(Boolean).map(row => {
+        const file = row.slice(3), flag = row.slice(0, 2).trim(), category = classifyFile(file);
+        return { path: file, status: flag === '??' ? 'A' : flag, additions: 0, deletions: 0, category, isFrontend: category === 'frontend' };
+    });
+    return { ...tree, branches: tree.branches.map(branch => branch.isWorkingTree ?
+        { ...branch, changedFiles, dirtyFilesCount: changedFiles.length } : branch) };
 }
 
 async function prepareChronicle(root: string, store: ConfigStore, taskStore: TaskStore, forceRefresh: boolean,
@@ -400,20 +455,40 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     const cacheFile = chronicleCacheFile(root, granularity);
     if (forceRefresh) cancelChronicleJob(cacheFile);
     const hash = repoHash(root);
-    const [config, settings, tasks, agentChronicles, tags, conversations, storedReports] = await Promise.all([
-        store.read(), branchAnalysisSettings(store), taskStore.list(hash), resolveAgentChronicles(root),
+    const home = dataHome();
+    const gitState = gitChronicleSignature(root);
+    const [config, settings, tasks, workingSha, { refs: gitRefs, head: headSha }, files, sessions, cacheKey, documents] = await Promise.all([
+        store.read(), branchAnalysisSettings(store), taskStore.list(hash), resolveRefToSha(root, '__working__'), gitState,
+        Promise.all([
+            chronicleFileStatKey(path.join(home, 'chronicles', hash, 'agent-chronicle.json')),
+            ...['branch-reports', 'branch-analysis', 'diff-explain'].map(dir => jsonDirectorySignature(path.join(home, dir, hash)))
+        ]),
+        granularity === 'requirement' ? Promise.all([dshConversationSignature(), codexConversationSignature()]) : undefined,
+        chronicleFileStatKey(cacheFile),
+        gitState.then(({ head }) => Promise.all(['.branch-lens/chronicle.json', '.branch-lens/chronicle.md']
+            .map(file => chronicleDocumentSignature(root, file, head))))
+    ]);
+    const baseBranch = config.repoConfigs[root]?.baseBranch;
+    const { ai, sourceMode, codex, profile } = settings;
+    const engineAvailable = engineIsAvailable(settings);
+    const taskSignature = tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
+        ...(granularity === 'commit' ? [] : [task.version])]);
+    const fastSig = createHash('sha256').update(JSON.stringify([
+        gitRefs, headSha, workingSha, baseBranch, profile, ai.baseUrl, engineAvailable, sourceMode, taskSignature, files, sessions, documents
+    ])).digest('hex');
+    const memory = recentChronicles.get(cacheFile);
+    if (!forceRefresh && !getChronicleJob(cacheFile) && memory?.key === cacheKey && memory?.fastSig === fastSig) {
+        rememberChronicle(cacheFile, fastSig, cacheKey, memory.data);
+        return { result: { ...memory.data, cached: true, granularity } };
+    }
+    const [tree, agentChronicles, tags, conversations, storedReports] = await Promise.all([
+        chronicleTree(root, options, baseBranch), resolveAgentChronicles(root),
         git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)', 'refs/tags'),
         granularity === 'requirement' ? repoConversationMatcher(root)
             .then(matches => Promise.all([discoverDshConversations(matches), discoverCodexConversations(matches)])) : undefined,
         granularity === 'requirement' ? listStoredBranchReports(root) : []
     ]);
     const resolved = agentChronicles[0];
-    const { ai, sourceMode, codex, profile } = settings;
-    const engineAvailable = engineIsAvailable(settings);
-    const [tree, workingSha] = await Promise.all([
-        inspectRepo(root, config.repoConfigs[root]?.baseBranch), resolveRefToSha(root, '__working__')
-    ]);
-    const headSha = resolved?.currentHeadSha ?? await resolveRefToSha(root, 'HEAD');
     const hasWorking = tree.branches.some(branch => branch.isWorkingTree && branch.dirtyFilesCount);
     const refs = tree.branches.filter(branch => !branch.isWorkingTree).map(({ ref, sha }) => ({ ref, sha }));
     const targetShas = new Set([...refs.map(branch => branch.sha), workingSha, ...tree.trunkCommits?.map(commit => commit.sha) ?? [],
@@ -427,19 +502,21 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
         'humanized-v5', granularity, root, tree.baseBranch, tree.currentBranch, headSha, refs, workingSha, tags, profile, ai.baseUrl, engineAvailable,
         chronicle && [chronicle.id, chronicle.createdAt, chronicle.updatedAt, chronicle.headSha, resolved.stale],
         reports.map(report => [report.id, report.headSha, report.stale]),
-        tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
-            ...(granularity === 'commit' ? [] : [task.version])]),
+        taskSignature,
         [...analyses].filter(([, analysis]) => targetShas.has(analysis.sha)).sort(([a], [b]) => a.localeCompare(b)), diffs,
         ...(conversations ? ['req-trunk-v5', conversations.map(source => source.signature),
             agentChronicles.map(({ chronicle }) => [chronicle.id, chronicle.createdAt, chronicle.updatedAt]),
             storedReports.map(report => report.id).sort()] : [])
     ])).digest('hex');
-    const onEnriched = onChronicleSaved(root, granularity, forceRefresh, options);
+    const onEnriched = onChronicleSaved(root, granularity, options);
     const currentJob = reuseChronicleJob(cacheFile, fingerprint, onEnriched);
     if (currentJob) return { job: currentJob };
     if (!forceRefresh) {
         const hit = await readCache(cacheFile, fingerprint);
-        if (hit) return { result: { ...hit, granularity } };
+        if (hit) {
+            rememberChronicle(cacheFile, fastSig, cacheKey, hit);
+            return { result: { ...hit, granularity } };
+        }
     }
 
     const generatedAt = new Date().toISOString();
@@ -534,7 +611,10 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     const { phases, pending: pendingPhases } = preparePhases(definitions, nodes, granularity);
     if (!engineAvailable || !pending.length && !pendingPhases.length || options.signal?.aborted) {
         const result = resultFor(nodes, phases, hits.size > 0);
-        if (!options.signal?.aborted) await writePrivateJson(cacheFile, result);
+        if (!options.signal?.aborted) {
+            await writePrivateJson(cacheFile, result);
+            rememberChronicle(cacheFile, fastSig, await chronicleFileStatKey(cacheFile), result);
+        }
         return { result };
     }
     const preview = resultFor(nodes, phases, hits.size > 0, pending.length, true);
@@ -573,6 +653,6 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
             saveNodeCache: () => updateChronicleNodeCache(nodeFile,
                 new Map([...updates].map(([id, update]) => [keys.get(id)!, update])), forceRefresh ? [...keys.values()] : [])
         };
-    });
+    }, fastSig);
     return { job };
 }

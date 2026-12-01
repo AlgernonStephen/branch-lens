@@ -68,6 +68,7 @@ export interface TaskState {
   cleanupTask: (id: string, force?: boolean) => Promise<AgentTask>;
   upsertTask: (task: AgentTask) => void;
   appendTaskEvent: (taskId: string, event: AgentEventBrief) => void;
+  appendTaskEventsBatch: (eventsByTask: Record<string, AgentEventBrief[]>) => void;
   openComposer: (draft: TaskComposerDraft) => void;
   closeComposer: () => void;
   openVerificationView: (taskId: string) => void;
@@ -124,6 +125,21 @@ function readEventSeq(ev: AgentEventBrief): number | null {
     : null;
 }
 
+function sortUnsequencedIfNeeded(list: AgentEventBrief[]): AgentEventBrief[] {
+  if (list.length <= 1) return list;
+  let outOfOrder = false;
+  for (let i = 1; i < list.length; i++) {
+    const prevTs = list[i - 1].ts;
+    const curTs = list[i].ts;
+    if (prevTs && curTs && curTs < prevTs) {
+      outOfOrder = true;
+      break;
+    }
+  }
+  if (!outOfOrder) return list;
+  return [...list].sort((a, b) => (a.ts || '').localeCompare(b.ts || ''));
+}
+
 /**
  * 将历史事件与实时 SSE 事件按 seq 合并、排序、去重，并在最后统一截取最近 MAX_TASK_EVENTS 条。
  */
@@ -163,8 +179,11 @@ function mergeTaskEvents(
     .sort((a, b) => a[0] - b[0])
     .map((entry) => entry[1]);
 
+  const orderedUnsequenced = sortUnsequencedIfNeeded(unsequenced);
   const combined =
-    unsequenced.length > 0 ? [...orderedSequenced, ...unsequenced] : orderedSequenced;
+    orderedUnsequenced.length > 0
+      ? [...orderedSequenced, ...orderedUnsequenced]
+      : orderedSequenced;
   const truncated = prevTruncated || combined.length > MAX_TASK_EVENTS;
   const capped =
     combined.length > MAX_TASK_EVENTS ? combined.slice(-MAX_TASK_EVENTS) : combined;
@@ -182,6 +201,108 @@ function mergeTaskEvents(
     eventMap: cappedMap,
     events: capped,
     truncated,
+  };
+}
+
+/**
+ * O(1)/O(K) 快速尾部追加路径：
+ * 仅当新事件顺序严格追加在尾部（带 seq 时严格递增且无重复、无 seq 时时间戳不早于尾条）时生效，
+ * 避免高频 SSE 日志下每次克隆整张 500 条 Map 并全量 O(N log N) 排序；乱序或需去重时自动回退 mergeTaskEvents。
+ */
+function appendTaskEventsFast(
+  existingMap: Map<number, AgentEventBrief> | undefined,
+  existingList: AgentEventBrief[],
+  incoming: AgentEventBrief[],
+  prevTruncated: boolean,
+): {
+  eventMap: Map<number, AgentEventBrief>;
+  events: AgentEventBrief[];
+  truncated: boolean;
+  reusedMap: boolean;
+} {
+  if (incoming.length === 0) {
+    return {
+      eventMap: existingMap ?? new Map<number, AgentEventBrief>(),
+      events: existingList,
+      truncated: prevTruncated,
+      reusedMap: existingMap !== undefined,
+    };
+  }
+
+  // 若外部直接 setState 填充了非空 eventsByTaskId 但未初始化 eventMap，回退一次 merge 以建立索引
+  if (existingList.length > 0 && !existingMap) {
+    const merged = mergeTaskEvents(existingMap, existingList, incoming, prevTruncated);
+    return { ...merged, reusedMap: false };
+  }
+
+  const lastExisting = existingList.length > 0 ? existingList[existingList.length - 1] : undefined;
+  let tailSeq = lastExisting ? readEventSeq(lastExisting) : null;
+  let tailTs = lastExisting?.ts ?? '';
+  let hasUnsequencedTail = existingList.length > 0 && tailSeq === null;
+
+  let canFastAppend = true;
+  for (let i = 0; i < incoming.length; i++) {
+    const ev = incoming[i];
+    const seq = readEventSeq(ev);
+    if (seq !== null) {
+      if (hasUnsequencedTail || (tailSeq !== null && seq <= tailSeq) || existingMap?.has(seq)) {
+        canFastAppend = false;
+        break;
+      }
+      tailSeq = seq;
+      if (ev.ts) tailTs = ev.ts;
+    } else {
+      if (hasUnsequencedTail && tailTs && ev.ts && ev.ts < tailTs) {
+        canFastAppend = false;
+        break;
+      }
+      hasUnsequencedTail = true;
+      if (ev.ts) tailTs = ev.ts;
+    }
+  }
+
+  if (!canFastAppend) {
+    const merged = mergeTaskEvents(existingMap, existingList, incoming, prevTruncated);
+    return { ...merged, reusedMap: false };
+  }
+
+  const map = existingMap ?? new Map<number, AgentEventBrief>();
+  const reusedMap = existingMap !== undefined;
+  const total = existingList.length + incoming.length;
+  const overflow = total > MAX_TASK_EVENTS ? total - MAX_TASK_EVENTS : 0;
+  const truncated = prevTruncated || overflow > 0;
+
+  let nextEvents: AgentEventBrief[];
+  if (overflow === 0) {
+    nextEvents = existingList.length === 0 ? [...incoming] : [...existingList, ...incoming];
+    for (let i = 0; i < incoming.length; i++) {
+      const seq = readEventSeq(incoming[i]);
+      if (seq !== null) map.set(seq, incoming[i]);
+    }
+  } else if (overflow >= existingList.length) {
+    map.clear();
+    nextEvents = incoming.slice(-MAX_TASK_EVENTS);
+    for (let i = 0; i < nextEvents.length; i++) {
+      const seq = readEventSeq(nextEvents[i]);
+      if (seq !== null) map.set(seq, nextEvents[i]);
+    }
+  } else {
+    for (let i = 0; i < overflow; i++) {
+      const evictedSeq = readEventSeq(existingList[i]);
+      if (evictedSeq !== null) map.delete(evictedSeq);
+    }
+    nextEvents = [...existingList.slice(overflow), ...incoming];
+    for (let i = 0; i < incoming.length; i++) {
+      const seq = readEventSeq(incoming[i]);
+      if (seq !== null) map.set(seq, incoming[i]);
+    }
+  }
+
+  return {
+    eventMap: map,
+    events: nextEvents,
+    truncated,
+    reusedMap,
   };
 }
 
@@ -429,25 +550,77 @@ export const useTaskStore = create<TaskState>((set, get) => ({
 
   appendTaskEvent: (taskId, event) =>
     set((state) => {
-      const merged = mergeTaskEvents(
+      const prevTruncated = !!state.truncatedByTaskId[taskId];
+      const res = appendTaskEventsFast(
         state.eventMapByTaskId[taskId],
         state.eventsByTaskId[taskId] ?? [],
         [event],
-        !!state.truncatedByTaskId[taskId],
+        prevTruncated,
       );
       return {
         eventsByTaskId: {
           ...state.eventsByTaskId,
-          [taskId]: merged.events,
+          [taskId]: res.events,
         },
-        eventMapByTaskId: {
-          ...state.eventMapByTaskId,
-          [taskId]: merged.eventMap,
-        },
-        truncatedByTaskId: {
-          ...state.truncatedByTaskId,
-          [taskId]: merged.truncated,
-        },
+        ...(res.reusedMap
+          ? {}
+          : {
+              eventMapByTaskId: {
+                ...state.eventMapByTaskId,
+                [taskId]: res.eventMap,
+              },
+            }),
+        ...(res.truncated === prevTruncated
+          ? {}
+          : {
+              truncatedByTaskId: {
+                ...state.truncatedByTaskId,
+                [taskId]: res.truncated,
+              },
+            }),
+      };
+    }),
+
+  appendTaskEventsBatch: (eventsByTask) =>
+    set((state) => {
+      let nextEventsByTaskId: Record<string, AgentEventBrief[]> | null = null;
+      let nextEventMapByTaskId: Record<string, Map<number, AgentEventBrief>> | null = null;
+      let nextTruncatedByTaskId: Record<string, boolean> | null = null;
+
+      for (const [taskId, batch] of Object.entries(eventsByTask)) {
+        if (!batch || batch.length === 0) continue;
+        const existingMap = nextEventMapByTaskId
+          ? nextEventMapByTaskId[taskId]
+          : state.eventMapByTaskId[taskId];
+        const existingList =
+          (nextEventsByTaskId ? nextEventsByTaskId[taskId] : state.eventsByTaskId[taskId]) ?? [];
+        const prevTruncated = Boolean(
+          nextTruncatedByTaskId ? nextTruncatedByTaskId[taskId] : state.truncatedByTaskId[taskId],
+        );
+        const res = appendTaskEventsFast(existingMap, existingList, batch, prevTruncated);
+        if (!nextEventsByTaskId) {
+          nextEventsByTaskId = { ...state.eventsByTaskId };
+        }
+        nextEventsByTaskId[taskId] = res.events;
+        if (!res.reusedMap) {
+          if (!nextEventMapByTaskId) {
+            nextEventMapByTaskId = { ...state.eventMapByTaskId };
+          }
+          nextEventMapByTaskId[taskId] = res.eventMap;
+        }
+        if (res.truncated !== prevTruncated) {
+          if (!nextTruncatedByTaskId) {
+            nextTruncatedByTaskId = { ...state.truncatedByTaskId };
+          }
+          nextTruncatedByTaskId[taskId] = res.truncated;
+        }
+      }
+
+      if (!nextEventsByTaskId) return state;
+      return {
+        eventsByTaskId: nextEventsByTaskId,
+        ...(nextEventMapByTaskId ? { eventMapByTaskId: nextEventMapByTaskId } : {}),
+        ...(nextTruncatedByTaskId ? { truncatedByTaskId: nextTruncatedByTaskId } : {}),
       };
     }),
 

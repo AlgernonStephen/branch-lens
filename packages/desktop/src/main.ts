@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, screen, shell } from 'electron';
 import { connectOrStart, APP_VERSION } from 'branch-lens/launcher';
 import type { RepoTreeResponse } from '../../../server/types.js';
 import { DESKTOP_BRIDGE_KEYS, DESKTOP_IPC, isDesktopNotification, type DesktopMenuAction, type DesktopNotification } from './bridge.js';
 import { createDesktopApi, subscribeDesktopEvents } from './events.js';
 import { setDesktopMenu } from './menu.js';
 import { attachSecurityGuards, createWindowWebPreferences, isTrustedDesktopSender } from './security.js';
-import { decideCloseAction, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readDesktopState, writeDesktopState } from './state.js';
+import { createDesktopStatePersister, decideCloseAction, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, readDesktopState, STATE_WRITE_DEBOUNCE_MS } from './state.js';
 import { createDesktopTray } from './tray.js';
 import { createUpdater } from './updater.js';
 
@@ -66,19 +66,28 @@ async function runSmoke(window: BrowserWindow, server: Awaited<ReturnType<typeof
     if (!ok) throw new Error('页面缺少根节点或桌面桥接接口不完整。');
 }
 
+const WINDOW_SHOW_FALLBACK_MS = 2500;
+const DARK_WINDOW_BG = '#08090d';
+const LIGHT_WINDOW_BG = '#edf1f8';
+
 function startDesktop() {
     let window: BrowserWindow | undefined;
     let launch: Awaited<ReturnType<typeof connectOrStart>> | undefined;
     let persistBounds: (() => void) | undefined;
+    let clearShowFallback: (() => void) | undefined;
     let disconnectEvents: (() => void) | undefined;
     let tray: ReturnType<typeof createDesktopTray> | undefined;
+    let activeRepoPath: string | null = null;
+    let initialWindowRevealed = false;
     let quitting = false;
     let quitReady = false;
     let exitCode = 0;
     let repoSelection = Promise.resolve();
 
     function showWindow() {
-        if (!window) return;
+        if (!window || window.isDestroyed()) return;
+        initialWindowRevealed = true;
+        clearShowFallback?.();
         if (window.isMinimized()) window.restore();
         window.show();
         window.focus();
@@ -86,7 +95,8 @@ function startDesktop() {
 
     function sendAction(action: DesktopMenuAction) {
         showWindow();
-        window?.webContents.send(DESKTOP_IPC.action, action);
+        if (!window || window.isDestroyed()) return;
+        window.webContents.send(DESKTOP_IPC.action, action);
     }
 
     function enqueueFolder(args: string[], cwd: string) {
@@ -101,10 +111,17 @@ function startDesktop() {
 
     async function selectRepo(repoPath: string) {
         if (!launch) return;
+        const resolved = path.resolve(repoPath);
+        if (activeRepoPath && path.resolve(activeRepoPath) === resolved) {
+            if (!quitting) sendAction({ type: 'open-repo', repoPath: activeRepoPath });
+            return;
+        }
         const api = createDesktopApi(new URL(launch.url).origin);
         const result = await api<RepoTreeResponse>('/api/repo/select', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repoPath })
         });
+        activeRepoPath = result.repoPath;
+        // 服务端 selectRepo 已返回树并通过 SSE 广播 repo:update，渲染进程按 repoPath 去重避免二次水合
         if (!quitting) sendAction({ type: 'open-repo', repoPath: result.repoPath });
     }
 
@@ -125,6 +142,7 @@ function startDesktop() {
         quitting = true;
         void (async () => {
             await startup;
+            clearShowFallback?.();
             disconnectEvents?.();
             tray?.destroy();
             try {
@@ -174,6 +192,7 @@ function startDesktop() {
             width, height, ...(visiblePosition ? { x, y } : {}),
             minWidth: MIN_WINDOW_WIDTH, minHeight: MIN_WINDOW_HEIGHT,
             title: 'BranchLens（枝镜）', show: false,
+            backgroundColor: nativeTheme.shouldUseDarkColors ? DARK_WINDOW_BG : LIGHT_WINDOW_BG,
             icon: path.join(icons, 'icon.png'),
             ...(mac ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 } } : {}),
             webPreferences: createWindowWebPreferences(path.join(import.meta.dirname, 'preload.cjs'))
@@ -182,23 +201,58 @@ function startDesktop() {
             runAction('无法打开外部链接', () => shell.openExternal(new URL(url).href));
         });
 
-        persistBounds = () => {
-            state.bounds = win.getNormalBounds();
-            writeDesktopState(dataHome, state);
+        const statePersister = createDesktopStatePersister(dataHome, {
+            debounceMs: STATE_WRITE_DEBOUNCE_MS,
+            onError: error => reportError('无法保存窗口设置', error)
+        });
+        const captureBounds = () => {
+            if (!win.isDestroyed()) state.bounds = win.getNormalBounds();
         };
+        const schedulePersistBounds = () => {
+            captureBounds();
+            statePersister.schedule(state);
+        };
+        persistBounds = () => {
+            captureBounds();
+            statePersister.flushSync(state);
+        };
+        win.on('resize', schedulePersistBounds);
+        win.on('move', schedulePersistBounds);
+
+        let showFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+        clearShowFallback = () => {
+            if (showFallbackTimer !== undefined) {
+                clearTimeout(showFallbackTimer);
+                showFallbackTimer = undefined;
+            }
+        };
+        const revealInitialWindow = () => {
+            clearShowFallback?.();
+            if (initialWindowRevealed || quitting || win.isDestroyed()) return;
+            initialWindowRevealed = true;
+            win.show();
+        };
+        win.once('ready-to-show', revealInitialWindow);
+        win.once('show', () => {
+            initialWindowRevealed = true;
+            clearShowFallback?.();
+        });
+        win.once('hide', () => clearShowFallback?.());
+        showFallbackTimer = setTimeout(revealInitialWindow, WINDOW_SHOW_FALLBACK_MS);
+        showFallbackTimer.unref?.();
+
         let prompting = false;
         win.on('close', event => {
             const action = decideCloseAction({ closeBehavior: state.closeBehavior, reusedServer: server.reused, isQuitting: quitting });
-            if (action === 'allow') return;
+            if (action === 'allow') {
+                schedulePersistBounds();
+                return;
+            }
             event.preventDefault();
             if (action === 'quit') app.quit();
             else if (action === 'hide') {
                 win.hide();
-                try {
-                    persistBounds?.();
-                } catch (error) {
-                    reportError('无法保存窗口设置', error);
-                }
+                schedulePersistBounds();
             } else if (!prompting) {
                 prompting = true;
                 runAction('无法保存关闭设置', async () => {
@@ -214,7 +268,7 @@ function startDesktop() {
                         if (checkboxChecked) state.closeBehavior = response === 0 ? 'minimize-to-tray' : 'quit';
                         if (response === 0) {
                             win.hide();
-                            persistBounds?.();
+                            schedulePersistBounds();
                         } else app.quit();
                     } finally {
                         prompting = false;
@@ -222,7 +276,11 @@ function startDesktop() {
                 });
             }
         });
-        win.on('closed', () => { window = undefined; persistBounds = undefined; });
+        win.on('closed', () => {
+            clearShowFallback?.();
+            window = undefined;
+            persistBounds = () => statePersister.flushSync(state);
+        });
 
         const pickFolder = async () => {
             const chooser = await dialog.showOpenDialog(win, { title: '选择 Git 仓库目录', properties: ['openDirectory'] });
@@ -300,10 +358,10 @@ function startDesktop() {
             }))
         });
 
-        // loadURL 在 did-finish-load 后兑现，届时 preload 已注入桌面桥接接口。
+        // 窗口已通过 ready-to-show（配背景色与超时兜底）尽早显示；loadURL 兑现后 preload 桥接已就绪。
         await win.loadURL(server.url);
         if (quitting) return;
-        win.show();
+        revealInitialWindow();
         if (smoke) {
             await runSmoke(win, server);
             app.quit();
@@ -313,6 +371,7 @@ function startDesktop() {
         disconnectEvents = subscribeDesktopEvents(origin, {
             onCounts: desktopTray.update,
             onRecentRepos: repos => setDesktopMenu(repos, menuActions),
+            onActiveRepo: repo => { activeRepoPath = repo; },
             onNotification: notify,
             onError: error => console.error('本机服务事件连接中断', error)
         });

@@ -80,11 +80,49 @@ const EVENT_KIND_LABELS: Record<AgentEventBrief['kind'], string> = {
   status: '状态',
 };
 
+const EMPTY_TASK_EVENTS: AgentEventBrief[] = [];
+
+const TASK_TIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+  hour12: false,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+});
+
 function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('zh-CN', { hour12: false });
+  return TASK_TIME_FORMATTER.format(d);
 }
+
+const TaskEventRow: React.FC<{ ev: AgentEventBrief }> = React.memo(({ ev }) => (
+  <div
+    className="bl-event-row flex items-start gap-2 leading-relaxed"
+    data-event-kind={ev.kind}
+  >
+    <EventKindIcon kind={ev.kind} />
+    <div className="min-w-0 flex-1">
+      <div className="flex items-center gap-1.5 text-[10.5px] mono" style={{ color: 'var(--faint)' }}>
+        <span>{EVENT_KIND_LABELS[ev.kind] ?? ev.kind}</span>
+        <span>·</span>
+        <span>{formatTime(ev.ts)}</span>
+      </div>
+      {/* 严格使用 React 文本节点渲染，防止 Codex 输出触发 XSS */}
+      <div
+        className="whitespace-pre-wrap break-words mono text-[11.5px]"
+        style={{
+          color:
+            ev.kind === 'error'
+              ? 'var(--redline, var(--accent))'
+              : 'var(--ink)',
+        }}
+      >
+        {ev.text}
+      </div>
+    </div>
+  </div>
+));
+TaskEventRow.displayName = 'TaskEventRow';
 
 export const TaskPanel: React.FC = () => {
   const open = useUiStore((s) => s.taskPanelOpen);
@@ -95,8 +133,6 @@ export const TaskPanel: React.FC = () => {
   const config = useRepoStore((s) => s.config);
   const tasks = useTaskStore((s) => s.tasks);
   const selectedTaskId = useTaskStore((s) => s.selectedTaskId);
-  const eventsByTaskId = useTaskStore((s) => s.eventsByTaskId);
-  const truncatedByTaskId = useTaskStore((s) => s.truncatedByTaskId);
   const loadingTasks = useTaskStore((s) => s.loadingTasks);
   const loadTasks = useTaskStore((s) => s.loadTasks);
   const selectTask = useTaskStore((s) => s.selectTask);
@@ -126,9 +162,17 @@ export const TaskPanel: React.FC = () => {
   const detailScrollRef = useRef<HTMLDivElement>(null);
 
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks[0] ?? null;
-  const selectedVerification = selectedTask ? normalizeVerification(selectedTask.verification) : undefined;
-  const selectedEvents = selectedTask ? eventsByTaskId[selectedTask.id] ?? [] : [];
-  const isTruncated = selectedTask ? !!truncatedByTaskId[selectedTask.id] : false;
+  const activeTaskId = selectedTask?.id ?? null;
+  const selectedVerification = useMemo(
+    () => (selectedTask ? normalizeVerification(selectedTask.verification) : undefined),
+    [selectedTask],
+  );
+  const selectedEvents = useTaskStore((s) =>
+    activeTaskId ? s.eventsByTaskId[activeTaskId] ?? EMPTY_TASK_EVENTS : EMPTY_TASK_EVENTS,
+  );
+  const isTruncated = useTaskStore((s) =>
+    activeTaskId ? !!s.truncatedByTaskId[activeTaskId] : false,
+  );
   const maxFollowUps = config?.agent?.maxFollowUps ?? 5;
 
   const handleCopyResumeCommand = async (task: AgentTask) => {
@@ -205,11 +249,20 @@ export const TaskPanel: React.FC = () => {
   }, [selectedTask?.id]);
 
   useEffect(() => {
-    // 仅滚动事件流内部容器，绝不把外层详情区（方案卡片/疑问提示/验收摘要）挤出视口顶部
-    if (open && selectedEvents.length > 0 && eventListRef.current) {
-      eventListRef.current.scrollTop = eventListRef.current.scrollHeight;
+    // 仅滚动事件流内部容器，绝不把外层详情区（方案卡片/疑问提示/验收摘要）挤出视口顶部；使用 rAF 避免提交期同步回流
+    if (!open || detailTab !== 'overview' || selectedEvents.length === 0) return;
+    const scrollToBottom = () => {
+      const el = eventListRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      const rafId = requestAnimationFrame(scrollToBottom);
+      return () => cancelAnimationFrame(rafId);
     }
-  }, [open, selectedEvents.length]);
+    scrollToBottom();
+  }, [open, detailTab, selectedEvents]);
 
   useEffect(() => {
     if (!open) return;
@@ -849,32 +902,10 @@ export const TaskPanel: React.FC = () => {
                   </div>
                 ) : (
                   selectedEvents.map((ev, idx) => (
-                    <div
+                    <TaskEventRow
                       key={ev.seq !== undefined ? `seq-${ev.seq}` : `${ev.ts}-${idx}`}
-                      className="bl-event-row flex items-start gap-2 leading-relaxed"
-                      data-event-kind={ev.kind}
-                    >
-                      <EventKindIcon kind={ev.kind} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[10.5px] mono" style={{ color: 'var(--faint)' }}>
-                          <span>{EVENT_KIND_LABELS[ev.kind] ?? ev.kind}</span>
-                          <span>·</span>
-                          <span>{formatTime(ev.ts)}</span>
-                        </div>
-                        {/* 严格使用 React 文本节点渲染，防止 Codex 输出触发 XSS */}
-                        <div
-                          className="whitespace-pre-wrap break-words mono text-[11.5px]"
-                          style={{
-                            color:
-                              ev.kind === 'error'
-                                ? 'var(--redline, var(--accent))'
-                                : 'var(--ink)',
-                          }}
-                        >
-                          {ev.text}
-                        </div>
-                      </div>
-                    </div>
+                      ev={ev}
+                    />
                   ))
                 )}
               </div>

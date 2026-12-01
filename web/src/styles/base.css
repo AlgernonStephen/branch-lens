@@ -37,51 +37,8 @@
 }
 
 /* ==========================================================================
-   苹果式慢速呼吸流体背景动效（柔和、温润、高透光，绝不刺眼）
+   苹果式柔光流体背景与空间浮现动效（预烘焙柔边渐变，零实时 filter: blur 模糊重绘）
    ========================================================================== */
-@keyframes bl-float-1 {
-  0%, 100% {
-    transform: translate3d(-4%, -3%, 0) scale(1) rotate(0deg);
-  }
-  33% {
-    transform: translate3d(7%, 5%, 0) scale(1.09) rotate(6deg);
-  }
-  66% {
-    transform: translate3d(-3%, 8%, 0) scale(0.95) rotate(-4deg);
-  }
-}
-
-@keyframes bl-float-2 {
-  0%, 100% {
-    transform: translate3d(4%, -2%, 0) scale(1.03);
-  }
-  40% {
-    transform: translate3d(-8%, 6%, 0) scale(0.94);
-  }
-  75% {
-    transform: translate3d(3%, -6%, 0) scale(1.10);
-  }
-}
-
-@keyframes bl-float-3 {
-  0%, 100% {
-    transform: translate3d(0%, 4%, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(8%, -7%, 0) scale(1.12);
-  }
-}
-
-@keyframes bl-sheen-drift {
-  0%, 100% {
-    transform: translate3d(-6%, -2%, 0) rotate(-8deg);
-    opacity: 0.55;
-  }
-  50% {
-    transform: translate3d(6%, 3%, 0) rotate(-4deg);
-    opacity: 0.85;
-  }
-}
 
 /* 苹果式空间浮现与级联入场（结束帧严格置为 transform: none 以免形成独立 backdrop-root 阻断毛玻璃折射） */
 @keyframes bl-stage-in {
@@ -115,110 +72,144 @@
   }
 }
 
-@keyframes bl-arm-pulse {
-  0%, 100% {
-    filter: brightness(1);
-  }
-  50% {
-    filter: brightness(1.22);
-  }
-}
-
 .bl-orb {
   position: absolute;
   border-radius: 9999px;
-  filter: blur(72px);
-  will-change: transform;
 }
 
-.bl-ambient-backdrop[data-static="true"] .bl-orb,
-.bl-ambient-backdrop[data-static="true"] .bl-light-sheen {
-  animation-play-state: paused;
-  will-change: auto;
-}
-
-/* 浅色银白环境下的四团苹果壁纸级低饱和柔光色彩（冰川蓝、珠光鸢尾、柔雾青、香槟暖银） */
+/* 浅色银白环境下的四团苹果壁纸级低饱和柔光色彩（多段柔边径向渐变，无需实时 filter: blur） */
 .bl-orb-1 {
-  width: 56vw;
-  height: 56vw;
-  max-width: 780px;
-  max-height: 780px;
-  left: -8%;
-  top: -12%;
-  background: radial-gradient(circle, rgba(125, 182, 255, 0.44) 0%, rgba(168, 205, 255, 0.16) 52%, transparent 74%);
-  animation: bl-float-1 22s ease-in-out infinite;
+  width: 64vw;
+  height: 64vw;
+  max-width: 900px;
+  max-height: 900px;
+  left: -12%;
+  top: -16%;
+  background: radial-gradient(
+    circle,
+    rgba(125, 182, 255, 0.36) 0%,
+    rgba(150, 198, 255, 0.22) 28%,
+    rgba(168, 205, 255, 0.08) 52%,
+    transparent 70%
+  );
 }
 
 .bl-orb-2 {
-  width: 52vw;
-  height: 52vw;
-  max-width: 720px;
-  max-height: 720px;
-  right: -10%;
-  top: 4%;
-  background: radial-gradient(circle, rgba(186, 172, 252, 0.36) 0%, rgba(210, 198, 255, 0.14) 55%, transparent 75%);
-  animation: bl-float-2 26s ease-in-out infinite;
+  width: 60vw;
+  height: 60vw;
+  max-width: 840px;
+  max-height: 840px;
+  right: -14%;
+  top: 0%;
+  background: radial-gradient(
+    circle,
+    rgba(186, 172, 252, 0.30) 0%,
+    rgba(202, 190, 255, 0.17) 28%,
+    rgba(210, 198, 255, 0.06) 52%,
+    transparent 70%
+  );
 }
 
 .bl-orb-3 {
-  width: 48vw;
-  height: 48vw;
-  max-width: 680px;
-  max-height: 680px;
-  left: 22%;
-  bottom: -16%;
-  background: radial-gradient(circle, rgba(132, 214, 246, 0.34) 0%, rgba(180, 230, 250, 0.12) 55%, transparent 74%);
-  animation: bl-float-3 24s ease-in-out infinite;
+  width: 56vw;
+  height: 56vw;
+  max-width: 800px;
+  max-height: 800px;
+  left: 18%;
+  bottom: -20%;
+  background: radial-gradient(
+    circle,
+    rgba(132, 214, 246, 0.28) 0%,
+    rgba(162, 224, 248, 0.15) 28%,
+    rgba(180, 230, 250, 0.05) 52%,
+    transparent 70%
+  );
 }
 
 .bl-orb-4 {
-  width: 38vw;
-  height: 38vw;
-  max-width: 540px;
-  max-height: 540px;
-  left: 42%;
-  top: 26%;
-  background: radial-gradient(circle, rgba(255, 232, 214, 0.42) 0%, rgba(255, 245, 235, 0.12) 58%, transparent 76%);
-  animation: bl-float-2 19s ease-in-out infinite reverse;
+  width: 46vw;
+  height: 46vw;
+  max-width: 660px;
+  max-height: 660px;
+  left: 38%;
+  top: 22%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 232, 214, 0.34) 0%,
+    rgba(255, 240, 226, 0.16) 30%,
+    rgba(255, 245, 235, 0.05) 54%,
+    transparent 70%
+  );
 }
 
 [data-theme="dark"] .bl-orb-1 {
-  background: radial-gradient(circle, rgba(36, 112, 235, 0.26) 0%, rgba(36, 112, 235, 0.08) 55%, transparent 75%);
+  background: radial-gradient(
+    circle,
+    rgba(36, 112, 235, 0.22) 0%,
+    rgba(36, 112, 235, 0.10) 32%,
+    rgba(36, 112, 235, 0.03) 54%,
+    transparent 70%
+  );
 }
 [data-theme="dark"] .bl-orb-2 {
-  background: radial-gradient(circle, rgba(108, 92, 220, 0.20) 0%, rgba(108, 92, 220, 0.06) 55%, transparent 75%);
+  background: radial-gradient(
+    circle,
+    rgba(108, 92, 220, 0.17) 0%,
+    rgba(108, 92, 220, 0.08) 32%,
+    rgba(108, 92, 220, 0.025) 54%,
+    transparent 70%
+  );
 }
 [data-theme="dark"] .bl-orb-3 {
-  background: radial-gradient(circle, rgba(32, 164, 212, 0.18) 0%, rgba(32, 164, 212, 0.05) 55%, transparent 75%);
+  background: radial-gradient(
+    circle,
+    rgba(32, 164, 212, 0.15) 0%,
+    rgba(32, 164, 212, 0.07) 32%,
+    rgba(32, 164, 212, 0.02) 54%,
+    transparent 70%
+  );
 }
 [data-theme="dark"] .bl-orb-4 {
-  background: radial-gradient(circle, rgba(160, 178, 215, 0.12) 0%, transparent 70%);
+  background: radial-gradient(
+    circle,
+    rgba(160, 178, 215, 0.10) 0%,
+    rgba(160, 178, 215, 0.04) 36%,
+    transparent 70%
+  );
 }
 
 .bl-light-sheen {
   position: absolute;
-  inset: -20%;
-  background: conic-gradient(
-    from 200deg at 50% 42%,
-    transparent 0deg,
-    rgba(255, 255, 255, 0.52) 45deg,
-    transparent 105deg,
-    rgba(255, 255, 255, 0.36) 215deg,
-    transparent 285deg
-  );
-  filter: blur(54px);
-  animation: bl-sheen-drift 20s ease-in-out infinite;
+  inset: -12%;
+  background:
+    radial-gradient(
+      ellipse 68% 42% at 24% 18%,
+      rgba(255, 255, 255, 0.54) 0%,
+      rgba(255, 255, 255, 0.18) 38%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 62% 38% at 78% 68%,
+      rgba(255, 255, 255, 0.40) 0%,
+      rgba(240, 248, 255, 0.12) 40%,
+      transparent 70%
+    );
 }
 
 [data-theme="dark"] .bl-light-sheen {
-  background: conic-gradient(
-    from 200deg at 50% 42%,
-    transparent 0deg,
-    rgba(120, 165, 255, 0.08) 45deg,
-    transparent 110deg,
-    rgba(255, 255, 255, 0.05) 220deg,
-    transparent 290deg
-  );
+  background:
+    radial-gradient(
+      ellipse 68% 42% at 24% 18%,
+      rgba(120, 165, 255, 0.09) 0%,
+      rgba(120, 165, 255, 0.03) 40%,
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 62% 38% at 78% 68%,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(160, 195, 255, 0.015) 40%,
+      transparent 70%
+    );
 }
 
 .bl-spatial-dots {
@@ -265,14 +256,12 @@
   --ry: 0deg;
   --gx: 50%;
   --gy: 0%;
-  transform: perspective(1050px) rotateX(var(--rx)) rotateY(var(--ry)) translate3d(0, 0, 0);
-  transform-style: preserve-3d;
+  transform: none;
   transition:
     transform 0.42s var(--spring-out),
     box-shadow 0.36s var(--spring-out),
     border-color 0.22s ease,
     background 0.25s ease;
-  will-change: transform, box-shadow;
 }
 
 .bl-tilt-surface[data-hovered="true"] {
@@ -281,11 +270,19 @@
     transform 0.14s ease-out,
     box-shadow 0.32s var(--spring-out),
     border-color 0.2s ease;
+  will-change: transform;
 }
 
 .bl-tilt-surface:active {
   transform: perspective(1050px) rotateX(0deg) rotateY(0deg) scale(0.984) !important;
   transition: transform 0.1s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bl-tilt-surface[data-hovered="true"] {
+    transform: translateY(-2px);
+    will-change: auto;
+  }
 }
 
 .bl-specular-glare {

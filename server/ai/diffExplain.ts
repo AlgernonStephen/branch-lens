@@ -6,10 +6,11 @@ import type { AiConfigInput, BranchChangeReport, ChangedFileStat, DiffExplanatio
 import { dataHome, writePrivateJson, type ConfigStore } from '../store/configStore.js';
 import { classifyFile, isVisualFrontendFile } from '../git/fileClassifier.js';
 import { getBranchDiff, getFilePatch, mapLimit, repoHash, resolveRefToSha } from '../git/tree.js';
-import { aiModelName, diffFileTextSchema, diffPlainHighlightSchema, diffNarrativeSchema, diffPlainSummarySchema, explainCodeDiff } from './providers.js';
+import { callJsonLlmStream, aiModelName, diffFileTextSchema, diffPlainHighlightSchema, diffNarrativeSchema, diffPlainSummarySchema, explainCodeDiff } from './providers.js';
 
 import { branchReportSchema, reportSourceSchema, resolveBranchReport } from '../store/branchReportStore.js';
 import { agentOnlyReason, externalReportSource } from './reportAnalysis.js';
+import { aiAbortError, getFlightStatus, isAiAbort, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
 import { codexExplainOptions, explainCodeDiffWithCodex, LOCAL_CODEX_NAME } from './codexExplain.js';
 
 const cachedResult = diffNarrativeSchema.extend({
@@ -314,7 +315,13 @@ function failureReason(error: unknown) {
 
 async function explainEvidence(
     repo: string, targetRef: string, ai: AiConfigInput, evidence: Evidence, report: BranchChangeReport | null,
-    codex: Awaited<ReturnType<typeof codexExplainOptions>> | undefined
+    codex: Awaited<ReturnType<typeof codexExplainOptions>> | undefined,
+    options: {
+        signal: AbortSignal;
+        onStatus: (message: string) => void;
+        onDelta: (text: string) => void;
+        deps?: ExplainBranchDiffOptions['deps'];
+    }
 ) {
     const local = staticExplanation(evidence);
     if (report && !report.stale) return {
@@ -332,8 +339,20 @@ async function explainEvidence(
     let analysis: Awaited<ReturnType<typeof explainCodeDiff>>;
     try {
         const input = promptInput(evidence);
-        analysis = codex ? await explainCodeDiffWithCodex(repo, targetRef, input, codex) : await explainCodeDiff(ai, input);
+        const { deps, signal, onStatus, onDelta } = options;
+        onStatus('正在生成 AI 差异讲解…');
+        if (codex) {
+            analysis = await (deps?.explainWithCodexFn ?? explainCodeDiffWithCodex)(repo, targetRef, input,
+                { ...codex, signal, onStatus });
+            signal.throwIfAborted();
+            onDelta(analysis.overview);
+        } else {
+            analysis = await (deps?.explainCodeDiffFn ?? explainCodeDiff)(ai, input, undefined,
+                { signal, onDelta, requestJsonStream: deps?.callJsonStreamFn });
+        }
     } catch (error) {
+        options.signal.throwIfAborted();
+        if (isAiAbort(error)) throw error;
         return { ...fallback, fallbackReason: codex ? '本地 Codex 解读失败，已使用本地差异讲解。' : failureReason(error) };
     }
     const byPath = new Map(analysis.files.map(file => [file.path, file]));
@@ -353,10 +372,25 @@ async function explainEvidence(
     };
 }
 
-export async function explainBranchDiff(repo: string, baseRef: string, targetRef: string, store: ConfigStore, forceRefresh = false): Promise<DiffExplanationResult> {
+export interface ExplainBranchDiffOptions extends AiFlightOptions<DiffExplanationResult> {
+    deps?: {
+        explainCodeDiffFn?: typeof explainCodeDiff;
+        explainWithCodexFn?: typeof explainCodeDiffWithCodex;
+        callJsonStreamFn?: typeof callJsonLlmStream;
+    };
+}
+
+export function diffAiConfigured(ai: AiConfigInput): boolean {
+    return ai.explainSourceMode !== 'agent-only'
+        && (ai.provider === 'codex-agent' || (ai.provider !== 'none' && !!ai.apiKey?.trim()));
+}
+
+async function prepareBranchDiff(repo: string, baseRef: string, targetRef: string, store: ConfigStore,
+    config = store.effectiveAi()
+) {
     const base = resolveRefToSha(repo, baseRef);
-    const [baseSha, targetSha, config] = await Promise.all([base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), store.effectiveAi()]);
-    const ai = { ...config, apiKey: config.apiKey?.trim() };
+    const [baseSha, targetSha, effective] = await Promise.all([base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), config]);
+    const ai = { ...effective, apiKey: effective.apiKey?.trim() };
     const hash = repoHash(repo);
     const sourceMode = ai.explainSourceMode ?? 'agent-first';
     const report = sourceMode === 'builtin' ? null : await resolveBranchReport(repo, targetRef, targetSha);
@@ -367,23 +401,86 @@ export async function explainBranchDiff(repo: string, baseRef: string, targetRef
         ...(report ? [report.id] : []), ...(codex ? [codex.model, codex.effort] : [])
     ])).digest('hex').slice(0, 16);
     const cacheFile = path.join(dataHome(), 'diff-explain', hash, `${cacheKey}.json`);
-    if (!forceRefresh) {
-        const cached = await readCached(cacheFile);
-        if (cached?.cacheKey === cacheKey && cached.baseSha === baseSha && cached.targetSha === targetSha) {
-            return { ...cached, baseRef, targetRef, cached: true };
-        }
-    }
+    return { repo, baseRef, targetRef, baseSha, targetSha, ai, codex, sourceMode, report, cacheKey, cacheFile };
+}
 
-    // 分支名可以在请求期间移动。读取已解析的提交，并确认工作区证据属于同一快照。
-    const evidence = await collectEvidence(repo, baseRef === '__working__' ? baseRef : baseSha, targetRef === '__working__' ? targetRef : targetSha);
-    const workingSha = baseRef === '__working__' ? baseSha : targetRef === '__working__' ? targetSha : undefined;
-    if (workingSha && await resolveRefToSha(repo, '__working__') !== workingSha) throw new Error('读取差异期间工作区已变更，请重试');
-    const result: DiffExplanationResult = {
-        cacheKey, cached: false, baseRef, baseSha, targetRef, targetSha,
-        ...await explainEvidence(repo, targetRef, ai, evidence, report, codex), explainSourceMode: sourceMode,
-        ...(report?.stale ? { reportStale: true, reportSha: report.headSha, staleReport: report } : {}),
-        createdAt: new Date().toISOString()
+type BranchDiffContext = Awaited<ReturnType<typeof prepareBranchDiff>>;
+
+async function cachedBranchDiff(context: BranchDiffContext): Promise<DiffExplanationResult | undefined> {
+    const { cacheFile, cacheKey, baseSha, targetSha, baseRef, targetRef } = context;
+    const cached = await readCached(cacheFile);
+    if (cached?.cacheKey === cacheKey && cached.baseSha === baseSha && cached.targetSha === targetSha) {
+        return { ...cached, baseRef, targetRef, cached: true };
+    }
+}
+
+function runBranchDiff(context: BranchDiffContext, forceRefresh: boolean, options: ExplainBranchDiffOptions) {
+    const { repo, baseRef, targetRef, baseSha, targetSha, ai, report, codex, sourceMode, cacheKey, cacheFile } = context;
+    const withRefs = (result: DiffExplanationResult) => result.baseRef === baseRef && result.targetRef === targetRef
+        ? result : { ...result, baseRef, targetRef };
+    const { onEvent } = options;
+    return runFlight<DiffExplanationResult>(cacheKey, { ...options, onEvent: onEvent && (event => {
+        onEvent(event.type === 'done' ? { ...event, result: withRefs(event.result) } : event);
+    }) }, async (signal, emit) => {
+        if (!forceRefresh) {
+            // 排队期间可能已有前台请求填充缓存。
+            const cached = await cachedBranchDiff(context);
+            signal.throwIfAborted();
+            if (cached) return cached;
+        }
+        emit({ type: 'status', message: '正在整理分支代码差异…' });
+        // 分支名可以在请求期间移动。读取已解析的提交，并确认工作区证据属于同一快照。
+        const evidence = await collectEvidence(repo, baseRef === '__working__' ? baseRef : baseSha, targetRef === '__working__' ? targetRef : targetSha);
+        const workingSha = baseRef === '__working__' ? baseSha : targetRef === '__working__' ? targetSha : undefined;
+        if (workingSha && await resolveRefToSha(repo, '__working__') !== workingSha) throw new Error('读取差异期间工作区已变更，请重试');
+        signal.throwIfAborted();
+        const explanation = await explainEvidence(repo, targetRef, ai, evidence, report, codex, {
+            signal, deps: options.deps,
+            onStatus: message => emit({ type: 'status', message }),
+            onDelta: text => emit({ type: 'delta', text })
+        });
+        const result: DiffExplanationResult = {
+            cacheKey, cached: false, baseRef, baseSha, targetRef, targetSha, ...explanation, explainSourceMode: sourceMode,
+            ...(report?.stale ? { reportStale: true, reportSha: report.headSha, staleReport: report } : {}),
+            createdAt: new Date().toISOString()
+        };
+        await writePrivateJson(cacheFile, result, signal);
+        return result;
+    }).then(withRefs);
+}
+
+export async function explainBranchDiff(repo: string, baseRef: string, targetRef: string, store: ConfigStore,
+    forceRefresh = false, options: ExplainBranchDiffOptions = {}
+): Promise<DiffExplanationResult> {
+    const context = await prepareBranchDiff(repo, baseRef, targetRef, store);
+    const cached = forceRefresh ? undefined : await cachedBranchDiff(context);
+    if (options.signal?.aborted) throw aiAbortError();
+    if (cached) {
+        options.onEvent?.({ type: 'done', result: cached, cached: true });
+        return cached;
+    }
+    return runBranchDiff(context, forceRefresh, options);
+}
+
+export async function peekBranchDiffExplain(repo: string, baseRef: string, targetRef: string, store: ConfigStore) {
+    const context = await prepareBranchDiff(repo, baseRef, targetRef, store);
+    const cached = await cachedBranchDiff(context);
+    return {
+        status: cached ? 'cached' as const : getFlightStatus(context.cacheKey),
+        ...(cached ? { cached } : {}),
+        aiConfigured: diffAiConfigured(context.ai),
+        cacheKey: context.cacheKey
     };
-    await writePrivateJson(cacheFile, result);
-    return result;
+}
+
+export async function preloadBranchDiffExplain(repo: string, baseRef: string, targetRef: string, store: ConfigStore, scopeKey: string) {
+    const ai = await store.effectiveAi();
+    if (!diffAiConfigured(ai)) return { status: 'skipped', reason: 'ai-not-configured' } as const;
+    const context = await prepareBranchDiff(repo, baseRef, targetRef, store, Promise.resolve(ai));
+    if (await cachedBranchDiff(context)) return { status: 'cached' } as const;
+    const status = getFlightStatus(context.cacheKey) === 'in-flight' ? 'in-flight' : 'started';
+    if (status === 'started') {
+        void runBranchDiff(context, false, { priority: 'background', scopeKey }).catch(() => {});
+    }
+    return { status, scopeKey } as const;
 }

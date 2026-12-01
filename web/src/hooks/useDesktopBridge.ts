@@ -9,6 +9,19 @@ function hasDraggedFiles(ev: DragEvent): boolean {
   return Boolean(types && Array.from(types).includes('Files'));
 }
 
+function normalizeRepoPath(repoPath: string | null | undefined): string {
+  if (!repoPath) return '';
+  const unified = repoPath.trim().replace(/\\/g, '/');
+  if (unified.length <= 1) return unified;
+  return unified.replace(/\/+$/, '');
+}
+
+function isSameRepoPath(a: string | null | undefined, b: string | null | undefined): boolean {
+  const na = normalizeRepoPath(a);
+  const nb = normalizeRepoPath(b);
+  return Boolean(na && nb && na === nb);
+}
+
 export function handleDesktopAction(action: DesktopMenuAction): void {
   const ui = useUiStore.getState();
 
@@ -16,18 +29,30 @@ export function handleDesktopAction(action: DesktopMenuAction): void {
     case 'open-repo': {
       void (async () => {
         try {
-          storeBridge.resetSnapshotState?.();
-          storeBridge.resetAnalysisState?.();
-          storeBridge.resetChronicleState?.();
-          storeBridge.resetTaskState?.();
-          storeBridge.clearAnnotation?.();
+          const prevRepoPath = useRepoStore.getState().repo?.repoPath;
+          const alreadyOnTargetRepo = isSameRepoPath(prevRepoPath, action.repoPath);
+          if (!alreadyOnTargetRepo) {
+            storeBridge.resetSnapshotState?.();
+            storeBridge.resetAnalysisState?.();
+            storeBridge.resetChronicleState?.();
+            storeBridge.resetTaskState?.();
+            storeBridge.clearAnnotation?.();
+          }
           const cfg = await api.getConfig();
           useRepoStore.getState().setConfig(cfg);
           storeBridge.syncMockAuthEnabled?.(!!cfg.repoConfig?.auth?.mockAuthEnabled);
+          // 主进程 POST /api/repo/select 成功后已通过 SSE 广播 repo:update 水合树；
+          // 若当前 repoStore 已处于同一 repoPath（或刚在 getConfig 期间收到 SSE 同仓更新），不再重复拉树
+          const latestRepoPath = useRepoStore.getState().repo?.repoPath;
+          const targetRepoPath = action.repoPath || cfg.activeRepoPath || '';
+          const alreadyHydrated = isSameRepoPath(latestRepoPath, targetRepoPath);
+          if (!alreadyHydrated) {
+            await useRepoStore.getState().loadRepoTree();
+          }
+          // 放在 loadRepoTree 之后，避免切仓触发 resetCompareSelection 把新仓 defaultRoute 冲回 '/'
           if (cfg.repoConfig?.defaultRoute) {
             storeBridge.setDefaultRoute?.(cfg.repoConfig.defaultRoute);
           }
-          await useRepoStore.getState().loadRepoTree();
           ui.setMode('tree');
           void storeBridge.loadTasks?.();
           void storeBridge.refreshAgentStatus?.();

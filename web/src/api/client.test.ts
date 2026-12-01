@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getAppBasePrefix, request, resolveApiUrl } from './client';
+import { analysisApi } from './analysis';
+import { branchesApi } from './branches';
+import { chronicleApi } from './chronicle';
+import {
+  ApiError,
+  getAppBasePrefix,
+  isAbortError,
+  request,
+  resolveApiUrl,
+  runWithRequestSignal,
+} from './client';
+import { repoApi } from './repo';
+import { traceApi } from './trace';
 
 describe('api/client request() 与子路径前缀解析', () => {
   const originalFetch = globalThis.fetch;
@@ -112,5 +124,131 @@ describe('api/client request() 与子路径前缀解析', () => {
       new Response('当前分支尚未初始化，请先创建首次提交', { status: 400 }),
     ) as unknown as typeof fetch;
     await expect(request('/api/repo/select')).rejects.toThrow('当前分支尚未初始化，请先创建首次提交');
+  });
+
+  it('Phase 2: isAbortError 准确识别 AbortError 且不误判普通 Error / ApiError / 超时错误', () => {
+    expect(isAbortError(new DOMException('Aborted', 'AbortError'))).toBe(true);
+    const customAbort = new Error('cancelled');
+    customAbort.name = 'AbortError';
+    expect(isAbortError(customAbort)).toBe(true);
+    expect(isAbortError({ name: 'AbortError' })).toBe(true);
+
+    expect(isAbortError(new Error('network error'))).toBe(false);
+    expect(isAbortError(new ApiError('请求失败', 500))).toBe(false);
+    expect(isAbortError(new DOMException('Timeout', 'TimeoutError'))).toBe(false);
+    expect(isAbortError(null)).toBe(false);
+    expect(isAbortError(undefined)).toBe(false);
+    expect(isAbortError('AbortError')).toBe(false);
+  });
+
+  it('Phase 2: request() 透传 AbortSignal、支持与 timeoutMs 组合及 runWithRequestSignal 作用域继承', async () => {
+    // 1. 显式 signal 取消 -> 抛出 AbortError 且被 isAbortError 识别
+    const capturedSignals: Array<AbortSignal | undefined> = [];
+    globalThis.fetch = vi.fn((_url, init?: RequestInit) => {
+      const sig = init?.signal ?? undefined;
+      capturedSignals.push(sig);
+      return new Promise<Response>((_resolve, reject) => {
+        sig?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const ac1 = new AbortController();
+    const p1 = request('/api/repo/tree', { signal: ac1.signal });
+    expect(capturedSignals[0]).toBe(ac1.signal);
+    ac1.abort();
+    const err1 = await p1.catch((e) => e);
+    expect(isAbortError(err1)).toBe(true);
+
+    // 2. signal + timeoutMs 组合：超时触发中文错误且 isAbortError 为 false
+    vi.useFakeTimers();
+    try {
+      const ac2 = new AbortController();
+      const p2 = request('/api/repo/tree', { signal: ac2.signal, timeoutMs: 120 });
+      const err2Promise = p2.catch((e) => e);
+      await vi.advanceTimersByTimeAsync(150);
+      const err2 = await err2Promise;
+      expect(err2).toBeInstanceOf(Error);
+      expect((err2 as Error).message).toBe('请求超时，请稍后重试');
+      expect(isAbortError(err2)).toBe(false);
+      expect(ac2.signal.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 3. runWithRequestSignal 作用域自动注入 signal 到未显式传参的只读 API
+    const ac3 = new AbortController();
+    const p3 = runWithRequestSignal(ac3.signal, () => repoApi.getRepoTree(false));
+    expect(capturedSignals[capturedSignals.length - 1]).toBe(ac3.signal);
+    ac3.abort();
+    const err3 = await p3.catch((e) => e);
+    expect(isAbortError(err3)).toBe(true);
+  });
+
+  it('Phase 2: chronicleApi 默认追加 omitMarkdown=1、支持按需拉取 markdown 且只读 API 透传 signal', async () => {
+    const mockFetch = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify({ ok: true, markdown: '# 历程' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+    const ac = new AbortController();
+
+    await chronicleApi.getProjectChronicle(false, 'requirement');
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/repo/chronicle?granularity=requirement&omitMarkdown=1',
+      expect.any(Object),
+    );
+
+    await chronicleApi.getProjectChronicle(true, 'branch', { includeMarkdown: true, signal: ac.signal });
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/repo/chronicle?granularity=branch&refresh=1',
+      expect.objectContaining({ signal: ac.signal }),
+    );
+
+    await chronicleApi.getProjectChronicleMarkdown('commit', ac.signal);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/repo/chronicle/markdown?granularity=commit',
+      expect.objectContaining({ signal: ac.signal }),
+    );
+
+    await repoApi.getBranchDiff('main', 'feat/a', 'src/App.tsx', ac.signal);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/repo/diff?base=main&target=feat%2Fa&file=src%2FApp.tsx',
+      expect.objectContaining({ signal: ac.signal }),
+    );
+
+    await repoApi.getCompareTargets('main', 'feat/a', ac.signal);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/repo/compare-targets?base=main&target=feat%2Fa',
+      expect.objectContaining({ signal: ac.signal }),
+    );
+
+    await traceApi.getChronicleTrace({ source: 'codex', sessionId: 's-1' }, ac.signal);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/repo/chronicle/trace?source=codex&sessionId=s-1',
+      expect.objectContaining({ signal: ac.signal }),
+    );
+
+    await analysisApi.analyzeBranches({ refs: ['feat/a'] }, ac.signal);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/branches/analyze',
+      expect.objectContaining({ method: 'POST', signal: ac.signal }),
+    );
+
+    await branchesApi.getDeletePlan('feat/old', ac.signal);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/branches/feat%2Fold/delete-plan',
+      expect.objectContaining({ signal: ac.signal }),
+    );
+
+    await branchesApi.getStaleBranches({ days: 14 }, ac.signal);
+    expect(mockFetch).toHaveBeenLastCalledWith(
+      '/api/branches/stale?days=14',
+      expect.objectContaining({ signal: ac.signal }),
+    );
   });
 });

@@ -1,8 +1,9 @@
+import { getCpuPool } from '../workers/cpuPool.js';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import type ts from 'typescript';
 import { loadOptionalTypeScript } from '../core/optionalTs.js';
-import { getBranchDiff, git } from './tree.js';
+import { getBranchChangedFiles, git, repoHash, resolveRefToSha } from './tree.js';
 import { summarizeFileChanges } from './fileClassifier.js';
 import { buildImportGraph, inferSampleParams, isImportSource, readRepoSources, traceAffectedEntries, vueBlocks, type RepoSources } from './importGraph.js';
 import type { CompareTarget, DiscoveredPageRoute, RepoOverrideConfig } from '../types.js';
@@ -67,7 +68,7 @@ function joinRoute(base: string, child: string) {
 }
 
 function parseRoutes(ts: typeof import('typescript'), file: string, source: string, resolve: ResolveImport): Page[] {
-    if (!/\b(?:pathname|path|Route|useRoutes)\b/.test(source)) return [];
+    if (!/(?:<\s*(?:[\w$]+\.)*(?:Route|HashRouter)\b|\b(?:createBrowserRouter|createHashRouter|createMemoryRouter|createRouter|useRoutes|pathname)\b|\bvue-router\b|['"]?\bpath\b['"]?\s*(?:\/\*[\s\S]*?\*\/\s*)*:|\b\w*routes\s*[:=]|\bexport\s+default\s*\[)/i.test(source)) return [];
     function unwrap(node: ts.Expression): ts.Expression {
         while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node)) {
             node = node.expression;
@@ -274,37 +275,43 @@ function discoverFilePages(sources: RepoSources, explicit: Page[], reverse: Map<
 
 const staticSkip = /(?:^|\/)(?:\.[^/]+|node_modules|assets|outputs?|docs|qa|exports|design-previews|deployments|tmp|tests?|dist|build|coverage)(?:\/|$)/;
 
-async function discoverStaticHtmlRoutes(repo: string, devCommand?: string, files?: Set<string>): Promise<Page[]> {
-    const directory = devCommand?.match(/--directory\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
-    const serveRoot = path.resolve(repo, directory?.slice(1).find(Boolean) || '.');
+function staticDirectory(devCommand?: string) {
+    const match = devCommand?.match(/--directory\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
+    return match ? match.slice(1).find(Boolean) ?? '' : undefined;
+}
+
+async function discoverStaticHtmlRoutes(repo: string, directory: string | undefined, files: Set<string>) {
+    const serveRoot = path.resolve(repo, directory || '.');
     const prefix = path.relative(repo, serveRoot).split(path.sep).join('/');
     const rooted = prefix ? prefix + '/' : '';
-    let htmlFiles = files && [...files].filter(f => f.startsWith(rooted) && /\.html$/i.test(f)).map(f => f.slice(rooted.length));
-    if (!htmlFiles || (directory && htmlFiles.length === 0)) {
+    let htmlFiles = [...files].filter(f => f.startsWith(rooted) && /\.html$/i.test(f)).map(f => f.slice(rooted.length));
+    const liveDirectory = directory !== undefined && htmlFiles.length === 0;
+    if (liveDirectory) {
         htmlFiles = [];
         async function walk(dir: string) {
             for (const entry of await fs.readdir(path.join(serveRoot, dir), { withFileTypes: true })) {
                 const rel = path.posix.join(dir, entry.name);
                 if (staticSkip.test(rel)) continue;
                 if (entry.isDirectory()) await walk(rel);
-                else if (entry.isFile() && /\.html$/i.test(rel)) htmlFiles!.push(rel);
+                else if (entry.isFile() && /\.html$/i.test(rel)) htmlFiles.push(rel);
             }
         }
         try { await walk(''); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     }
-    return htmlFiles.filter(f => !staticSkip.test(f)).map(rel => ({
+    const pages = htmlFiles.filter(f => !staticSkip.test(f)).map((rel): Page => ({
         route: '/' + rel.replace(/(^|\/)index\.html$/, '$1'), sourceFile: rooted + rel,
         componentName: path.posix.basename(rel), framework: 'static-html', noLogin: true
     }));
+    return { pages, liveDirectory };
 }
 
 async function compareFiles(repo: string, base: string, target: string) {
-    const { files } = await getBranchDiff(repo, base, target);
+    const files = await getBranchChangedFiles(repo, base, target);
     if (files.length || base === '__working__' || target === '__working__') return files;
     const parents = await git(repo, 'log', '-1', '--format=%P', target, '--');
     const firstParent = parents.split(' ')[0];
-    return firstParent ? (await getBranchDiff(repo, firstParent, target)).files : files;
+    return firstParent ? getBranchChangedFiles(repo, firstParent, target) : files;
 }
 
 // 匹配 React/Vue :id、Next/Nuxt [id]、[...slug] 和 [[...slug]]。
@@ -333,13 +340,43 @@ function expandRoute(route: string, configured: Record<string, string>, inferred
     return { resolvedRoute, isParameterized: true, paramNames, sampleParams: values };
 }
 
-export async function discoverCompareTargets(repo: string, baseRef: string, targetRef: string, devCommandOrConfig?: string | RepoOverrideConfig, compiler = loadOptionalTypeScript(repo)) {
-    const config = typeof devCommandOrConfig === 'string' ? { devCommand: devCommandOrConfig } : devCommandOrConfig ?? {};
-    const [sources, files] = await Promise.all([readRepoSources(repo, targetRef), compareFiles(repo, baseRef, targetRef)]);
-    const changeSummary = summarizeFileChanges(files);
-    // 静态多页站的独立 JS 与数据文件也可用于推荐页面。
-    const changes = files.filter(f => f.category !== 'test' && f.category !== 'backend'
-        && (isImportSource(f.path) || /\.(json|html|css|m?js|svg)$/i.test(f.path))).map(f => f.path);
+interface StaticRouteAnalysis {
+    pages: Page[];
+    graph: Pick<Awaited<ReturnType<typeof buildImportGraph>>, 'reverse'>;
+    allInferredParams: Record<string, string>;
+}
+
+const staticRouteCache = new Map<string, StaticRouteAnalysis>();
+
+async function analyzeRoutes(repo: string, targetRef: string, directory: string | undefined, compiler?: typeof ts | null): Promise<StaticRouteAnalysis> {
+    const targetKey = await resolveRefToSha(repo, targetRef).catch(() => null);
+    const staticDirKey = directory === undefined ? '' : path.resolve(repo, directory);
+    const compilerMode = compiler === undefined ? 'auto' : compiler === null ? 'no-ts' : 'ts';
+    const key = targetKey ? `${repoHash(repo)}\0${targetKey}\0${compilerMode}\0${staticDirKey}` : null;
+    if (key) {
+        const hit = staticRouteCache.get(key);
+        if (hit) {
+            staticRouteCache.delete(key);
+            staticRouteCache.set(key, hit);
+            return hit;
+        }
+    }
+    const ref = targetRef === '__working__' ? targetRef : targetKey ?? targetRef;
+    const { pages, reverseEntries, allInferredParams, liveDirectory } = compiler
+        ? await analyzeStaticRoutes(repo, ref, directory, compiler)
+        : await getCpuPool().run({ kind: 'analyzeRoutes', repo, ref, directory, useTypeScript: compiler === undefined },
+            () => analyzeStaticRoutes(repo, ref, directory, compiler));
+    const result = { pages, graph: { reverse: new Map(reverseEntries.map(([file, importers]) => [file, new Set(importers)])) }, allInferredParams };
+    // --directory 可回退到 Git 管辖范围外的实时文件，提交标识无法覆盖这些变化。
+    if (key && !liveDirectory) {
+        staticRouteCache.set(key, result);
+        if (staticRouteCache.size > 16) staticRouteCache.delete(staticRouteCache.keys().next().value!);
+    }
+    return result;
+}
+
+export async function analyzeStaticRoutes(repo: string, ref: string, directory?: string, compiler = loadOptionalTypeScript(repo)) {
+    const sources = await readRepoSources(repo, ref);
     const graph = await buildImportGraph(repo, sources, compiler);
     const explicit: Page[] = [];
     if (compiler) {
@@ -350,19 +387,32 @@ export async function discoverCompareTargets(repo: string, baseRef: string, targ
         }
     }
     const filePages = discoverFilePages(sources, explicit, graph.reverse, compiler);
-    const staticPages = await discoverStaticHtmlRoutes(repo, config.devCommand, sources.files);
+    const { pages: staticPages, liveDirectory } = await discoverStaticHtmlRoutes(repo, directory, sources.files);
     const pages = new Map<string, Page>();
     for (const page of [...explicit, ...filePages, ...staticPages]) {
         const key = appRoot(page.declarationFile ?? page.sourceFile) + '\0' + page.route;
         if (!pages.has(key)) pages.set(key, page);
     }
+    const uniquePages = [...pages.values()];
+    const allInferredParams = await inferSampleParams(repo, uniquePages.flatMap(page => namesOf(page.route)), sources);
+    const reverseEntries = [...graph.reverse].map(([file, importers]): [string, string[]] => [file, [...importers]]);
+    return { pages: uniquePages, reverseEntries, allInferredParams, liveDirectory };
+}
+
+export async function discoverCompareTargets(repo: string, baseRef: string, targetRef: string, devCommandOrConfig?: string | RepoOverrideConfig, compiler?: typeof ts | null) {
+    const config = typeof devCommandOrConfig === 'string' ? { devCommand: devCommandOrConfig } : devCommandOrConfig ?? {};
+    const [{ pages, graph, allInferredParams }, files] = await Promise.all([
+        analyzeRoutes(repo, targetRef, staticDirectory(config.devCommand), compiler), compareFiles(repo, baseRef, targetRef)
+    ]);
+    const changeSummary = summarizeFileChanges(files);
+    // 静态多页站的独立 JS 与数据文件也可用于推荐页面。
+    const changes = files.filter(f => f.category !== 'test' && f.category !== 'backend'
+        && (isImportSource(f.path) || /\.(json|html|css|m?js|svg)$/i.test(f.path))).map(f => f.path);
     const configured = config.routeParams ?? {};
-    const inferred = await inferSampleParams(repo, [...pages.values()].flatMap(p => Object.hasOwn(configured, p.route) ? [] :
-        namesOf(p.route).filter(name => !Object.hasOwn(configured, name))), sources);
     const impacts = traceAffectedEntries(graph, changes);
     const branchTokens = new Set(tokenize(targetRef));
     const fileTokens = changes.map(file => ({ file, tokens: new Set(tokenize(file)) }));
-    const allRoutes: DiscoveredPageRoute[] = [...pages.values()].map(({ declarationFile, hashRouter, ...page }) => {
+    const allRoutes: DiscoveredPageRoute[] = pages.map(({ declarationFile, hashRouter, ...page }) => {
         const { route, sourceFile, componentName = '' } = page;
         const tokens = tokenize(`${route} ${componentName} ${page.framework === 'static-html' ? '' : sourceFile}`);
         const unique = [...new Set(tokens)];
@@ -376,7 +426,7 @@ export async function discoverCompareTargets(repo: string, baseRef: string, targ
         let score = Math.min(36, overlap * 12) + Math.min(24, unique.filter(t => branchTokens.has(t)).length * 8);
         if (impact) score += impact.depth === 0 ? 1000 : 840 - impact.depth * 60;
         if (neighbors.length) score += Math.min(60, neighbors.length * 6);
-        const expanded = expandRoute(route, configured, inferred);
+        const expanded = expandRoute(route, configured, allInferredParams);
         if (hashRouter && !expanded.resolvedRoute.startsWith('/#')) expanded.resolvedRoute = '/#' + expanded.resolvedRoute;
         if (score && page.noLogin && !expanded.isParameterized) score += /\/design-review\//.test(route) ? 30 : 6;
         const reason = impact ? (impact.depth ? `经 ${impact.depth} 层依赖关联改动` : '页面源文件直接改动')

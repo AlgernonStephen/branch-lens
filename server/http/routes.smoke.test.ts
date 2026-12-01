@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
+import { deferred } from '../test/deferred.js';
 import { git } from '../git/tree.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, DoctorResponse, ProjectChronicle, RepoTreeResponse, StoredAgentChronicle } from '../types.js';
@@ -14,6 +15,7 @@ import type { BusEvent } from '../events/bus.js';
 import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
+    { method: 'ALL', path: '/*' },
     { method: 'ALL', path: '/api/*' },
     { method: 'GET', path: '/api/health' },
     { method: 'POST', path: '/api/dsh/register-origin' },
@@ -27,6 +29,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/repo/chronicle/traces' },
     { method: 'GET', path: '/api/repo/chronicle/trace' },
     { method: 'GET', path: '/api/repo/chronicle' },
+    { method: 'GET', path: '/api/repo/chronicle/markdown' },
     { method: 'POST', path: '/api/repo/chronicle' },
     { method: 'DELETE', path: '/api/repo/chronicle' },
     { method: 'GET', path: '/api/repo/branch-reports' },
@@ -35,7 +38,11 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'GET', path: '/api/repo/diff' },
     { method: 'GET', path: '/api/repo/compare-targets' },
     { method: 'POST', path: '/api/repo/diff-explain' },
+    { method: 'POST', path: '/api/repo/diff-explain/stream' },
     { method: 'POST', path: '/api/repo/spotlight-explain' },
+    { method: 'POST', path: '/api/repo/spotlight-explain/stream' },
+    { method: 'POST', path: '/api/ai/preload' },
+    { method: 'POST', path: '/api/ai/preload/status' },
     { method: 'POST', path: '/api/repo/sanitize-picked-elements' },
     { method: 'GET', path: '/api/repo/session' },
     { method: 'POST', path: '/api/repo/session' },
@@ -99,6 +106,8 @@ test('回环 API 写操作拒绝跨站和非 JSON 请求，兼容同源、白名
     const body = JSON.stringify({ repoPath: repo });
     for (const [method, path] of [
         ['POST', select], ['POST', '/api/repo/dsh-context'], ['POST', '/api/repo/branch-reports'], ['POST', '/api/branches/delete'],
+        ['POST', '/api/repo/diff-explain/stream'], ['POST', '/api/repo/spotlight-explain/stream'],
+        ['POST', '/api/ai/preload'], ['POST', '/api/ai/preload/status'],
         ['POST', '/api/tasks'], ['PUT', '/api/config'], ['PATCH', '/api/tasks'], ['DELETE', '/api/repo/chronicle']
     ]) {
         const res = await app.request(path, {
@@ -958,4 +967,188 @@ test('静态资源兜底路由：支持 SPA 入口、静态资源 Content-Type�
         const apiMissing = await app.request('/api/unknown-after-dist');
         assert.equal(apiMissing.status, 404);
     }
+});
+
+test('REQ-042 配置读写、预加载跳过和取消、严格校验及只读状态', async t => {
+    const { repo } = await reportFixture(t);
+    testEnv(t, 'OPENAI_API_KEY', undefined);
+    const { app, store } = createApp({ serverPort: 4950 });
+    const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('当前操作不应访问供应商'));
+    const write = (path: string, body: unknown, method = 'POST') =>
+        app.request(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const update = (ai: unknown) => write('/api/config', { ai }, 'PUT');
+    const config = async () => (await (await app.request('/api/config')).json() as AppConfigResponse).ai;
+    const { ai } = await store.read();
+    assert.equal(ai.autoPreloadAi, true);
+    assert.equal((await config()).autoPreloadAi, true);
+    const invalid = await update({ autoPreloadAi: 'false' });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(await invalid.json(), { error: '后台静默预加载开关必须为布尔值' });
+    assert.equal((await update({ provider: 'openai', autoPreloadAi: false })).status, 200);
+    assert.equal((await config()).autoPreloadAi, false);
+    assert.equal((await store.read()).ai.autoPreloadAi, false);
+
+    const refs = { baseRef: 'main', targetRef: 'main' };
+    const spot = { spotId: 1, kind: 'style', label: '按钮' };
+    const preload = (body: unknown) => write('/api/ai/preload', body);
+    for (const body of [{ kind: 'diff-explain', ...refs }, { kind: 'spotlight-batch', ...refs, spots: [spot] }]) {
+        assert.deepEqual(await (await preload(body)).json(), { ok: true, status: 'skipped', reason: 'disabled' });
+    }
+
+    await store.select(repo);
+    assert.equal((await update({ autoPreloadAi: true })).status, 200);
+    assert.equal((await config()).autoPreloadAi, true);
+    for (const body of [{ kind: 'diff-explain', ...refs }, { kind: 'spotlight-batch', ...refs, spots: [spot] }]) {
+        assert.deepEqual(await (await preload(body)).json(), { ok: true, status: 'skipped', reason: 'ai-not-configured' });
+    }
+    assert.deepEqual(await (await preload({ kind: 'cancel', scopeKey: 'fixture' })).json(), { ok: true, status: 'cancelled', cancelled: 0 });
+    for (const body of [
+        { kind: 'diff-explain', ...refs, forceRefresh: true }, { kind: 'cancel', scopeKey: '' },
+        { kind: 'spotlight-batch', ...refs, spots: [spot, spot] }, { kind: 'spotlight-batch', ...refs, spots: [{ ...spot, sideClicked: 'a' }] },
+        { kind: 'diff-explain', baseRef: 'main' }, { kind: 'diff-explain', ...refs, baseRef: '-x' }
+    ]) assert.equal((await preload(body)).status, 400);
+
+    const status = await write('/api/ai/preload/status', { ...refs, spots: [spot] });
+    assert.equal(status.status, 200);
+    assert.deepEqual(await status.json(), {
+        diffExplain: 'idle', spotlight: { total: 1, cached: 0, inFlight: false },
+        aiConfigured: false, spotlightAiConfigured: false, autoPreloadAi: true
+    });
+    assert.equal((await write('/api/ai/preload/status', { ...refs, extra: true })).status, 400);
+    assert.equal(fetch.mock.callCount(), 0);
+});
+
+function openAiSse(value: unknown) {
+    const data = JSON.stringify({ choices: [{ delta: { content: JSON.stringify(value) } }] });
+    return new Response('data: ' + data + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+}
+
+async function readAiSse(response: Response) {
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /^text\/event-stream\b/);
+    return (await response.text()).trim().split('\n\n').map(frame => {
+        const [event, data] = frame.split('\n');
+        assert.match(event, /^event: (status|delta|done|error)$/);
+        assert.match(data, /^data: /);
+        return { event: event.slice(7), data: JSON.parse(data.slice(6)) };
+    });
+}
+
+test('REQ-042 预加载立即返回并共用差异 SSE，批量红框写给单点 SSE', { timeout: 10000 }, async t => {
+    const f = await reportFixture(t);
+    await f.run('switch', '-qc', 'target');
+    await f.write('src/index.ts', 'export const count = 2;\n');
+    await f.commit('更新计数');
+    const { app, store } = createApp({ serverPort: 4950 });
+    await store.select(f.repo);
+    await store.update({ ai: { provider: 'openai', apiKey: 'fixture-key', explainSourceMode: 'builtin' } });
+    const diffPath = '/api/repo/diff-explain/stream', spotPath = '/api/repo/spotlight-explain/stream';
+    const post = (path: string, body: unknown, signal?: AbortSignal) =>
+        app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+    const refs = { baseRef: 'main', targetRef: 'target' };
+    const spot = { spotId: 2, kind: 'changed', label: '计数' };
+    const preloadDiff = { kind: 'diff-explain', ...refs, scopeKey: 'diff-fixture' };
+    const preloadSpot = { kind: 'spotlight-batch', ...refs, spots: [spot], scopeKey: 'spot-fixture' };
+    const status = async () => (await post('/api/ai/preload/status', { ...refs, spots: [spot] })).json();
+    const explanation = { overview: '更新计数。', contractChanges: [], risks: [], files: [] };
+    const spotAnswer = { title: '计数显示', summary: '更新页面上的计数。', beforeSummary: '原版显示 1。',
+        afterSummary: '新版显示 2。', differences: ['计数增加。'], impact: '用户看到新的数值。' };
+    const started = deferred(), sendDiff = deferred<Response>();
+    const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        assert.equal(body.stream, true);
+        if (body.messages[0].content.includes('逐一解释')) return openAiSse({ items: [{ spotId: spot.spotId, ...spotAnswer }] });
+        if (body.messages[0].content.includes('这一处红框')) return openAiSse(spotAnswer);
+        started.resolve();
+        return sendDiff.promise;
+    });
+
+    assert.deepEqual(await (await post('/api/ai/preload', preloadDiff)).json(), { ok: true, status: 'started', scopeKey: 'diff-fixture' });
+    await started.promise;
+    assert.deepEqual(await (await post('/api/ai/preload', preloadDiff)).json(), { ok: true, status: 'in-flight', scopeKey: 'diff-fixture' });
+    assert.equal((await status()).diffExplain, 'in-flight');
+    const draft = await (await post('/api/pr-draft', refs)).json() as PrDraftResult;
+    assert.deepEqual([draft.aiExplainStatus, draft.aiPending], ['in-flight', true]);
+    assert.match(draft.markdown, /src\/index\.ts/);
+
+    const response = await post(diffPath, refs);
+    assert.match(response.headers.get('content-type') ?? '', /^text\/event-stream\b/);
+    const reader = response.body!.getReader();
+    const first = await reader.read();
+    assert.match(new TextDecoder().decode(first.value), /^event: status\ndata: {"message":/);
+    reader.releaseLock();
+    sendDiff.resolve(openAiSse(explanation));
+    // 首帧已读，为剩余事件创建新的流供 Response 消费。
+    const remaining = response.body!.pipeThrough(new TransformStream());
+    const events = await readAiSse(new Response(remaining, { status: response.status, headers: response.headers }));
+    assert.deepEqual(events.map(frame => frame.event), ['status', 'delta', 'done']);
+    assert.deepEqual(events[1].data, { text: JSON.stringify(explanation) });
+    assert.equal(events[2].data.cached, false);
+    assert.equal(events[2].data.result.overview, explanation.overview);
+    const cachedDiff = await readAiSse(await post(diffPath, refs));
+    assert.deepEqual(cachedDiff.map(({ event, data }) => [event, data.cached]), [['done', true]]);
+    assert.equal(fetch.mock.callCount(), 1);
+
+    const spotRequest = { ...refs, ...spot, sideClicked: 'b' };
+    assert.deepEqual(await (await post('/api/ai/preload', preloadSpot)).json(), {
+        ok: true, status: 'started', scopeKey: 'spot-fixture', totalCount: 1, cachedCount: 0
+    });
+    const batchSpot = await readAiSse(await post(spotPath, spotRequest));
+    assert.equal(batchSpot.at(-1)?.data.result.summary, spotAnswer.summary);
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.deepEqual(await (await post('/api/ai/preload', preloadSpot)).json(), {
+        ok: true, status: 'cached', totalCount: 1, cachedCount: 1
+    });
+    const cachedSpot = await readAiSse(await post(spotPath, spotRequest));
+    assert.deepEqual(cachedSpot.map(({ event, data }) => [event, data.cached]), [['done', true]]);
+    const refreshed = await readAiSse(await post(spotPath, { ...spotRequest, refresh: true }));
+    assert.deepEqual(refreshed.map(frame => frame.event), ['status', 'status', 'delta', 'done']);
+    assert.deepEqual(refreshed[2].data, { text: JSON.stringify(spotAnswer) });
+    assert.deepEqual(await status(), {
+        diffExplain: 'cached', spotlight: { total: 1, cached: 1, inFlight: false },
+        aiConfigured: true, spotlightAiConfigured: true, autoPreloadAi: true
+    });
+    assert.equal(fetch.mock.callCount(), 3);
+    assert.equal((await post(diffPath, { ...refs, forceRefresh: 'true' })).status, 400);
+    assert.equal((await post(spotPath, { ...spotRequest, extra: true })).status, 400);
+    assert.deepEqual((await readAiSse(await post(diffPath, { ...refs, targetRef: 'unknown' }))).map(frame => frame.event), ['error']);
+});
+
+test('REQ-042 断开 SSE 订阅停止纯前台请求，取消端点按作用域终止预加载', { timeout: 10000 }, async t => {
+    const f = await reportFixture(t);
+    await f.write('src/index.ts', 'export const count = 2;\n');
+    const { app, store } = createApp({ serverPort: 4950 });
+    await store.select(f.repo);
+    await store.update({ ai: { provider: 'openai', apiKey: 'fixture-key', explainSourceMode: 'builtin' } });
+    const aborts = [deferred(), deferred()], starts = [deferred(), deferred()];
+    let call = 0;
+    const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+        const index = call++;
+        const stopped = aborts[index];
+        const signal = init.signal!;
+        const done = new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => {
+            stopped.resolve();
+            reject(signal.reason);
+        }, { once: true }));
+        starts[index].resolve();
+        return done;
+    });
+    const post = (path: string, body: unknown) =>
+        app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const refs = { baseRef: 'main', targetRef: '__working__' };
+    const response = await post('/api/repo/diff-explain/stream', refs);
+    await starts[0].promise;
+    await response.body!.cancel();
+    await aborts[0].promise;
+
+    const preload = (body: unknown) => post('/api/ai/preload', body);
+    const batch = { kind: 'spotlight-batch', ...refs, spots: [{ spotId: 1, kind: 'style', label: '颜色' }], scopeKey: 'fixture' };
+    assert.equal((await (await preload(batch)).json()).status, 'started');
+    await starts[1].promise;
+    assert.equal((await (await preload({ kind: 'cancel', scopeKey: 'other' })).json()).cancelled, 0);
+    assert.deepEqual(await (await preload({ kind: 'cancel', scopeKey: 'fixture' })).json(), { ok: true, status: 'cancelled', cancelled: 1 });
+    await aborts[1].promise;
+    const peek = await (await post('/api/ai/preload/status', { ...refs, spots: batch.spots })).json();
+    assert.deepEqual([peek.diffExplain, peek.spotlight], ['idle', { total: 1, cached: 0, inFlight: false }]);
+    assert.equal(fetch.mock.callCount(), 2);
 });

@@ -70,12 +70,20 @@ test('默认路由和三种视口逐格透传引用、刷新标记及仓库会�
     ]);
 });
 
-test('按首次出现的路由去重，12 格依次完成，支持自定义视口和尺寸边界', async t => {
+test('12 格最多同时采集三格，完成顺序不影响结果顺序', async t => {
     const f = fixture(t);
-    const progressCountsAtCompletion: number[] = [];
+    const completed: number[] = [];
+    let active = 0, peak = 0;
+    let releaseFirst!: () => void;
+    const first = new Promise<void>(resolve => { releaseFirst = resolve; });
     f.annotate.mock.mockImplementation(async (...args) => {
+        const call = f.annotate.mock.callCount();
+        peak = Math.max(peak, ++active);
+        if (call === 0) await first;
         const annotation = await annotateFixture(...args);
-        progressCountsAtCompletion.push(f.messages.length);
+        completed.push(call);
+        active--;
+        if (call === 2) releaseFirst();
         return annotation;
     });
     const routes = ['/search?q=中文', '/orders', '/'];
@@ -91,7 +99,9 @@ test('按首次出现的路由去重，12 格依次完成，支持自定义视�
         routes.flatMap(route => viewports.map(viewport => [route, viewport.id, 'ok'])));
     assert.deepEqual(f.annotate.mock.calls.map(call => call.arguments[3]), routes.flatMap(route =>
         viewports.map(({ width, height }) => ({ ...refs, route, width, height, forceRefresh: false }))));
-    assert.deepEqual(progressCountsAtCompletion, Array.from({ length: 12 }, (_, i) => i + 1));
+    assert.equal(peak, 3);
+    assert.equal(completed.length, 12);
+    assert.ok(completed.indexOf(2) < completed.indexOf(0));
 });
 
 test('任一入参无效都在首次抓图前抛出 HTTP 400', async t => {

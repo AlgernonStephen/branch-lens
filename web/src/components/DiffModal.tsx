@@ -1,5 +1,26 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDiffStore } from '../stores';
+
+const DIFF_MODAL_VIRTUALIZE_THRESHOLD = 120;
+const DIFF_MODAL_ROW_HEIGHT = 20;
+const DIFF_MODAL_DEFAULT_VIEWPORT = 600;
+const DIFF_MODAL_OVERSCAN = 20;
+
+function computeModalRange(
+  totalLines: number,
+  scrollTop: number,
+  viewportHeight: number,
+): { start: number; end: number } {
+  if (totalLines <= 0) return { start: 0, end: 0 };
+  const safeTop = Math.max(0, scrollTop);
+  const safeHeight = viewportHeight > 0 ? viewportHeight : DIFF_MODAL_DEFAULT_VIEWPORT;
+  const firstVisible = Math.floor(safeTop / DIFF_MODAL_ROW_HEIGHT);
+  const visibleCount = Math.ceil(safeHeight / DIFF_MODAL_ROW_HEIGHT);
+  return {
+    start: Math.max(0, firstVisible - DIFF_MODAL_OVERSCAN),
+    end: Math.min(totalLines, firstVisible + visibleCount + DIFF_MODAL_OVERSCAN),
+  };
+}
 
 export const DiffModal: React.FC = () => {
   const open = useDiffStore((s) => s.diffOpen);
@@ -8,6 +29,30 @@ export const DiffModal: React.FC = () => {
   const error = useDiffStore((s) => s.diffError);
   const onSelectFile = useDiffStore((s) => s.selectFile);
   const onClose = useDiffStore((s) => s.closeDiff);
+
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [viewportHeight, setViewportHeight] = useState(DIFF_MODAL_DEFAULT_VIEWPORT);
+
+  const lines = useMemo(() => (diff?.patch ? diff.patch.split('\n') : []), [diff?.patch]);
+  const isVirtualized = lines.length > DIFF_MODAL_VIRTUALIZE_THRESHOLD;
+  const windowKey = `${diff?.selectedFile ?? ''}::${lines.length}::${viewportHeight}`;
+  const [rangeState, setRangeState] = useState<{ key: string; start: number; end: number }>({
+    key: '',
+    start: 0,
+    end: 0,
+  });
+
+  const activeRange = useMemo(() => {
+    if (!isVirtualized) return { start: 0, end: lines.length };
+    if (rangeState.key === windowKey) {
+      return {
+        start: Math.min(rangeState.start, lines.length),
+        end: Math.min(rangeState.end, lines.length),
+      };
+    }
+    return computeModalRange(lines.length, 0, viewportHeight);
+  }, [isVirtualized, rangeState, windowKey, lines.length, viewportHeight]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -17,9 +62,48 @@ export const DiffModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  useEffect(() => {
+    if (!open) return;
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [open, diff?.selectedFile, diff?.patch]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const next = el.clientHeight > 0 ? el.clientHeight : DIFF_MODAL_DEFAULT_VIEWPORT;
+      setViewportHeight((prev) => (Math.abs(prev - next) >= 4 ? next : prev));
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open]);
+
+  const handleScroll = useCallback(() => {
+    if (!isVirtualized) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const vpHeight = el.clientHeight > 0 ? el.clientHeight : DIFF_MODAL_DEFAULT_VIEWPORT;
+    const next = computeModalRange(lines.length, el.scrollTop, vpHeight);
+    setRangeState((prev) =>
+      prev.key === windowKey && prev.start === next.start && prev.end === next.end
+        ? prev
+        : { key: windowKey, start: next.start, end: next.end },
+    );
+  }, [isVirtualized, lines.length, windowKey]);
+
   if (!open) return null;
 
-  const lines = (diff?.patch || '').split('\n');
+  const topSpacerHeight = isVirtualized ? activeRange.start * DIFF_MODAL_ROW_HEIGHT : 0;
+  const bottomSpacerHeight = isVirtualized
+    ? (lines.length - activeRange.end) * DIFF_MODAL_ROW_HEIGHT
+    : 0;
+  const visibleLines = isVirtualized ? lines.slice(activeRange.start, activeRange.end) : lines;
 
   return (
     <div
@@ -85,7 +169,12 @@ export const DiffModal: React.FC = () => {
             </div>
           )}
 
-          <div className="flex-1 min-w-0 overflow-auto p-4 mono text-[11.5px] leading-5">
+          <div
+            ref={scrollContainerRef}
+            data-testid="diff-modal-scroll-container"
+            onScroll={isVirtualized ? handleScroll : undefined}
+            className="flex-1 min-w-0 overflow-auto p-4 mono text-[11.5px] leading-5"
+          >
             {loading ? (
               <div className="py-12 text-center" style={{ color: 'var(--muted)' }}>
                 正在加载 Diff…
@@ -97,8 +186,16 @@ export const DiffModal: React.FC = () => {
                 无文本差异
               </div>
             ) : (
-              <div>
-                {lines.map((line, idx) => {
+              <div data-virtualized={isVirtualized ? 'true' : 'false'}>
+                {topSpacerHeight > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-virtual-spacer="top"
+                    style={{ height: topSpacerHeight }}
+                  />
+                )}
+                {visibleLines.map((line, offsetIdx) => {
+                  const idx = isVirtualized ? activeRange.start + offsetIdx : offsetIdx;
                   const style: React.CSSProperties = { color: 'var(--ink)' };
                   if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff --git')) {
                     style.color = 'var(--muted)';
@@ -118,6 +215,13 @@ export const DiffModal: React.FC = () => {
                     </div>
                   );
                 })}
+                {bottomSpacerHeight > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-virtual-spacer="bottom"
+                    style={{ height: bottomSpacerHeight }}
+                  />
+                )}
               </div>
             )}
           </div>

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import type { AppContext } from '../../context.js';
-import { cleanRepoWorktreesUnlocked } from '../../git/worktree.js';
+import { cleanRepoWorktreesUnlocked, sweepRepoTrash } from '../../git/worktree.js';
 import { withRepoLock } from '../../core/repoLock.js';
 import { parseOptionalBoolean, readJsonObjectBody } from '../body.js';
 import { HttpError } from '../errors.js';
@@ -12,8 +12,9 @@ export function register(app: Hono, ctx: AppContext): void {
         if (typeof ref !== 'string' || !ref.trim()) throw new HttpError(400, '请输入分支');
         if (sha !== undefined && typeof sha !== 'string') throw new HttpError(400, '提交标识必须为字符串');
         if (label !== undefined && typeof label !== 'string') throw new HttpError(400, '预览名称必须为字符串');
-        return c.json(await ctx.pool.start(await ctx.repo(), ref, {
-            sha, label, waitReady: parseOptionalBoolean(waitReady, 'waitReady'), config: (await ctx.store.public()).repoConfig
+        const r = await ctx.repo();
+        return c.json(await ctx.pool.start(r, ref, {
+            sha, label, waitReady: parseOptionalBoolean(waitReady, 'waitReady'), config: await ctx.store.getRepoConfig(r)
         }));
     });
     app.post('/api/instances/stop', async (c) => {
@@ -25,10 +26,18 @@ export function register(app: Hono, ctx: AppContext): void {
     });
     app.post('/api/worktrees/clean', async (c) => {
         const r = await ctx.repo();
-        const cleaned = await withRepoLock(r, async () => {
-            await ctx.pool.stopAllUnlocked();
-            return cleanRepoWorktreesUnlocked(r);
-        });
-        return c.json({ cleaned });
+        const cancelled = ctx.pool.cancelPrewarm(r);
+        try {
+            const cleaned = await withRepoLock(r, async () => {
+                await cancelled;
+                await ctx.pool.stopAllUnlocked();
+                const count = await cleanRepoWorktreesUnlocked(r);
+                ctx.pool.resetWorktreeSlots(r);
+                return count;
+            });
+            return c.json({ cleaned });
+        } finally {
+            void sweepRepoTrash(r);
+        }
     });
 }

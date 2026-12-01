@@ -3,11 +3,31 @@ import { readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promise
 import path from 'node:path';
 import { test } from 'node:test';
 import { repoHash, resolveRefToSha } from '../git/tree.js';
-import { reportFixture } from '../test/reportFixture.js';
+import { reportFixture, testEnv } from '../test/reportFixture.js';
 import {
     deleteBranchReport, getStoredBranchReport, listResolvedBranchReports, listStoredBranchReports, parseBranchReportMarkdown,
     resolveBranchReport, saveBranchReport
 } from './branchReportStore.js';
+
+test('不可变提交的仓库说明复用 ls-tree 结果，工作区和新提交独立读取', async t => {
+    const f = await reportFixture(t);
+    const name = '.branch-lens/branch-report.md';
+    await f.write(name, '# 初始说明\n');
+    const sha = await f.commit('添加说明');
+    const trace = path.join(f.dir, 'git-trace.jsonl');
+    testEnv(t, 'GIT_TRACE2_EVENT', trace);
+    assert.equal((await resolveBranchReport(f.repo, 'main', sha))?.headline, '初始说明');
+    assert.equal((await resolveBranchReport(f.repo, 'main', sha))?.headline, '初始说明');
+    assert.equal((await readFile(trace, 'utf8')).match(/"event":"start"[^\n]*"ls-tree"/g)?.length, 1);
+    await f.write(name, '# 当前工作区\n');
+    assert.equal((await resolveBranchReport(f.repo, '__working__'))?.headline, '当前工作区');
+    await f.write(name, '# 更新说明\n');
+    assert.equal((await resolveBranchReport(f.repo, '__working__'))?.headline, '更新说明');
+    const next = await f.commit('更新说明');
+    assert.equal((await resolveBranchReport(f.repo, 'main', next))?.headline, '更新说明');
+    assert.equal((await resolveBranchReport(f.repo, 'main', sha))?.headline, '初始说明');
+    assert.equal((await readFile(trace, 'utf8')).match(/"event":"start"[^\n]*"ls-tree"/g)?.length, 2);
+});
 
 test('Frontmatter 标量、两种列表和中英文章节，保留包括行尾在内的原文', () => {
     const markdown = [

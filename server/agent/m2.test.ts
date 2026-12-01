@@ -1,11 +1,21 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import zlib from 'node:zlib';
 import { mkdtemp, mkdir, writeFile, readFile, chmod, access, rm, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
+import { chromium, type Browser } from 'playwright-core';
+import { annotate } from '../ai/annotate.js';
+import { closeBrowser } from '../ai/capture.js';
+import { ConfigStore } from '../store/configStore.js';
+import { reportFixture, testEnv } from '../test/reportFixture.js';
+import type { InstancePool } from '../runner/pool.js';
+import { conversationFile, conversationLines } from './conversationFiles.js';
 import { resolveBranchReport } from '../store/branchReportStore.js';
 import { readCodexTraffic } from '../../test/fixtures/codexTraffic.js';
 import { createApp } from '../app.js';
@@ -13,7 +23,7 @@ import { repoHash } from '../git/tree.js';
 import { TaskStore } from './taskStore.js';
 import { assertValidTaskTransition, InvalidTaskTransitionError } from './stateMachine.js';
 import { removeTaskWorktree } from './taskWorkspace.js';
-import { PIXELMATCH_DIFF_COLOR, evaluateVerificationFromDiffPng } from './verify.js';
+import { PIXELMATCH_DIFF_COLOR, evaluateVerificationFromDiffPng, verifyTask } from './verify.js';
 import type { TaskRunner } from './taskRunner.js';
 import {
     normalizeVerification,
@@ -151,6 +161,95 @@ function makeSampleRegion(id: number, x: number, y: number, w: number, h: number
         domHints: []
     };
 }
+
+test('本地批注生成中文摘要，视觉验收从内存比较主路由和三个关联路由', async t => {
+    const f = await reportFixture(t);
+    await f.run('switch', '-qc', 'feature');
+    await f.write('src/page.tsx', 'export const Page = () => <h1>新版</h1>;');
+    await f.commit('新版页面');
+    testEnv(t, 'BRANCH_LENS_CHROME_PATH', process.execPath);
+    const store = new ConfigStore();
+    await store.select(f.repo);
+    await store.update({ ai: { provider: 'openai', apiKey: 'test-key', model: 'test-model' } });
+    const network = t.mock.method(globalThis, 'fetch', async () => { throw new Error('不应发起 AI 请求'); });
+    const before = new PNG({ width: 128, height: 112 });
+    before.data.fill(255);
+    const after = PNG.sync.read(PNG.sync.write(before));
+    for (let y = 20; y < 36; y++) {
+        for (let x = 24; x < 40; x++) after.data.fill(0, (y * 128 + x) * 4, (y * 128 + x) * 4 + 3);
+    }
+    const images = [PNG.sync.write(before), PNG.sync.write(after)];
+    await closeBrowser();
+    t.after(closeBrowser);
+    t.mock.method(chromium, 'launch', async () => ({
+        isConnected: () => true, once() {}, async close() {},
+        async newContext() {
+            let target = false;
+            return {
+                async close() {}, async newPage() {
+                    return {
+                        async goto(url: string) { target = new URL(url).port === '14962'; },
+                        async waitForLoadState() {}, async waitForTimeout() {}, async evaluate() { return []; },
+                        async screenshot() { return images[Number(target)]; }
+                    };
+                }
+            };
+        }
+    }) as unknown as Browser);
+    const pool = { async start(_repo: string, ref: string) {
+        return { status: 'ready', previewUrl: ref === 'main' ? 'http://127.0.0.1:14961' : 'http://127.0.0.1:14962' };
+    } } as unknown as InstancePool;
+    const result = await annotate(f.repo, pool, store, { baseRef: 'main', targetRef: 'feature', skipAi: true }, () => {});
+    assert.equal(result.aiPowered, false);
+    assert.equal(result.aiFallbackReason, undefined);
+    assert.match(result.summary, /^共 1 处变化：/);
+    assert.equal(result.regions[0].category, '样式调整');
+    assert.deepEqual(result.regions[0].relatedFiles, ['src/page.tsx']);
+    assert.deepEqual(result.highlights, [result.regions[0].title]);
+    const persisted = JSON.parse(await readFile(path.join(f.home, 'cache', repoHash(f.repo), result.cacheKey, 'result.json'), 'utf8'));
+    assert.equal(Object.hasOwn(persisted, 'aiFallbackReason'), false);
+
+    const diffReads = t.mock.method(fs, 'readFile');
+    const task = { sourceRef: 'main', taskBranch: 'feature', context: {
+        route: '/', viewport: { width: 128, height: 112 }, regions: [makeSampleRegion(1, 24, 20, 16, 16)]
+    } } as AgentTask;
+    const routes: string[] = [];
+    const verified = await verifyTask(f.repo, task, {
+        pool, store,
+        annotateFn: (...args) => {
+            assert.equal(args[3].skipAi, true);
+            assert.equal(typeof args[3].onDiffComputed, 'function');
+            routes.push(args[3].route!);
+            return annotate(...args);
+        },
+        discoverRoutesFn: async () => ({ recommendedRoute: '/', targets: ['/a', '/b', '/c', '/d'].map(route => ({
+            route, label: route, reason: '受影响页面', noLogin: true, changedFiles: [], score: 2
+        })) })
+    });
+    assert.deepEqual(routes, ['/', '/a', '/b', '/c']);
+    assert.deepEqual(verified.hitRegions, [1]);
+    assert.equal(verified.otherRouteEffects?.length, 3);
+    assert.ok(!diffReads.mock.calls.some(call => String(call.arguments[0]).endsWith('diff.png')));
+    assert.equal(network.mock.callCount(), 0);
+});
+
+test('压缩对话以异步 Zstd 解压并正确读取跨帧 UTF-8 行', { skip: typeof zlib.zstdCompressSync !== 'function' }, async t => {
+    const f = await reportFixture(t);
+    const file = path.join(f.dir, 'session.jsonl.zst');
+    const text = Buffer.from('第一行\n跨帧中文\n未结束行');
+    await writeFile(file, Buffer.concat([zlib.zstdCompressSync(text.subarray(0, 12)), zlib.zstdCompressSync(text.subarray(12))]));
+    const asyncDecompress = t.mock.method(zlib, 'zstdDecompress');
+    const syncDecompress = t.mock.method(zlib, 'zstdDecompressSync', () => assert.fail('不能在主线程同步解压'));
+    syncBuiltinESMExports();
+    t.after(() => { asyncDecompress.mock.restore(); syncDecompress.mock.restore(); syncBuiltinESMExports(); });
+    const info = (await conversationFile(file))!;
+    const lines = [];
+    for await (const line of conversationLines(info, { input: 4096, output: 4096, line: 4096 }, true)) lines.push(line);
+    assert.deepEqual(lines, [
+        { text: '第一行', terminated: true }, { text: '跨帧中文', terminated: true }, { text: '未结束行', terminated: false }
+    ]);
+    assert.equal(asyncDecompress.mock.callCount(), 2);
+});
 
 function makeSyntheticDiffPng(
     width: number,

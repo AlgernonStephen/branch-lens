@@ -72,7 +72,7 @@ export interface SafeMarkdownBodyProps {
   className?: string;
 }
 
-const SafeMarkdownBody: React.FC<SafeMarkdownBodyProps> = ({ content, className }) => (
+const SafeMarkdownBody: React.FC<SafeMarkdownBodyProps> = React.memo(({ content, className }) => (
   <div data-markdown-ready="true" className={`bl-safe-markdown text-[12px] ${className ?? ''}`}>
     <ReactMarkdown
       skipHtml={false}
@@ -82,6 +82,7 @@ const SafeMarkdownBody: React.FC<SafeMarkdownBodyProps> = ({ content, className 
       {content}
     </ReactMarkdown>
   </div>
-);
+));
+SafeMarkdownBody.displayName = 'SafeMarkdownBody';
 
 export default SafeMarkdownBody;

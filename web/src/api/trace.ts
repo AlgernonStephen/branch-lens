@@ -10,9 +10,10 @@ export interface GetChronicleTraceQuery {
 }
 
 export const traceApi = {
-  listChronicleTraces: () => request<TraceSessionsResponse>('/api/repo/chronicle/traces'),
+  listChronicleTraces: (signal?: AbortSignal) =>
+    request<TraceSessionsResponse>('/api/repo/chronicle/traces', signal ? { signal } : undefined),
 
-  getChronicleTrace: (query: GetChronicleTraceQuery = {}) => {
+  getChronicleTrace: (query: GetChronicleTraceQuery = {}, signal?: AbortSignal) => {
     const params = new URLSearchParams();
     if (query.source) params.set('source', query.source);
     if (query.sessionId) params.set('sessionId', query.sessionId);
@@ -24,9 +25,13 @@ export const traceApi = {
     const qs = params.toString();
     return request<ExecutionTraceResponse>(
       qs ? `/api/repo/chronicle/trace?${qs}` : '/api/repo/chronicle/trace',
+      signal ? { signal } : undefined,
     );
   },
 
-  getTaskTrace: (taskId: string) =>
-    request<ExecutionTraceResponse>(`/api/tasks/${encodeURIComponent(taskId)}/trace`),
+  getTaskTrace: (taskId: string, signal?: AbortSignal) =>
+    request<ExecutionTraceResponse>(
+      `/api/tasks/${encodeURIComponent(taskId)}/trace`,
+      signal ? { signal } : undefined,
+    ),
 };

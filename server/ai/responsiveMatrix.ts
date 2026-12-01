@@ -88,20 +88,25 @@ export async function runResponsiveMatrix(
         throw new HttpError(400, '单次响应式矩阵最多支持 12 个组合（路由数 × 视口数）');
     }
 
-    const cells: ResponsiveMatrixCell[] = [];
-    for (const route of routes) {
-        for (const viewport of viewports) {
-            progress(`响应式矩阵 ${cells.length + 1}/${total}：${route} · ${viewport.label}`);
+    const cells = new Array<ResponsiveMatrixCell>(total);
+    let next = 0;
+    async function worker() {
+        while (next < total) {
+            const index = next++;
+            const route = routes[Math.floor(index / viewports.length)];
+            const viewport = viewports[index % viewports.length];
+            progress(`响应式矩阵 ${index + 1}/${total}：${route} · ${viewport.label}`);
             try {
                 const annotation = await annotateFn(repo, pool, store, {
                     baseRef, targetRef, route, width: viewport.width, height: viewport.height, forceRefresh
                 }, () => {}, session);
-                cells.push({ route, viewport, status: 'ok', annotation });
+                cells[index] = { route, viewport, status: 'ok', annotation };
             } catch (error) {
                 const detail = error instanceof Error ? error.message : String(error);
-                cells.push({ route, viewport, status: 'error', error: detail });
+                cells[index] = { route, viewport, status: 'error', error: detail };
             }
         }
     }
+    await Promise.all(Array.from({ length: Math.min(3, total) }, worker));
     return { baseRef, targetRef, routes, viewports, cells, createdAt: new Date().toISOString() };
 }

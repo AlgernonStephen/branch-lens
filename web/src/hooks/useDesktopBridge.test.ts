@@ -16,9 +16,9 @@ import type { BranchLensDesktopBridge, DesktopMenuAction } from './useHost';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function makeMockConfig(): AppConfigResponse {
+function makeMockConfig(activeRepoPath = '/Users/dev/opened-from-menu'): AppConfigResponse {
   return {
-    activeRepoPath: '/Users/dev/opened-from-menu',
+    activeRepoPath,
     recentRepos: [],
     repoConfig: { defaultRoute: '/dashboard' },
     ai: {
@@ -28,17 +28,18 @@ function makeMockConfig(): AppConfigResponse {
       hasApiKey: false,
       apiKeyMasked: '',
       autoAnalyzeNewBranches: false,
+      autoPreloadAi: false,
     },
     chromePath: null,
     host: 'desktop',
   };
 }
 
-function makeMockTree(): RepoTreeResponse {
+function makeMockTree(repoPath = '/Users/dev/opened-from-menu'): RepoTreeResponse {
   return {
-    repoPath: '/Users/dev/opened-from-menu',
-    repoHash: 'aabbccddeeff',
-    repoName: 'opened-from-menu',
+    repoPath,
+    repoHash: `hash-${repoPath.split('/').pop() || 'repo'}`,
+    repoName: repoPath.split('/').pop() || 'repo',
     baseBranch: 'main',
     currentBranch: 'main',
     framework: 'vite',
@@ -167,7 +168,11 @@ describe('REQ-011 useDesktopBridge 原生动作订阅与窗口拖拽打开目录
     expect(bridge.onAction).toHaveBeenCalledTimes(1);
     expect(emitAction).not.toBeNull();
 
-    // 1. open-repo：主进程已切仓，前端同步最新 config 与树并回到 tree
+    // 1. open-repo：切换至新仓库且 SSE 尚未送达时，前端同步最新 config 与树并回到 tree
+    useRepoStore.setState({
+      config: makeMockConfig('/Users/dev/previous-repo'),
+      repo: makeMockTree('/Users/dev/previous-repo'),
+    });
     await act(async () => {
       emitAction!({ type: 'open-repo', repoPath: '/Users/dev/opened-from-menu' });
       await new Promise((r) => setTimeout(r, 15));
@@ -328,5 +333,81 @@ describe('REQ-011 useDesktopBridge 原生动作订阅与窗口拖拽打开目录
       window.dispatchEvent(dragEnterEv);
     });
     expect(latestDropActive).toBe(false);
+  });
+
+  it('Phase 3.4 消除双重树水合：repoStore 已处同仓或 getConfig 期间由 SSE 送达同仓快照时跳过重复拉树，仅路径确实不同才拉树', async () => {
+    let emitAction: ((action: DesktopMenuAction) => void) | null = null;
+    window.branchLensDesktop = {
+      platform: 'darwin',
+      isMac: true,
+      pickFolder: vi.fn().mockResolvedValue(null),
+      resolveDroppedPath: vi.fn().mockReturnValue(null),
+      notify: vi.fn().mockResolvedValue(true),
+      getVersions: vi.fn(),
+      checkForUpdates: vi.fn(),
+      openDataDir: vi.fn(),
+      onAction: vi.fn((listener) => {
+        emitAction = listener;
+        return () => {};
+      }),
+    };
+
+    const getConfigSpy = vi.spyOn(api, 'getConfig').mockResolvedValue(makeMockConfig('/Users/dev/opened-from-menu'));
+    const getTreeSpy = vi.spyOn(api, 'getRepoTree').mockResolvedValue(makeMockTree('/Users/dev/another-repo'));
+    vi.spyOn(api, 'listTasks').mockResolvedValue([]);
+    vi.spyOn(api, 'getAgentStatus').mockResolvedValue({ codex: { installed: true, model: 'gpt-6.2-sol' } });
+
+    await act(async () => {
+      root.render(React.createElement(Probe));
+    });
+
+    // 场景 1：repoStore 已处于同一 repoPath（如主进程 POST /api/repo/select 后 SSE 已提前水合），允许末尾斜杠差异 -> 仅刷新 config，零次 getRepoTree
+    useUiStore.setState({ mode: 'chronicle' });
+    useRepoStore.setState({
+      repo: makeMockTree('/Users/dev/opened-from-menu'),
+    });
+    await act(async () => {
+      emitAction!({ type: 'open-repo', repoPath: '/Users/dev/opened-from-menu/' });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(getConfigSpy).toHaveBeenCalledTimes(1);
+    expect(getTreeSpy).not.toHaveBeenCalled();
+    expect(useCompareStore.getState().route).toBe('/dashboard');
+    expect(useUiStore.getState().mode).toBe('tree');
+
+    // 场景 2：收到 open-repo 时尚未切仓，但在 await getConfig() 期间 SSE repo:update 送达了同仓树 -> 依然跳过 getRepoTree
+    getConfigSpy.mockClear();
+    getTreeSpy.mockClear();
+    useRepoStore.setState({ repo: makeMockTree('/Users/dev/previous-repo') });
+    let resolveConfig: ((cfg: AppConfigResponse) => void) | null = null;
+    getConfigSpy.mockImplementationOnce(
+      () =>
+        new Promise<AppConfigResponse>((resolve) => {
+          resolveConfig = resolve;
+        }),
+    );
+
+    await act(async () => {
+      emitAction!({ type: 'open-repo', repoPath: '/Users/dev/sse-hydrated' });
+      await new Promise((r) => setTimeout(r, 5));
+      // 模拟 SSE repo:update 在 getConfig 完成前抵达
+      useRepoStore.getState().applyRepoTreeSnapshot(makeMockTree('/Users/dev/sse-hydrated'));
+      resolveConfig!(makeMockConfig('/Users/dev/sse-hydrated'));
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(getConfigSpy).toHaveBeenCalledTimes(1);
+    expect(getTreeSpy).not.toHaveBeenCalled();
+
+    // 场景 3：目标路径与当前 repoStore 不同且无 SSE 送达 -> 兜底调用一次 getRepoTree
+    getConfigSpy.mockClear();
+    getTreeSpy.mockClear();
+    getConfigSpy.mockResolvedValueOnce(makeMockConfig('/Users/dev/another-repo'));
+    useRepoStore.setState({ repo: makeMockTree('/Users/dev/previous-repo') });
+    await act(async () => {
+      emitAction!({ type: 'open-repo', repoPath: '/Users/dev/another-repo' });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(getConfigSpy).toHaveBeenCalledTimes(1);
+    expect(getTreeSpy).toHaveBeenCalledTimes(1);
   });
 });

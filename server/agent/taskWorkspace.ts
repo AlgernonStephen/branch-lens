@@ -92,10 +92,8 @@ export async function resolveTaskSourceSha(repo: string, sha: string): Promise<s
 }
 
 /**
- * 在 `withRepoLock` 内基于指定提交或 `sourceRef` 的 HEAD 创建独立 detached worktree 并复制 `.env*`。
- * `worktree add` 之后若发生任何错误（路径校验、复制失败等），必须在同一锁内执行
- * `worktree remove --force` 并 `prune` 回滚；回滚也失败时合并两个错误向上抛出。
- * 返回后即释放锁，Codex 运行期间绝不持有仓库锁。
+ * 在仓库锁内创建 detached worktree，释放锁后复制配置文件。
+ * 复制失败时重新取得仓库锁清理工作区；回滚失败时保留两个错误和工作区路径。
  */
 export async function createTaskWorktree(
     repo: string,
@@ -108,9 +106,9 @@ export async function createTaskWorktree(
     const validSource = validateBranchRef(sourceRef);
     const root = await git(repo, 'rev-parse', '--show-toplevel');
     const doCp = options.cp ?? ((src: string, dst: string, opts: { recursive: boolean }) => fs.cp(src, dst, opts));
-    const doRollbackRemove = options.removeWorktree ?? ((r: string, wt: string) => removeWorktreeUnlocked(r, wt));
-
-    return withRepoLock(root, async () => {
+    const hash = repoHash(root);
+    const dest = taskWorktreePath(root, validId);
+    const sourceSha = await withRepoLock(root, async () => {
         let branchSha: string;
         try {
             branchSha = await git(root, 'rev-parse', '--verify', `${validSource}^{commit}`);
@@ -120,70 +118,71 @@ export async function createTaskWorktree(
         }
         const sourceSha = options.sourceSha === undefined ? branchSha : await resolveTaskSourceSha(root, options.sourceSha);
 
-        const hash = repoHash(root);
-        const dest = path.join(dataHome(), 'projects', hash, 'task-worktrees', validId);
         await fs.mkdir(path.dirname(dest), { recursive: true });
         await git(root, 'worktree', 'add', '--detach', dest, sourceSha);
 
-        try {
-            const untrackedCopiedFiles: string[] = [];
-            const seenRel = new Set<string>();
-
-            for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
-                const source = path.resolve(root, file);
-                const target = path.resolve(dest, file);
-                if (!source.startsWith(root + path.sep) || !target.startsWith(dest + path.sep)) {
-                    throw new HttpError(400, '复制文件路径无效');
-                }
-                const relPosix = path.relative(root, source).split(path.sep).join('/');
-                if (!relPosix || seenRel.has(relPosix))
-                    continue;
-                try {
-                    await fs.lstat(source);
-                }
-                catch (error) {
-                    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-                        continue;
-                    throw error;
-                }
-                seenRel.add(relPosix);
-                await fs.mkdir(path.dirname(target), { recursive: true });
-                await doCp(source, target, { recursive: true });
-
-                // 若该文件在 sourceSha 中未被跟踪，则记录为需排除的临时复制文件，绝不提交进任务分支
-                const tracked = await git(root, 'ls-tree', '-r', '--name-only', sourceSha, '--', relPosix);
-                if (!tracked) {
-                    untrackedCopiedFiles.push(relPosix);
-                }
-            }
-
-            return {
-                root,
-                repoHash: hash,
-                worktreePath: dest,
-                sourceSha,
-                untrackedCopiedFiles
-            };
-        }
-        catch (originalError) {
-            try {
-                await doRollbackRemove(root, dest);
-            }
-            catch (cleanupError) {
-                const origMsg = originalError instanceof Error ? originalError.message : String(originalError);
-                const cleanMsg = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
-                const cleanupMessage = `回滚清理临时 worktree 失败：${cleanMsg}`;
-                const status: HttpErrorStatus = originalError instanceof HttpError ? originalError.status : 500;
-                const combinedMessage = `${origMsg}；且${cleanupMessage}`;
-                throw new TaskWorkspaceError(status, combinedMessage, {
-                    worktreePath: dest,
-                    cleanupError: cleanupMessage,
-                    cause: new AggregateError([originalError, cleanupError], combinedMessage)
-                });
-            }
-            throw originalError;
-        }
+        return sourceSha;
     });
+
+    try {
+        const untrackedCopiedFiles: string[] = [];
+        const seenRel = new Set<string>();
+
+        for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
+            const source = path.resolve(root, file);
+            const target = path.resolve(dest, file);
+            if (!source.startsWith(root + path.sep) || !target.startsWith(dest + path.sep)) {
+                throw new HttpError(400, '复制文件路径无效');
+            }
+            const relPosix = path.relative(root, source).split(path.sep).join('/');
+            if (!relPosix || seenRel.has(relPosix))
+                continue;
+            try {
+                await fs.lstat(source);
+            }
+            catch (error) {
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+                    continue;
+                throw error;
+            }
+            seenRel.add(relPosix);
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await doCp(source, target, { recursive: true });
+
+            // 若该文件在 sourceSha 中未被跟踪，则记录为需排除的临时复制文件，绝不提交进任务分支
+            const tracked = await git(root, 'ls-tree', '-r', '--name-only', sourceSha, '--', relPosix);
+            if (!tracked) {
+                untrackedCopiedFiles.push(relPosix);
+            }
+        }
+
+        return {
+            root,
+            repoHash: hash,
+            worktreePath: dest,
+            sourceSha,
+            untrackedCopiedFiles
+        };
+    }
+    catch (originalError) {
+        try {
+            if (options.removeWorktree) await options.removeWorktree(root, dest);
+            else await withRepoLock(root, () => removeWorktreeUnlocked(root, dest));
+        }
+        catch (cleanupError) {
+            const origMsg = originalError instanceof Error ? originalError.message : String(originalError);
+            const cleanMsg = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+            const cleanupMessage = `回滚清理临时 worktree 失败：${cleanMsg}`;
+            const status: HttpErrorStatus = originalError instanceof HttpError ? originalError.status : 500;
+            const combinedMessage = `${origMsg}；且${cleanupMessage}`;
+            throw new TaskWorkspaceError(status, combinedMessage, {
+                worktreePath: dest,
+                cleanupError: cleanupMessage,
+                cause: new AggregateError([originalError, cleanupError], combinedMessage)
+            });
+        }
+        throw originalError;
+    }
 }
 
 export interface CommitTaskWorkspaceOptions {

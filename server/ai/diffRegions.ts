@@ -1,3 +1,4 @@
+import { asBuffer, getCpuPool } from '../workers/cpuPool.js';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import type { AnnotatedRegion } from '../types.js';
@@ -23,25 +24,33 @@ export function diffRegions(baseBuffer: Buffer, targetBuffer: Buffer, baseDom: D
         PNG.bitblt(p, n, 0, 0, p.width, p.height, 0, 0);
         return n;
     };
-    const base = normalize(a), target = normalize(b), diff = new PNG({ width, height });
+    const sameSize = a.width === b.width && a.height === b.height;
+    const base = sameSize ? a : normalize(a), target = sameSize ? b : normalize(b), diff = new PNG({ width, height });
     const count = pixelmatch(base.data, target.data, diff.data, width, height, {
         threshold: .12,
         includeAA: false,
         diffMask: true
     });
-    const cols = Math.ceil(width / 8), rows = Math.ceil(height / 8), cells = new Uint8Array(cols * rows), pixels: number[] = [];
+    const cols = Math.ceil(width / 8), rows = Math.ceil(height / 8);
+    const cellCount = new Uint16Array(cols * rows);
+    const cellMinX = new Uint16Array(cellCount.length).fill(0xffff), cellMaxX = new Uint16Array(cellCount.length);
+    const cellMinY = new Uint16Array(cellCount.length).fill(0xffff), cellMaxY = new Uint16Array(cellCount.length);
     for (let y = 0; y < height; y++)
         for (let x = 0; x < width; x++) {
             const idx = y * width + x;
             if (diff.data[idx * 4 + 3]) {
-                cells[Math.floor(y / 8) * cols + Math.floor(x / 8)] = 1;
-                pixels.push(idx);
+                const cell = Math.floor(y / 8) * cols + Math.floor(x / 8);
+                cellCount[cell]++;
+                cellMinX[cell] = Math.min(cellMinX[cell], x % 8);
+                cellMaxX[cell] = Math.max(cellMaxX[cell], x % 8);
+                cellMinY[cell] = Math.min(cellMinY[cell], y % 8);
+                cellMaxY[cell] = Math.max(cellMaxY[cell], y % 8);
             }
         }
-    const expanded = new Uint8Array(cells.length);
+    const expanded = new Uint8Array(cellCount.length);
     for (let y = 0; y < rows; y++)
         for (let x = 0; x < cols; x++)
-            if (cells[y * cols + x])
+            if (cellCount[y * cols + x])
                 for (let dy = -2; dy <= 2; dy++)
                     for (let dx = -2; dx <= 2; dx++) {
                         const xx = x + dx, yy = y + dy;
@@ -97,25 +106,26 @@ export function diffRegions(baseBuffer: Buffer, targetBuffer: Buffer, baseDom: D
             else
                 j++;
         }
-    for (let i = boxes.length - 1; i >= 0; i--) {
-        const box = boxes[i];
-        const points = pixels.filter(p => p % width >= box.x && p % width < box.x + box.width && Math.floor(p / width) >= box.y && Math.floor(p / width) < box.y + box.height);
-        if (points.length) {
-            let minX = width, maxX = 0, minY = height, maxY = 0;
-            for (const p of points) {
-                const x = p % width, y = Math.floor(p / width);
-                minX = Math.min(minX, x);
-                maxX = Math.max(maxX, x);
-                minY = Math.min(minY, y);
-                maxY = Math.max(maxY, y);
+    const relevant = boxes.flatMap(box => {
+        let n = 0, minX = width, maxX = 0, minY = height, maxY = 0;
+        // 矩形与格子对齐，仅图像最右和最下允许不满一格。
+        for (let y = box.y / 8; y < Math.ceil((box.y + box.height) / 8); y++) {
+            for (let x = box.x / 8; x < Math.ceil((box.x + box.width) / 8); x++) {
+                const cell = y * cols + x;
+                if (!cellCount[cell]) continue;
+                n += cellCount[cell];
+                minX = Math.min(minX, x * 8 + cellMinX[cell]);
+                maxX = Math.max(maxX, x * 8 + cellMaxX[cell]);
+                minY = Math.min(minY, y * 8 + cellMinY[cell]);
+                maxY = Math.max(maxY, y * 8 + cellMaxY[cell]);
             }
-            const w = maxX - minX + 1, h = maxY - minY + 1;
-            if ((w < 10 || h < 10) && w * h < 200)
-                boxes.splice(i, 1);
         }
-    }
-    boxes.sort((a, b) => a.y - b.y || a.x - b.x);
-    const annotated = normalize(b);
+        const w = maxX - minX + 1, h = maxY - minY + 1;
+        return n && (w < 10 || h < 10) && w * h < 200 ? [] : [{ box, n }];
+    });
+    relevant.sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
+    const annotated = new PNG({ width, height });
+    target.data.copy(annotated.data);
     const set = (x: number, y: number, r: number, g: number, bl: number) => {
         if (x >= 0 && y >= 0 && x < width && y < height) {
             const p = (y * width + x) * 4;
@@ -125,15 +135,18 @@ export function diffRegions(baseBuffer: Buffer, targetBuffer: Buffer, baseDom: D
             annotated.data[p + 3] = 255;
         }
     };
-    const regions: AnnotatedRegion[] = boxes.slice(0, 12).map((box, index) => {
-        const n = pixels.filter(p => {
-            const x = p % width, y = Math.floor(p / width);
-            return x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height;
-        }).length;
-        for (let y = box.y; y < box.y + box.height; y++)
-            for (let x = box.x; x < box.x + box.width; x++)
-                if (x < box.x + 3 || x >= box.x + box.width - 3 || y < box.y + 3 || y >= box.y + box.height - 3)
-                    set(x, y, 245, 30, 35);
+    const regions: AnnotatedRegion[] = relevant.slice(0, 12).map(({ box, n }, index) => {
+        const right = box.x + box.width, bottom = box.y + box.height;
+        const topBorder = Math.min(bottom, box.y + 3), bottomBorder = Math.max(topBorder, bottom - 3);
+        const leftBorder = Math.min(right, box.x + 3), rightBorder = Math.max(leftBorder, right - 3);
+        for (let x = box.x; x < right; x++) {
+            for (let y = box.y; y < topBorder; y++) set(x, y, 245, 30, 35);
+            for (let y = bottomBorder; y < bottom; y++) set(x, y, 245, 30, 35);
+        }
+        for (let y = topBorder; y < bottomBorder; y++) {
+            for (let x = box.x; x < leftBorder; x++) set(x, y, 245, 30, 35);
+            for (let x = rightBorder; x < right; x++) set(x, y, 245, 30, 35);
+        }
         const label = String(index + 1), bw = label.length * 8 + 6;
         for (let y = box.y; y < Math.min(height, box.y + 17); y++)
             for (let x = box.x; x < Math.min(width, box.x + bw); x++)
@@ -170,9 +183,25 @@ export function diffRegions(baseBuffer: Buffer, targetBuffer: Buffer, baseDom: D
         height,
         totalDiffRatio: count / (width * height),
         regions,
+        diffData: diff.data,
         diffPng: PNG.sync.write(diff),
         annotatedPng: PNG.sync.write(annotated),
-        basePng: PNG.sync.write(base),
-        targetPng: PNG.sync.write(target)
+        basePng: sameSize ? baseBuffer : PNG.sync.write(base),
+        targetPng: sameSize ? targetBuffer : PNG.sync.write(target)
+    };
+}
+
+export async function diffRegionsAsync(baseBuffer: Buffer, targetBuffer: Buffer, baseDom: DomElement[] = [], targetDom: DomElement[] = []) {
+    const result = await getCpuPool().run(
+        { kind: 'diffRegions', base: baseBuffer, target: targetBuffer, baseDom, targetDom },
+        () => diffRegions(baseBuffer, targetBuffer, baseDom, targetDom)
+    );
+    if (!('sameSize' in result)) return result;
+    const { diffData, diffPng, annotatedPng, width, height, regions, totalDiffRatio } = result;
+    const { basePng, targetPng } = result.sameSize ? { basePng: baseBuffer, targetPng: targetBuffer }
+        : { basePng: asBuffer(result.basePng), targetPng: asBuffer(result.targetPng) };
+    return {
+        width, height, regions, totalDiffRatio,
+        diffData: asBuffer(diffData), diffPng: asBuffer(diffPng), annotatedPng: asBuffer(annotatedPng), basePng, targetPng
     };
 }

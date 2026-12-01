@@ -1,10 +1,36 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { git } from '../git/tree.js';
 import { terminateProcessTree } from '../core/processTree.js';
+import { killProcessGroupOnExit } from './previewProcess.js';
 
 const locks = [['pnpm-lock.yaml', 'pnpm'], ['package-lock.json', 'npm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']] as const;
+const exec = promisify(execFile);
+
+export async function committedLockHash(repo: string, sha: string) {
+    const files = (await git(repo, 'ls-tree', '--name-only', '-z', sha, '--', ...locks.map(([file]) => file))).split('\0');
+    const lock = locks.find(([name]) => files.includes(name));
+    if (!lock) return 'no-lockfile';
+    const { stdout } = await exec('git', ['-C', repo, 'show', `${sha}:${lock[0]}`], {
+        encoding: 'buffer', maxBuffer: 20 * 1024 * 1024
+    });
+    return createHash('sha256').update(stdout).digest('hex');
+}
+
+export async function hasInstalledDeps(dir: string, hash: string) {
+    try {
+        const [modules, marker] = await Promise.all([
+            fs.stat(path.join(dir, 'node_modules')), fs.readFile(path.join(dir, '.branch-lens-lockhash'), 'utf8')
+        ]);
+        return modules.isDirectory() && marker === hash;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+    }
+}
 
 function createAbortError(): Error {
     const err = new Error('依赖安装已取消');
@@ -73,14 +99,9 @@ export async function installDeps(
     const l = await readPackageManagerLock(worktree);
     throwIfAborted(signal);
     const marker = path.join(worktree, '.branch-lens-lockhash');
-    try {
-        await fs.access(path.join(worktree, 'node_modules'));
-        if ((await fs.readFile(marker, 'utf8')) === l.hash)
-            return;
-    }
-    catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
+    if (await hasInstalledDeps(worktree, l.hash)) return;
+    // 中止或失败的安装不得留下此前锁文件的有效标记。
+    await fs.rm(marker, { force: true });
     if (!command && process.platform === 'darwin' && (await readPackageManagerLock(main)).hash === l.hash) {
         try {
             await fs.rm(path.join(worktree, 'node_modules'), { recursive: true, force: true });
@@ -126,6 +147,8 @@ function run(
     });
     child.stdout.on('data', chunk => log(String(chunk)));
     child.stderr.on('data', chunk => log(String(chunk)));
+    const onExit = () => killProcessGroupOnExit(child.pid);
+    process.once('exit', onExit);
 
     return new Promise<void>((resolve, reject) => {
         let stopping: Promise<void> | undefined;
@@ -145,6 +168,8 @@ function run(
             }
             catch (error) {
                 reject(error);
+            } finally {
+                process.off('exit', onExit);
             }
         });
     });

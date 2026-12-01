@@ -84,6 +84,8 @@ export function useSessionCapture(options: SessionCaptureOptions): void {
   const prevSyncVersionRef = useRef(sessionSyncVersion ?? 0);
 
   useEffect(() => {
+    // 双侧隐藏（非激活保活态）直接解绑 storage 采集监听
+    if (hiddenA && hiddenB) return;
     const onMessage = (ev: MessageEvent) => {
       void handleStorageMessage(
         ev,

@@ -1,22 +1,24 @@
-import React from 'react';
+import React, { type RefObject } from 'react';
 
 interface SliderViewLegendProps {
   baseLabel: string;
   targetLabel: string;
   sliderPos: number;
+  percentRef?: RefObject<HTMLSpanElement | null>;
 }
 
 export const SliderViewLegend: React.FC<SliderViewLegendProps> = ({
   baseLabel,
   targetLabel,
   sliderPos,
+  percentRef,
 }) => (
   <>
     <span className="mono font-medium" style={{ color: 'var(--ink)' }}>
       左 · A 原版：{baseLabel}
     </span>
     <span className="mono" style={{ color: 'var(--faint)' }}>
-      左右拖动中线对比（{Math.round(sliderPos)}%）
+      左右拖动中线对比（<span ref={percentRef}>{Math.round(sliderPos)}</span>%）
     </span>
     <span className="mono font-medium" style={{ color: 'var(--accent)' }}>
       右 · B 对比：{targetLabel}
@@ -31,8 +33,9 @@ interface SliderViewHandleProps {
 
 export const SliderViewHandle: React.FC<SliderViewHandleProps> = ({ sliderPos, onDragStart }) => (
   <div
+    data-testid="compare-slider-handle"
     onMouseDown={onDragStart}
-    style={{ left: `${sliderPos}%`, background: 'var(--accent)' }}
+    style={{ left: `var(--bl-slider-pos, ${sliderPos}%)`, background: 'var(--accent)' }}
     className="absolute top-0 bottom-0 w-[2px] -ml-[1px] cursor-ew-resize z-20"
   >
     <div
@@ -49,7 +52,7 @@ export function getSliderOverlayStyle(
   draggingSlider: boolean,
 ): React.CSSProperties {
   return {
-    clipPath: `inset(0 0 0 ${sliderPos}%)`,
+    clipPath: `inset(0 0 0 var(--bl-slider-pos, ${sliderPos}%))`,
     mixBlendMode: 'normal',
     opacity: 1,
     pointerEvents: draggingSlider ? 'none' : 'auto',

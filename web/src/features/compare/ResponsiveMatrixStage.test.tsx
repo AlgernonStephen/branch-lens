@@ -20,6 +20,7 @@ import type {
 } from '../../types';
 import { CompareStage } from './CompareStage';
 import { ResponsiveMatrixStage } from './ResponsiveMatrixStage';
+import { clearStageCaches } from './lib/stageCache';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -191,6 +192,7 @@ describe('M4-2 响应式矩阵比较舞台与断点直达/派单', () => {
       root.unmount();
     });
     container.remove();
+    clearStageCaches();
   });
 
   it('默认勾选手机/平板/桌面 3 视口、遵守 <=12 格护栏、渲染成功与单格失败隔离，并支持图面实时切换', async () => {
@@ -417,12 +419,22 @@ describe('M4-2 响应式矩阵比较舞台与断点直达/派单', () => {
     });
     expect(onCompareSurfaceChange).toHaveBeenCalledWith('matrix');
 
-    // 2. 切入 matrix 舞台：不渲染预览 iframe，生成矩阵后操作单格
+    const initialIframes = Array.from(container.querySelectorAll('iframe'));
+    expect(initialIframes).toHaveLength(2);
+
+    // 2. 切入 matrix 舞台：一级保活隐藏视觉舞台（双 iframe DOM 引用保持且全部惰性），生成矩阵后操作单格
     await act(async () => {
       await import('./ResponsiveMatrixStage');
       root.render(<CompareStage {...props} compareSurface="matrix" />);
     });
-    expect(container.querySelectorAll('iframe')).toHaveLength(0);
+    const visualStage = container.querySelector('[data-testid="compare-visual-stage"]');
+    expect(visualStage?.className).toContain('hidden');
+    expect(visualStage?.getAttribute('data-stage-active')).toBe('false');
+    const keptIframes = Array.from(container.querySelectorAll('iframe'));
+    expect(keptIframes).toHaveLength(2);
+    expect(keptIframes[0]).toBe(initialIframes[0]);
+    expect(keptIframes[1]).toBe(initialIframes[1]);
+    expect(container.querySelectorAll('iframe:not([aria-hidden="true"])')).toHaveLength(0);
 
     const runBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('生成响应式矩阵'),
@@ -499,5 +511,108 @@ describe('M4-2 响应式矩阵比较舞台与断点直达/派单', () => {
     });
     expect(useTaskStore.getState().composerDraft?.sourceRef).toBe('');
     expect(useTaskStore.getState().composerDraft?.requireExplicitSourceRef).toBe(true);
+  });
+
+  it('Phase 2 子舞台缓存: ResponsiveMatrixStage 卸载重建直接复用同 repoHash 矩阵结果，切仓隔离不串台', async () => {
+    const mobileAnn = makeAnnotation('/orders', 375, 812);
+    const matrixSpy = vi.spyOn(api, 'runResponsiveMatrix').mockResolvedValue({
+      baseRef: 'main',
+      targetRef: 'feat-resp',
+      routes: ['/orders'],
+      viewports: [{ id: 'mobile', label: '手机', width: 375, height: 812 }],
+      cells: [
+        {
+          route: '/orders',
+          viewport: { id: 'mobile', label: '手机', width: 375, height: 812 },
+          status: 'ok',
+          annotation: mobileAnn,
+        },
+      ],
+      createdAt: '2026-12-01T09:00:00Z',
+    });
+
+    const branches = [makeBranch('main', true), makeBranch('feat-resp')];
+    useRepoStore.setState({
+      repo: {
+        repoPath: '/repo-m1',
+        repoHash: 'matrix-repo-1',
+        repoName: 'repo-m1',
+        baseBranch: 'main',
+        currentBranch: 'feat-resp',
+        framework: 'vite',
+        packageManager: 'npm',
+        detectedDevCommand: 'npm run dev',
+        branches,
+        instances: {},
+      },
+    });
+
+    await act(async () => {
+      root.render(
+        <ResponsiveMatrixStage
+          branches={branches}
+          baseRef="main"
+          targetRef="feat-resp"
+          route="/orders"
+          compareTargets={TARGETS_LIST}
+          allRoutes={ROUTES_LIST}
+          onJumpToViewport={vi.fn()}
+        />,
+      );
+    });
+    const runBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('生成响应式矩阵'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      runBtn.click();
+      await Promise.resolve();
+    });
+    expect(matrixSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-matrix-cell="/orders::mobile"]')).not.toBeNull();
+
+    // 卸载重建同 repoHash：立即复用已生成矩阵结果，无需重新抓取
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <ResponsiveMatrixStage
+          branches={branches}
+          baseRef="main"
+          targetRef="feat-resp"
+          route="/orders"
+          compareTargets={TARGETS_LIST}
+          allRoutes={ROUTES_LIST}
+          onJumpToViewport={vi.fn()}
+        />,
+      );
+    });
+    expect(matrixSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-matrix-cell="/orders::mobile"]')).not.toBeNull();
+
+    // 切换 repoHash 后必须清空旧仓矩阵结果
+    await act(async () => {
+      useRepoStore.setState({
+        repo: {
+          ...useRepoStore.getState().repo!,
+          repoPath: '/repo-m2',
+          repoHash: 'matrix-repo-2',
+          repoName: 'repo-m2',
+        },
+      });
+      root.render(
+        <ResponsiveMatrixStage
+          branches={branches}
+          baseRef="main"
+          targetRef="feat-resp"
+          route="/orders"
+          compareTargets={TARGETS_LIST}
+          allRoutes={ROUTES_LIST}
+          onJumpToViewport={vi.fn()}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-matrix-cell="/orders::mobile"]')).toBeNull();
   });
 });

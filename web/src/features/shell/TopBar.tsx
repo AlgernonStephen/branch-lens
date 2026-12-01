@@ -123,7 +123,20 @@ const CompactMoreMenu: React.FC<CompactMoreMenuProps> = ({
 export const TopBar: React.FC = () => {
   const repo = useRepoStore((s) => s.repo);
   const config = useRepoStore((s) => s.config);
-  const instances = useRepoStore((s) => s.instances);
+  const runningCount = useRepoStore((s) => {
+    let count = 0;
+    for (const inst of Object.values(s.instances)) {
+      if (
+        inst.status === 'ready' ||
+        inst.status === 'starting' ||
+        inst.status === 'installing' ||
+        inst.status === 'preparing'
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  });
   const refreshing = useRepoStore((s) => s.refreshing);
   const loadRepoTree = useRepoStore((s) => s.loadRepoTree);
   const selectRepo = useRepoStore((s) => s.selectRepo);
@@ -139,7 +152,15 @@ export const TopBar: React.FC = () => {
   const changeMode = useCompareStore((s) => s.changeMode);
 
   const annotationCount = useAnnotationStore((s) => s.annotation?.regions.length ?? 0);
-  const tasks = useTaskStore((s) => s.tasks);
+  const activeTaskCount = useTaskStore((s) => {
+    let count = 0;
+    for (const t of s.tasks) {
+      if (isTaskActive(t.status)) count += 1;
+    }
+    return count;
+  });
+  const totalTaskCount = useTaskStore((s) => s.tasks.length);
+  const modelErrorMessage = useTaskStore((s) => findLatestModelErrorTask(s.tasks)?.error ?? null);
   const agentStatus = useTaskStore((s) => s.agentStatus);
 
   const { host, isHarnessPanel, isDesktop, isMacDesktop, desktopPlatform, isDesktopBridgeAvailable } =
@@ -164,15 +185,6 @@ export const TopBar: React.FC = () => {
 
   const collapseSecondaryTools = isHarnessPanel || isNarrowSplit;
 
-  const runningCount = Object.values(instances).filter(
-    (i) =>
-      i.status === 'ready' ||
-      i.status === 'starting' ||
-      i.status === 'installing' ||
-      i.status === 'preparing',
-  ).length;
-  const activeTaskCount = tasks.filter((t) => isTaskActive(t.status)).length;
-  const modelErrorTask = findLatestModelErrorTask(tasks);
   const configuredModel = config?.agent?.codexModel || DEFAULT_CODEX_MODEL;
   const configuredEffort =
     config?.agent?.codexReasoningEffort || DEFAULT_CODEX_REASONING_EFFORT;
@@ -247,7 +259,7 @@ export const TopBar: React.FC = () => {
           agentStatus={agentStatus}
           configuredModel={configuredModel}
           configuredEffort={configuredEffort}
-          modelErrorMessage={modelErrorTask?.error ?? null}
+          modelErrorMessage={modelErrorMessage}
           onOpenAgentSettings={() => setSettingsOpen(true, 'agent')}
         />
 
@@ -258,11 +270,11 @@ export const TopBar: React.FC = () => {
           className="bl-pill-action inline-flex items-center text-[13px] font-medium whitespace-nowrap"
         >
           <span>任务</span>
-          {(activeTaskCount > 0 || tasks.length > 0) && (
+          {(activeTaskCount > 0 || totalTaskCount > 0) && (
             <span
               className={`bl-count-badge ${activeTaskCount > 0 ? 'bl-count-badge-accent' : ''}`}
             >
-              {activeTaskCount > 0 ? activeTaskCount : tasks.length}
+              {activeTaskCount > 0 ? activeTaskCount : totalTaskCount}
             </span>
           )}
         </button>

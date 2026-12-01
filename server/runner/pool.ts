@@ -1,17 +1,18 @@
 import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
 import { git, repoHash, resolveRefToSha } from '../git/tree.js';
-import { prepareWorktreeUnlocked } from '../git/worktree.js';
+import { prepareWorktreeUnlocked, worktreeSlotsFile, worktreeSlotPath } from '../git/worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../core/processTree.js';
-import { dataHome } from '../store/configStore.js';
+import { dataHome, writePrivateJson } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
-import { installDeps } from './deps.js';
+import { committedLockHash, hasInstalledDeps, installDeps, readPackageManagerLock } from './deps.js';
 import { createProxy, type ParentOriginsSource } from './proxy.js';
-import { findFreePort, previewCommand, PreviewPortInUse, spawnPreview } from './previewProcess.js';
+import { findFreePort, killProcessGroupOnExit, previewCommand, PreviewPortInUse, spawnPreview } from './previewProcess.js';
 import type { RepoSessionStore } from './sessionStore.js';
 
 export { findFreePort };
@@ -53,6 +54,30 @@ interface PreviewRun {
     stopping?: Promise<void>;
     process?: ReturnType<typeof spawnPreview>;
     proxy?: Awaited<ReturnType<typeof createProxy>>;
+    slot?: { dest: string; entry: WorktreeSlot };
+}
+
+interface WorktreeSlot {
+    ref: string;
+    sha: string;
+    lockhash: string;
+    lastUsedAt: number;
+}
+
+interface Prewarm {
+    repo: string;
+    controller: AbortController;
+    timer?: NodeJS.Timeout;
+    activity?: Promise<void>;
+    completion?: Promise<void>;
+}
+
+async function isDirectory(dir: string) {
+    try { return (await fs.stat(dir)).isDirectory(); }
+    catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+    }
 }
 
 interface PreviewTarget {
@@ -67,6 +92,11 @@ interface PreviewTarget {
 export class InstancePool extends EventEmitter {
     readonly instances = new Map<string, PreviewInstance>();
     private readonly runs = new Map<string, PreviewRun>();
+    private readonly drainingRuns = new Set<PreviewRun>();
+    private readonly slots = new Map<string, Map<string, WorktreeSlot>>();
+    private readonly occupiedSlots = new Set<string>();
+    private readonly prewarms = new Set<Prewarm>();
+    private generation = 0;
 
     constructor(
         private readonly sessionStore?: RepoSessionStore,
@@ -81,31 +111,163 @@ export class InstancePool extends EventEmitter {
     }
 
     private readonly onExit = () => {
-        for (const run of this.runs.values()) {
+        void this.cancelPrewarm();
+        for (const run of [...this.runs.values(), ...this.drainingRuns]) {
             run.controller.abort();
-            if (run.process?.pid) {
-                try { process.kill(-run.process.pid, 'SIGTERM'); }
-                catch { /* 退出钩子只能尽力通知仍存活的进程组。 */ }
-            }
+            killProcessGroupOnExit(run.process?.pid);
         }
     };
+
+    private watchExit() {
+        if (!this.runs.size && !this.drainingRuns.size && !this.prewarms.size) process.once('exit', this.onExit);
+    }
+
+    private unwatchExit() {
+        if (!this.runs.size && !this.drainingRuns.size && !this.prewarms.size) process.off('exit', this.onExit);
+    }
 
     private forget(run: PreviewRun) {
         const { ref } = run.instance;
         if (this.runs.get(ref) === run) this.runs.delete(ref);
-        if (!this.runs.size) process.off('exit', this.onExit);
+        this.drainingRuns.delete(run);
+        if (run.slot) this.occupiedSlots.delete(run.slot.dest);
+        this.unwatchExit();
     }
 
     private update(i: PreviewInstance, status: PreviewInstance['status'], message: string) {
         i.status = status;
         i.statusMessage = message;
-        this.emit('instance:update', { ...i });
+        if (this.instances.get(i.ref) === i) this.emit('instance:update', { ...i });
     }
 
     private log(i: PreviewInstance, line: string) {
         i.logs.push(line);
         if (i.logs.length > 250) i.logs.shift();
-        this.emit('instance:log', { ref: i.ref, line });
+        if (this.instances.get(i.ref) === i) this.emit('instance:log', { ref: i.ref, line });
+    }
+
+    private async repoSlots(repo: string) {
+        const file = worktreeSlotsFile(repo);
+        let slots = this.slots.get(file);
+        if (!slots) {
+            const raw = await fs.readFile(file, 'utf8').then(text => JSON.parse(text) as Record<string, WorktreeSlot>).catch(error => {
+                if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+            });
+            slots = new Map(Object.entries(raw ?? {}).filter(([key]) => /^slot-\d+$/.test(key)));
+            this.slots.set(file, slots);
+        }
+        return slots;
+    }
+
+    resetWorktreeSlots(repo: string) {
+        this.slots.delete(worktreeSlotsFile(repo));
+    }
+
+    private async prepareSlot(repo: string, ref: string, sha: string, lockhash: string, config: RepoOverrideConfig,
+        signal: AbortSignal, skipWarm = false) {
+        const slots = await this.repoSlots(repo);
+        const candidates = await Promise.all([...slots].map(async ([name, meta]) => {
+            const dest = worktreeSlotPath(repo, name);
+            if (this.occupiedSlots.has(dest)) return;
+            if (!await isDirectory(dest)) {
+                slots.delete(name);
+                return;
+            }
+            return { name, meta, installed: await hasInstalledDeps(dest, lockhash) };
+        }));
+        const available = candidates.flatMap(item => item ? [item] : []);
+        const dependencyMatch = available.find(item => item.installed);
+        if (skipWarm && dependencyMatch) return;
+
+        const maxSlots = Math.max(config.maxConcurrentInstances || 4, 4);
+        let index = 0;
+        while (slots.has(`slot-${index}`)) index++;
+        const exact = available.find(({ meta }) => meta.sha === sha && meta.lockhash === lockhash);
+        const oldest = available.sort((a, b) => a.meta.lastUsedAt - b.meta.lastUsedAt)[0];
+        const slot = exact?.name ?? dependencyMatch?.name ?? (index < maxSlots ? undefined : oldest?.name) ?? `slot-${index}`;
+        signal.throwIfAborted();
+        const dest = worktreeSlotPath(repo, slot);
+        this.occupiedSlots.add(dest);
+        try {
+            const cwd = await fs.realpath(await prepareWorktreeUnlocked(repo, slot, sha, config.copyFiles));
+            const actualHash = config.copyFiles?.length ? (await readPackageManagerLock(cwd)).hash : lockhash;
+            const installed = await hasInstalledDeps(cwd, actualHash);
+            const entry = { ref, sha, lockhash: actualHash, lastUsedAt: Date.now() };
+            const next = new Map(slots).set(slot, entry);
+            await writePrivateJson(worktreeSlotsFile(repo), Object.fromEntries(next));
+            slots.set(slot, entry);
+            // 停止的实例可能仍显示旧路径，归属随槽位重新分配而转移。
+            for (const instance of this.instances.values()) {
+                if (instance.worktreePath === cwd) instance.worktreePath = null;
+            }
+            return { dest, cwd, installed, entry };
+        } catch (error) {
+            slots.delete(slot);
+            this.occupiedSlots.delete(dest);
+            throw error;
+        }
+    }
+
+    schedulePrewarm(repo: string, config: RepoOverrideConfig = {}) {
+        if (process.env.BRANCH_LENS_DISABLE_PREWARM === '1') return;
+        void this.cancelPrewarm(repo);
+        const warm: Prewarm = { repo, controller: new AbortController() };
+        this.watchExit();
+        this.prewarms.add(warm);
+        warm.timer = setTimeout(() => {
+            warm.timer = undefined;
+            warm.completion = this.prewarm(warm, config).catch(error => {
+                if (error.name !== 'AbortError') console.error('预热工作树失败：', error);
+            }).finally(() => {
+                this.prewarms.delete(warm);
+                this.unwatchExit();
+            });
+        }, 800).unref();
+    }
+
+    private async prewarm(warm: Prewarm, config: RepoOverrideConfig) {
+        const { repo, controller: { signal } } = warm;
+        const [manifest, installed] = await Promise.all([
+            fs.stat(path.join(repo, 'package.json')).catch(error => {
+                if (error.code !== 'ENOENT') throw error;
+            }),
+            isDirectory(path.join(repo, 'node_modules'))
+        ]);
+        if (!manifest?.isFile() || !installed || signal.aborted) return;
+        const [{ hash }, sha, ref] = await Promise.all([
+            readPackageManagerLock(repo), git(repo, 'rev-parse', 'HEAD'), git(repo, 'branch', '--show-current')
+        ]);
+        if (signal.aborted || hash !== await committedLockHash(repo, sha)) return;
+        const slot = await withRepoLock(repo, async () => {
+            if (signal.aborted) return;
+            return this.prepareSlot(repo, ref || 'HEAD', sha, hash, config, signal, true);
+        });
+        if (!slot) return;
+        try {
+            if (!signal.aborted && !slot.installed) {
+                warm.activity = installDeps(repo, slot.cwd, () => {}, config.installCommand, signal);
+                await warm.activity;
+            }
+        } finally {
+            this.occupiedSlots.delete(slot.dest);
+        }
+    }
+
+    async cancelPrewarm(repo?: string) {
+        const active: Promise<void>[] = [];
+        for (const warm of this.prewarms) {
+            if (repo !== undefined && warm.repo !== repo) continue;
+            warm.controller.abort();
+            if (warm.timer) {
+                clearTimeout(warm.timer);
+                this.prewarms.delete(warm);
+            }
+            if (warm.activity) active.push(warm.activity);
+        }
+        this.unwatchExit();
+        await Promise.all(active.map(activity => activity.catch(error => {
+            if (error.name !== 'AbortError') console.error('停止预热工作树失败：', error);
+        })));
     }
 
     start(repo: string, ref: string, opts: StartOptions & { sha?: string; label?: string } = {}) {
@@ -133,11 +295,15 @@ export class InstancePool extends EventEmitter {
         const existing = this.runs.get(target.ref);
         if (existing) {
             const i = existing.instance;
-            if (!existing.controller.signal.aborted && i.status !== 'error' && (!target.sha || i.sha === target.sha)) {
+            const shaMatches = target.ref === '__working__' || !target.sha || i.sha === target.sha;
+            if (!existing.controller.signal.aborted && i.status !== 'error' && shaMatches) {
                 i.lastUsedAt = Date.now();
+                if (existing.slot) existing.slot.entry.lastUsedAt = i.lastUsedAt;
                 return opts.waitReady ? existing.ready! : i;
             }
+            const generation = this.generation;
             await this.stopUnlocked(target.ref);
+            if (generation !== this.generation) return i;
             return this.startTarget(target, opts);
         }
 
@@ -149,7 +315,7 @@ export class InstancePool extends EventEmitter {
             worktreePath: target.directory ?? null, startedAt: now, lastUsedAt: now, logs: []
         };
         const run: PreviewRun = { instance, controller: new AbortController() };
-        if (!this.runs.size) process.once('exit', this.onExit);
+        this.watchExit();
         this.runs.set(target.ref, run);
         this.instances.set(target.ref, instance);
         run.ready = this.launch(run, target, opts);
@@ -167,23 +333,36 @@ export class InstancePool extends EventEmitter {
             while (active.length >= limit) await this.stop(active.shift()!.instance.ref);
 
             await opts.hooks?.onBeforeLockAcquire?.();
-            const cwd = target.directory ?? await withRepoLock(target.repo, async () => {
+            let cwd = target.directory;
+            if (!cwd && i.ref === '__working__') {
+                signal.throwIfAborted();
+                i.sha = await resolveRefToSha(target.repo, i.ref);
+                cwd = target.repo;
+            }
+            let installed = false;
+            cwd ??= await withRepoLock(target.repo, async () => {
                 signal.throwIfAborted();
                 try {
                     i.sha = await resolveRefToSha(target.repo, i.ref);
                 }
                 catch (error) {
-                    if (i.ref === '__working__') throw error;
                     throw new Error(BRANCH_DELETED_START_CANCEL_MSG);
                 }
-                if (i.ref === '__working__') return target.repo;
-                if (target.sha) i.sha = await resolveRefToSha(target.repo, target.sha);
-                const slot = createHash('sha256').update(i.ref).digest('hex').slice(0, 16);
-                return prepareWorktreeUnlocked(target.repo, slot, i.sha, config.copyFiles);
+                if (target.sha && target.sha !== i.sha) i.sha = await resolveRefToSha(target.repo, target.sha);
+                const lockhash = await committedLockHash(target.repo, i.sha);
+                const slot = (await this.prepareSlot(target.repo, i.ref, i.sha, lockhash, config, signal))!;
+                if (signal.aborted) {
+                    this.occupiedSlots.delete(slot.dest);
+                    signal.throwIfAborted();
+                }
+                run.slot = slot;
+                i.worktreePath = slot.cwd;
+                installed = slot.installed;
+                return slot.cwd;
             });
-            i.worktreePath = target.directory ?? await fs.realpath(cwd);
             signal.throwIfAborted();
-            run.activity = this.activate(run, target, cwd, config, opts.hooks);
+            i.worktreePath ??= cwd;
+            run.activity = this.activate(run, target, cwd, config, installed, opts.hooks);
             await run.activity;
         }
         catch (error) {
@@ -200,11 +379,12 @@ export class InstancePool extends EventEmitter {
         return i;
     }
 
-    private async activate(run: PreviewRun, target: PreviewTarget, cwd: string, config: RepoOverrideConfig, hooks?: StartInstanceHooks) {
+    private async activate(run: PreviewRun, target: PreviewTarget, cwd: string, config: RepoOverrideConfig,
+        installed: boolean, hooks?: StartInstanceHooks) {
         const i = run.instance;
         const { signal } = run.controller;
         const command = await previewCommand(cwd, config.devCommand);
-        if (i.ref !== '__working__') {
+        if (i.ref !== '__working__' && !installed) {
             this.update(i, 'installing', '正在准备依赖');
             await hooks?.onInstallStart?.();
             await installDeps(target.repo, cwd, line => this.log(i, line), config.installCommand, signal);
@@ -232,7 +412,9 @@ export class InstancePool extends EventEmitter {
                     this.sessionStore ? {
                         repoHash: target.sessionHash, sessionStore: this.sessionStore,
                         getRepoConfig: () => this.getRepoConfig ? this.getRepoConfig(target.sessionHash) : Promise.resolve(config),
-                        onSessionUpdated: info => this.emit('session:update', info)
+                        onSessionUpdated: info => {
+                            if (this.runs.get(i.ref) === run) this.emit('session:update', info);
+                        }
                     } : undefined,
                     () => this.getAllowedParentOrigins());
                 signal.throwIfAborted();
@@ -258,7 +440,16 @@ export class InstancePool extends EventEmitter {
         i.previewUrl = i.proxyPort = i.upstreamPort = null;
         if (run.process) {
             // 即便启动命令已经退出，组内也可能还有 dev server 子进程。
-            await terminateProcessTree(run.process.pid, { graceMs: 2500, ...this.terminateOptions });
+            const options = { graceMs: 2500, ...this.terminateOptions };
+            try {
+                await terminateProcessTree(run.process.pid, options);
+            } catch (error) {
+                const code = ((error as Error).cause as NodeJS.ErrnoException | undefined)?.code;
+                if (process.platform !== 'darwin' || options.killFn || code !== 'EPERM') throw error;
+                // 端口冲突会立即唤醒探活，macOS 上此时进程组可能正在退出。
+                await delay(50, undefined, { ref: false });
+                await terminateProcessTree(run.process.pid, options);
+            }
             run.process = undefined;
         }
     }
@@ -271,15 +462,16 @@ export class InstancePool extends EventEmitter {
             if (ref.startsWith('dir:')) this.instances.delete(ref);
             return;
         }
+        return this.stopTrackedRun(run, reason);
+    }
+
+    private stopTrackedRun(run: PreviewRun, reason?: string) {
         if (run.stopping) return run.stopping;
         run.controller.abort();
-        run.stopping = this.stopRun(run, reason);
-        try {
-            await run.stopping;
-        }
-        finally {
+        run.stopping = this.stopRun(run, reason).finally(() => {
             run.stopping = undefined;
-        }
+        });
+        return run.stopping;
     }
 
     private async stopRun(run: PreviewRun, reason?: string) {
@@ -306,7 +498,9 @@ export class InstancePool extends EventEmitter {
             throw error;
         }
         if (!reason) this.update(i, 'stopped', '预览已停止');
-        if (i.ref.startsWith('dir:') || reason === BRANCH_DELETED_START_CANCEL_MSG) this.instances.delete(i.ref);
+        if (this.instances.get(i.ref) === i && (i.ref.startsWith('dir:') || reason === BRANCH_DELETED_START_CANCEL_MSG)) {
+            this.instances.delete(i.ref);
+        }
         this.forget(run);
     }
 
@@ -320,9 +514,28 @@ export class InstancePool extends EventEmitter {
     stop(ref: string) { return this.stopUnlocked(ref); }
 
     async stopAllUnlocked() {
-        await Promise.all([...this.instances.keys()].map(ref => this.stopUnlocked(ref)));
+        await Promise.all([
+            this.cancelPrewarm(),
+            ...[...this.instances.keys()].map(ref => this.stopUnlocked(ref)),
+            ...[...this.drainingRuns].map(run => this.stopTrackedRun(run))
+        ]);
+    }
+
+    detachAndStopAllInBackground() {
+        this.generation++;
+        void this.cancelPrewarm();
+        const detached = [...this.runs.values()];
+        this.runs.clear();
+        this.instances.clear();
+        for (const run of detached) this.drainingRuns.add(run);
+        for (const run of detached) {
+            void this.stopTrackedRun(run).catch(error => console.error('后台停止预览失败：', error));
+        }
     }
 
     stopAll() { return this.stopAllUnlocked(); }
-    dispose() { return this.stopAllUnlocked(); }
+    async dispose() {
+        const prewarms = [...this.prewarms].map(warm => warm.completion);
+        await Promise.all([this.stopAllUnlocked(), ...prewarms]);
+    }
 }

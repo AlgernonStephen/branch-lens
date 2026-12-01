@@ -37,18 +37,34 @@ function parseSetCookies(headers: string | string[]) {
 
 export class RepoSessionStore {
     private cache = new Map<string, RepoSessionData>();
-    private locked = createRepoLock(hash => hash);
+    private locked = createRepoLock(file => file);
 
     private filePath(hash: string) {
-        return path.join(dataHome(), 'sessions', `${hash}.json`);
+        return path.resolve(dataHome(), 'sessions', `${hash}.json`);
     }
 
-    private async read(hash: string): Promise<RepoSessionData> {
-        const hit = this.cache.get(hash);
+    private cached(file: string) {
+        const hit = this.cache.get(file);
+        if (hit) {
+            this.cache.delete(file);
+            this.cache.set(file, hit);
+        }
+        return hit;
+    }
+
+    private remember(file: string, data: RepoSessionData) {
+        this.cache.delete(file);
+        this.cache.set(file, data);
+        if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value!);
+        return data;
+    }
+
+    private async read(file: string): Promise<RepoSessionData> {
+        const hit = this.cached(file);
         if (hit) return hit;
         let data = emptySession();
         try {
-            const parsed = JSON.parse(await fs.readFile(this.filePath(hash), 'utf8')) as Partial<RepoSessionData>;
+            const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as Partial<RepoSessionData>;
             data = {
                 cookies: parsed.cookies && typeof parsed.cookies === 'object' ? parsed.cookies : {},
                 localStorage: parsed.localStorage && typeof parsed.localStorage === 'object' ? parsed.localStorage : {},
@@ -58,26 +74,27 @@ export class RepoSessionStore {
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('无法读取仓库会话');
         }
-        this.cache.set(hash, data);
-        return data;
+        return this.remember(file, data);
     }
 
     get(hash: string) {
-        return this.locked(hash, () => this.read(hash));
+        const file = this.filePath(hash);
+        const hit = this.cached(file);
+        return hit ? Promise.resolve(hit) : this.locked(file, () => this.read(file));
     }
 
-    private async persist(hash: string, data: RepoSessionData) {
+    private async persist(file: string, data: RepoSessionData) {
         data.updatedAt = new Date().toISOString();
-        await writePrivateJson(this.filePath(hash), data);
-        this.cache.set(hash, data);
-        return data;
+        await writePrivateJson(file, data);
+        return this.remember(file, data);
     }
 
     // 自动登录可在同一次落盘中写入响应 Cookie 和 Token，两个预览实例共享同一仓库锁。
     async captureSetCookies(hash: string, headers: string | string[] | undefined, storage?: Record<string, string>): Promise<{ changed: boolean; cookieNames: string[] }> {
         if (!headers && !storage) return { changed: false, cookieNames: [] };
-        return this.locked(hash, async () => {
-            const data = await this.read(hash);
+        const file = this.filePath(hash);
+        return this.locked(file, async () => {
+            const data = await this.read(file);
             const cookies = new Map(Object.entries(data.cookies));
             const cookieNames: string[] = [];
             for (const [name, value] of parseSetCookies(headers ?? [])) {
@@ -88,14 +105,15 @@ export class RepoSessionStore {
             }
             const localStorage = mergeEntries(data.localStorage, storage);
             const changed = cookieNames.length > 0 || localStorage !== data.localStorage;
-            if (changed) await this.persist(hash, { ...data, cookies: Object.fromEntries(cookies), localStorage });
+            if (changed) await this.persist(file, { ...data, cookies: Object.fromEntries(cookies), localStorage });
             return { changed, cookieNames };
         });
     }
 
     mergeStorage(hash: string, input: StorageInput): Promise<RepoSessionData> {
-        return this.locked(hash, async () => {
-            const data = await this.read(hash);
+        const file = this.filePath(hash);
+        return this.locked(file, async () => {
+            const data = await this.read(file);
             const next = { ...data };
             let changed = false;
             for (const field of ['localStorage', 'sessionStorage', 'cookies'] as const) {
@@ -105,14 +123,15 @@ export class RepoSessionStore {
                 next[field] = mergeEntries(data[field], entries);
                 if (next[field] !== data[field]) changed = true;
             }
-            return changed ? this.persist(hash, next) : data;
+            return changed ? this.persist(file, next) : data;
         });
     }
 
     clear(hash: string): Promise<void> {
-        return this.locked(hash, async () => {
-            await fs.rm(this.filePath(hash), { force: true });
-            this.cache.set(hash, emptySession());
+        const file = this.filePath(hash);
+        return this.locked(file, async () => {
+            await fs.rm(file, { force: true });
+            this.remember(file, emptySession());
         });
     }
 

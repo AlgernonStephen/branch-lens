@@ -1,19 +1,6 @@
 import React, { Suspense, useCallback, useMemo } from 'react';
 import { api } from '../api';
 import { BranchTree } from '../features/tree/BranchTree';
-
-const LazyCompareStage = React.lazy(() =>
-  import('../features/compare/CompareStage').then((m) => ({ default: m.CompareStage })),
-);
-const LazyAiAnnotator = React.lazy(() =>
-  import('../features/annotate/AiAnnotator').then((m) => ({ default: m.AiAnnotator })),
-);
-const LazyChronicleStage = React.lazy(() =>
-  import('../features/chronicle/ChronicleStage').then((m) => ({ default: m.ChronicleStage })),
-);
-const LazyWelcomeDoctorView = React.lazy(() =>
-  import('../features/doctor/WelcomeDoctorView').then((m) => ({ default: m.WelcomeDoctorView })),
-);
 import {
   isNoGitCommitsRepo,
   useAnalysisStore,
@@ -25,7 +12,45 @@ import {
   useSnapshotStore,
   useTaskStore,
   useUiStore,
+  type WorkspaceMode,
 } from '../stores';
+
+// 与 ModeTabs 悬停/聚焦预取共享同一动态 import 函数，确保点击前 chunk 与功能 CSS 就绪
+export const loadCompareStage = () =>
+  import('../features/compare/CompareStage').then((m) => ({ default: m.CompareStage }));
+export const loadAiAnnotator = () =>
+  Promise.all([
+    import('../styles/features/annotate.css'),
+    import('../features/annotate/AiAnnotator'),
+  ]).then(([, m]) => ({ default: m.AiAnnotator }));
+export const loadChronicleStage = () =>
+  import('../features/chronicle/ChronicleStage').then((m) => ({ default: m.ChronicleStage }));
+export const loadWelcomeDoctorView = () =>
+  Promise.all([
+    import('../styles/features/doctor.css'),
+    import('../features/doctor/WelcomeDoctorView'),
+  ]).then(([, m]) => ({ default: m.WelcomeDoctorView }));
+
+const prefetchedModes = new Set<WorkspaceMode>();
+
+export function prefetchWorkspaceMode(mode: WorkspaceMode): void {
+  if (mode === 'tree' || prefetchedModes.has(mode)) return;
+  prefetchedModes.add(mode);
+  const loader =
+    mode === 'compare'
+      ? loadCompareStage
+      : mode === 'annotate'
+        ? loadAiAnnotator
+        : loadChronicleStage;
+  void loader().catch(() => {
+    prefetchedModes.delete(mode);
+  });
+}
+
+const LazyCompareStage = React.lazy(loadCompareStage);
+const LazyAiAnnotator = React.lazy(loadAiAnnotator);
+const LazyChronicleStage = React.lazy(loadChronicleStage);
+const LazyWelcomeDoctorView = React.lazy(loadWelcomeDoctorView);
 
 const NoGitCommitsNotice: React.FC<{
   workspaceLabel: string;
@@ -264,7 +289,12 @@ export const BranchTreeContainer: React.FC = () => {
   );
 };
 
-export const CompareStageContainer: React.FC = () => {
+export interface CompareStageContainerProps {
+  /** 是否处于当前激活的 ModeTab（后台保活时为 false，门控全部副作用） */
+  active?: boolean;
+}
+
+export const CompareStageContainer: React.FC<CompareStageContainerProps> = ({ active = true }) => {
   const repo = useRepoStore((s) => s.repo);
   const config = useRepoStore((s) => s.config);
   const instances = useRepoStore((s) => s.instances);
@@ -305,8 +335,14 @@ export const CompareStageContainer: React.FC = () => {
 
   const handleToggleMockAuth = useCallback(
     async (next: boolean) => {
-      await saveSettings({ repoConfig: { auth: { mockAuthEnabled: next } } });
+      const prev = useCompareStore.getState().mockAuthEnabled;
       setMockAuthEnabled(next);
+      try {
+        await saveSettings({ repoConfig: { auth: { mockAuthEnabled: next } } });
+      } catch (err) {
+        setMockAuthEnabled(prev);
+        throw err;
+      }
     },
     [saveSettings, setMockAuthEnabled],
   );
@@ -328,7 +364,7 @@ export const CompareStageContainer: React.FC = () => {
       const merged = { ...(config?.repoConfig?.routeParams || {}), ...patch };
       await saveSettings({ repoConfig: { routeParams: merged } });
       if (compareBaseRef && compareTargetRef) {
-        await resolveTargetsForPair(compareBaseRef, compareTargetRef, false);
+        void resolveTargetsForPair(compareBaseRef, compareTargetRef, false);
       }
     },
     [
@@ -364,6 +400,7 @@ export const CompareStageContainer: React.FC = () => {
       }
     >
       <LazyCompareStage
+        active={active}
         branches={repo.branches}
         instances={instances}
         baseRef={compareBaseRef}
@@ -490,7 +527,7 @@ export const AiAnnotatorContainer: React.FC = () => {
         onOpenFileDiff={(base, target, file) => void openFileDiff(base, target, file)}
         onBackToLiveCompare={() => {
           if (compareBaseRef && compareTargetRef) {
-            void enterCompare(compareBaseRef, compareTargetRef);
+            void enterCompare(compareBaseRef, compareTargetRef, true);
           } else {
             setMode('compare');
           }

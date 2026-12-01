@@ -25,6 +25,16 @@ export default defineConfig([
     },
   },
   {
+    entry: { cpuWorker: 'server/workers/cpuWorker.ts' },
+    format: ['esm'],
+    platform: 'node',
+    target: 'node20',
+    outDir: 'dist',
+    splitting: false,
+    clean: false,
+    external: ['typescript'],
+  },
+  {
     entry: { launcher: 'server/launcher.ts' },
     format: ['esm'],
     platform: 'node',

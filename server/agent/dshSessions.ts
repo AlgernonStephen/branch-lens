@@ -180,13 +180,20 @@ function removeImplicitInheritance(sessions: DshSessionTurns[]) {
     }
 }
 
-const headers = new Map<string, { size: number; mtimeMs: number; header?: DshHeader }>();
-const traceHeaders = new Map<string, { size: number; mtimeMs: number; header?: DshHeader }>();
+const headers = new Map<string, { version: string; header?: DshHeader }>();
+const traceHeaders = new Map<string, { version: string; header?: DshHeader }>();
+export const dshHome = () => path.resolve(process.env.BRANCH_LENS_DSH_HOME || path.join(homedir(), '.dsh'));
+const dshFiles = (home: string) => scanConversationFiles(path.join(home, 'sessions'), /\.jsonl(?:\.zstd)?$/);
+
+export async function dshConversationSignature() {
+    const home = dshHome();
+    return [home, await dshFiles(home)];
+}
 
 export async function discoverDshConversations(matches: Awaited<ReturnType<typeof repoConversationMatcher>>,
     { activeSessionId, sessionId, trace = false }: { activeSessionId?: string; sessionId?: string; trace?: boolean } = {}) {
-    const home = path.resolve(process.env.BRANCH_LENS_DSH_HOME || path.join(homedir(), '.dsh'));
-    const files = await scanConversationFiles(path.join(home, 'sessions'), /\.jsonl(?:\.zstd)?$/);
+    const home = dshHome();
+    const files = await dshFiles(home);
     const matchesRepo: { info: ConversationFile; header: DshHeader }[] = [];
     const candidates: typeof matchesRepo = [];
     const seen = new Set<string>();
@@ -196,7 +203,7 @@ export async function discoverDshConversations(matches: Awaited<ReturnType<typeo
 
     for (const info of files) {
         let cached = cache.get(info.file);
-        if (!cached || cached.size !== info.size || cached.mtimeMs !== info.mtimeMs) {
+        if (cached?.version !== info.version) {
             let header: DshHeader | undefined;
             try {
                 for await (const { text } of dshConversationLines(info, trace)) {

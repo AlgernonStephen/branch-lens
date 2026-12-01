@@ -18,6 +18,8 @@ import type {
     TaskVerification
 } from '../types.js';
 
+type DiffData = { width: number; height: number; data: Uint8Array };
+
 export type AnnotateForVerifyFn = (
     repo: string,
     pool: InstancePool,
@@ -29,6 +31,8 @@ export type AnnotateForVerifyFn = (
         width?: number;
         height?: number;
         forceRefresh?: boolean;
+        skipAi?: boolean;
+        onDiffComputed?: (raw: DiffData) => void;
     },
     progress: (message: string) => void,
     session?: RepoSessionData | null
@@ -106,8 +110,13 @@ export function evaluateVerificationFromDiffPng(
     extraRouteEffects: RouteSideEffect[] = [],
     extraSideEffectRegions: AnnotatedRegion[] = []
 ): TaskVerification {
-    const png = PNG.sync.read(diffPngBuffer);
-    const { width, height, data } = png;
+    return evaluateVerificationFromDiffData(targetRegions, annotation, PNG.sync.read(diffPngBuffer), sideEffectRatio, extraRouteEffects, extraSideEffectRegions);
+}
+
+function evaluateVerificationFromDiffData(
+    targetRegions: AnnotatedRegion[], annotation: AnnotationResult, { width, height, data }: DiffData,
+    sideEffectRatio: number, extraRouteEffects: RouteSideEffect[], extraSideEffectRegions: AnnotatedRegion[]
+): TaskVerification {
     const totalPixels = width * height;
 
     // 1. 构建原批注目标区域的逐像素并集 mask（重叠区域天然去重，不重复计数）
@@ -259,16 +268,15 @@ async function readAnnotationDiffPng(repoPath: string, annotation: AnnotationRes
     throw new Error(`找不到验收差异图 diff.png（cacheKey=${annotation.cacheKey || '未知'}），无法完成逐像素视觉验收`);
 }
 
-function countDiffPixelsInPng(diffPngBuffer: Buffer): { changed: number; total: number; ratio: number } {
-    const png = PNG.sync.read(diffPngBuffer);
-    const total = png.width * png.height;
+function diffPixelRatio({ width, height, data }: DiffData): number {
+    const total = width * height;
     let changed = 0;
     for (let idx = 0; idx < total; idx++) {
-        if (isPixelmatchDiffPixel(png.data, idx * 4)) {
+        if (isPixelmatchDiffPixel(data, idx * 4)) {
             changed++;
         }
     }
-    return { changed, total, ratio: total > 0 ? changed / total : 0 };
+    return total > 0 ? changed / total : 0;
 }
 
 export function skippedVerification(reason: string, passed = true): TaskVerification {
@@ -279,7 +287,7 @@ export function skippedVerification(reason: string, passed = true): TaskVerifica
  * 任务自动视觉验收：
  * - 若任务未关联任何视觉批注区域（纯代码任务），直接跳过视觉验收并返回 `{ skipped: true, reason }`；
  * - 否则复用 `annotate()`，以 `task.sourceRef` 为 base、`task.taskBranch` 为 target 生成 `diff.png`，
- *   读取 `diff.png` 逐像素统计 mask 内外变化像素数，按 `agent.verify.sideEffectRatio`（默认 0.005）判定通过与副作用，
+ *   逐像素统计 mask 内外变化像素数，按 `agent.verify.sideEffectRatio`（默认 0.005）判定通过与副作用，
  *   并可选检查前 3 个受影响的其他路由。
  */
 export async function verifyTask(
@@ -290,9 +298,9 @@ export async function verifyTask(
     const targetRegions = task.context.regions ?? [];
     if (!targetRegions.length) return skippedVerification('任务未关联视觉批注区域（纯代码任务），已跳过自动视觉验收');
     if (!task.taskBranch) return skippedVerification('任务未产生代码分支，已跳过自动视觉验收');
-    const pubConfig = await deps.store.public();
-    const sideEffectRatio = pubConfig.agent.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO;
-    const primaryRoute = task.context.route || pubConfig.repoConfig.defaultRoute || '/';
+    const [config, agent] = await Promise.all([deps.store.getRepoConfig(repoPath), deps.store.effectiveAgent()]);
+    const sideEffectRatio = agent.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO;
+    const primaryRoute = task.context.route || config.defaultRoute || '/';
     const width = task.context.viewport?.width || 1280;
     const height = task.context.viewport?.height || 800;
     const session = deps.sessionStore ? await deps.sessionStore.get(repoHash(repoPath)) : null;
@@ -300,24 +308,24 @@ export async function verifyTask(
     const runDiscoverRoutes = deps.discoverRoutesFn ?? discoverCompareTargets;
     const progress = deps.onProgress ?? (() => {});
 
-    progress(`正在对路由 ${primaryRoute} 执行视觉验收`);
-    const primaryAnnotation = await runAnnotate(
-        repoPath,
-        deps.pool,
-        deps.store,
-        {
+    const annotateRoute = async (route: string) => {
+        let diffRaw: DiffData | undefined;
+        const annotation = await runAnnotate(repoPath, deps.pool, deps.store, {
             baseRef: task.sourceRef,
             targetRef: task.taskBranch,
-            route: primaryRoute,
+            route,
             width,
             height,
-            forceRefresh: true
-        },
-        progress,
-        session
-    );
+            forceRefresh: true,
+            skipAi: true,
+            onDiffComputed: raw => { diffRaw = raw; }
+        }, progress, session);
+        return { annotation, diffRaw };
+    };
 
-    const primaryDiffPng = await readAnnotationDiffPng(repoPath, primaryAnnotation);
+    progress(`正在对路由 ${primaryRoute} 执行视觉验收`);
+    const { annotation: primaryAnnotation, diffRaw } = await annotateRoute(primaryRoute);
+    const primaryDiff = diffRaw ?? await readAnnotationDiffPng(repoPath, primaryAnnotation);
 
     const otherRouteEffects: RouteSideEffect[] = [];
     const extraSideEffectRegions: AnnotatedRegion[] = [];
@@ -328,7 +336,7 @@ export async function verifyTask(
                 repoPath,
                 task.sourceRef,
                 task.taskBranch,
-                pubConfig.repoConfig.devCommand
+                config.devCommand
             );
             const otherTargets = discovered.targets
                 .filter(t => t.route !== primaryRoute && t.noLogin && t.score > 1)
@@ -337,25 +345,10 @@ export async function verifyTask(
             for (const other of otherTargets) {
                 try {
                     progress(`正在检查关联路由 ${other.route} 是否受波及`);
-                    const otherAnn = await runAnnotate(
-                        repoPath,
-                        deps.pool,
-                        deps.store,
-                        {
-                            baseRef: task.sourceRef,
-                            targetRef: task.taskBranch,
-                            route: other.route,
-                            width,
-                            height,
-                            forceRefresh: true
-                        },
-                        progress,
-                        session
-                    );
+                    const { annotation: otherAnn, diffRaw } = await annotateRoute(other.route);
                     let routeRatio = otherAnn.totalDiffRatio;
                     try {
-                        const otherDiffPng = await readAnnotationDiffPng(repoPath, otherAnn);
-                        routeRatio = countDiffPixelsInPng(otherDiffPng).ratio;
+                        routeRatio = diffPixelRatio(diffRaw ?? PNG.sync.read(await readAnnotationDiffPng(repoPath, otherAnn)));
                     }
                     catch {
                         // 若其他路由未生成 diff.png 则回落到 annotation.totalDiffRatio
@@ -386,12 +379,6 @@ export async function verifyTask(
         }
     }
 
-    return evaluateVerificationFromDiffPng(
-        targetRegions,
-        primaryAnnotation,
-        primaryDiffPng,
-        sideEffectRatio,
-        otherRouteEffects,
-        extraSideEffectRegions
-    );
+    const data = Buffer.isBuffer(primaryDiff) ? PNG.sync.read(primaryDiff) : primaryDiff;
+    return evaluateVerificationFromDiffData(targetRegions, primaryAnnotation, data, sideEffectRatio, otherRouteEffects, extraSideEffectRegions);
 }

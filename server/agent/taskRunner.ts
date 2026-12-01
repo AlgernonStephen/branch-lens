@@ -656,15 +656,12 @@ export class TaskRunner {
 
         let deletedBranch: string | undefined;
         try {
-            if (await this.deleteTaskBranch(repoPath, snapshot.taskBranch)) deletedBranch = snapshot.taskBranch;
-            else await this.options.onRepoMutated?.(repoPath);
+            if (await this.deleteTaskBranch(repoPath, snapshot.taskBranch, false)) deletedBranch = snapshot.taskBranch;
         }
         catch (err) {
             const msg = `清理任务分支「${snapshot.taskBranch}」失败：${err instanceof Error ? err.message : String(err)}`;
             cleanupError = cleanupError ? `${cleanupError}；${msg}` : msg;
             warnings.push(msg);
-            // squash 已实际推进源分支，即使后续删除任务分支失败也要刷新仓库树状态
-            await this.options.onRepoMutated?.(repoPath).catch(() => {});
         }
 
         const acceptedTask = await this.lockedUpdate(
@@ -683,6 +680,7 @@ export class TaskRunner {
         const rejectedSiblingIds = rejectOtherAttempts && acceptedTask.raceId
             ? await this.rejectRaceSiblings(repoPath, acceptedTask, warnings)
             : [];
+        await this.options.onRepoMutated?.(repoPath).catch(() => {});
         return {
             task: acceptedTask,
             sourceRef: squash.sourceRef,
@@ -705,7 +703,7 @@ export class TaskRunner {
             const name = `候选任务「${sibling.id}」`;
             try {
                 if (sibling.status === 'done' || sibling.status === 'failed') {
-                    await this.rejectTask(repoPath, hash, sibling.id);
+                    await this.rejectTask(repoPath, hash, sibling.id, false);
                     ids.push(sibling.id);
                 }
                 else if (CANCELLABLE_TASK_STATUSES.has(sibling.status)) {
@@ -729,7 +727,7 @@ export class TaskRunner {
     /**
      * 拒绝任务：校验 `bl/task-*` 前缀后复用 hygiene 删除流程清理任务分支与 worktree，状态记为 rejected。
      */
-    async rejectTask(repoPath: string, hash: string, rawId: string): Promise<AgentTask> {
+    async rejectTask(repoPath: string, hash: string, rawId: string, notify = true): Promise<AgentTask> {
         await this.ensureRecovered();
         const id = validateTaskId(rawId);
 
@@ -777,7 +775,7 @@ export class TaskRunner {
         // 仅在临时工作区清理未报错时才删除任务分支，确保任意失败回退到 done/failed 时绝不丢失任务分支
         if (errors.length === 0 && snapshot.taskBranch) {
             try {
-                repoMutated = await this.deleteTaskBranch(repoPath, snapshot.taskBranch);
+                repoMutated = await this.deleteTaskBranch(repoPath, snapshot.taskBranch, notify);
             }
             catch (error) {
                 errors.push(`清理任务分支「${snapshot.taskBranch}」失败：${error instanceof Error ? error.message : String(error)}`);
@@ -813,24 +811,24 @@ export class TaskRunner {
             '已拒绝任务并清理任务分支与工作区'
         );
 
-        if (!repoMutated) {
+        if (notify && !repoMutated) {
             await this.options.onRepoMutated?.(repoPath).catch(() => {});
         }
         return rejectedTask;
     }
 
-    private async deleteTaskBranch(repoPath: string, ref: string): Promise<boolean> {
+    private async deleteTaskBranch(repoPath: string, ref: string, notify = true): Promise<boolean> {
         if (!await localBranchExists(repoPath, ref)) return false;
         if (this.pool) {
             const { repoConfig } = await this.store.public();
             await deleteBranch(repoPath, { ref, force: true, deleteRemote: false }, {
                 pool: this.pool, baseBranchOverride: repoConfig.baseBranch,
-                onRepoMutated: async () => { await this.options.onRepoMutated?.(repoPath); }, hooks: this.options.hygieneHooks
+                onRepoMutated: notify ? async () => { await this.options.onRepoMutated?.(repoPath); } : undefined, hooks: this.options.hygieneHooks
             });
         }
         else {
             await git(repoPath, 'branch', '-D', '--', ref);
-            await this.options.onRepoMutated?.(repoPath);
+            if (notify) await this.options.onRepoMutated?.(repoPath);
         }
         return true;
     }

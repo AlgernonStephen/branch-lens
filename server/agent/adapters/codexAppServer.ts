@@ -18,9 +18,16 @@ interface NotificationParams {
     threadId?: string;
     turn?: { id: string; status: string; error?: { message: string } };
     turnId?: string;
+    delta?: string;
+    itemId?: string;
     item?: TurnItem;
     error?: { message: string };
     willRetry?: boolean;
+}
+
+interface AppServerOptions {
+    onDelta?: (delta: string, meta: { itemId?: string; threadId?: string; turnId?: string; raw: string }) => void;
+    emitDeltaEvents?: boolean;
 }
 
 interface RpcMessage {
@@ -41,10 +48,12 @@ export class CodexAppServer {
     completed = false;
     hadWorkProgress = false;
     finalMessage?: string;
+    private streamedMessage = '';
 
     constructor(
         private readonly child: Pick<ChildProcessWithoutNullStreams, 'stdin' | 'stdout'>,
-        private readonly onEvent: (raw: string, brief: AgentEventBrief) => void
+        private readonly onEvent: (raw: string, brief: AgentEventBrief) => void,
+        private readonly options: AppServerOptions = {}
     ) {
         this.lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
         this.messages = this.lines[Symbol.asyncIterator]();
@@ -113,9 +122,20 @@ export class CodexAppServer {
                 return log('status', `Codex 会话已启动（${threadId}）`);
             case 'turn/started':
                 this.turnId = turnId;
+                this.streamedMessage = '';
                 return log('status', '开始执行任务轮次');
+            case 'item/agentMessage/delta': {
+                const delta = typeof params.delta === 'string' ? params.delta : '';
+                if (!delta) return;
+                this.hadWorkProgress = true;
+                this.streamedMessage += delta;
+                this.options.onDelta?.(delta, { itemId: params.itemId, threadId, turnId, raw });
+                if (this.options.emitDeltaEvents) log('message', delta);
+                return;
+            }
             case 'turn/completed': {
                 if (params.turn?.status === 'completed') {
+                    if (this.finalMessage === undefined && this.streamedMessage.trim()) this.finalMessage = this.streamedMessage;
                     this.completed = true;
                     return log('status', '任务轮次执行完成');
                 }

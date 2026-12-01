@@ -150,8 +150,8 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
 
   // 2. Route change sync
   let lastPath = '';
-  const cleanRoute = () => {
-    const u = new URL(location.href);
+  const cleanRoute = (href = location.href) => {
+    const u = new URL(href);
     u.searchParams.delete('_bl');
     u.searchParams.delete('_bl_slot');
     const qs = u.searchParams.toString();
@@ -173,8 +173,10 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     post('bl:route', { route, navKind, isLoginRoute, isLoginLike: isLoginRoute || loginFormVisible() });
   };
   let routeTimer = 0;
-  for (const [method, kind] of [['pushState', 'push'], ['replaceState', 'replace']]) {
+  const rawPushState = typeof history !== 'undefined' ? history.pushState : undefined;
+  if (typeof history !== 'undefined') for (const [method, kind] of [['pushState', 'push'], ['replaceState', 'replace']]) {
     const original = history[method];
+    if (typeof original !== 'function') continue;
     history[method] = function(...args) {
       const res = original.apply(this, args);
       clearTimeout(routeTimer);
@@ -921,15 +923,57 @@ const BRIDGE_SCRIPT_TEMPLATE = `(() => {
     window.addEventListener('scroll', onPickScroll, true);
   };
 
+  const navigateSpa = (d) => {
+    const rawRoute = typeof d.route === 'string' ? d.route : d.path;
+    const hasReqId = Object.prototype.hasOwnProperty.call(d, 'reqId');
+    const reply = (route, ok) => post('bl:navigated', { ...(hasReqId ? { reqId: d.reqId } : {}), route, ok });
+    let u;
+    try {
+      if (typeof rawRoute !== 'string') return reply(rawRoute, false);
+      u = new URL(rawRoute, location.href);
+      if (u.origin !== location.origin || u.protocol !== location.protocol) return reply(rawRoute, false);
+    } catch {
+      return reply(rawRoute, false);
+    }
+    if (d.forceReload === true) return navigate(rawRoute, true);
+    if (SLOT) u.searchParams.set('_bl_slot', SLOT);
+    if (cleanRoute(u.href) === cleanRoute()) return reply(cleanRoute(), true);
+
+    const fallback = () => {
+      reply(rawRoute, false);
+      if (!hasReqId) navigate(rawRoute, false);
+    };
+    const isHtml = p => /\\.html?$/i.test(p);
+    if (u.pathname !== location.pathname && (isHtml(u.pathname) || isHtml(location.pathname))) return fallback();
+    if (typeof history === 'undefined' || typeof history.pushState !== 'function' || !rawPushState) return fallback();
+
+    const oldURL = location.href;
+    const oldHash = location.hash;
+    try {
+      rawPushState.call(history, null, '', u.pathname + u.search + u.hash);
+    } catch {
+      return fallback();
+    }
+    lastPath = cleanRoute();
+    window.dispatchEvent(typeof PopStateEvent === 'function' ? new PopStateEvent('popstate', { state: history.state }) : new Event('popstate'));
+    if (oldHash !== u.hash) {
+      window.dispatchEvent(typeof HashChangeEvent === 'function'
+        ? new HashChangeEvent('hashchange', { oldURL, newURL: u.href }) : new Event('hashchange'));
+    }
+    reply(lastPath, true);
+    clearTimeout(mutationTimer);
+    mutationTimer = setTimeout(scanDom, 500);
+  };
+
   window.addEventListener('message', (ev) => {
     if (ev.source !== window.parent || !PARENT_ORIGINS.includes(ev.origin)) return;
     const d = ev.data;
-    if (!d || !d.__bl_cmd) return;
+    if (!d) return;
+    if (d.type === 'bl:navigate') return navigateSpa(d);
+    if (!d.__bl_cmd) return;
     if (d.type === 'bl:scroll') {
       suppressScrollUntil = Date.now() + 180;
       window.scrollTo({ left: d.x || 0, top: d.y || 0, behavior: 'auto' });
-    } else if (d.type === 'bl:navigate' && typeof d.route === 'string') {
-      if (d.forceReload === true || cleanRoute() !== d.route) navigate(d.route, d.forceReload === true);
     } else if (d.type === 'bl:apply-storage') {
       let changed = false;
       applyingStorage = true;
@@ -1081,20 +1125,40 @@ function sendMock(res: http.ServerResponse, body: string, cookies?: string[]) {
     res.end(body);
 }
 
-function forward(req: http.IncomingMessage, port: number, headers: http.OutgoingHttpHeaders) {
+function forward(req: http.IncomingMessage, res: http.ServerResponse, port: number, headers: http.OutgoingHttpHeaders) {
     return new Promise<http.IncomingMessage>((resolve, reject) => {
-        const upstream = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers }, resolve);
-        upstream.on('error', reject);
-        req.pipe(upstream);
+        const upstream = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers }, incoming => {
+            // 会话写入期间也可能断连，先接住响应流错误，再由调用方处理。
+            incoming.once('error', reject);
+            resolve(incoming);
+        });
+        const abort = () => { if (!req.complete) upstream.destroy(); };
+        const close = () => { if (!res.writableEnded && !res.writableFinished) upstream.destroy(); };
+        req.once('aborted', abort);
+        res.once('close', close);
+        upstream.once('error', reject);
+        upstream.once('close', () => {
+            req.off('aborted', abort);
+            res.off('close', close);
+        });
+        if (req.aborted || res.destroyed) upstream.destroy();
+        else req.pipe(upstream);
     });
 }
+
+const bridgeScripts = new Map<string, string>();
 
 export function createProxyHandler(upstreamPort: number, sessionCtx?: ProxySessionContext, allowedParentOrigins: ParentOriginsSource = []) {
     return async (req: http.IncomingMessage, res: http.ServerResponse) => {
         if (req.url === '/__branch_lens_bridge.js') {
             const origins = typeof allowedParentOrigins === 'function' ? allowedParentOrigins() : allowedParentOrigins;
+            const key = origins.join('\n');
+            const script = bridgeScripts.get(key) ?? buildBridgeScript(origins);
+            bridgeScripts.delete(key);
+            bridgeScripts.set(key, script);
+            if (bridgeScripts.size > 32) bridgeScripts.delete(bridgeScripts.keys().next().value!);
             res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' });
-            res.end(buildBridgeScript(origins));
+            res.end(script);
             return;
         }
 
@@ -1116,13 +1180,15 @@ export function createProxyHandler(upstreamPort: number, sessionCtx?: ProxySessi
         }
 
         let r: http.IncomingMessage;
-        try { r = await forward(req, upstreamPort, reqHeaders); }
+        try { r = await forward(req, res, upstreamPort, reqHeaders); }
         catch {
+            if (res.destroyed || req.aborted) return;
             if (mock !== undefined) return sendMock(res, mock);
             res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
             res.end('预览服务暂不可用');
             return;
         }
+        if (res.destroyed) return;
         const headers = { ...r.headers };
         delete headers['x-frame-options'];
         if (headers['content-security-policy']) {
@@ -1137,6 +1203,11 @@ export function createProxyHandler(upstreamPort: number, sessionCtx?: ProxySessi
                 if (changed && onSessionUpdated) onSessionUpdated({ repoHash, hasSession: await sessionStore.hasSession(repoHash), cookieNames });
             }
             headers['set-cookie'] = cookies.map(rewriteSetCookieForLocal);
+        }
+        if (res.destroyed) return;
+        if (r.errored) {
+            if (mock !== undefined) return sendMock(res, mock, headers['set-cookie']);
+            throw r.errored;
         }
         const status = r.statusCode ?? 502;
         if (mock !== undefined && mockStatuses.has(status)) {

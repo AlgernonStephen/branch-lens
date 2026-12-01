@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { compress, COMPRESSIBLE_CONTENT_TYPE_REGEX } from 'hono/compress';
 import { createAppContext, type AppContextOptions } from './context.js';
 import { registerWriteProtection } from './http/csrf.js';
 import { HttpError } from './http/errors.js';
@@ -29,6 +30,9 @@ export function createApp(options: AppContextOptions) {
         return c.json({ error: e.message || '服务器发生错误' }, 400);
     });
 
+    app.use('*', compress({
+        contentTypeFilter: type => !/^text\/event-stream\b/i.test(type) && COMPRESSIBLE_CONTENT_TYPE_REGEX.test(type)
+    }));
     registerWriteProtection(app, () => ctx.allowedParentOrigins);
     registerHealth(app, ctx);
     registerDoctor(app, ctx);

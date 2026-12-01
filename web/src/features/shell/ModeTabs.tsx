@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { prefetchWorkspaceMode } from '../../app/WorkspaceViews';
 import type { VisualStyle, WorkspaceMode } from '../../stores';
 
 interface ModeTabsProps {
@@ -40,8 +41,10 @@ export const ModeTabs: React.FC<ModeTabsProps> = ({
     };
 
     measure();
-    // 下一帧开启平滑弹簧动画，避免首次挂载产生从 0 滑入的残影
+    // 下一帧开启平滑弹簧动画，避免首次挂载产生从 0 滑入的残影（未测量到真实宽度时不触发无谓重渲染）
     rafId = requestAnimationFrame(() => {
+      const btn = tabRefs.current[mode];
+      if (!btn || btn.offsetWidth === 0) return;
       measure();
       setGliderAnimate(true);
     });
@@ -100,6 +103,8 @@ export const ModeTabs: React.FC<ModeTabsProps> = ({
         role="tab"
         aria-selected={mode === 'compare'}
         onClick={() => onModeChange('compare')}
+        onMouseEnter={() => prefetchWorkspaceMode('compare')}
+        onFocus={() => prefetchWorkspaceMode('compare')}
         className="sheet-tab"
       >
         <span>实时对比</span>
@@ -112,6 +117,8 @@ export const ModeTabs: React.FC<ModeTabsProps> = ({
         role="tab"
         aria-selected={mode === 'annotate'}
         onClick={() => onModeChange('annotate')}
+        onMouseEnter={() => prefetchWorkspaceMode('annotate')}
+        onFocus={() => prefetchWorkspaceMode('annotate')}
         className="sheet-tab"
       >
         <span>红框批注</span>
@@ -129,6 +136,8 @@ export const ModeTabs: React.FC<ModeTabsProps> = ({
         role="tab"
         aria-selected={mode === 'chronicle'}
         onClick={() => onModeChange('chronicle')}
+        onMouseEnter={() => prefetchWorkspaceMode('chronicle')}
+        onFocus={() => prefetchWorkspaceMode('chronicle')}
         className="sheet-tab"
       >
         <span>开发历程</span>

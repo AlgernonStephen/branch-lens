@@ -5,7 +5,7 @@
 平时用 Codex、Claude Code 或 DeepSeek Harness 写代码，写得越快，后面审查和回溯就越容易乱。枝镜把分支拓扑图、多模式页面实时对比、响应式断点矩阵、红框像素批注、Codex 方案审批与多方案竞速、后端代码 AI 解读，以及可按分支或对话回看的项目开发历程画布，全部收进了同一个本地页面里。
 
 <p align="left">
-  <a href="https://github.com/AlgernonStephen/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.3.0-2563eb?style=flat-square" alt="version v0.3.0" /></a>
+  <a href="https://github.com/AlgernonStephen/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.3.1-2563eb?style=flat-square" alt="version v0.3.1" /></a>
   <a href="https://github.com/AlgernonStephen/branch-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D20-334155?style=flat-square" alt="Node 20+" />
   <img src="https://img.shields.io/badge/local-127.0.0.1-0f172a?style=flat-square" alt="127.0.0.1" />

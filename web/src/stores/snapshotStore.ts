@@ -73,10 +73,11 @@ export const useSnapshotStore = create<SnapshotState>((set, get) => {
 
     batchSnapshot: async () => {
       if (get().batchSnapshotting) return;
-      const { repo, loadRepoTree } = useRepoStore.getState();
+      const { repo } = useRepoStore.getState();
       if (!repo || repo.branches.length === 0) return;
       const { route, viewport } = useCompareStore.getState();
       const requestRepoHash = repo.repoHash;
+      const versionsBefore = { ...get().thumbnailVersions };
       clearProgressTimer();
       set({
         batchSnapshotting: true,
@@ -84,14 +85,26 @@ export const useSnapshotStore = create<SnapshotState>((set, get) => {
         snapshotProgress: '正在依次抓取各分支缩略图…',
       });
       try {
-        await api.batchSnapshots({
+        const items = await api.batchSnapshots({
           refs: repo.branches.map((b) => b.ref),
           route,
           width: viewport.width,
           height: viewport.height,
         });
         if (useRepoStore.getState().repo?.repoHash !== requestRepoHash) return;
-        await loadRepoTree();
+        // 局部同步返回的缩略图结果（兜底 SSE 断连期间的增量更新），不再冗余全量重拉分支树
+        const repoState = useRepoStore.getState();
+        for (const item of items ?? []) {
+          if (item.status === 'ok' && item.thumbnailUrl) {
+            const existingUrl = repoState.repo?.branches.find((b) => b.ref === item.ref)?.thumbnailUrl;
+            if (existingUrl !== item.thumbnailUrl) {
+              repoState.updateBranchThumbnail(item.ref, item.thumbnailUrl);
+            }
+            if ((get().thumbnailVersions[item.ref] ?? 0) === (versionsBefore[item.ref] ?? 0)) {
+              get().bumpThumbnailVersion(item.ref);
+            }
+          }
+        }
       } catch (err) {
         if (useRepoStore.getState().repo?.repoHash !== requestRepoHash) return;
         useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));
@@ -105,24 +118,36 @@ export const useSnapshotStore = create<SnapshotState>((set, get) => {
 
     snapshotSingle: async (ref) => {
       if (get().batchSnapshotting || get().snapshottingRef === ref) return;
-      const { repo, loadRepoTree } = useRepoStore.getState();
+      const { repo } = useRepoStore.getState();
       if (!repo) return;
       const { route, viewport } = useCompareStore.getState();
       const requestRepoHash = repo.repoHash;
+      const versionBefore = get().thumbnailVersions[ref] ?? 0;
       clearProgressTimer();
       set({
         snapshottingRef: ref,
         snapshotProgress: `正在抓取分支 ${ref} 的页面缩略图…`,
       });
       try {
-        await api.batchSnapshots({
+        const items = await api.batchSnapshots({
           refs: [ref],
           route,
           width: viewport.width,
           height: viewport.height,
         });
         if (useRepoStore.getState().repo?.repoHash !== requestRepoHash) return;
-        await loadRepoTree();
+        const repoState = useRepoStore.getState();
+        for (const item of items ?? []) {
+          if (item.status === 'ok' && item.thumbnailUrl) {
+            const existingUrl = repoState.repo?.branches.find((b) => b.ref === item.ref)?.thumbnailUrl;
+            if (existingUrl !== item.thumbnailUrl) {
+              repoState.updateBranchThumbnail(item.ref, item.thumbnailUrl);
+            }
+            if ((get().thumbnailVersions[item.ref] ?? 0) === versionBefore) {
+              get().bumpThumbnailVersion(item.ref);
+            }
+          }
+        }
       } catch (err) {
         if (useRepoStore.getState().repo?.repoHash !== requestRepoHash) return;
         useUiStore.getState().setGlobalError(err instanceof Error ? err.message : String(err));

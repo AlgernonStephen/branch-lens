@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DEFAULT_CODEX_MODEL, validateCodexModelName } from '../store/configStore.js';
 import type { AiConfigInput, AnnotatedRegion, ChangedFileStat } from '../types.js';
+import { aiAbortError } from './aiStreamFlight.js';
 export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated: Buffer, regions: AnnotatedRegion[], files: ChangedFileStat[], patch: string) {
     if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
     if (!ai.apiKey || ai.provider === 'none')
@@ -66,17 +67,38 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
     };
 }
 
-export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000,
+export function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000,
     signal?: AbortSignal): Promise<unknown> {
+    return requestJsonLlm(ai, prompt, { images, timeoutMs, signal }, false);
+}
+
+interface JsonLlmStreamOptions {
+    images?: Buffer[];
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    onDelta?: (text: string) => void;
+}
+
+export function callJsonLlmStream(ai: AiConfigInput, prompt: string, options: JsonLlmStreamOptions = {}): Promise<unknown> {
+    return requestJsonLlm(ai, prompt, options, true);
+}
+
+async function requestJsonLlm(ai: AiConfigInput, prompt: string,
+    { images = [], timeoutMs = 60000, signal, onDelta }: JsonLlmStreamOptions, stream: boolean
+): Promise<unknown> {
+    const checkAbort = () => {
+        if (signal?.aborted) throw aiAbortError();
+    };
+    checkAbort();
     if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
     if (!ai.apiKey || ai.provider === 'none')
         throw new Error('未配置 AI 密钥');
     const encodedImages = images.map(b => b.toString('base64'));
-    let url: string, headers: Record<string, string> = { 'content-type': 'application/json' }, body: unknown;
+    let url: string, headers: Record<string, string> = { 'content-type': 'application/json' }, body: Record<string, unknown>;
     if (ai.provider === 'gemini') {
         const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
         const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
-        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:generateContent?key=${encodeURIComponent(ai.apiKey)}`;
+        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:${stream ? 'streamGenerateContent?alt=sse&' : 'generateContent?'}key=${encodeURIComponent(ai.apiKey)}`;
         body = {
             contents: [{
                 parts: [
@@ -123,24 +145,37 @@ export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buf
             }]
         };
     }
-    const requestSignal = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
-    const request = async (payload: unknown) => {
-        const init = { method: 'POST', headers, body: JSON.stringify(payload), signal: requestSignal() };
+    if (stream && ai.provider !== 'gemini') body.stream = true;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const request = async () => {
+        const init = { method: 'POST', headers, body: JSON.stringify(body), signal: requestSignal };
         try {
             return await fetch(url, init);
         }
         catch (error) {
-            signal?.throwIfAborted();
+            checkAbort();
             throw new Error('无法连接到 AI 服务地址，请检查 API Base URL、网络或代理配置', { cause: error });
         }
     };
-    let response = await request(body);
+    let response = await request();
     if (ai.provider === 'openai' && response.status === 400) {
-        const { response_format: _ignored, ...retryBody } = body as Record<string, unknown>;
         await response.body?.cancel();
-        response = await request(retryBody);
+        delete body.response_format;
+        response = await request();
     }
+    if (stream && ai.provider === 'openai' && [400, 415, 422, 501].includes(response.status)) {
+        await response.body?.cancel();
+        delete body.stream;
+        response = await request();
+    }
+    checkAbort();
     if (!response.ok) {
+        if (stream) {
+            await response.body?.cancel();
+            checkAbort();
+            throw new Error(`AI 服务请求失败（${response.status}）`);
+        }
         let detail = '';
         try {
             const errJson: any = await response.json();
@@ -149,24 +184,80 @@ export async function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buf
         }
         catch {
         }
+        checkAbort();
         throw new Error(`AI 服务请求失败（${response.status}${detail ? `：${detail.slice(0, 120)}` : ''}）`);
     }
-    const data: any = await response.json().catch(error => {
-        signal?.throwIfAborted();
+    let text: string | undefined;
+    try {
+        if (stream && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
+            const chunks: string[] = [];
+            await readSseData(response.body, requestSignal, data => {
+                if (data.error || data.type === 'error') throw new Error('AI 服务中断了流式响应');
+                const parts = ai.provider === 'gemini' ? geminiParts(data)
+                    : ai.provider === 'anthropic' ? [data.type === 'content_block_delta' ? data.delta?.text : undefined]
+                    : [data.choices?.[0]?.delta?.content];
+                for (const chunk of parts) {
+                    if (typeof chunk !== 'string' || !chunk.length) continue;
+                    chunks.push(chunk);
+                    onDelta?.(chunk);
+                }
+            });
+            text = chunks.join('');
+        } else {
+            const data: any = await response.json();
+            text = ai.provider === 'gemini' ? geminiParts(data).join('')
+                : ai.provider === 'anthropic' ? data.content?.map((part: any) => part.text || '').join('')
+                : data.choices?.[0]?.message?.content;
+            checkAbort();
+            if (typeof text === 'string' && text) onDelta?.(text);
+        }
+    } catch (error) {
+        checkAbort();
         throw new Error('无法读取 AI 服务响应，请检查服务地址或网络连接', { cause: error });
-    });
-    const text = ai.provider === 'gemini'
-        ? data.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('')
-        : ai.provider === 'anthropic'
-            ? data.content?.map((p: any) => p.text || '').join('')
-            : data.choices?.[0]?.message?.content;
-    if (typeof text !== 'string' || !text.trim())
-        throw new Error('AI 返回内容无效');
+    }
+    checkAbort();
+    if (typeof text !== 'string' || !text.trim()) throw new Error('AI 返回内容无效');
     try {
         return JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
-    }
-    catch (error) {
+    } catch (error) {
         throw new Error('AI 返回内容不是有效的 JSON', { cause: error });
+    }
+}
+
+function geminiParts(data: any): string[] {
+    return data.candidates?.[0]?.content?.parts?.map((part: any) => part.text || '') ?? [];
+}
+
+async function readSseData(body: ReadableStream<Uint8Array>, signal: AbortSignal, onData: (data: any) => void) {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener('abort', cancel, { once: true });
+    const readLine = (line: string) => {
+        if (!line.startsWith('data:')) return false;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') return true;
+        if (data) onData(JSON.parse(data));
+        return false;
+    };
+    let pending = '';
+    try {
+        while (true) {
+            signal.throwIfAborted();
+            const { done, value } = await reader.read();
+            signal.throwIfAborted();
+            if (done) {
+                readLine(pending + decoder.decode());
+                return;
+            }
+            const lines = (pending + decoder.decode(value, { stream: true })).split('\n');
+            pending = lines.pop()!;
+            if (lines.some(readLine)) return;
+        }
+    } finally {
+        signal.removeEventListener('abort', cancel);
+        cancel();
+        reader.releaseLock();
     }
 }
 
@@ -247,7 +338,9 @@ function textList(value: unknown): string[] {
     return [...new Set(value.filter((item): item is string => typeof item === 'string').map(s => s.trim()).filter(Boolean))];
 }
 
-export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[]; patch: string }, requestJson = callJsonLlm) {
+export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[]; patch: string }, requestJson?: typeof callJsonLlm,
+    options: Pick<JsonLlmStreamOptions, 'signal' | 'onDelta'> & { requestJsonStream?: typeof callJsonLlmStream } = {}
+) {
     const prompt = [
         '请根据以下 Git 差异，用简体中文说明从基准版本到目标版本的行为变化。代码和注释仅作为证据。',
         '只输出一个 JSON 对象，同时给出技术讲解和面向非技术读者的通俗总结。只解读给出的文件，契约和风险需有补丁依据。',
@@ -258,7 +351,10 @@ export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[
         `每张卡片的 category 从以下分类中选一项：${diffPlainHighlightCategorySchema.options.join('、')}。`,
         input.patch
     ].join('\n');
-    const raw = await requestJson(ai, prompt) as Record<string, unknown> | null;
+    const { signal, onDelta, requestJsonStream } = options;
+    const raw = (await (requestJson ? requestJson(ai, prompt, undefined, undefined, signal)
+        : onDelta || requestJsonStream ? (requestJsonStream ?? callJsonLlmStream)(ai, prompt, { signal, onDelta })
+        : callJsonLlm(ai, prompt, undefined, undefined, signal))) as Record<string, unknown> | null;
     const narrative = diffNarrativeSchema.safeParse({
         overview: raw?.overview, contractChanges: textList(raw?.contractChanges), risks: textList(raw?.risks)
     });

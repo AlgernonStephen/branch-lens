@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { dataHome, ConfigStore } from '../store/configStore.js';
-import { repoHash, resolveRefToSha, getBranchDiff } from '../git/tree.js';
+import { dataHome, ConfigStore, writePrivateJson } from '../store/configStore.js';
+import { repoHash, resolveRefToSha, getBranchDiff, getBranchChangedFiles } from '../git/tree.js';
+import { annotationSummaryDirectoryMtime, recordAnnotationSummary } from '../context.js';
 import { InstancePool } from '../runner/pool.js';
 import { capturePage } from './capture.js';
-import { diffRegions } from './diffRegions.js';
+import { diffRegionsAsync } from './diffRegions.js';
 import { describeChanges } from './providers.js';
 import type { AnnotatedRegion, AnnotationResult, ChangedFileStat, RepoSessionData } from '../types.js';
 
@@ -99,13 +100,18 @@ export async function annotate(repo: string, pool: InstancePool, store: ConfigSt
     width?: number;
     height?: number;
     forceRefresh?: boolean;
-}, progress: (s: string) => void, session?: RepoSessionData | null): Promise<AnnotationResult> {
-    const config = await store.public(), ai = await store.effectiveAi();
-    const route = input.route || config.repoConfig.defaultRoute || '/', width = input.width || 1280, height = input.height || 800;
+    skipAi?: boolean;
+    onDiffComputed?: (raw: { width: number; height: number; data: Uint8Array }) => void;
+}, progress: (s: string) => void, session?: RepoSessionData | null,
+capture: typeof capturePage = capturePage): Promise<AnnotationResult> {
+    const [config, ai] = await Promise.all([store.getRepoConfig(repo), store.effectiveAi()]);
+    const route = input.route || config.defaultRoute || '/', width = input.width || 1280, height = input.height || 800;
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 100 || height < 100 || width > 4096 || height > 4096)
         throw new Error('视口尺寸无效');
     const [baseSha, targetSha] = await Promise.all([resolveRefToSha(repo, input.baseRef), resolveRefToSha(repo, input.targetRef)]);
-    const key = createHash('sha256').update(JSON.stringify(['v2', baseSha, targetSha, route, width, height, ai.provider, ai.model, ai.baseUrl])).digest('hex').slice(0, 16), hash = repoHash(repo), dir = path.join(dataHome(), 'cache', hash, key);
+    const provider = input.skipAi ? 'local-skip-ai' : ai.provider;
+    const key = createHash('sha256').update(JSON.stringify(['v2', baseSha, targetSha, route, width, height, provider, ai.model, ai.baseUrl])).digest('hex').slice(0, 16);
+    const hash = repoHash(repo), root = path.resolve(dataHome(), 'cache', hash), dir = path.join(root, key);
     if (!input.forceRefresh)
         try {
             return { ...JSON.parse(await fs.readFile(path.join(dir, 'result.json'), 'utf8')), cached: true };
@@ -114,24 +120,32 @@ export async function annotate(repo: string, pool: InstancePool, store: ConfigSt
             if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
                 throw e;
         }
-    progress('正在启动基础版本');
-    const base = await pool.start(repo, input.baseRef, { waitReady: true, config: config.repoConfig });
+    progress('正在启动基础版本和目标版本');
+    const previewConfig = config.maxConcurrentInstances === 1 ? { ...config, maxConcurrentInstances: 2 } : config;
+    const [base, target] = await Promise.all([
+        pool.start(repo, input.baseRef, { waitReady: true, config: previewConfig }),
+        pool.start(repo, input.targetRef, { waitReady: true, config: previewConfig })
+    ]);
     if (base.status !== 'ready' || !base.previewUrl)
         throw new Error(base.error || '基础版本启动失败');
-    progress('正在采集基础版本');
-    const a = await capturePage(base.previewUrl, route, { width, height }, session);
-    progress('正在启动目标版本');
-    const target = await pool.start(repo, input.targetRef, { waitReady: true, config: config.repoConfig });
     if (target.status !== 'ready' || !target.previewUrl)
         throw new Error(target.error || '目标版本启动失败');
-    progress('正在采集目标版本');
-    const b = await capturePage(target.previewUrl, route, { width, height }, session);
+    progress('正在采集基础版本和目标版本');
+    const [a, b, gitDiff] = await Promise.all([
+        capture(base.previewUrl, route, { width, height }, session),
+        capture(target.previewUrl, route, { width, height }, session),
+        input.skipAi ? getBranchChangedFiles(repo, input.baseRef, input.targetRef).then(files => ({ files, patch: '' }))
+            : getBranchDiff(repo, input.baseRef, input.targetRef)
+    ]);
     progress('正在分析页面差异');
-    const diff = diffRegions(a.png, b.png, a.dom, b.dom);
-    const gitDiff = await getBranchDiff(repo, input.baseRef, input.targetRef);
+    const diff = await diffRegionsAsync(a.png, b.png, a.dom, b.dom);
+    input.onDiffComputed?.({ width: diff.width, height: diff.height, data: diff.diffData });
     let aiPowered = false, reason = '', summary = `发现 ${diff.regions.length} 处页面变化`, highlights: string[] = [];
     if (diff.regions.length === 0) {
         summary = '两个版本在当前路由下画面完全一致，未检测到视觉变化';
+    }
+    else if (input.skipAi) {
+        ({ summary, highlights } = applySmartLocalFallback(diff.regions, gitDiff.files));
     }
     else
         try {
@@ -186,8 +200,13 @@ export async function annotate(repo: string, pool: InstancePool, store: ConfigSt
         changedFiles: gitDiff.files,
         createdAt: new Date().toISOString()
     };
+    const before = await annotationSummaryDirectoryMtime(root);
     await fs.mkdir(dir, { recursive: true });
-    await Promise.all([['base.png', diff.basePng], ['target.png', diff.targetPng], ['diff.png', diff.diffPng], ['annotated.png', diff.annotatedPng], ['result.json', JSON.stringify(result)]].map(([name, data]) => fs.writeFile(path.join(dir, name as string), data)));
+    const after = await annotationSummaryDirectoryMtime(root);
+    await Promise.all(Object.entries({ 'base.png': diff.basePng, 'target.png': diff.targetPng, 'diff.png': diff.diffPng,
+        'annotated.png': diff.annotatedPng }).map(([name, data]) => fs.writeFile(path.join(dir, name), data)));
+    await writePrivateJson(path.join(dir, 'result.json'), result);
+    recordAnnotationSummary(hash, input.targetRef, targetSha, summary, result.createdAt, { root, cacheKey: key, before, after });
     progress('分析完成');
     return result;
 }

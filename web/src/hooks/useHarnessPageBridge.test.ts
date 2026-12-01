@@ -21,6 +21,7 @@ function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigRespon
       hasApiKey: false,
       apiKeyMasked: '',
       autoAnalyzeNewBranches: false,
+      autoPreloadAi: false,
     },
     host: 'harness-page',
     ...overrides,

@@ -8,8 +8,8 @@
   border-radius: 26px;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg-strong);
-  backdrop-filter: blur(40px) saturate(210%);
-  -webkit-backdrop-filter: blur(40px) saturate(210%);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
   box-shadow:
     0 16px 40px rgba(15, 23, 42, 0.16),
     0 40px 88px -16px rgba(15, 23, 42, 0.24),
@@ -46,8 +46,6 @@
     rgba(248, 251, 255, 0.96) 58%,
     rgba(244, 248, 255, 0.98) 100%
   );
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
   box-shadow:
     0 0 0 0.5px rgba(15, 23, 42, 0.08),
     0 12px 30px -4px rgba(15, 23, 42, 0.16),
@@ -77,9 +75,12 @@
 
 [data-style="glass"] .bl-drawer {
   border-top: 1px solid var(--glass-border);
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(32px) saturate(200%);
-  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  background: linear-gradient(180deg, rgba(252, 253, 255, 0.97) 0%, rgba(244, 248, 254, 0.96) 100%);
   box-shadow: 0 -12px 36px -12px rgba(15, 23, 42, 0.14);
   animation: bl-stage-in 0.32s var(--spring) both;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-drawer {
+  background: linear-gradient(180deg, rgba(26, 30, 40, 0.97) 0%, rgba(18, 21, 29, 0.96) 100%);
+  box-shadow: 0 -12px 36px -12px rgba(0, 0, 0, 0.65);
 }

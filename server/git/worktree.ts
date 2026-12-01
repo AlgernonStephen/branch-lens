@@ -1,10 +1,15 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { git, repoHash } from './tree.js';
 import { dataHome } from '../store/configStore.js';
 import { withRepoLock } from '../core/repoLock.js';
 
-const dir = (repo: string) => path.join(dataHome(), 'projects', repoHash(repo), 'worktrees');
+const projectDir = (repo: string) => path.join(dataHome(), 'projects', repoHash(repo));
+const dir = (repo: string) => path.join(projectDir(repo), 'worktrees');
+const trashDir = (repo: string) => path.join(projectDir(repo), '.trash');
+export const worktreeSlotsFile = (repo: string) => path.join(projectDir(repo), 'worktree-slots.json');
+export const worktreeSlotPath = (repo: string, slot: string) => path.join(dir(repo), slot);
 
 /**
  * 锁策略说明：
@@ -20,13 +25,21 @@ export async function prepareWorktreeUnlocked(repo: string, slot: string, sha: s
     await fs.mkdir(root, { recursive: true });
     try {
         await fs.access(path.join(dest, '.git'));
-        await git(dest, 'checkout', '--detach', '--force', sha);
-        await git(dest, 'clean', '-fd', '-e', 'node_modules', '-e', '.env*', '-e', '.branch-lens-lockhash');
+        const [head, status] = await Promise.all([
+            git(dest, 'rev-parse', 'HEAD'),
+            git(dest, '--no-optional-locks', 'status', '--porcelain', '--no-renames', '-z')
+        ]);
+        const dirty = status.split('\0').some(row => row && !/^\?\? (?:node_modules\/?|\.env[^/]*|\.branch-lens-lockhash)$/.test(row));
+        if (head !== sha || dirty) {
+            await git(dest, 'checkout', '--detach', '--force', sha);
+            await git(dest, 'clean', '-fd', '-e', 'node_modules', '-e', '.env*', '-e', '.branch-lens-lockhash');
+        }
     }
     catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
             throw e;
-        await git(repo, 'worktree', 'add', '--detach', dest, sha);
+        // 槽位目录可能被外部删除，Git 此时仍保留原注册记录。
+        await git(repo, 'worktree', 'add', '--force', '--detach', dest, sha);
     }
     for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
         const source = path.resolve(repo, file), target = path.resolve(dest, file);
@@ -113,27 +126,71 @@ export async function removeWorktreeUnlocked(
     }
 }
 
-export async function cleanRepoWorktreesUnlocked(repo: string) {
-    let entries: string[];
+async function directoryEntries(root: string) {
     try {
-        entries = await fs.readdir(dir(repo));
+        return await fs.readdir(root);
     }
     catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT')
-            return 0;
+            return [];
         throw e;
     }
+}
+
+// EXDEV 交给调用方使用对应资源的原有删除流程。
+export async function moveToRepoTrash(repo: string, target: string): Promise<boolean> {
+    const trash = trashDir(repo);
+    await fs.mkdir(trash, { recursive: true });
+    try {
+        await fs.rename(target, path.join(trash, `${path.basename(target)}-${randomUUID()}`));
+        return true;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+    }
+}
+
+export async function cleanRepoWorktreesUnlocked(repo: string) {
+    const entries = await directoryEntries(dir(repo));
     let count = 0;
     for (const entry of entries) {
-        const target = path.join(dir(repo), entry);
-        if (await removeWorktreeUnlocked(repo, target)) {
-            count++;
+        const target = worktreeSlotPath(repo, entry);
+        try {
+            if (await moveToRepoTrash(repo, target)) count++;
+        }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+            if (await removeWorktreeUnlocked(repo, target)) count++;
         }
     }
-    await git(repo, 'worktree', 'prune');
+    if (entries.length) await git(repo, 'worktree', 'prune', '--expire', 'now');
+    await fs.rm(worktreeSlotsFile(repo), { force: true });
     return count;
 }
 
 export async function cleanRepoWorktrees(repo: string) {
-    return withRepoLock(repo, () => cleanRepoWorktreesUnlocked(repo));
+    try {
+        return await withRepoLock(repo, () => cleanRepoWorktreesUnlocked(repo));
+    } finally {
+        void sweepRepoTrash(repo);
+    }
+}
+
+const pendingTrash = new Set<Promise<void>>();
+
+export function sweepRepoTrash(repo: string) {
+    const root = trashDir(repo);
+    const sweep = (async () => {
+        for (const entry of await directoryEntries(root)) {
+            await fs.rm(path.join(root, entry), { recursive: true, force: true }).catch(error =>
+                console.error('清理工作树垃圾桶失败：', error));
+        }
+    })().catch(error => console.error('读取工作树垃圾桶失败：', error));
+    pendingTrash.add(sweep);
+    void sweep.then(() => pendingTrash.delete(sweep));
+    return sweep;
+}
+
+export async function waitPendingTrashCleanup() {
+    while (pendingTrash.size) await Promise.all(pendingTrash);
 }

@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import {
   useChronicleStore,
   useCompareStore,
@@ -586,5 +586,216 @@ describe('REQ-008 ChronicleStage 可视化开发历程、双视图、筛选、Sa
     } finally {
       window.history.replaceState({}, '', '/');
     }
+  });
+
+  it('Phase 2: 瘦身历程 fullMarkdown 为空时按需请求 getProjectChronicleMarkdown，复用缓存并支持旧后端 404 回退', async () => {
+    const slimFixture = makeChronicleFixture({ fullMarkdown: '' });
+    const getSpy = vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(slimFixture);
+    const mdSpy = vi
+      .spyOn(api, 'getProjectChronicleMarkdown')
+      .mockResolvedValueOnce({ markdown: '# 按需拉取的完整开发历程' });
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn().mockReturnValue('blob:mock-md');
+    const revokeObjectUrlSpy = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revokeObjectUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      await act(async () => {
+        root.render(<ChronicleStage />);
+      });
+      await flushRender();
+
+      // 1. 打开更多菜单点击「复制 .md」-> 按需请求 getProjectChronicleMarkdown
+      const openMoreMenu = async () => {
+        if (container.querySelector('[data-testid="chronicle-more-menu"]')) return;
+        const btn = container.querySelector('[data-testid="chronicle-more-menu-btn"]') as HTMLButtonElement;
+        await act(async () => {
+          btn.click();
+        });
+      };
+
+      await openMoreMenu();
+      const copyBtn = container.querySelector('[data-testid="chronicle-copy-md-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        copyBtn.click();
+      });
+      await flushRender();
+
+      expect(mdSpy).toHaveBeenCalledTimes(1);
+      expect(mdSpy).toHaveBeenCalledWith('branch', expect.any(AbortSignal));
+      expect(writeText).toHaveBeenCalledWith('# 按需拉取的完整开发历程');
+      expect(container.querySelector('[data-testid="chronicle-copy-toast"]')?.textContent).toContain(
+        '已复制',
+      );
+
+      // 2. 再点击「导出开发历程 (.md)」复用已拉取的 Markdown，不重复请求后端
+      await openMoreMenu();
+      const downloadBtn = container.querySelector(
+        '[data-testid="chronicle-download-md-btn"]',
+      ) as HTMLButtonElement;
+      await act(async () => {
+        downloadBtn.click();
+      });
+      await flushRender();
+      expect(mdSpy).toHaveBeenCalledTimes(1);
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:mock-md');
+
+      // 3. 模拟新指纹数据下旧后端 /markdown 返回 404 -> 自动回退到 getProjectChronicle(..., { includeMarkdown: true })
+      mdSpy.mockRejectedValueOnce(new ApiError('Not Found', 404));
+      getSpy.mockResolvedValueOnce(
+        makeChronicleFixture({
+          fingerprint: 'fp-fallback',
+          fullMarkdown: '# 404 优雅降级拉回的历程',
+        }),
+      );
+      await act(async () => {
+        useChronicleStore.setState({
+          chronicle: makeChronicleFixture({ fingerprint: 'fp-fallback', fullMarkdown: '' }),
+        });
+      });
+      await flushRender();
+
+      await openMoreMenu();
+      const copyBtn2 = container.querySelector('[data-testid="chronicle-copy-md-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        copyBtn2.click();
+      });
+      await flushRender();
+
+      expect(mdSpy).toHaveBeenCalledTimes(2);
+      expect(getSpy).toHaveBeenCalledWith(
+        false,
+        'branch',
+        expect.objectContaining({ includeMarkdown: true, signal: expect.any(AbortSignal) }),
+      );
+      expect(writeText).toHaveBeenLastCalledWith('# 404 优雅降级拉回的历程');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        value: origCreateObjectUrl,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        value: origRevokeObjectUrl,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  it('Phase 2: 保活「执行轨迹」子 Tab，在泳道与轨迹之间来回切换时不销毁重拉轨迹接口', async () => {
+    vi.spyOn(api, 'getProjectChronicle').mockResolvedValue(makeChronicleFixture());
+    const traceSpy = vi.spyOn(api, 'getChronicleTrace').mockResolvedValue({
+      repoPath: '/tmp/demo-app',
+      trace: {
+        id: 'tr-keepalive',
+        source: 'git',
+        title: '主干提交轨迹',
+        summary: {
+          turnCount: 1,
+          stepCount: 1,
+          callCount: 0,
+          toolCallCount: 0,
+          errorCount: 0,
+          totalDurationMs: 120,
+        },
+        steps: [
+          {
+            id: 'step-1',
+            turnIndex: 1,
+            stepIndex: 0,
+            lane: 'tool',
+            kind: 'commit',
+            title: 'chore: init',
+            summary: '初始化仓库',
+            startedAt: '2026-11-20T09:00:00.000Z',
+            offsetMs: 0,
+            durationMs: 120,
+            status: 'ok',
+          },
+        ],
+      },
+      sessions: [
+        {
+          id: 'tr-keepalive',
+          source: 'git',
+          title: '主干提交轨迹',
+          turnCount: 1,
+          updatedAt: '2026-11-20T09:00:00.000Z',
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(<ChronicleStage />);
+    });
+    await flushRender();
+
+    // 首次未点击轨迹前绝不提前挂载或请求
+    expect(traceSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="chronicle-trace-keepalive-pane"]')).toBeNull();
+
+    // 第一次切到「轨迹」-> 等待懒加载挂载并拉取一次
+    const traceTab = container.querySelector('[data-testid="chronicle-view-trace"]') as HTMLButtonElement;
+    await act(async () => {
+      traceTab.click();
+    });
+    await vi.waitFor(
+      () => {
+        expect(traceSpy).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('[data-testid="execution-trace-view"]')).not.toBeNull();
+      },
+      { timeout: 3000 },
+    );
+    const keepAlivePane = container.querySelector(
+      '[data-testid="chronicle-trace-keepalive-pane"]',
+    ) as HTMLDivElement;
+    expect(keepAlivePane).not.toBeNull();
+    expect(keepAlivePane.getAttribute('data-active')).toBe('true');
+
+    // 切回「泳道」-> 保活容器仍在 DOM 但隐藏，泳道正常显示
+    const swimlaneTab = container.querySelector(
+      '[data-testid="chronicle-tab-swimlane"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      swimlaneTab.click();
+    });
+    await flushRender();
+    expect(container.querySelector('[data-testid="chronicle-swimlane-view"]')).not.toBeNull();
+    expect(
+      container
+        .querySelector('[data-testid="chronicle-trace-keepalive-pane"]')
+        ?.getAttribute('data-active'),
+    ).toBe('false');
+
+    // 再次切回「轨迹」-> 瞬时复用已挂载实例，不重复触发 getChronicleTrace
+    await act(async () => {
+      traceTab.click();
+    });
+    await flushRender(40);
+    expect(traceSpy).toHaveBeenCalledTimes(1);
+    expect(
+      container
+        .querySelector('[data-testid="chronicle-trace-keepalive-pane"]')
+        ?.getAttribute('data-active'),
+    ).toBe('true');
   });
 });

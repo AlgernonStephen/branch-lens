@@ -19,6 +19,8 @@ extraResources:
     to: prompts
   - from: ../../dist/cli.js
     to: cli.js
+  - from: ../../dist/cpuWorker.js
+    to: cpuWorker.js
   - from: ../../THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   - from: dist/runtime/package.json

@@ -6,6 +6,7 @@ import type { AgentConfig, AiConfigInput, AiProviderType, AppConfigResponse, Cod
 import { findChrome } from '../ai/capture.js';
 import { isCodexSessionMode, isSafeCodexId, sessionTitle } from '../agent/sessionBinding.js';
 import { assertStringMap, isPlainObject } from '../core/input.js';
+import { repoHash } from '../git/tree.js';
 export const dataHome = () => process.env.BRANCH_LENS_HOME || path.join(homedir(), '.branch-lens');
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-astra';
 export const DEFAULT_CODEX_REASONING_EFFORT = 'high';
@@ -28,7 +29,8 @@ const defaults = (): Config => ({
         baseUrl: 'https://generativelanguage.googleapis.com',
         model: 'gemini-2.5-flash',
         explainSourceMode: 'agent-first',
-        autoAnalyzeNewBranches: true
+        autoAnalyzeNewBranches: true,
+        autoPreloadAi: true
     },
     agent: {
         codexModel: DEFAULT_CODEX_MODEL,
@@ -92,6 +94,8 @@ export function validateAiUpdate(input: unknown): asserts input is Partial<AiCon
     if (input.explainSourceMode !== undefined) validateExplainSourceMode(input.explainSourceMode);
     if (input.autoAnalyzeNewBranches !== undefined && typeof input.autoAnalyzeNewBranches !== 'boolean')
         throw new Error('自动分析新分支开关必须为布尔值');
+    if (input.autoPreloadAi !== undefined && typeof input.autoPreloadAi !== 'boolean')
+        throw new Error('后台静默预加载开关必须为布尔值');
     if (typeof input.baseUrl === 'string' && !isAiBaseUrl(input.baseUrl))
         throw new Error('API Base URL 必须为合法的 http:// 或 https:// 地址');
 }
@@ -119,6 +123,7 @@ function readAi(value: unknown, base: AiConfigInput): AiConfigInput {
     const mode = value.explainSourceMode;
     if (mode === 'agent-first' || mode === 'agent-only' || mode === 'builtin') ai.explainSourceMode = mode;
     if (typeof value.autoAnalyzeNewBranches === 'boolean') ai.autoAnalyzeNewBranches = value.autoAnalyzeNewBranches;
+    if (typeof value.autoPreloadAi === 'boolean') ai.autoPreloadAi = value.autoPreloadAi;
     return normalizeAi(ai);
 }
 
@@ -127,19 +132,28 @@ export function maskApiKey(key: unknown): string {
     return key.length <= 8 ? '****' : `${key.slice(0, 3)}****${key.slice(-4)}`;
 }
 
-export async function writePrivateText(file: string, content: string) {
+export async function writePrivateText(file: string, content: string, signal?: AbortSignal) {
+    await replacePrivateText(file, content, signal);
+}
+
+async function replacePrivateText(file: string, content: string, signal?: AbortSignal, captureStat = false) {
+    signal?.throwIfAborted();
     await fs.mkdir(path.dirname(file), { recursive: true });
     const tmp = file + '.' + randomUUID() + '.tmp';
     try {
         await fs.writeFile(tmp, content, { mode: 0o600 });
+        // 使用即将原子替换的文件标识，避免把并发写入者的标识与本次内容绑定。
+        const stat = captureStat ? await fs.stat(tmp, { bigint: true }) : undefined;
+        signal?.throwIfAborted();
         await fs.rename(tmp, file);
+        return stat;
     } finally {
         await fs.rm(tmp, { force: true });
     }
 }
 
-export async function writePrivateJson(file: string, data: unknown) {
-    await writePrivateText(file, JSON.stringify(data, null, 2));
+export async function writePrivateJson(file: string, data: unknown, signal?: AbortSignal) {
+    await writePrivateText(file, JSON.stringify(data, null, 2), signal);
 }
 
 export function validateAutoLoginPath(url: unknown): asserts url is string {
@@ -200,35 +214,82 @@ function effectiveAiConfig(a: AiConfigInput) {
     };
 }
 
+function normalizeConfig(parsed: Partial<Config>): Config {
+    const base = defaults();
+    const agent = parsed.agent;
+    return {
+        ...base,
+        ...parsed,
+        ai: readAi(parsed.ai, base.ai),
+        agent: {
+            codexModel: validateCodexModelName(agent?.codexModel || DEFAULT_CODEX_MODEL),
+            codexReasoningEffort: validateCodexReasoningEffort(agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT),
+            maxConcurrentTasks: agent?.maxConcurrentTasks,
+            timeoutMinutes: agent?.timeoutMinutes,
+            maxFollowUps: agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
+            enableMcp: agent?.enableMcp !== false,
+            verify: { sideEffectRatio: agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO }
+        }
+    };
+}
+
+const configStatKey = (stat: { ino: bigint; size: bigint; mtimeNs: bigint }) => `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+
 export class ConfigStore {
-    async read(): Promise<Config> {
-        const base = defaults();
+    private cached?: { file: string; statKey: string; config: Config; hashIndex: Map<string, string> };
+    private chrome?: { key: string; expiresAt: number; result: ReturnType<typeof findChrome> };
+
+    private cache(file: string, statKey: string, config: Config) {
+        const hashIndex = new Map<string, string>();
+        for (const repo of Object.keys(config.repoConfigs)) {
+            const hash = repoHash(repo);
+            if (!hashIndex.has(hash)) hashIndex.set(hash, repo);
+        }
+        return this.cached = { file, statKey, config, hashIndex };
+    }
+
+    private async readCached() {
+        const file = path.resolve(dataHome(), 'config.json');
         try {
-            const parsed = JSON.parse(await fs.readFile(path.join(dataHome(), 'config.json'), 'utf8')) as Partial<Config>;
-            const agent = parsed.agent;
-            return {
-                ...base,
-                ...parsed,
-                ai: readAi(parsed.ai, base.ai),
-                agent: {
-                    codexModel: validateCodexModelName(agent?.codexModel || DEFAULT_CODEX_MODEL),
-                    codexReasoningEffort: validateCodexReasoningEffort(agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT),
-                    maxConcurrentTasks: agent?.maxConcurrentTasks,
-                    timeoutMinutes: agent?.timeoutMinutes,
-                    maxFollowUps: agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
-                    enableMcp: agent?.enableMcp !== false,
-                    verify: { sideEffectRatio: agent?.verify?.sideEffectRatio ?? DEFAULT_VERIFY_SIDE_EFFECT_RATIO }
-                }
-            };
+            const statKey = configStatKey(await fs.stat(file, { bigint: true }));
+            const hit = this.cached;
+            if (hit?.file === file && hit.statKey === statKey) return hit;
+            const config = normalizeConfig(JSON.parse(await fs.readFile(file, 'utf8')));
+            return this.cache(file, statKey, config);
         }
         catch (e) {
-            if ((e as NodeJS.ErrnoException).code === 'ENOENT')
-                return base;
+            if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+                if (this.cached?.file === file) this.cached = undefined;
+                return undefined;
+            }
             throw e;
         }
     }
+
+    async read(): Promise<Config> {
+        const hit = await this.readCached();
+        return hit ? structuredClone(hit.config) : defaults();
+    }
+
+    async getRepoConfig(repoPath?: string): Promise<RepoOverrideConfig> {
+        const config = (await this.readCached())?.config;
+        if (!config) return {};
+        const repo = repoPath ?? config.activeRepoPath;
+        return structuredClone(repo && config.repoConfigs[repo] || {});
+    }
+
+    async getRepoConfigByHash(hash: string): Promise<RepoOverrideConfig | undefined> {
+        const hit = await this.readCached();
+        if (!hit) return undefined;
+        const repo = hit.hashIndex.get(hash);
+        return repo === undefined ? undefined : structuredClone(hit.config.repoConfigs[repo]);
+    }
+
     async save(config: Config) {
-        await writePrivateJson(path.join(dataHome(), 'config.json'), config);
+        const file = path.resolve(dataHome(), 'config.json');
+        const content = JSON.stringify(config, null, 2);
+        const stat = await replacePrivateText(file, content, undefined, true);
+        this.cache(file, configStatKey(stat!), normalizeConfig(JSON.parse(content)));
     }
     async select(repoPath: string) {
         const c = await this.read();
@@ -370,10 +431,20 @@ export class ConfigStore {
         return this.publicConfig(c);
     }
     async effectiveAi() {
-        return effectiveAiConfig((await this.read()).ai);
+        return effectiveAiConfig((await this.readCached())?.config.ai ?? defaults().ai);
     }
     async public() {
         return this.publicConfig(await this.read());
+    }
+    private chromePath() {
+        const key = `${process.platform}\0${process.env.BRANCH_LENS_CHROME_PATH ?? ''}`;
+        if (this.chrome?.key === key && this.chrome.expiresAt > Date.now()) return this.chrome.result;
+        const result = findChrome().catch(error => {
+            if (this.chrome?.result === result) this.chrome = undefined;
+            throw error;
+        });
+        this.chrome = { key, expiresAt: Date.now() + 60_000, result };
+        return result;
     }
     private async publicConfig(c: Config): Promise<AppConfigResponse & { agent: AgentConfig }> {
         const ai = effectiveAiConfig(c.ai);
@@ -389,13 +460,14 @@ export class ConfigStore {
                 model: ai.model || '',
                 hasApiKey: !!key,
                 apiKeyMasked: maskApiKey(key),
-                autoAnalyzeNewBranches: ai.autoAnalyzeNewBranches !== false
+                autoAnalyzeNewBranches: ai.autoAnalyzeNewBranches !== false,
+                autoPreloadAi: ai.autoPreloadAi !== false
             },
-            chromePath: await findChrome(),
+            chromePath: await this.chromePath(),
             agent: c.agent
         };
     }
     async effectiveAgent(): Promise<AgentConfig> {
-        return (await this.read()).agent;
+        return structuredClone((await this.readCached())?.config.agent ?? defaults().agent);
     }
 }

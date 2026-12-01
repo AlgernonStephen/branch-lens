@@ -140,7 +140,7 @@ async function readDshContext(req: IncomingMessage, res: ServerResponse): Promis
     return context;
 }
 
-async function syncDshContext(res: ServerResponse, url: string, health: HealthResponse, context: DshActiveContext) {
+async function syncDshContext(res: ServerResponse, url: string, health: HealthResponse, context: DshActiveContext, invalidate: () => void) {
     const post = (endpoint: string, body: object) => fetch(url + endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(15000)
@@ -148,7 +148,9 @@ async function syncDshContext(res: ServerResponse, url: string, health: HealthRe
     try {
         const updated = await post('/api/repo/dsh-context', context);
         if (updated.ok || updated.status === 400) {
-            json(res, updated.status, await updated.json());
+            const reply = await updated.json();
+            if (updated.ok && reply.tree?.repoPath && reply.tree.repoPath !== health.activeRepoPath) invalidate();
+            json(res, updated.status, reply);
             return;
         }
         await updated.body?.cancel();
@@ -175,8 +177,10 @@ async function syncDshContext(res: ServerResponse, url: string, health: HealthRe
             return;
         }
         const tree: RepoTreeResponse = await selected.json();
+        invalidate();
         json(res, 200, { ok: true, switched: true, activeRepoPath: tree.repoPath });
     } catch {
+        invalidate();
         json(res, 502, { ok: false, error: '无法连接枝镜以同步 DSH 上下文' });
     }
 }
@@ -191,16 +195,20 @@ function endToEndHeaders(incoming: IncomingHttpHeaders) {
     return headers;
 }
 
-function proxy(req: IncomingMessage, res: ServerResponse, port: number, target: string, write: boolean) {
+function proxy(req: IncomingMessage, res: ServerResponse, port: number, target: string, write: boolean, invalidate: () => void) {
     const headers = endToEndHeaders(req.headers);
     delete headers.host;
     delete headers.cookie;
+    delete headers['x-branch-lens-passive'];
     if (write) {
         // 入口已校验同源。受信任的 DSH 域名与环回上游使用不同的来源。
         delete headers.origin;
         delete headers['sec-fetch-site'];
     }
     const onError = () => {
+        // 客户端主动关闭转发时，本地上游仍可用。
+        if (res.destroyed || req.aborted) return;
+        invalidate();
         if (res.headersSent) res.destroy();
         else json(res, 502, { error: '枝镜代理请求失败' });
     };
@@ -224,8 +232,11 @@ function proxy(req: IncomingMessage, res: ServerResponse, port: number, target: 
 }
 
 export function* registerWebProxy(
-    webServer: WebServer, runtime: Pick<ReturnType<typeof createRuntime>, 'connect'>, trustedHosts: readonly string[]
+    webServer: WebServer,
+    runtime: Pick<ReturnType<typeof createRuntime>, 'connect'> & Partial<Pick<ReturnType<typeof createRuntime>, 'invalidate' | 'connectIfRunning'>>,
+    trustedHosts: readonly string[]
 ) {
+    const invalidate = () => runtime.invalidate?.();
     const handler: WebRoute['handler'] = async (req, res) => {
         const host = req.headers.host;
         if (!isTrustedHostHeader(host, webServer.port, trustedHosts)) {
@@ -265,19 +276,30 @@ export function* registerWebProxy(
             context = await readDshContext(req, res);
             if (!context) return;
         }
-        let health: HealthResponse;
+        const passive = req.headers['x-branch-lens-passive'] === '1';
+        const origin = `${protocol}//${host!.toLowerCase()}`;
+        let health: HealthResponse | null = null;
         try {
-            health = await runtime.connect(false, `${protocol}//${host!.toLowerCase()}`);
+            health = passive && runtime.connectIfRunning
+                ? await runtime.connectIfRunning(origin) : await runtime.connect(false, origin);
         } catch (error) {
-            json(res, 503, { ok: false, error: `枝镜服务暂不可用：${(error as Error).message}` });
-            return;
+            const message = (error as Error).message;
+            if (!passive || runtime.connectIfRunning || !/服务未运行/.test(message)) {
+                json(res, 503, { ok: false, error: `枝镜服务暂不可用：${message}` });
+                return;
+            }
         }
         if (res.destroyed) return;
+        if (!health) {
+            res.writeHead(204);
+            res.end();
+            return;
+        }
         const { port, activeRepoPath, version } = health;
         const url = `http://127.0.0.1:${port}`;
         if (status) json(res, 200, { ok: true, port, url, activeRepoPath, version });
-        else if (context) await syncDshContext(res, url, health, context);
-        else proxy(req, res, port, rest + search, write);
+        else if (context) await syncDshContext(res, url, health, context, invalidate);
+        else proxy(req, res, port, rest + search, write, invalidate);
     };
 
     yield webServer.register({ kind: 'exact', path: mount, handler });

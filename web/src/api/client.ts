@@ -62,34 +62,153 @@ export function resolveApiUrl(url: string, pathname?: string): string {
   return url;
 }
 
-export async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(resolveApiUrl(url), {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-  const text = await res.text();
-  let data: unknown = null;
-  let parsedJson = false;
+export interface RequestOptions extends RequestInit {
+  /** 可选请求超时（毫秒），将与调用方传入的 AbortSignal 组合 */
+  timeoutMs?: number;
+}
+
+let activeRequestSignal: AbortSignal | undefined;
+
+/**
+ * 读取当前同步调用栈绑定的请求级 AbortSignal（由 store 槽位通过 runWithRequestSignal 注入）。
+ */
+export function getActiveRequestSignal(): AbortSignal | undefined {
+  return activeRequestSignal;
+}
+
+/**
+ * 在同步调用作用域内绑定槽位级 AbortSignal，使底层 request() 自动继承该取消信号，
+ * 同时保持上层 api.* 方法原有调用参数签名 100% 向后兼容。
+ */
+export function runWithRequestSignal<T>(signal: AbortSignal | undefined, fn: () => T): T {
+  const prev = activeRequestSignal;
+  activeRequestSignal = signal;
   try {
-    if (text) {
-      data = JSON.parse(text);
-      parsedJson = true;
+    return fn();
+  } finally {
+    activeRequestSignal = prev;
+  }
+}
+
+/**
+ * 判断异常是否由 AbortController 主动取消触发（用于静默忽略过期请求取消，绝不误报错误态）。
+ */
+export function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as { name?: unknown; code?: unknown };
+  if (candidate.name === 'AbortError') return true;
+  if (typeof DOMException !== 'undefined' && err instanceof DOMException && err.code === 20) {
+    return true;
+  }
+  return false;
+}
+
+function combineAbortSignals(signals: Array<AbortSignal | null | undefined>): {
+  signal?: AbortSignal;
+  cleanup: () => void;
+} {
+  const list: AbortSignal[] = [];
+  for (const s of signals) {
+    if (s && !list.includes(s)) {
+      list.push(s);
     }
-  } catch {
-    data = { error: text };
   }
-  if (!res.ok) {
-    const obj = data && typeof data === 'object' && !Array.isArray(data)
-      ? (data as Record<string, unknown>)
-      : null;
-    const msg = parsedJson
-      ? (obj && typeof obj.error === 'string' && obj.error ? obj.error : null) ||
-        `请求失败 (${res.status})`
-      : formatNonJsonErrorMessage(text, res.status);
-    throw new ApiError(msg, res.status, obj);
+  if (list.length === 0) {
+    return { signal: undefined, cleanup: () => {} };
   }
-  return data as T;
+  if (list.length === 1) {
+    return { signal: list[0], cleanup: () => {} };
+  }
+  for (const s of list) {
+    if (s.aborted) {
+      return { signal: s, cleanup: () => {} };
+    }
+  }
+  const combined = new AbortController();
+  const listeners: Array<{ signal: AbortSignal; handler: () => void }> = [];
+  const cleanup = () => {
+    for (const item of listeners) {
+      item.signal.removeEventListener('abort', item.handler);
+    }
+    listeners.length = 0;
+  };
+  for (const s of list) {
+    const handler = () => {
+      cleanup();
+      combined.abort(s.reason);
+    };
+    listeners.push({ signal: s, handler });
+    s.addEventListener('abort', handler, { once: true });
+  }
+  return { signal: combined.signal, cleanup };
+}
+
+export async function request<T>(url: string, init?: RequestOptions): Promise<T> {
+  // 在首个 await 前同步捕获当前作用域信号
+  const ambientSignal = activeRequestSignal;
+  const { timeoutMs, signal: initSignal, headers, ...restInit } = init ?? {};
+
+  let timeoutController: AbortController | null = null;
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+
+  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timeoutController = new AbortController();
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      timeoutController?.abort(new Error(`请求超时 (${timeoutMs}ms)`));
+    }, timeoutMs);
+  }
+
+  const merged = combineAbortSignals([initSignal, ambientSignal, timeoutController?.signal]);
+  const mergedHeaders: HeadersInit =
+    headers instanceof Headers || Array.isArray(headers)
+      ? headers
+      : {
+          'Content-Type': 'application/json',
+          ...(headers ?? {}),
+        };
+
+  try {
+    const fetchInit: RequestInit = {
+      headers: mergedHeaders,
+      ...restInit,
+    };
+    if (merged.signal) {
+      fetchInit.signal = merged.signal;
+    }
+    const res = await fetch(resolveApiUrl(url), fetchInit);
+    const text = await res.text();
+    let data: unknown = null;
+    let parsedJson = false;
+    try {
+      if (text) {
+        data = JSON.parse(text);
+        parsedJson = true;
+      }
+    } catch {
+      data = { error: text };
+    }
+    if (!res.ok) {
+      const obj = data && typeof data === 'object' && !Array.isArray(data)
+        ? (data as Record<string, unknown>)
+        : null;
+      const msg = parsedJson
+        ? (obj && typeof obj.error === 'string' && obj.error ? obj.error : null) ||
+          `请求失败 (${res.status})`
+        : formatNonJsonErrorMessage(text, res.status);
+      throw new ApiError(msg, res.status, obj);
+    }
+    return data as T;
+  } catch (err) {
+    if (timedOut && !initSignal?.aborted && !ambientSignal?.aborted) {
+      throw new Error('请求超时，请稍后重试');
+    }
+    throw err;
+  } finally {
+    if (timeoutTimer !== undefined) {
+      clearTimeout(timeoutTimer);
+    }
+    merged.cleanup();
+  }
 }

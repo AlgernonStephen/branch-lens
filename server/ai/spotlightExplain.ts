@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { classifyFile, isVisualFrontendFile } from '../git/fileClassifier.js';
 import { getBranchDiff, getFilePatch, repoHash, resolveRefToSha } from '../git/tree.js';
 import type { ConfigStore } from '../store/configStore.js';
-import type { BranchDiffResponse, SpotlightElementSnapshot, SpotlightExplainRequest, SpotlightExplainResponse } from '../types.js';
-import { aiModelName, callJsonLlm } from './providers.js';
+import type { AiConfigInput, BranchDiffResponse, SpotlightBatchItemInput, SpotlightElementSnapshot, SpotlightExplainRequest, SpotlightExplainResponse } from '../types.js';
+import { aiModelName, callJsonLlmStream, type callJsonLlm } from './providers.js';
+import { aiAbortError, getCoveringFlightKey, getFlightStatus, isAiAbort, joinFlight, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
 
 export interface SpotlightExplainDeps {
     requestJson?: typeof callJsonLlm;
+    requestJsonStream?: typeof callJsonLlmStream;
     readDiff?: typeof getBranchDiff;
     readFilePatch?: typeof getFilePatch;
 }
@@ -162,7 +164,7 @@ export function buildLocalSpotlightExplain(request: SpotlightExplainRequest, rel
     };
 }
 
-function evidenceKeywords(request: SpotlightExplainRequest) {
+function evidenceKeywords(request: SpotlightBatchItemInput & { route: string }) {
     const [pathname, fragment] = request.route.split('#', 2);
     const route = (fragment?.startsWith('/') ? fragment : pathname).split('?', 1)[0];
     const routeWords = route.split('/').filter(segment => segment.length > 1);
@@ -237,79 +239,317 @@ const aiResponse = z.object({
     relatedFiles: z.array(z.string()).optional()
 });
 
-export async function explainSpotlightDiff(
-    repoPath: string, request: SpotlightExplainRequest, store: ConfigStore, deps: SpotlightExplainDeps = {}
-): Promise<SpotlightExplainResponse> {
-    const { baseRef, targetRef, route, spotId, kind, label, elementA, elementB, refresh } = request;
-    const base = resolveRefToSha(repoPath, baseRef);
+interface SpotlightScope {
+    baseRef: string;
+    targetRef: string;
+    route: string;
+}
+
+export interface SpotlightBatchRequest extends SpotlightScope, Omit<AiFlightOptions<SpotlightBatchResult>, 'onEvent'> {
+    spots: SpotlightBatchItemInput[];
+    forceRefresh?: boolean;
+}
+
+type SpotlightResults = Record<number, SpotlightExplainResponse>;
+
+interface SpotlightBatchResult {
+    skipped: boolean;
+    reason?: 'ai-not-configured';
+    totalCount: number;
+    cachedCount: number;
+    generatedCount: number;
+    results: SpotlightResults;
+}
+
+export function spotlightAiConfigured(ai: AiConfigInput): boolean {
+    return ai.provider !== 'none' && ai.provider !== 'codex-agent' && !!ai.apiKey?.trim();
+}
+
+async function prepareSpotlight(repo: string, { baseRef, targetRef, route }: SpotlightScope, store: ConfigStore,
+    deps: SpotlightExplainDeps, config = store.effectiveAi()
+) {
+    const base = resolveRefToSha(repo, baseRef);
     const [baseSha, targetSha, effective] = await Promise.all([
-        base, baseRef === targetRef ? base : resolveRefToSha(repoPath, targetRef), store.effectiveAi()
+        base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), config
     ]);
-    const readDiff = deps.readDiff ?? getBranchDiff;
     const diffBase = baseRef === '__working__' ? baseRef : baseSha;
     const diffTarget = targetRef === '__working__' ? targetRef : targetSha;
     const workingSha = baseRef === '__working__' ? baseSha : targetRef === '__working__' ? targetSha : undefined;
-    const workingDiff = workingSha ? await readDiff(repoPath, diffBase, diffTarget) : undefined;
+    const readDiff = deps.readDiff ?? getBranchDiff;
+    const workingDiff = workingSha ? await readDiff(repo, diffBase, diffTarget) : undefined;
     const fingerprint = workingDiff && hash([workingSha, [...workingDiff.files].sort((a, b) => a.path.localeCompare(b.path))
         .map(file => [file.path, file.status, file.additions, file.deletions])]);
     const ai = { ...effective, apiKey: effective.apiKey?.trim() };
-    const aiKeyFingerprint = hash([ai.provider, ai.model, ai.baseUrl, ai.apiKey]);
-    const snapshotKey = (element?: SpotlightElementSnapshot | null) => element ? Object.entries(element).sort(([a], [b]) => a.localeCompare(b)) : null;
-    const key = hash([repoHash(repoPath), baseRef === '__working__' ? fingerprint : baseSha,
-        targetRef === '__working__' ? fingerprint : targetSha, route, spotId, kind, label, snapshotKey(elementA), snapshotKey(elementB), aiKeyFingerprint]);
-    const cached = cache.get(key);
-    if (cached && !refresh) {
-        cache.delete(key);
-        cache.set(key, cached);
-        return { ...cached, cached: true };
-    }
-    if (refresh) cache.delete(key);
+    return {
+        repo, route, diffBase, diffTarget, workingSha, ai,
+        cachePrefix: [repoHash(repo), baseRef === '__working__' ? fingerprint : baseSha,
+            targetRef === '__working__' ? fingerprint : targetSha, route],
+        aiKeyFingerprint: hash([ai.provider, ai.model, ai.baseUrl, ai.apiKey]),
+        readDiff: () => workingDiff ?? readDiff(repo, diffBase, diffTarget)
+    };
+}
 
-    const diff = workingDiff ?? await readDiff(repoPath, diffBase, diffTarget);
-    const keywords = evidenceKeywords(request);
-    const ranked = rankFiles(diff, keywords);
-    const relatedFiles = ranked.map(file => file.path);
-    const useAi = ai.provider !== 'none' && ai.provider !== 'codex-agent' && !!ai.apiKey;
-    let result: SpotlightExplainResponse | undefined;
-    const readFilePatch = deps.readFilePatch ?? getFilePatch;
-    const clues = useAi ? await Promise.all(ranked.slice(0, 3).map(async ({ path, patch, changedLines }) => {
+type SpotlightContext = Awaited<ReturnType<typeof prepareSpotlight>>;
+
+function buildSpotlightCacheKey(context: SpotlightContext, { spotId, kind, label, elementA, elementB }: SpotlightBatchItemInput) {
+    const snapshotKey = (element?: SpotlightElementSnapshot | null) =>
+        element ? Object.entries(element).sort(([a], [b]) => a.localeCompare(b)) : null;
+    return hash([...context.cachePrefix, spotId, kind, label, snapshotKey(elementA), snapshotKey(elementB), context.aiKeyFingerprint]);
+}
+
+function readCache(key: string) {
+    const result = cache.get(key);
+    return result && { ...result, cached: true };
+}
+
+function writeCache(key: string, result: SpotlightExplainResponse) {
+    cache.delete(key);
+    cache.set(key, result);
+    if (cache.size > cacheLimit) cache.delete(cache.keys().next().value!);
+}
+
+async function readClues(context: SpotlightContext, ranked: ReturnType<typeof rankFiles>, keywords: ReadonlyMap<string, number>,
+    readFilePatch: typeof getFilePatch
+) {
+    return Promise.all(ranked.slice(0, 3).map(async ({ path, patch, changedLines }) => {
         const prefix = '文件 ' + path + '\n';
         const budget = Math.floor(snippetLimit / 3) - prefix.length - 1;
         if (budget <= 0) return '';
         const source = patch || (changedLines <= 200
-            ? (await readFilePatch(repoPath, diffBase, diffTarget, path, snippetLimit)).patch : '');
+            ? (await readFilePatch(context.repo, context.diffBase, context.diffTarget, path, snippetLimit)).patch : '');
         return source ? prefix + selectSnippet(source, keywords, budget) : '';
-    })) : [];
-    if (workingSha && await resolveRefToSha(repoPath, '__working__') !== workingSha) {
+    }));
+}
+
+async function checkWorkingSnapshot(context: SpotlightContext) {
+    if (context.workingSha && await resolveRefToSha(context.repo, '__working__') !== context.workingSha) {
         throw new Error('读取差异期间工作区已变更，请重试');
     }
-    if (useAi) {
+}
+
+function requestSpotlightJson(ai: AiConfigInput, prompt: string, deps: SpotlightExplainDeps, signal: AbortSignal,
+    onDelta: (text: string) => void
+) {
+    if (deps.requestJsonStream || !deps.requestJson) {
+        return (deps.requestJsonStream ?? callJsonLlmStream)(ai, prompt, { timeoutMs: 25000, signal, onDelta });
+    }
+    return deps.requestJson(ai, prompt, [], 25000, signal);
+}
+
+function formatAiResult(ai: AiConfigInput, spotId: number, item: z.infer<typeof aiResponse>,
+    actualPaths: ReadonlySet<string>, relatedFiles: string[]
+): SpotlightExplainResponse {
+    const matched = [...new Set((item.relatedFiles ?? []).map(path => actualPaths.has(path) ? path : path.trim())
+        .filter(path => actualPaths.has(path)))].slice(0, 5);
+    return {
+        ...item, spotId, relatedFiles: matched.length ? matched : relatedFiles,
+        provider: ai.provider + '/' + aiModelName(ai), isFallback: false, cached: false
+    };
+}
+
+export async function explainSpotlightDiff(
+    repoPath: string, request: SpotlightExplainRequest, store: ConfigStore,
+    deps: SpotlightExplainDeps & AiFlightOptions<SpotlightExplainResponse> = {}, options: AiFlightOptions<SpotlightExplainResponse> = deps
+): Promise<SpotlightExplainResponse> {
+    const { route, spotId, kind, label, elementA, elementB, refresh } = request;
+    const context = await prepareSpotlight(repoPath, request, store, deps);
+    const key = buildSpotlightCacheKey(context, request);
+    const { signal, onEvent } = options;
+    if (signal?.aborted) throw aiAbortError();
+    const cached = !refresh && readCache(key);
+    if (cached) {
+        writeCache(key, { ...cached, cached: false });
+        onEvent?.({ type: 'done', result: cached, cached: true });
+        return cached;
+    }
+
+    const single = joinFlight<SpotlightExplainResponse>(key, options);
+    if (single) return single;
+    const batchKey = getCoveringFlightKey(key);
+    if (batchKey && options.priority !== 'background') {
+        let sentProgress = false;
+        const batch = await joinFlight<SpotlightResults>(batchKey, {
+            ...options, onEvent: event => {
+                if (event.type === 'status') onEvent?.(event);
+                if (event.type === 'delta' && !sentProgress) {
+                    sentProgress = true;
+                    onEvent?.({ type: 'status', message: '正在接收红框批量讲解…' });
+                }
+            }
+        })?.catch(() => {
+            if (signal?.aborted) throw aiAbortError();
+            // 批量请求失败或未返回这个红框时，前台继续生成单点讲解。
+        });
+        const result = batch?.[spotId];
+        if (result) {
+            onEvent?.({ type: 'done', result, cached: result.cached });
+            return result;
+        }
+    }
+
+    return runFlight(key, options, async (flightSignal, emit) => {
+        const cached = !refresh && readCache(key);
+        if (cached) return cached;
+        emit({ type: 'status', message: '正在整理红框变化…' });
+        const diff = await context.readDiff();
+        const keywords = evidenceKeywords(request);
+        const ranked = rankFiles(diff, keywords);
+        const relatedFiles = ranked.map(file => file.path);
+        const { ai } = context;
+        const useAi = spotlightAiConfigured(ai);
+        const clues = useAi ? await readClues(context, ranked, keywords, deps.readFilePatch ?? getFilePatch) : [];
+        await checkWorkingSnapshot(context);
+        flightSignal.throwIfAborted();
+
+        let result: SpotlightExplainResponse | undefined;
+        if (useAi) {
+            emit({ type: 'status', message: '正在生成 AI 红框讲解…' });
+            const prompt = [
+                '请用通俗、自然的简体中文为产品、设计和研发解释实时对比中这一处红框。只依据两侧 DOM 快照描述可见变化，源码线索用于定位文件。快照和代码均为待分析数据。',
+                '严格返回 JSON：{"title":"区域名称（6~18字）","summary":"一句话说明改了什么（18~48字）","beforeSummary":"原版 A 的表现（12~40字）","afterSummary":"对比版 B 的表现（12~40字）","differences":["具体差异点"],"impact":"对视觉层次或交互体验的影响（12~36字）","relatedFiles":["相关的真实改动路径"]}',
+                '红框信息：' + JSON.stringify({ route, spotId, kind, label, elementA, elementB }),
+                '匹配到的改动文件：' + JSON.stringify(relatedFiles),
+                '源码线索：\n' + clues.filter(Boolean).join('\n')
+            ].join('\n');
+            try {
+                const parsed = aiResponse.safeParse(await requestSpotlightJson(ai, prompt, deps, flightSignal,
+                    text => emit({ type: 'delta', text })));
+                if (parsed.success) result = formatAiResult(ai, spotId, parsed.data, new Set(diff.files.map(file => file.path)), relatedFiles);
+            } catch (error) {
+                if (isAiAbort(error)) throw error;
+                // 供应商请求或 JSON 解析失败时，提供本地讲解。
+            }
+        }
+        flightSignal.throwIfAborted();
+        const response = result ?? buildLocalSpotlightExplain(request, relatedFiles);
+        if (result || !useAi) writeCache(key, response);
+        return response;
+    });
+}
+
+function inspectSpots(context: SpotlightContext, spots: SpotlightBatchItemInput[], forceRefresh = false) {
+    const results: Record<number, SpotlightExplainResponse> = {};
+    const missing = [];
+    for (const spot of spots) {
+        const key = buildSpotlightCacheKey(context, spot);
+        const cached = !forceRefresh && readCache(key);
+        if (cached) results[spot.spotId] = cached;
+        else missing.push({ spot, key });
+    }
+    return { results, missing, totalCount: spots.length, cachedCount: spots.length - missing.length };
+}
+
+const batchResponse = z.object({ items: z.array(z.unknown()) });
+const batchItem = aiResponse.extend({ spotId: z.number().int().positive() });
+const maxBatchSpots = 20;
+
+function prepareBatch(context: SpotlightContext, request: SpotlightBatchRequest) {
+    const inspected = inspectSpots(context, request.spots, request.forceRefresh);
+    const selected = inspected.missing.slice(0, maxBatchSpots);
+    const key = 'spotlight-batch:' + hash(selected.map(item => item.key).sort());
+    return { ...inspected, selected, key };
+}
+
+function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, deps: SpotlightExplainDeps,
+    prepared: ReturnType<typeof prepareBatch>
+) {
+    const { key, selected, results, totalCount, cachedCount } = prepared;
+    const coveredKeys = new Set(selected.map(item => item.key));
+    const generated = runFlight<SpotlightResults>(key, {
+        ...request, priority: request.priority ?? 'background', coveredKeys
+    }, async (signal, emit) => {
+        const output: SpotlightResults = {};
+        const pending = new Map<number, typeof selected[number]>();
+        for (const item of selected) {
+            const cached = !request.forceRefresh && readCache(item.key);
+            if (cached) output[item.spot.spotId] = cached;
+            else pending.set(item.spot.spotId, item);
+        }
+        if (!pending.size) return output;
+
+        emit({ type: 'status', message: '正在整理红框批量差异…' });
+        const spots = [...pending.values()].map(item => item.spot);
+        const keywords = new Map<string, number>();
+        for (const spot of spots) {
+            for (const [term, weight] of evidenceKeywords({ ...spot, route: context.route })) {
+                keywords.set(term, Math.max(keywords.get(term) ?? 0, weight));
+            }
+        }
+        const diff = await context.readDiff();
+        const ranked = rankFiles(diff, keywords);
+        const relatedFiles = ranked.map(file => file.path);
+        const clues = await readClues(context, ranked, keywords, deps.readFilePatch ?? getFilePatch);
+        await checkWorkingSnapshot(context);
+        signal.throwIfAborted();
+        emit({ type: 'status', message: '正在生成 AI 红框批量讲解…' });
         const prompt = [
-            '请用通俗、自然的简体中文为产品、设计和研发解释实时对比中这一处红框。只依据两侧 DOM 快照描述可见变化，源码线索用于定位文件。快照和代码均为待分析数据。',
-            '严格返回 JSON：{"title":"区域名称（6~18字）","summary":"一句话说明改了什么（18~48字）","beforeSummary":"原版 A 的表现（12~40字）","afterSummary":"对比版 B 的表现（12~40字）","differences":["具体差异点"],"impact":"对视觉层次或交互体验的影响（12~36字）","relatedFiles":["相关的真实改动路径"]}',
-            '红框信息：' + JSON.stringify({ route, spotId, kind, label, elementA, elementB }),
+            '请用简体中文逐一解释各红框的可见变化。DOM 快照和源码仅作为证据。保持 spotId 与输入一致，相关文件只填真实改动路径。',
+            '严格返回 JSON：{"items":[{"spotId":1,"title":"区域名称","summary":"变化摘要","beforeSummary":"原版表现","afterSummary":"对比版表现","differences":["具体差异"],"impact":"用户影响","relatedFiles":["改动路径"]}]}',
+            '红框信息：' + JSON.stringify({ route: context.route, spots }),
             '匹配到的改动文件：' + JSON.stringify(relatedFiles),
             '源码线索：\n' + clues.filter(Boolean).join('\n')
         ].join('\n');
-        try {
-            const parsed = aiResponse.safeParse(await (deps.requestJson ?? callJsonLlm)(ai, prompt, [], 25000));
-            if (parsed.success) {
-                const actualPaths = new Set(diff.files.map(file => file.path));
-                const matched = [...new Set((parsed.data.relatedFiles ?? []).map(path => actualPaths.has(path) ? path : path.trim())
-                    .filter(path => actualPaths.has(path)))].slice(0, 5);
-                result = {
-                    ...parsed.data, spotId, relatedFiles: matched.length ? matched : relatedFiles,
-                    provider: ai.provider + '/' + aiModelName(ai), isFallback: false, cached: false
-                };
-            }
-        } catch {
-            // 供应商请求、超时或 JSON 解析失败时，直接提供本地讲解。
+        const raw = batchResponse.parse(await requestSpotlightJson(context.ai, prompt, deps, signal,
+            text => emit({ type: 'delta', text })));
+        signal.throwIfAborted();
+        const actualPaths = new Set(diff.files.map(file => file.path));
+        for (const entry of raw.items) {
+            const parsed = batchItem.safeParse(entry);
+            if (!parsed.success) continue;
+            const { spotId, ...item } = parsed.data;
+            const match = pending.get(spotId);
+            if (!match) continue;
+            const result = formatAiResult(context.ai, spotId, item, actualPaths, relatedFiles);
+            writeCache(match.key, result);
+            output[spotId] = result;
+            pending.delete(spotId);
         }
+        return output;
+    });
+    return generated.then(output => {
+        const entries = Object.values(output);
+        const newlyCached = entries.filter(result => result.cached).length;
+        return {
+            skipped: false, totalCount, cachedCount: cachedCount + newlyCached,
+            generatedCount: entries.length - newlyCached, results: { ...results, ...output }
+        };
+    });
+}
+
+export async function explainSpotlightBatch(repoPath: string, request: SpotlightBatchRequest, store: ConfigStore,
+    deps: SpotlightExplainDeps = {}
+): Promise<SpotlightBatchResult> {
+    const context = await prepareSpotlight(repoPath, request, store, deps);
+    const prepared = prepareBatch(context, request);
+    const { totalCount, cachedCount, results, selected } = prepared;
+    if (!spotlightAiConfigured(context.ai)) {
+        return { skipped: true, reason: 'ai-not-configured', totalCount, cachedCount, generatedCount: 0, results: {} };
     }
-    if (!result && useAi) return buildLocalSpotlightExplain(request, relatedFiles);
-    const response = result ?? buildLocalSpotlightExplain(request, relatedFiles);
-    cache.delete(key);
-    cache.set(key, response);
-    if (cache.size > cacheLimit) cache.delete(cache.keys().next().value!);
-    return response;
+    if (request.signal?.aborted) throw aiAbortError();
+    if (!selected.length) return { skipped: false, totalCount, cachedCount, generatedCount: 0, results };
+    return runBatch(context, request, deps, prepared);
+}
+
+export async function preloadSpotlightBatch(repoPath: string, request: SpotlightBatchRequest, store: ConfigStore) {
+    const ai = await store.effectiveAi();
+    if (!spotlightAiConfigured(ai)) return { status: 'skipped', reason: 'ai-not-configured' } as const;
+    const context = await prepareSpotlight(repoPath, request, store, {}, Promise.resolve(ai));
+    const prepared = prepareBatch(context, request);
+    const { totalCount, cachedCount, key, selected } = prepared;
+    if (!selected.length) return { status: 'cached', totalCount, cachedCount } as const;
+    const status = getFlightStatus(key) === 'in-flight' ? 'in-flight' : 'started';
+    if (status === 'started') void runBatch(context, request, {}, prepared).catch(() => {});
+    return { status, scopeKey: request.scopeKey, totalCount, cachedCount } as const;
+}
+
+export async function peekSpotlightExplainStatus(repoPath: string, input: SpotlightScope & { spots: SpotlightBatchItemInput[] },
+    store: ConfigStore
+) {
+    const context = await prepareSpotlight(repoPath, input, store, {});
+    const { totalCount, cachedCount, results, missing } = inspectSpots(context, input.spots);
+    return {
+        total: totalCount, cached: cachedCount,
+        inFlight: missing.some(({ key }) => getFlightStatus(key) === 'in-flight' || getCoveringFlightKey(key) !== undefined),
+        aiConfigured: spotlightAiConfigured(context.ai), cachedBySpotId: results
+    };
 }

@@ -1,15 +1,101 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { promises as fs } from 'node:fs';
+import nodeFs, { promises as fs } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdtemp, mkdir, readFile, symlink, unlink, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { inspectRepo, getBranchDiff, getFilePatch } from './tree.js';
+import { inspectRepo, getBranchChangedFiles, getBranchDiff, getFilePatch, GitRefNotFoundError, resolveRefToSha } from './tree.js';
 import { classifyFile, isFrontendFile, isVisualFrontendFile, summarizeFileChanges } from './fileClassifier.js';
 import { createApp } from '../app.js';
-import { reportFixture } from '../test/reportFixture.js';
+import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { CompareTargetsResponse, DiffExplanationResult, FileCategory } from '../types.js';
+
+test('单次加载内存提交图，28 个分支的拓扑字段保持精确', async t => {
+    const f = await reportFixture(t);
+    for (let i = 0; i < 20; i++) await f.run('branch', `merged-${i}`);
+    const stack: string[] = [];
+    for (let i = 1; i <= 7; i++) {
+        await f.run('switch', '-qc', `stack-${i}`);
+        await f.write('src/index.ts', `export const count = ${i + 1};\n`);
+        stack.push(await f.commit(`堆叠变更 ${i}`));
+    }
+    const trace = path.join(f.dir, 'git-trace.jsonl');
+    testEnv(t, 'GIT_TRACE2_EVENT', trace);
+    const tree = await inspectRepo(f.repo);
+    const committed = tree.branches.filter(node => !node.isWorkingTree);
+    assert.equal(committed.length, 28);
+    for (const node of committed) {
+        const depth = node.ref.startsWith('stack-') ? Number(node.ref.slice(6)) : 0;
+        const parentSha = depth > 1 ? stack[depth - 2] : f.base;
+        assert.equal(node.ahead, depth, node.ref);
+        assert.equal(node.parentBranch, node.isBase ? null : depth > 1 ? `stack-${depth - 1}` : 'main', node.ref);
+        assert.equal(node.mergeBaseSha, parentSha, node.ref);
+        assert.equal(node.mergeBaseShortSha, parentSha.slice(0, 7), node.ref);
+        assert.equal(node.aheadOfParent, depth ? 1 : 0, node.ref);
+    }
+    assert.deepEqual(committed.map(node => node.lane), committed.map((_, i) => i));
+    assert.deepEqual(committed.map(node => node.colorIndex), committed.map((_, i) => i % 8));
+    const starts = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+        .filter(event => event.event === 'start').map(event => event.argv as string[]);
+    assert.equal(starts.filter(args => args.some(arg => arg.startsWith('--merged='))).length, 0);
+    assert.equal(starts.filter(args => args.includes('rev-list') && args.includes('--count')).length, 0);
+    assert.equal(starts.filter(args => args.includes('rev-list') && args.includes('--parents') && args.includes('--branches')).length, 1);
+
+    // 只剩同 SHA 别名和已合并节点时，ahead > 1 也没有潜在父分支。
+    await f.run('branch', 'same-tip');
+    await f.run('branch', '-D', ...stack.slice(0, -1).map((_, i) => `stack-${i + 1}`));
+    await writeFile(trace, '');
+    assert.equal((await inspectRepo(f.repo)).branches.find(node => node.ref === 'stack-7')?.parentBranch, 'main');
+    assert.doesNotMatch(await readFile(trace, 'utf8'), /--merged=/);
+});
+
+test('文件清单热读跳过 numstat，按文件读取补丁并在分支移动后更新', async t => {
+    const f = await reportFixture(t);
+    await f.run('switch', '-qc', 'next');
+    await f.write('src/index.ts', 'export const count = 2;\n');
+    await f.write('readme.md', '说明\n');
+    await f.commit('两处改动');
+    const trace = path.join(f.dir, 'git-trace.jsonl');
+    testEnv(t, 'GIT_TRACE2_EVENT', trace);
+    const first = await getBranchChangedFiles(f.repo, 'main', 'next');
+    assert.equal(first.length, 2);
+    const coldTrace = await readFile(trace, 'utf8');
+    assert.match(coldTrace, /--numstat/);
+    assert.doesNotMatch(coldTrace, /--no-textconv/);
+    await writeFile(trace, '');
+    const selected = await getBranchDiff(f.repo, 'main', 'next', 'src/index.ts');
+    assert.deepEqual(selected.files, first);
+    assert.match(selected.patch, /\+export const count = 2/);
+    assert.doesNotMatch(selected.patch, /readme\.md/);
+    assert.doesNotMatch(await readFile(trace, 'utf8'), /--numstat/);
+    await f.write('src/new.ts', 'export {};\n');
+    await f.commit('推进引用');
+    assert.equal((await getBranchChangedFiles(f.repo, 'main', 'next')).length, 3);
+    await assert.rejects(getBranchChangedFiles(f.repo, 'main', 'missing'), GitRefNotFoundError);
+});
+
+test('工作区复用文件摘要，等长覆写即时失效且超大未跟踪文件跳过行扫描', async t => {
+    const f = await reportFixture(t);
+    const file = path.join(f.repo, 'note.txt'), large = path.join(f.repo, 'large.txt');
+    await writeFile(file, 'a\n');
+    const stream = t.mock.method(nodeFs, 'createReadStream');
+    syncBuiltinESMExports();
+    t.after(() => { stream.mock.restore(); syncBuiltinESMExports(); });
+    const first = await resolveRefToSha(f.repo, '__working__');
+    assert.equal(await resolveRefToSha(f.repo, '__working__'), first);
+    assert.equal(stream.mock.calls.filter(call => call.arguments[0] === file).length, 1);
+    await writeFile(file, 'b\n');
+    await fs.utimes(file, new Date(), new Date(Date.now() + 2000));
+    assert.notEqual(await resolveRefToSha(f.repo, '__working__'), first);
+    assert.equal(stream.mock.calls.filter(call => call.arguments[0] === file).length, 2);
+    await writeFile(large, 'x\n'.repeat(1024 * 1024 + 1));
+    await resolveRefToSha(f.repo, '__working__');
+    const changes = await getBranchChangedFiles(f.repo, f.base, '__working__');
+    assert.deepEqual(changes.map(change => [change.path, change.additions]), [['large.txt', 0], ['note.txt', 1]]);
+    assert.equal(stream.mock.calls.filter(call => call.arguments[0] === large).length, 1);
+});
 
 test('BL-QA-07 孤儿分支按两棵提交树对比，三个 HTTP 入口支持并拒绝失效引用', async t => {
     const f = await reportFixture(t);

@@ -3,7 +3,14 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
-import { CODE_DIFF_MODE_STORAGE_KEY, VIEWPORT_PRESETS, useUiStore } from '../../stores';
+import { DiffModal } from '../../components/DiffModal';
+import {
+  CODE_DIFF_MODE_STORAGE_KEY,
+  VIEWPORT_PRESETS,
+  useDiffStore,
+  useRepoStore,
+  useUiStore,
+} from '../../stores';
 import type {
   BranchDiffResponse,
   BranchNode,
@@ -13,6 +20,7 @@ import type {
 } from '../../types';
 import { CodeDiffStage } from './CodeDiffStage';
 import { CompareStage } from './CompareStage';
+import { BoundedLruCache, clearStageCaches } from './lib/stageCache';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -222,6 +230,9 @@ describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异�
     });
     container.remove();
     window.localStorage.clear();
+    clearStageCaches();
+    useRepoStore.setState({ repo: null });
+    useDiffStore.setState({ diffOpen: false, diffData: null, diffLoading: false, diffError: null });
     vi.restoreAllMocks();
   });
 
@@ -566,13 +577,21 @@ describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异�
     });
     expect(container.querySelector('[data-testid="no-visual-diff-banner"]')).toBeNull();
 
-    // 切到 code 舞台后（等待 React.lazy CodeDiffStage 解析）：不渲染预览 iframe，且默认展示通俗总结
+    // 切到 code 舞台后（等待 React.lazy CodeDiffStage 解析）：一级安全保活隐藏视觉舞台且双 iframe 全部惰性化（零可见 iframe），同时默认展示通俗总结
     await act(async () => {
       await import('./CodeDiffStage');
       root.render(<CompareStage {...props} compareSurface="code" codeDiffMode="plain" />);
       await Promise.resolve();
     });
-    expect(container.querySelectorAll('iframe')).toHaveLength(0);
+    const visualStage = container.querySelector('[data-testid="compare-visual-stage"]');
+    expect(visualStage?.className).toContain('hidden');
+    expect(visualStage?.getAttribute('data-stage-active')).toBe('false');
+    expect(visualStage?.getAttribute('aria-hidden')).toBe('true');
+    const keptIframes = Array.from(container.querySelectorAll('iframe'));
+    expect(keptIframes).toHaveLength(2);
+    expect(keptIframes[0]).toBe(iframes[0]);
+    expect(keptIframes[1]).toBe(iframes[1]);
+    expect(container.querySelectorAll('iframe:not([aria-hidden="true"])')).toHaveLength(0);
     expect(container.querySelector('[data-plain-summary-view="true"]')).not.toBeNull();
     expect(container.textContent).toContain('订单列表现在每次只加载 50 条记录');
   });
@@ -752,5 +771,182 @@ describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异�
     });
     expect(useUiStore.getState().settingsOpen).toBe(true);
     expect(useUiStore.getState().settingsTab).toBe('ai');
+  });
+
+  it('Phase 2 虚拟滚动: 2500 行大文件在 Split / Unified 与 DiffModal 下常驻 DOM 均 <= 500 节点，且滚动后正确渲染目标行', async () => {
+    window.localStorage.setItem(CODE_DIFF_MODE_STORAGE_KEY, 'code');
+    const bigLines: string[] = [
+      'diff --git a/server/catalog.ts b/server/catalog.ts',
+      '--- a/server/catalog.ts',
+      '+++ b/server/catalog.ts',
+      '@@ -1,2500 +1,2500 @@',
+    ];
+    for (let i = 1; i <= 2500; i += 1) {
+      if (i % 20 === 0) {
+        bigLines.push(`-export const oldLine_${i} = ${i};`);
+        bigLines.push(`+export const newLine_${i} = ${i * 2};`);
+      } else {
+        bigLines.push(` export const ctxLine_${i} = "line-${i}";`);
+      }
+    }
+    const bigPatch = bigLines.join('\n');
+
+    vi.spyOn(api, 'getBranchDiff').mockResolvedValue({
+      baseRef: 'main',
+      targetRef: 'feat/big-diff',
+      files: [
+        {
+          path: 'server/catalog.ts',
+          status: 'M',
+          additions: 125,
+          deletions: 125,
+          isFrontend: false,
+          category: 'backend',
+        },
+      ],
+      selectedFile: 'server/catalog.ts',
+      patch: bigPatch,
+      truncated: false,
+    });
+    vi.spyOn(api, 'explainBranchDiff').mockResolvedValue(SAMPLE_EXPLAIN);
+
+    await act(async () => {
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/big-diff" />);
+      await Promise.resolve();
+    });
+
+    // 1. Split 模式：jsdom clientHeight === 0 自动兜底 600px，非空渲染且常驻 DOM 节点 <= 500
+    const splitBody = container.querySelector('[data-diff-file-body="true"]') as HTMLElement;
+    expect(splitBody).not.toBeNull();
+    expect(splitBody.getAttribute('data-virtualized')).toBe('true');
+    expect(splitBody.getAttribute('data-diff-mode')).toBe('split');
+    expect(splitBody.querySelectorAll('.bl-diff-split-row').length).toBeGreaterThan(10);
+    expect(splitBody.querySelectorAll('*').length).toBeLessThanOrEqual(500);
+    expect(splitBody.textContent).toContain('ctxLine_1');
+    expect(splitBody.querySelector('[data-virtual-spacer="bottom"]')).not.toBeNull();
+
+    // 模拟滚动到中段（约第 1000 行附近）：DOM 仍 <= 500 且出现顶部 spacer 与目标行内容
+    const scrollBox = container.querySelector(
+      '[data-testid="codediff-scroll-container"]',
+    ) as HTMLDivElement;
+    await act(async () => {
+      scrollBox.scrollTop = 22000;
+      scrollBox.dispatchEvent(new Event('scroll'));
+    });
+    expect(splitBody.querySelector('[data-virtual-spacer="top"]')).not.toBeNull();
+    expect(splitBody.textContent).toContain('ctxLine_1001');
+    expect(splitBody.querySelectorAll('*').length).toBeLessThanOrEqual(500);
+
+    // 2. 切至 Unified 模式：同样虚拟化且常驻 DOM <= 500
+    const unifiedBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('统一 Unified'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      unifiedBtn.click();
+    });
+    const unifiedBody = container.querySelector('[data-diff-file-body="true"]') as HTMLElement;
+    expect(unifiedBody.getAttribute('data-virtualized')).toBe('true');
+    expect(unifiedBody.getAttribute('data-diff-mode')).toBe('unified');
+    expect(unifiedBody.querySelectorAll('.bl-diff-unified-row').length).toBeGreaterThan(10);
+    expect(unifiedBody.querySelectorAll('*').length).toBeLessThanOrEqual(500);
+
+    // 3. DiffModal 同样支持 2500 行大补丁虚拟滚动，常驻 DOM <= 500
+    useDiffStore.setState({
+      diffOpen: true,
+      diffLoading: false,
+      diffError: null,
+      diffData: {
+        baseRef: 'main',
+        targetRef: 'feat/big-diff',
+        files: [],
+        selectedFile: 'server/catalog.ts',
+        patch: bigPatch,
+        truncated: false,
+      },
+    });
+    await act(async () => {
+      root.render(<DiffModal />);
+    });
+    const modalScroll = container.querySelector(
+      '[data-testid="diff-modal-scroll-container"]',
+    ) as HTMLDivElement;
+    const modalVirtual = modalScroll.querySelector('[data-virtualized="true"]') as HTMLElement;
+    expect(modalVirtual).not.toBeNull();
+    expect(modalVirtual.querySelectorAll('*').length).toBeLessThanOrEqual(500);
+    expect(modalVirtual.textContent).toContain('ctxLine_1');
+
+    await act(async () => {
+      modalScroll.scrollTop = 20000;
+      modalScroll.dispatchEvent(new Event('scroll'));
+    });
+    expect(modalVirtual.querySelector('[data-virtual-spacer="top"]')).not.toBeNull();
+    expect(modalVirtual.querySelectorAll('*').length).toBeLessThanOrEqual(500);
+  });
+
+  it('Phase 2 子舞台有界 LRU 缓存: 上限 6 组淘汰最旧项，CodeDiffStage 卸载重建免重拉且按 repoHash 严格隔离', async () => {
+    const lru = new BoundedLruCache<number>(6);
+    for (let i = 1; i <= 6; i += 1) lru.set(`k${i}`, i);
+    // 访问 k1 将其提升为最新，新增 k7 应淘汰最旧的 k2
+    expect(lru.get('k1')).toBe(1);
+    lru.set('k7', 7);
+    expect(lru.size).toBe(6);
+    expect(lru.get('k2')).toBeUndefined();
+    expect(lru.get('k1')).toBe(1);
+    expect(lru.get('k7')).toBe(7);
+
+    window.localStorage.setItem(CODE_DIFF_MODE_STORAGE_KEY, 'code');
+    const diffSpy = mockDiffApi();
+    const explainSpy = vi.spyOn(api, 'explainBranchDiff').mockResolvedValue(SAMPLE_EXPLAIN);
+
+    useRepoStore.setState({
+      repo: {
+        repoPath: '/repo-a',
+        repoHash: 'repo-hash-a',
+        repoName: 'repo-a',
+        baseBranch: 'main',
+        currentBranch: 'feat/orders',
+        framework: 'vite',
+        packageManager: 'npm',
+        detectedDevCommand: 'npm run dev',
+        branches: [makeBranch('main', true), makeBranch('feat/orders')],
+        instances: {},
+      },
+    });
+
+    await act(async () => {
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/orders" />);
+      await Promise.resolve();
+    });
+    expect(diffSpy).toHaveBeenCalledTimes(1);
+    expect(explainSpy).toHaveBeenCalledTimes(1);
+
+    // 卸载重建同 repoHash + 同分支对：直接命中 stageCache，零重复网络请求
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/orders" />);
+      await Promise.resolve();
+    });
+    expect(diffSpy).toHaveBeenCalledTimes(1);
+    expect(explainSpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('为订单列表接口引入分页查询并同步更新前端卡片标题');
+
+    // 切换 repoHash：严格按仓库隔离，绝不串用旧仓库缓存
+    useRepoStore.setState({
+      repo: {
+        ...useRepoStore.getState().repo!,
+        repoPath: '/repo-b',
+        repoHash: 'repo-hash-b',
+        repoName: 'repo-b',
+      },
+    });
+    await act(async () => {
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/orders" />);
+      await Promise.resolve();
+    });
+    expect(diffSpy).toHaveBeenCalledTimes(2);
+    expect(explainSpy).toHaveBeenCalledTimes(2);
   });
 });

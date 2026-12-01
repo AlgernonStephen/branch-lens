@@ -46,6 +46,7 @@ function makeBaseConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigRe
       hasApiKey: false,
       apiKeyMasked: '',
       autoAnalyzeNewBranches: false,
+      autoPreloadAi: false,
     },
     chromePath: null,
     ...overrides,

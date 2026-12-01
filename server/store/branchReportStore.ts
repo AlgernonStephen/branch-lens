@@ -103,9 +103,20 @@ interface ReportDocument {
     createdAt: string;
 }
 
+const repoDocuments = new Map<string, ReportDocument[]>();
+
 async function readRepoDocuments(repo: string, ref: string, sha: string): Promise<ReportDocument[]> {
     const paths = [...new Set(['.branch-lens/branch-report.md', `.branch-lens/reports/${safeRefName(ref)}.md`, `.branch-lens/reports/${ref}.md`])];
     const working = ref === '__working__';
+    const key = !working && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? `${repoHash(repo)}\0${ref}\0${sha}` : null;
+    if (key) {
+        const hit = repoDocuments.get(key);
+        if (hit) {
+            repoDocuments.delete(key);
+            repoDocuments.set(key, hit);
+            return hit;
+        }
+    }
     const revision = working ? 'HEAD' : sha;
     let candidates = paths;
     if (!working) {
@@ -138,6 +149,10 @@ async function readRepoDocuments(repo: string, ref: string, sha: string): Promis
             const [headSha, createdAt] = log.split('\0');
             documents.push({ markdown, relPath, headSha, createdAt });
         }
+    }
+    if (key) {
+        repoDocuments.set(key, documents);
+        if (repoDocuments.size > 500) repoDocuments.delete(repoDocuments.keys().next().value!);
     }
     return documents;
 }

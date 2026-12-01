@@ -35,6 +35,8 @@ collect(repo);
 rmSync(output, { recursive: true, force: true });
 mkdirSync(output, { recursive: true });
 writeFileSync(path.join(output, 'package.json'), '{"type":"module"}\n');
+const worker = path.join(repo, 'dist', 'cpuWorker.js');
+if (existsSync(worker)) cpSync(worker, path.join(output, 'cpuWorker.js'));
 for (const source of installed) {
     const relative = path.relative(repo, source);
     if (!relative.startsWith('node_modules' + path.sep)) {

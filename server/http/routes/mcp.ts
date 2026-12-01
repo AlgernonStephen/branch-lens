@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { Hono } from 'hono';
 import type { AppContext } from '../../context.js';
 import { capturePage } from '../../ai/capture.js';
-import { diffRegions } from '../../ai/diffRegions.js';
+import { diffRegionsAsync } from '../../ai/diffRegions.js';
 import { validateTaskId } from '../../agent/taskStore.js';
 import { TASK_TRANSITIONS } from '../../agent/stateMachine.js';
 import { git, repoHash } from '../../git/tree.js';
@@ -154,7 +154,7 @@ export function register(app: Hono, ctx: AppContext): void {
         hash: string,
         opts: { ref?: unknown; taskId?: unknown }
     ) => {
-        const pub = await ctx.store.public();
+        const config = await ctx.store.getRepoConfig(root);
         const rawRef = typeof opts.ref === 'string' ? opts.ref.trim() : '';
         const explicitTaskId = typeof opts.taskId === 'string' && opts.taskId.trim()
             ? opts.taskId.trim()
@@ -173,7 +173,7 @@ export function register(app: Hono, ctx: AppContext): void {
                 {
                     repo: root,
                     waitReady: true,
-                    config: pub.repoConfig
+                    config
                 }
             );
             if (inst.status !== 'ready' || !inst.previewUrl) {
@@ -185,7 +185,7 @@ export function register(app: Hono, ctx: AppContext): void {
         const validRef = validatePreviewRef(opts.ref);
         const inst = await ctx.pool.start(root, validRef, {
             waitReady: true,
-            config: pub.repoConfig
+            config
         });
         if (inst.status !== 'ready' || !inst.previewUrl) {
             throw new HttpError(500, inst.error || `分支「${validRef}」预览启动失败`);
@@ -281,8 +281,8 @@ export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/mcp/capture-preview', async (c) => {
         const body = await readJsonObjectBody(c.req);
         const { root, hash } = await activeRepoInfo();
-        const pub = await ctx.store.public();
-        const route = validateRoutePath(body.route, pub.repoConfig.defaultRoute || '/');
+        const config = await ctx.store.getRepoConfig(root);
+        const route = validateRoutePath(body.route, config.defaultRoute || '/');
         const viewport = validateViewport(body.viewport);
         const session = await ctx.sessionStore.get(hash);
 
@@ -307,8 +307,8 @@ export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/mcp/compare-visual', async (c) => {
         const body = await readJsonObjectBody(c.req);
         const { root, hash } = await activeRepoInfo();
-        const pub = await ctx.store.public();
-        const route = validateRoutePath(body.route, pub.repoConfig.defaultRoute || '/');
+        const config = await ctx.store.getRepoConfig(root);
+        const route = validateRoutePath(body.route, config.defaultRoute || '/');
         const viewport = validateViewport(body.viewport);
         const session = await ctx.sessionStore.get(hash);
 
@@ -323,7 +323,7 @@ export function register(app: Hono, ctx: AppContext): void {
             runCapture(baseStarted.inst.previewUrl!, route, viewport, session),
             runCapture(targetStarted.inst.previewUrl!, route, viewport, session)
         ]);
-        const diff = diffRegions(baseCap.png, targetCap.png, baseCap.dom, targetCap.dom);
+        const diff = await diffRegionsAsync(baseCap.png, targetCap.png, baseCap.dom, targetCap.dom);
 
         return c.json({
             baseRef: baseStarted.refLabel,

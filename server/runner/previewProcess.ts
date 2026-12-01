@@ -1,12 +1,22 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { setTimeout as delay } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
 import { isPlainObject } from '../core/input.js';
 import { packageDependencies, readPackageManifest } from '../core/packageManifest.js';
+
+export function killProcessGroupOnExit(pid?: number) {
+    if (!pid) return;
+    if (process.platform === 'win32') {
+        spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        return;
+    }
+    try { process.kill(-pid, 'SIGKILL'); }
+    catch { /* 进程组可能已退出。 */ }
+}
 
 export function findFreePort(): Promise<number> {
     return new Promise((resolve, reject) => {
@@ -89,10 +99,19 @@ export function spawnPreview(
         stdio: ['ignore', 'pipe', 'pipe']
     });
     let failure: Error | undefined;
+    let wake: (() => void) | undefined;
+    let readyLine = false;
+    const processEnded = new AbortController();
     const output = (line: string) => {
         log(line);
-        if (reportsPortConflict(line, port)) {
+        const plain = stripVTControlCharacters(line);
+        if (reportsPortConflict(plain, port)) {
             failure = new PreviewPortInUse(`端口 ${port} 已被占用（EADDRINUSE）`);
+            processEnded.abort();
+            wake?.();
+        } else if (/Local:\s+https?:\/\/|ready in\s+\d+|https?:\/\/(?:127\.0\.0\.1|localhost):\d+|listening on/i.test(plain)) {
+            readyLine = true;
+            wake?.();
         }
     };
     for (const input of [child.stdout, child.stderr]) {
@@ -100,10 +119,14 @@ export function spawnPreview(
     }
     child.once('error', error => {
         failure = error;
+        processEnded.abort();
+        wake?.();
         onExit();
     });
     child.once('exit', () => {
         failure ??= new Error('预览进程已退出');
+        processEnded.abort();
+        wake?.();
         onExit();
     });
 
@@ -111,13 +134,30 @@ export function spawnPreview(
         pid: child.pid,
         async waitReady(signal: AbortSignal) {
             const deadline = Date.now() + 45_000;
+            const probeSignal = AbortSignal.any([signal, processEnded.signal]);
+            let interval = 50;
             while (Date.now() < deadline) {
                 signal.throwIfAborted();
                 if (failure) throw failure;
-                const ready = await respondsToHttp(port, signal);
+                readyLine = false;
+                const ready = await respondsToHttp(port, probeSignal);
                 if (failure) throw failure;
+                signal.throwIfAborted();
                 if (ready) return;
-                await delay(250, undefined, { signal });
+                if (!readyLine) {
+                    await new Promise<void>(resolve => {
+                        const timer = setTimeout(() => finish(), interval).unref();
+                        const finish = () => {
+                            clearTimeout(timer);
+                            signal.removeEventListener('abort', finish);
+                            wake = undefined;
+                            resolve();
+                        };
+                        wake = finish;
+                        signal.addEventListener('abort', finish, { once: true });
+                    });
+                }
+                interval = Math.min(interval * 2, 250);
             }
             throw new Error('预览服务启动超时');
         },

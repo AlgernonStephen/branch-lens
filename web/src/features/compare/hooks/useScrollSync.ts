@@ -31,6 +31,8 @@ export function useScrollSync(enabled: boolean, frames: ScrollSyncFrames): void 
   const hiddenB = !!hiddenSlots?.b;
 
   useEffect(() => {
+    // 任一或双侧隐藏时无需同步转发；双侧隐藏（非激活保活态）直接解绑监听零开销
+    if (hiddenA && hiddenB) return;
     const onMessage = (ev: MessageEvent) => {
       const verified = verifyFrameMessage(ev, {
         a: { iframeRef: iframeARef, previewUrl: baseUrl },

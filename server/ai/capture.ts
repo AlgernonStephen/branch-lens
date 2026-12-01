@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -101,35 +102,126 @@ async function launchChromium() {
     }
 }
 
-export function createCaptureBrowser(launch: () => Promise<Browser>) {
+interface SharedContext {
+    browser: Browser;
+    context: Promise<BrowserContext>;
+    refCount: number;
+    idle?: NodeJS.Timeout;
+    closing?: Promise<void>;
+}
+
+type Viewport = { width: number; height: number };
+
+function contextKey(origin: string, session?: RepoSessionData | null) {
+    const state = session ? [session.cookies, session.localStorage, session.sessionStorage]
+        .map(values => Object.entries(values).sort(([a], [b]) => a.localeCompare(b))) : [];
+    return createHash('sha256').update(JSON.stringify([origin, state])).digest('hex');
+}
+
+export function createCaptureBrowser(launch: () => Promise<Browser>,
+    { idleTimeoutMs, reuseContexts = false }: { idleTimeoutMs?: number; reuseContexts?: boolean } = {}) {
     let active: Browser | undefined;
     let pending: Promise<Browser> | undefined;
+    let idle: NodeJS.Timeout | undefined;
+    let inFlight = 0;
+    const contexts = new Map<string, SharedContext>();
+
+    function retireContext(key: string, entry: SharedContext) {
+        if (contexts.get(key) === entry) contexts.delete(key);
+        clearTimeout(entry.idle);
+        return entry.closing ??= entry.context.then(context => context.close()).catch(() => {});
+    }
+
+    function retireContexts(browser: Browser) {
+        return Promise.all([...contexts].flatMap(([key, entry]) =>
+            entry.browser === browser ? [retireContext(key, entry)] : []));
+    }
+
     async function discard(browser: Browser) {
         if (active !== browser) return;
         active = undefined;
-        await browser.close().catch(() => {});
+        clearTimeout(idle);
+        await Promise.all([retireContexts(browser), browser.close().catch(() => {})]);
     }
+
     return {
+        begin() {
+            clearTimeout(idle);
+            inFlight++;
+        },
+        end() {
+            if (--inFlight === 0 && active && idleTimeoutMs !== undefined) {
+                const browser = active;
+                idle = setTimeout(() => { void discard(browser); }, idleTimeoutMs).unref();
+            }
+        },
         get() {
             if (active?.isConnected()) return Promise.resolve(active);
-            active = undefined;
+            if (active) void discard(active);
             return pending ??= launch().then(browser => {
                 active = browser;
                 browser.once('disconnected', () => {
-                    if (active === browser) active = undefined;
+                    if (active === browser) {
+                        active = undefined;
+                        clearTimeout(idle);
+                    }
+                    void retireContexts(browser);
                 });
                 return browser;
             }).finally(() => { pending = undefined; });
         },
+        async acquireContext(browser: Browser, origin: string, viewport: Viewport, session?: RepoSessionData | null) {
+            async function create() {
+                const context = await browser.newContext({ viewport });
+                try {
+                    if (session) await applySession(context, origin, session);
+                    return context;
+                } catch (error) {
+                    await context.close().catch(() => {});
+                    throw error;
+                }
+            }
+            const key = reuseContexts ? contextKey(origin, session) : '';
+            let entry = contexts.get(key);
+            if (entry?.browser !== browser) entry = undefined;
+            if (reuseContexts && !entry && contexts.size >= 8) {
+                const oldest = [...contexts].find(([, item]) => item.refCount === 0);
+                if (oldest) void retireContext(...oldest);
+            }
+            if (reuseContexts && (entry || contexts.size < 8)) {
+                const shared = entry ?? { browser, context: create(), refCount: 0 };
+                clearTimeout(shared.idle);
+                shared.refCount++;
+                contexts.delete(key);
+                contexts.set(key, shared);
+                try {
+                    const context = await shared.context;
+                    return { context, shared: true, async release(failed: boolean) {
+                        shared.refCount--;
+                        if (failed) await retireContext(key, shared);
+                        else if (shared.refCount === 0 && contexts.get(key) === shared) {
+                            shared.idle = setTimeout(() => { void retireContext(key, shared); }, 60_000).unref();
+                        }
+                    } };
+                } catch (error) {
+                    shared.refCount--;
+                    await retireContext(key, shared);
+                    throw error;
+                }
+            }
+            const context = await create();
+            return { context, shared: false, release: () => context.close().catch(() => {}) };
+        },
         discard,
         async close() {
+            clearTimeout(idle);
             const browser = active ?? await pending;
             if (browser) await discard(browser);
         }
     };
 }
 
-const captureBrowser = createCaptureBrowser(launchChromium);
+const captureBrowser = createCaptureBrowser(launchChromium, { idleTimeoutMs: 5 * 60 * 1000, reuseContexts: true });
 export const closeBrowser = captureBrowser.close;
 
 export async function capturePage(url: string, route: string, viewport: {
@@ -145,31 +237,38 @@ export async function capturePage(url: string, route: string, viewport: {
         throw new Error('页面路径无效');
     }
     if (target.origin !== source.origin) throw new Error('页面路径无效');
-    for (let attempt = 0; ; attempt++) {
-        const browser = await browsers.get();
-        let pageCreated = false;
-        try {
-            const context = await browser.newContext({ viewport });
+    browsers.begin();
+    try {
+        for (let attempt = 0; ; attempt++) {
+            const browser = await browsers.get();
+            let pageCreated = false;
             try {
-                if (session) await applySession(context, target.origin, session);
-                const page = await context.newPage();
-                pageCreated = true;
-                return await captureScreenshot(page, target);
+                const lease = await browsers.acquireContext(browser, target.origin, viewport, session);
+                let page: Page | undefined;
+                try {
+                    page = await lease.context.newPage();
+                    pageCreated = true;
+                    if (lease.shared) await page.setViewportSize?.(viewport);
+                    return await captureScreenshot(page, target);
+                }
+                finally {
+                    if (lease.shared) await page?.close?.().catch(() => {});
+                    await lease.release(!pageCreated || !browser.isConnected());
+                }
             }
-            finally {
-                await context.close().catch(() => {});
+            catch (error) {
+                const closed = !browser.isConnected() || /(?:target page, context or browser|browser) has been closed/i.test(
+                    error instanceof Error ? error.message : ''
+                );
+                if (closed && !pageCreated) {
+                    await browsers.discard(browser);
+                    if (attempt === 0) continue;
+                }
+                throw new Error(closed ? '截图浏览器已断开，请重试' : '截图失败，请检查预览页面是否可以正常加载', { cause: error });
             }
         }
-        catch (error) {
-            const closed = !browser.isConnected() || /(?:target page, context or browser|browser) has been closed/i.test(
-                error instanceof Error ? error.message : ''
-            );
-            if (closed && !pageCreated) {
-                await browsers.discard(browser);
-                if (attempt === 0) continue;
-            }
-            throw new Error(closed ? '截图浏览器已断开，请重试' : '截图失败，请检查预览页面是否可以正常加载', { cause: error });
-        }
+    } finally {
+        browsers.end();
     }
 }
 
@@ -190,10 +289,10 @@ async function applySession(context: BrowserContext, origin: string, session: Re
 
 async function captureScreenshot(page: Page, target: URL) {
     await page.goto(target.href, { waitUntil: 'load', timeout: 30000 });
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {
+    await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {
     });
     await page.evaluate(() => document.fonts.ready);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(120);
     const dom: DomElement[] = await page.evaluate(() => Array.from(document.querySelectorAll('a,button,input,select,textarea,h1,h2,h3,h4,h5,h6,p,li,img,[role]')).map(e => {
         const r = e.getBoundingClientRect();
         const style = getComputedStyle(e);

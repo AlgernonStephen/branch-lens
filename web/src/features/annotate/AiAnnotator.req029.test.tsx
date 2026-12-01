@@ -159,6 +159,7 @@ describe('REQ-029 红框批注界面重构：单行可收起路由栏 + 全幅�
           hasApiKey: true,
           apiKeyMasked: 'sk-***',
           autoAnalyzeNewBranches: true,
+          autoPreloadAi: true,
         },
         chromePath: '/Applications/Google Chrome.app',
       },

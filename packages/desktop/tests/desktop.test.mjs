@@ -8,10 +8,24 @@ import { register } from 'tsx/esm/api';
 
 register();
 const { DESKTOP_BRIDGE_KEYS, DESKTOP_IPC, createDesktopBridge, isDesktopNotification } = await import('../src/bridge.ts');
-const { createDesktopEventState, createSseParser, subscribeDesktopEvents } = await import('../src/events.ts');
+const {
+    MAX_SEEN_NOTIFICATIONS,
+    computeReconnectDelayMs,
+    createDesktopEventState,
+    createSseParser,
+    subscribeDesktopEvents
+} = await import('../src/events.ts');
 const { attachSecurityGuards, createWindowWebPreferences, isAllowedNavigationUrl, isSafeExternalUrl,
     isTrustedDesktopSender } = await import('../src/security.ts');
-const { decideCloseAction, MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, readDesktopState, writeDesktopState } = await import('../src/state.ts');
+const {
+    createDesktopStatePersister,
+    decideCloseAction,
+    MIN_WINDOW_WIDTH,
+    MIN_WINDOW_HEIGHT,
+    readDesktopState,
+    writeDesktopState,
+    writeDesktopStateAsync
+} = await import('../src/state.ts');
 const { createUpdater } = await import('../src/updater.ts');
 
 const origin = 'http://127.0.0.1:4950';
@@ -246,4 +260,247 @@ test('自动更新默认关闭，只有显式启用、已打包并带发布配�
     result.resolve();
     assert.deepEqual(await first, { status: 'available', message: '发现新版本 0.3.0。', latestVersion: '0.3.0' });
     assert.equal(autoUpdater.listenerCount('update-available'), 0);
+});
+
+test('Phase 3.4 events: repo:update 走 300ms 防抖异步非阻塞刷新，不阻塞 SSE 读取且按签名去重菜单/托盘重建', async t => {
+    const encoder = new TextEncoder();
+    let streamController;
+    let configCalls = 0;
+    let taskCalls = 0;
+    let currentConfig = {
+        activeRepoPath: '/repo-a',
+        recentRepos: [{ path: '/repo-a', name: 'repo-a' }]
+    };
+    let currentTasks = [
+        { id: 't1', title: '初始任务', status: 'running', updatedAt: '2026-12-01T01:00:00Z', version: 1 }
+    ];
+
+    t.mock.method(globalThis, 'fetch', async url => {
+        const endpoint = new URL(url).pathname;
+        if (endpoint === '/api/events') {
+            return new Response(new ReadableStream({
+                start(controller) {
+                    streamController = controller;
+                }
+            }));
+        }
+        if (endpoint === '/api/config') {
+            configCalls += 1;
+            return Response.json(currentConfig);
+        }
+        if (endpoint === '/api/tasks') {
+            taskCalls += 1;
+            return Response.json(currentTasks);
+        }
+        return Response.json({ main: { ref: 'main', status: 'ready' } });
+    });
+
+    const recentUpdates = [];
+    const countUpdates = [];
+    const notifications = [];
+    const initialDone = Promise.withResolvers();
+    const taskNotified = Promise.withResolvers();
+    const menuRefreshed = Promise.withResolvers();
+
+    const stop = subscribeDesktopEvents(origin, {
+        refreshDebounceMs: 40,
+        onCounts: counts => {
+            countUpdates.push(counts);
+            if (countUpdates.length === 1) initialDone.resolve();
+        },
+        onRecentRepos: repos => {
+            recentUpdates.push(repos);
+            if (recentUpdates.length === 2) menuRefreshed.resolve();
+        },
+        onNotification: notice => {
+            notifications.push(notice);
+            taskNotified.resolve();
+        },
+        onError: error => assert.fail(`不应触发错误: ${error}`)
+    });
+    t.after(stop);
+
+    await initialDone.promise;
+    assert.equal(configCalls, 1);
+    assert.equal(taskCalls, 1);
+    assert.equal(recentUpdates.length, 1);
+
+    // 连续推送 3 次 repo:update 并紧跟 1 条 task:update：
+    // task:update 必须在防抖刷新发车前就被立刻消费（零阻塞 SSE 流），且 3 次 repo:update 合并为 1 次刷新
+    currentConfig = {
+        activeRepoPath: '/repo-d',
+        recentRepos: [
+            { path: '/repo-d', name: 'repo-d' },
+            { path: '/repo-a', name: 'repo-a' }
+        ]
+    };
+    currentTasks = [];
+    for (const nextPath of ['/repo-b', '/repo-c', '/repo-d']) {
+        streamController.enqueue(encoder.encode(
+            `event: repo:update\ndata: ${JSON.stringify({ repoPath: nextPath, instances: { main: { ref: 'main', status: 'ready' } } })}\n\n`
+        ));
+    }
+    streamController.enqueue(encoder.encode(
+        `event: task:update\ndata: ${JSON.stringify({ id: 't1', title: '初始任务', status: 'done', updatedAt: '2026-12-01T01:05:00Z', version: 2 })}\n\n`
+    ));
+
+    await taskNotified.promise;
+    assert.equal(notifications.length, 1);
+    assert.equal(configCalls, 1, '防抖期内 SSE 流应非阻塞完成读取且尚未发起 /api/config');
+
+    await menuRefreshed.promise;
+    assert.equal(configCalls, 2, '3 次连续 repo:update 应合并为 1 次 /api/config 刷新');
+    assert.equal(taskCalls, 2, '3 次连续 repo:update 应合并为 1 次 /api/tasks 刷新');
+    assert.equal(recentUpdates.length, 2);
+
+    // 再发一次切出又切回的抖动事件，最终签名（activeRepoPath + recentRepos + counts + 任务摘要）未变 -> 不重建菜单也不重刷托盘
+    const menuCallsBefore = recentUpdates.length;
+    const countCallsBefore = countUpdates.length;
+    streamController.enqueue(encoder.encode(
+        `event: repo:update\ndata: ${JSON.stringify({ repoPath: '/repo-temp', instances: { main: { ref: 'main', status: 'ready' } } })}\n\n`
+    ));
+    streamController.enqueue(encoder.encode(
+        `event: repo:update\ndata: ${JSON.stringify({ repoPath: '/repo-d', instances: { main: { ref: 'main', status: 'ready' } } })}\n\n`
+    ));
+    await new Promise(resolve => setTimeout(resolve, 90));
+    assert.equal(configCalls, 3);
+    assert.equal(recentUpdates.length, menuCallsBefore, '签名未变化时不应重建原生菜单');
+    assert.equal(countUpdates.length, countCallsBefore, '计数未变化时不应重复刷新托盘');
+    stop();
+});
+
+test('Phase 3.4 events: 断线重连采用指数退避（1s→2s→4s→8s→15s 上限 + 抖动），连上后立刻重置退避', async t => {
+    // 1. 纯函数校验序列与抖动区间
+    assert.deepEqual(
+        [0, 1, 2, 3, 4, 5].map(attempt => computeReconnectDelayMs(attempt, () => 0)),
+        [1000, 2000, 4000, 8000, 15000, 15000]
+    );
+    assert.deepEqual(
+        [0, 1, 2, 3, 4, 5].map(attempt => computeReconnectDelayMs(attempt, () => 1)),
+        [1150, 2300, 4600, 9000, 16000, 16000]
+    );
+
+    // 2. 订阅循环校验：连续 6 次失败指数退避，第 7 次成功连接并断流后立刻重置回 1000ms
+    let connectAttempt = 0;
+    const sleepDelays = [];
+    const done = Promise.withResolvers();
+
+    t.mock.method(globalThis, 'fetch', async url => {
+        const endpoint = new URL(url).pathname;
+        if (endpoint === '/api/events') {
+            connectAttempt += 1;
+            if (connectAttempt <= 6) {
+                throw new Error(`offline-${connectAttempt}`);
+            }
+            return new Response(new ReadableStream({
+                start(controller) {
+                    controller.close();
+                }
+            }));
+        }
+        if (endpoint === '/api/config') return Response.json({ activeRepoPath: '/repo', recentRepos: [] });
+        if (endpoint === '/api/tasks') return Response.json([]);
+        return Response.json({});
+    });
+
+    const stop = subscribeDesktopEvents(origin, {
+        onCounts: () => {},
+        onRecentRepos: () => {},
+        onNotification: () => {},
+        onError: () => {},
+        reconnectDelayMs: attempt => computeReconnectDelayMs(attempt, () => 0),
+        sleep: async ms => {
+            sleepDelays.push(ms);
+            if (sleepDelays.length === 7) {
+                done.resolve();
+                stop();
+            }
+        }
+    });
+    t.after(stop);
+
+    await done.promise;
+    assert.deepEqual(sleepDelays, [1000, 2000, 4000, 8000, 15000, 15000, 1000]);
+});
+
+test('Phase 3.4 events: seen 通知去重集合具备 500 条 FIFO 上限，淘汰最旧记录防内存无限增长', () => {
+    const state = createDesktopEventState();
+    assert.equal(MAX_SEEN_NOTIFICATIONS, 500);
+
+    const makeDoneTask = index => ({
+        id: `task-${index}`,
+        title: `任务 ${index}`,
+        status: 'done',
+        updatedAt: `2026-12-01T00:00:${String(index).padStart(4, '0')}Z`,
+        version: 1
+    });
+
+    for (let i = 0; i < 500; i += 1) {
+        const notice = state.updateTask(makeDoneTask(i));
+        assert.ok(notice, `第 ${i} 条应触发通知`);
+    }
+    assert.equal(state.seenSize(), 500);
+    // 仍在集合内的最旧项 task-0 被去重
+    assert.equal(state.updateTask(makeDoneTask(0)), undefined);
+
+    // 写入第 501 条：容量维持 500，FIFO 淘汰 task-0，保留 task-1
+    assert.ok(state.updateTask(makeDoneTask(500)));
+    assert.equal(state.seenSize(), 500);
+    assert.equal(state.updateTask(makeDoneTask(1)), undefined, '未淘汰的 task-1 仍应去重');
+    assert.ok(state.updateTask(makeDoneTask(0)), '最旧项 task-0 已被 FIFO 淘汰，再次到达可重新触发');
+    assert.equal(state.seenSize(), 500);
+});
+
+test('Phase 3.4 state: 窗口位置异步防抖合并写盘，before-quit 同步兜底落盘且不被过期异步写覆盖', async t => {
+    const home = mkdtempSync(path.join(tmpdir(), 'branch-lens-desktop-async-state-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+
+    const asyncCalls = [];
+    const syncCalls = [];
+    const persister = createDesktopStatePersister(home, {
+        debounceMs: 30,
+        writeAsync: async (dir, state, shouldCommit) => {
+            asyncCalls.push(state.bounds.width);
+            return writeDesktopStateAsync(dir, state, shouldCommit);
+        },
+        writeSync: (dir, state) => {
+            syncCalls.push(state.bounds.width);
+            writeDesktopState(dir, state);
+        }
+    });
+
+    // 1. 高频触发 resize/move：仅在防抖后异步合并写入 1 次最终几何尺寸
+    for (const width of [900, 1020, 1140, 1260, 1360]) {
+        persister.schedule({ bounds: { x: 40, y: 50, width, height: 820 }, closeBehavior: 'ask' });
+    }
+    assert.equal(asyncCalls.length, 0, '防抖窗口内不应同步或立即落盘');
+    await new Promise(resolve => setTimeout(resolve, 70));
+    await persister.flush();
+    assert.deepEqual(asyncCalls, [1360]);
+    assert.equal(readDesktopState(home).bounds.width, 1360);
+
+    // 2. 在途慢异步写入与 before-quit flushSync 竞态：同步兜底结果绝不被旧异步写覆盖
+    const slowGate = Promise.withResolvers();
+    const racePersister = createDesktopStatePersister(home, {
+        debounceMs: 10,
+        writeAsync: async (dir, state, shouldCommit) => {
+            await slowGate.promise;
+            return writeDesktopStateAsync(dir, state, shouldCommit);
+        },
+        writeSync: (dir, state) => {
+            syncCalls.push(state.bounds.width);
+            writeDesktopState(dir, state);
+        }
+    });
+    racePersister.schedule({ bounds: { x: 10, y: 10, width: 1400, height: 840 }, closeBehavior: 'ask' });
+    const pendingAsync = racePersister.flush();
+    racePersister.flushSync({ bounds: { x: 20, y: 20, width: 1520, height: 900 }, closeBehavior: 'quit' });
+    slowGate.resolve();
+    await pendingAsync;
+
+    assert.deepEqual(syncCalls, [1520]);
+    assert.deepEqual(readDesktopState(home), {
+        bounds: { x: 20, y: 20, width: 1520, height: 900 },
+        closeBehavior: 'quit'
+    });
 });

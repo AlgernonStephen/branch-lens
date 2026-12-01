@@ -1,4 +1,4 @@
-import { chronicleChangedPaths, chronicleCommits, chronicleImpact, type ChronicleCommit } from '../git/chronicleGraph.js';
+import { chronicleCommits, chronicleCommitsWithFiles, chronicleImpact, type ChronicleCommit } from '../git/chronicleGraph.js';
 import { GitRefNotFoundError, mapLimit, resolveRefToSha } from '../git/tree.js';
 import { cleanUserPrompt, excerpt, type ConversationTurn } from '../agent/conversationFiles.js';
 import { parseBranchReportMarkdown } from '../store/branchReportMarkdown.js';
@@ -427,8 +427,8 @@ export async function buildRequirementChronicle(input: {
     turns.sort(chronological);
 
     const visibleShas = new Set(turns.flatMap(turn => turn.commits.map(commit => commit.sha)));
-    const filesByCommit = new Map(await mapLimit(commits.filter(commit => visibleShas.has(commit.sha)), 6, async commit =>
-        [commit.sha, await chronicleChangedPaths(repo, commit.sha, commit.parents[0])] as const));
+    const filesByCommit = new Map(visibleShas.size ? (await chronicleCommitsWithFiles(repo, '--no-walk=unsorted', ...visibleShas, '--'))
+        .map(commit => [commit.sha, commit.files] as const) : []);
     const phases = new Map<string, ChroniclePhase>();
     const nodes: ChronicleNode[] = turns.map((turn, index) => {
         const date = turn.timestamp.slice(0, 10);

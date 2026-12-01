@@ -1,11 +1,18 @@
 import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
+import type { BusEvent } from '../../events/bus.js';
 import type { AppContext } from '../../context.js';
 
 export function register(app: Hono, ctx: AppContext): void {
+    const serialized = new WeakMap<BusEvent, string | undefined>();
     app.get('/api/events', c => streamSSE(c, async (stream) => {
         const unsubscribe = ctx.bus.subscribe((event) => {
-            void stream.writeSSE({ event: event.type, data: JSON.stringify(event.data) }).catch(() => {
+            let data = serialized.get(event);
+            if (!serialized.has(event)) {
+                data = JSON.stringify(event.data);
+                serialized.set(event, data);
+            }
+            void stream.writeSSE({ event: event.type, data: data! }).catch(() => {
             });
         });
         let wakeAbort: (() => void) | null = null;

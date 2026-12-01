@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { reportFixture } from '../test/reportFixture.js';
 import type { AgentTask } from '../types.js';
-import { buildChronicleGraph } from './chronicleGraph.js';
+import { buildChronicleGraph, chronicleChangedPaths, chronicleCommitsWithFiles } from './chronicleGraph.js';
 import { getBranchDiff, getFilePatch, inspectRepo, repoHash } from './tree.js';
 
 async function fixture(t: TestContext) {
@@ -26,6 +26,26 @@ async function fixture(t: TestContext) {
         }
     };
 }
+
+test('批量日志按第一父提交取文件，保留根、合并、空提交及特殊文件名', async t => {
+    const f = await fixture(t);
+    await f.write('\n首行.txt', '一');
+    await f.write('\x1e' + 'a'.repeat(40), '二');
+    const normal = await f.commit('普通提交');
+    const { merge, tip } = await f.mergedBranch('feat/files');
+    await f.run('commit', '--allow-empty', '-qm', '空提交');
+    const empty = await f.run('rev-parse', 'HEAD');
+    for (const [args, shas] of [
+        [['HEAD', '--'], [empty, merge, normal, f.base]],
+        [['--no-walk=unsorted', tip, f.base, merge, empty, '--'], [tip, f.base, merge, empty]]
+    ] as const) {
+        const commits = await chronicleCommitsWithFiles(f.repo, ...args);
+        assert.deepEqual(commits.map(commit => commit.sha), shas);
+        for (const commit of commits) {
+            assert.deepEqual(commit.files, await chronicleChangedPaths(f.repo, commit.sha, commit.parents[0]));
+        }
+    }
+});
 
 test('历史合入节点解析 Git、远程跟踪、PR 与自定义标题', async t => {
     const f = await fixture(t);

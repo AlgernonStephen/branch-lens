@@ -82,6 +82,7 @@ function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigRespon
       hasApiKey: false,
       apiKeyMasked: '',
       autoAnalyzeNewBranches: false,
+      autoPreloadAi: false,
     },
     chromePath: null,
     version: '0.3.0',
@@ -630,6 +631,7 @@ describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引�
           hasApiKey: true,
           apiKeyMasked: 'sk-****8888',
           autoAnalyzeNewBranches: true,
+          autoPreloadAi: true,
         },
       }),
     });

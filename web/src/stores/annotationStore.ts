@@ -305,12 +305,25 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     if (routeOverride) {
       compare.setRoute(routeOverride);
     }
+    // 点击即刻切入批注视图并呈现加载态，消除等待 compare-targets 期间的无反馈死感
+    useUiStore.getState().setMode('annotate');
+    set({
+      annotating: true,
+      annotateError: null,
+      annotateProgress: '正在分析变动页面并准备批注…',
+    });
     const bestRoute = await compare.resolveTargetsForPair(base, target, !routeOverride);
     if (myFlowSeq !== annotationFlowSeq) return;
     const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
+    if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) {
+      set({ annotating: false, annotateProgress: '' });
+      return;
+    }
     const curCompare = useCompareStore.getState();
-    if (curCompare.compareBaseRef !== base || curCompare.compareTargetRef !== target) return;
+    if (curCompare.compareBaseRef !== base || curCompare.compareTargetRef !== target) {
+      set({ annotating: false, annotateProgress: '' });
+      return;
+    }
     await get().runAnnotationPair(base, target, false, routeOverride ?? bestRoute);
   },
 
@@ -321,12 +334,23 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     if (newBase && target) {
       const myFlowSeq = ++annotationFlowSeq;
       const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      set({
+        annotating: true,
+        annotateError: null,
+        annotateProgress: '正在分析变动页面并准备批注…',
+      });
       void compare.resolveTargetsForPair(newBase, target, true).then((r) => {
         if (myFlowSeq !== annotationFlowSeq) return;
         const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-        if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
+        if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) {
+          set({ annotating: false, annotateProgress: '' });
+          return;
+        }
         const curCompare = useCompareStore.getState();
-        if (curCompare.compareBaseRef !== newBase || curCompare.compareTargetRef !== target) return;
+        if (curCompare.compareBaseRef !== newBase || curCompare.compareTargetRef !== target) {
+          set({ annotating: false, annotateProgress: '' });
+          return;
+        }
         return get().runAnnotationPair(newBase, target, false, r);
       });
     }
@@ -339,12 +363,23 @@ export const useAnnotationStore = create<AnnotationState>((set, get) => ({
     if (base && newTarget) {
       const myFlowSeq = ++annotationFlowSeq;
       const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      set({
+        annotating: true,
+        annotateError: null,
+        annotateProgress: '正在分析变动页面并准备批注…',
+      });
       void compare.resolveTargetsForPair(base, newTarget, true).then((r) => {
         if (myFlowSeq !== annotationFlowSeq) return;
         const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-        if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
+        if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) {
+          set({ annotating: false, annotateProgress: '' });
+          return;
+        }
         const curCompare = useCompareStore.getState();
-        if (curCompare.compareBaseRef !== base || curCompare.compareTargetRef !== newTarget) return;
+        if (curCompare.compareBaseRef !== base || curCompare.compareTargetRef !== newTarget) {
+          set({ annotating: false, annotateProgress: '' });
+          return;
+        }
         return get().runAnnotationPair(base, newTarget, false, r);
       });
     }

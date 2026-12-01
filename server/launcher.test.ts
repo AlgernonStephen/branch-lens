@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { createServer, type AddressInfo } from 'node:net';
+import { createServer, Server, type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -12,7 +12,7 @@ import ts from 'typescript';
 import pkg from '../package.json';
 import { findChrome } from './ai/capture.js';
 import { discoverCompareTargets } from './git/routeFinder.js';
-import { buildBranchLensUrl, connectOrStart, connectOrStartDetached, IncompatibleRuntimeError, probeHealthyRuntime, startBranchLensServer } from './launcher.js';
+import { buildBranchLensUrl, connectOrStart, connectOrStartDetached, IncompatibleRuntimeError, probeHealthyRuntime, RuntimeBusyError, startBranchLensServer } from './launcher.js';
 import { isProcessAlive, readLiveRuntimeInfo, runtimeFilePath, writeRuntimeInfo } from './mcp/runtime.js';
 import { reportFixture, testEnv } from './test/reportFixture.js';
 import type { HealthResponse } from './types.js';
@@ -44,21 +44,15 @@ test('无运行记录时探活返回 null，损坏、无效或死 PID 的记录�
     }
 });
 
-test('存活 PID 的失败、超时或 PID 不匹配探活均重走启动', async t => {
+test('探活 HTTP 或网络失败、返回无效 JSON 或身份不符时清理记录并重走启动', async t => {
     await tempHome(t);
     const mockedFetch = t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 503 }));
     const responses = [
         async () => new Response('{}', { status: 503 }),
         async () => { throw new TypeError('fetch failed'); },
         async () => Response.json({ ...running, pid: info.pid + 1 }),
-        async () => new Response('{'),
-        async (_url: unknown, opts: RequestInit) => new Promise<Response>((_, reject) => {
-            const keepAlive = setTimeout(() => reject(new Error('探活未按时取消')), 3000);
-            opts.signal!.addEventListener('abort', () => {
-                clearTimeout(keepAlive);
-                reject(opts.signal!.reason);
-            }, { once: true });
-        })
+        async () => Response.json({ ...running, name: 'another-service' }),
+        async () => new Response('{')
     ];
     for (const reply of responses) {
         await writeRuntimeInfo(info);
@@ -66,6 +60,48 @@ test('存活 PID 的失败、超时或 PID 不匹配探活均重走启动', asyn
         await assert.rejects(connectOrStart({ port: 0 }), /端口须为/);
         await assert.rejects(stat(runtimeFilePath()), { code: 'ENOENT' });
     }
+});
+
+test('存活实例探活超时保留运行记录，所有启动入口都返回忙态', async t => {
+    await tempHome(t);
+    await writeRuntimeInfo(info);
+    const previous = await readFile(runtimeFilePath(), 'utf8');
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const timeoutSpy = t.mock.method(AbortSignal, 'timeout', () => timeout(10));
+    t.mock.method(globalThis, 'fetch', async (_url: string, opts: RequestInit) => {
+        await delay(1000, undefined, { signal: opts.signal! }).catch(() => { throw opts.signal!.reason; });
+        throw new Error('探活未按时取消');
+    });
+    for (const probe of [() => probeHealthyRuntime({ timeoutMs: 10 }), () => connectOrStart({ port: 0 }),
+        () => connectOrStartDetached({ port: 0 }), () => startBranchLensServer({ port: 0 })]) {
+        await assert.rejects(probe, { name: RuntimeBusyError.name, pid: info.pid, port: info.port, message: /枝镜服务当前正忙/ });
+        assert.equal(await readFile(runtimeFilePath(), 'utf8'), previous);
+    }
+    assert.deepEqual(timeoutSpy.mock.calls.map(call => call.arguments), [[10], [4000], [4000], [4000]]);
+});
+
+test('启动选仓仅用两次 rev-parse，显式选择空仓库报告中文错误', async t => {
+    const f = await reportFixture(t);
+    t.mock.method(Server.prototype, 'listen', function (this: Server, ...args: unknown[]) {
+        queueMicrotask(args.at(-1) as () => void);
+        return this;
+    });
+    t.mock.method(Server.prototype, 'close', function (this: Server, callback: () => void) {
+        queueMicrotask(callback);
+        return this;
+    });
+    const trace = path.join(f.dir, 'git-trace.jsonl');
+    testEnv(t, 'GIT_TRACE2_EVENT', trace);
+    const result = await startBranchLensServer({ port: 14950, cwd: f.repo, repo: 'src' });
+    try {
+        assert.equal(result.health.activeRepoPath, f.repo);
+        const argv = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+            .filter(event => event.event === 'start').map(event => event.argv.slice(3));
+        assert.deepEqual(argv, [['rev-parse', '--show-toplevel'], ['rev-parse', '--verify', '--quiet', 'HEAD']]);
+    } finally { await result.stop?.(); }
+    const empty = path.join(f.dir, 'empty');
+    await f.run('init', '-q', empty);
+    await assert.rejects(startBranchLensServer({ port: 14950, repo: empty }), /无法选择仓库：仓库没有本地分支或提交/);
 });
 
 test('API 级别缺失或不兼容时保留存活的运行记录并报错', async t => {

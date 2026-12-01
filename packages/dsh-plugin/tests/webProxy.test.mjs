@@ -120,7 +120,7 @@ async function reuseRuntime(t, getExtraOrigin, respond = () => new Response(null
     const dataHome = await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-register-'));
     t.after(() => rm(dataHome, { recursive: true, force: true }));
     const info = { ...health, startedAt: new Date().toISOString(), apiLevel: API_LEVEL };
-    const ready = { ...info, ok: true, dataHome };
+    const ready = { ...info, ok: true, dataHome, name: 'branch-lens' };
     const setPid = async pid => {
         await writeFile(path.join(dataHome, 'runtime.json'), JSON.stringify({ ...info, pid, token: 'fixture' }));
         ready.pid = pid;
@@ -128,15 +128,105 @@ async function reuseRuntime(t, getExtraOrigin, respond = () => new Response(null
     await setPid(process.pid);
     const upstream = `http://127.0.0.1:${info.port}`;
     const registrations = [];
+    let healthRequests = 0;
     t.mock.method(globalThis, 'fetch', async (url, options) => {
-        if (url === upstream + '/api/health') return Response.json(ready);
+        if (url === upstream + '/api/health') {
+            healthRequests++;
+            return Response.json(ready);
+        }
         registrations.push({ url, options, pid: ready.pid });
         return respond();
     });
     const runtime = createRuntime(resolveConfig(Config({ dataHome, autoStart: false })), getExtraOrigin);
     const origins = () => registrations.map(({ options }) => JSON.parse(options.body).origin);
-    return { runtime, setPid, registrations, origins, upstream };
+    return { runtime, setPid, registrations, origins, upstream, healthRequests: () => healthRequests };
 }
+
+test('健康缓存跨并发请求复用，TTL、运行记录变化或显式失效后重探', async t => {
+    const { runtime, setPid, healthRequests } = await reuseRuntime(t, () => undefined);
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const connections = await Promise.all(Array.from({ length: 30 }, () => runtime.connect()));
+    assert.ok(connections.every(result => result.pid === process.pid));
+    assert.equal(healthRequests(), 1);
+    now += 9999;
+    await runtime.connect();
+    assert.equal(healthRequests(), 1);
+    now++;
+    await runtime.connect();
+    assert.equal(healthRequests(), 2);
+    await setPid(process.ppid);
+    assert.equal((await runtime.connect()).pid, process.ppid);
+    assert.equal(healthRequests(), 3);
+    runtime.invalidate();
+    await runtime.connect();
+    assert.equal(healthRequests(), 4);
+});
+
+test('沿用默认数据目录，忙态探活向上传递且保留运行记录', async t => {
+    const dataHome = await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-default-home-'));
+    const previous = process.env.BRANCH_LENS_HOME;
+    process.env.BRANCH_LENS_HOME = dataHome;
+    t.after(async () => {
+        if (previous === undefined) delete process.env.BRANCH_LENS_HOME;
+        else process.env.BRANCH_LENS_HOME = previous;
+        await rm(dataHome, { recursive: true, force: true });
+    });
+    const file = path.join(dataHome, 'runtime.json');
+    const info = { ...health, pid: process.pid, startedAt: new Date().toISOString(), token: 'test-token' };
+    await writeFile(file, JSON.stringify(info));
+    let busy = true;
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+        if (busy) throw new DOMException('测试探活超时', 'TimeoutError');
+        return Response.json({ ...info, name: 'branch-lens', ok: true, apiLevel: API_LEVEL, dataHome });
+    });
+    const runtime = createRuntime(resolveConfig(Config({ autoStart: true, port: 14951 })), () => undefined);
+    await assert.rejects(runtime.connect(), { name: 'RuntimeBusyError', pid: process.pid, message: /枝镜服务当前正忙/ });
+    assert.equal(fetch.mock.callCount(), 1);
+    busy = false;
+    assert.equal((await runtime.connect()).pid, info.pid);
+    assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('被动请求在离线时返回空 204，兼容旧连接接口', async t => {
+    const dataHome = await mkdtemp(path.join(os.tmpdir(), 'bl-dsh-passive-'));
+    t.after(() => rm(dataHome, { recursive: true, force: true }));
+    const runtime = createRuntime(resolveConfig(Config({ dataHome, autoStart: true, port: 14950 })), () => undefined);
+    const connect = t.mock.method(runtime, 'connect', () => assert.fail('被动请求不能触发启动连接'));
+    const headers = { 'x-branch-lens-passive': '1' };
+    for (const instance of [runtime, { async connect() { throw new Error('服务未运行'); } }]) {
+        const { dispatch } = mountRoutes(() => hostPort, instance);
+        const response = await dispatchMock(dispatch, '/branch-lens/dsh/status', { headers });
+        assert.deepEqual(response, { code: 204, headers: {}, body: undefined });
+    }
+    assert.equal(connect.mock.callCount(), 0);
+});
+
+test('在线被动请求转发且移除被动头，上游断连使下一次请求重新探活', async t => {
+    const { runtime, healthRequests } = await reuseRuntime(t, () => undefined);
+    let outgoing;
+    const upstream = t.mock.method(http, 'request', (_opts, receive) => {
+        outgoing = new PassThrough();
+        outgoing.resume();
+        receive(Object.assign(Readable.from([]), { statusCode: 200, headers: {} }));
+        return outgoing;
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+        upstream.mock.restore();
+        syncBuiltinESMExports();
+    });
+    const { dispatch } = mountRoutes(() => hostPort, runtime);
+    const response = await dispatchMock(dispatch, '/branch-lens/api/config', { headers: { 'x-branch-lens-passive': '1', accept: 'application/json' } });
+    assert.equal(response.code, 200);
+    assert.deepEqual(upstream.mock.calls[0].arguments[0].headers, { accept: 'application/json' });
+    assert.equal(healthRequests(), 1);
+    const failed = new Promise(resolve => outgoing.once('error', resolve));
+    outgoing.destroy(Object.assign(new Error('上游断开'), { code: 'ECONNRESET' }));
+    await failed;
+    await dispatchMock(dispatch, '/branch-lens/dsh/status');
+    assert.equal(healthRequests(), 2);
+});
 
 test('复用健康 4950 后自动报备，并发及后续请求去重，PID 更换后重新报备', async t => {
     const origin = 'http://127.0.0.1:57560';

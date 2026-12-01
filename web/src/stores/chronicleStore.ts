@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../api';
+import { isAbortError, runWithRequestSignal } from '../api/client';
 import type {
   AgentChronicleInput,
   ChronicleGranularity,
@@ -10,6 +11,80 @@ import { registerStoreBridge, storeBridge } from './shared';
 
 export const CHRONICLE_GRANULARITY_STORAGE_KEY = 'branch-lens:chronicle-granularity:v1';
 export const DEFAULT_CHRONICLE_GRANULARITY: ChronicleGranularity = 'branch';
+
+/** 前端历程内存缓存 LRU 上限：最多保留 2 个仓库 × 3 种粒度 = 6 条，消除跨仓长时切换的堆缓增 */
+export const MAX_CHRONICLE_CACHE_REPOS = 2;
+export const MAX_CHRONICLE_CACHE_ENTRIES = MAX_CHRONICLE_CACHE_REPOS * 3;
+
+const chronicleCacheByRepo = new Map<string, Map<ChronicleGranularity, ProjectChronicle>>();
+
+export function getCachedChronicle(
+  repoPath: string | undefined,
+  granularity: ChronicleGranularity,
+): ProjectChronicle | null {
+  if (!repoPath) return null;
+  const bucket = chronicleCacheByRepo.get(repoPath);
+  if (!bucket) return null;
+  const hit = bucket.get(granularity) ?? null;
+  if (hit) {
+    // 刷新仓库与粒度两级 LRU 顺序
+    chronicleCacheByRepo.delete(repoPath);
+    chronicleCacheByRepo.set(repoPath, bucket);
+    bucket.delete(granularity);
+    bucket.set(granularity, hit);
+  }
+  return hit;
+}
+
+export function setCachedChronicle(
+  repoPath: string,
+  granularity: ChronicleGranularity,
+  data: ProjectChronicle,
+): void {
+  if (!repoPath) return;
+  let bucket = chronicleCacheByRepo.get(repoPath);
+  if (bucket) {
+    chronicleCacheByRepo.delete(repoPath);
+  } else {
+    bucket = new Map<ChronicleGranularity, ProjectChronicle>();
+  }
+  bucket.delete(granularity);
+  bucket.set(granularity, data);
+  chronicleCacheByRepo.set(repoPath, bucket);
+  while (chronicleCacheByRepo.size > MAX_CHRONICLE_CACHE_REPOS) {
+    const oldestRepo = chronicleCacheByRepo.keys().next().value;
+    if (oldestRepo === undefined) break;
+    chronicleCacheByRepo.delete(oldestRepo);
+  }
+}
+
+export function invalidateChronicleCache(
+  repoPath?: string,
+  granularity?: ChronicleGranularity,
+): void {
+  if (!repoPath) {
+    chronicleCacheByRepo.clear();
+    return;
+  }
+  if (granularity) {
+    const bucket = chronicleCacheByRepo.get(repoPath);
+    if (!bucket) return;
+    bucket.delete(granularity);
+    if (bucket.size === 0) {
+      chronicleCacheByRepo.delete(repoPath);
+    }
+    return;
+  }
+  chronicleCacheByRepo.delete(repoPath);
+}
+
+export function getChronicleCacheStats(): { repoCount: number; entryCount: number } {
+  let entryCount = 0;
+  for (const bucket of chronicleCacheByRepo.values()) {
+    entryCount += bucket.size;
+  }
+  return { repoCount: chronicleCacheByRepo.size, entryCount };
+}
 
 export function isChronicleGranularity(value: unknown): value is ChronicleGranularity {
   return value === 'branch' || value === 'requirement' || value === 'commit';
@@ -50,10 +125,18 @@ export interface ChronicleState {
   clearChronicle: () => Promise<boolean>;
   markStale: () => void;
   invalidateRequest: () => void;
-  resetChronicle: () => void;
+  resetChronicle: (options?: { keepCache?: boolean }) => void;
 }
 
 let requestSeq = 0;
+let chronicleAbortController: AbortController | null = null;
+
+function abortInFlightChronicle(): void {
+  if (chronicleAbortController) {
+    chronicleAbortController.abort();
+    chronicleAbortController = null;
+  }
+}
 
 export const useChronicleStore = create<ChronicleState>((set, get) => ({
   granularity: loadStoredGranularity(),
@@ -69,6 +152,7 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
       persistStoredGranularity(next);
     }
     if (get().granularity === next) return;
+    abortInFlightChronicle();
     requestSeq += 1;
     set({
       granularity: next,
@@ -81,13 +165,24 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
   },
 
   loadChronicle: async (refresh = false, granularityOverride?: ChronicleGranularity) => {
+    abortInFlightChronicle();
     const targetGranularity = isChronicleGranularity(granularityOverride)
       ? granularityOverride
       : get().granularity;
+    if (refresh) {
+      const activeRepoPath = storeBridge.getActiveRepoPath?.();
+      if (activeRepoPath) {
+        invalidateChronicleCache(activeRepoPath, targetGranularity);
+      }
+    }
+    const controller = new AbortController();
+    chronicleAbortController = controller;
     const seq = ++requestSeq;
     set({ loading: true, error: null });
     try {
-      const data = await api.getProjectChronicle(refresh, targetGranularity);
+      const data = await runWithRequestSignal(controller.signal, () =>
+        api.getProjectChronicle(refresh, targetGranularity),
+      );
       if (seq !== requestSeq) return null;
       const activeRepoPath = storeBridge.getActiveRepoPath?.();
       if (activeRepoPath && data.repoPath && data.repoPath !== activeRepoPath) {
@@ -101,6 +196,9 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
         set({ loading: false });
         return null;
       }
+      if (data.repoPath) {
+        setCachedChronicle(data.repoPath, data.granularity ?? targetGranularity, data);
+      }
       set({
         chronicle: data,
         loading: false,
@@ -109,12 +207,21 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
       });
       return data;
     } catch (err) {
-      if (seq !== requestSeq) return null;
+      if (isAbortError(err) || seq !== requestSeq) {
+        if (seq === requestSeq) {
+          set({ loading: false });
+        }
+        return null;
+      }
       set({
         loading: false,
         error: err instanceof Error ? err.message : String(err),
       });
       return null;
+    } finally {
+      if (chronicleAbortController === controller) {
+        chronicleAbortController = null;
+      }
     }
   },
 
@@ -122,6 +229,10 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
     set({ submitting: true, error: null });
     try {
       const res = await api.submitProjectChronicle(body);
+      const activeRepoPath = storeBridge.getActiveRepoPath?.();
+      if (activeRepoPath) {
+        invalidateChronicleCache(activeRepoPath);
+      }
       set({ submitting: false });
       await get().loadChronicle(false);
       return res.chronicle;
@@ -138,6 +249,10 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
     set({ submitting: true, error: null });
     try {
       const res = await api.deleteProjectChronicle();
+      const activeRepoPath = storeBridge.getActiveRepoPath?.();
+      if (activeRepoPath) {
+        invalidateChronicleCache(activeRepoPath);
+      }
       set({ submitting: false });
       await get().loadChronicle(false);
       return res.deleted;
@@ -150,14 +265,25 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
     }
   },
 
-  markStale: () => set((state) => ({ staleVersion: state.staleVersion + 1 })),
+  markStale: () => {
+    const activeRepoPath = storeBridge.getActiveRepoPath?.();
+    if (activeRepoPath) {
+      invalidateChronicleCache(activeRepoPath, get().granularity);
+    }
+    set((state) => ({ staleVersion: state.staleVersion + 1 }));
+  },
 
   invalidateRequest: () => {
+    abortInFlightChronicle();
     requestSeq += 1;
   },
 
-  resetChronicle: () => {
+  resetChronicle: (options) => {
+    abortInFlightChronicle();
     requestSeq += 1;
+    if (!options?.keepCache) {
+      invalidateChronicleCache();
+    }
     set({
       granularity: loadStoredGranularity(),
       chronicle: null,
@@ -171,6 +297,6 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
 
 registerStoreBridge({
   invalidateChronicleRequest: () => useChronicleStore.getState().invalidateRequest(),
-  resetChronicleState: () => useChronicleStore.getState().resetChronicle(),
+  resetChronicleState: () => useChronicleStore.getState().resetChronicle({ keepCache: true }),
   markChronicleStale: () => useChronicleStore.getState().markStale(),
 });

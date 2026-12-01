@@ -1,14 +1,16 @@
-import { discoverCodexRollouts } from '../agent/codexSessionTurns.js';
+import { codexHome, discoverCodexRollouts } from '../agent/codexSessionTurns.js';
 import {
-    canonicalFile, containsPath, ConversationLimitError, isoDate, repoConversationMatcher, sessionLimit, traceReadLimits, validConversationCwd
+    canonicalFile, containsPath, conversationFileWithin, ConversationLimitError, isoDate,
+    repoConversationMatcher, sessionLimit, traceReadLimits, validConversationCwd
 } from '../agent/conversationFiles.js';
-import { discoverDshConversations } from '../agent/dshSessions.js';
+import { discoverDshConversations, dshHome } from '../agent/dshSessions.js';
 import { ACTIVE_TASK_STATUSES, TERMINAL_TASK_STATUSES } from '../agent/stateMachine.js';
 import { validateTaskId, type TaskStore } from '../agent/taskStore.js';
 import { taskWorktreePath } from '../agent/taskWorkspace.js';
 import { chronicleCommits } from '../git/chronicleGraph.js';
 import { GitRefNotFoundError, repoHash, resolveRefToSha, validRef } from '../git/tree.js';
 import { HttpError } from '../http/errors.js';
+import { dataHome } from '../store/configStore.js';
 import type {
     AgentEventBrief, AgentTask, ExecutionTrace, ExecutionTraceResponse, TraceSessionSummary, TraceSessionsResponse, TraceStepKind
 } from '../types.js';
@@ -32,16 +34,28 @@ type LocalFile = Parameters<typeof readLocalTrace>[0];
 type Catalog = Awaited<ReturnType<typeof catalog>>;
 const safeId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const localMetadata = new Map<string, { version: string; meta?: TraceSessionSummary }>();
+const details = new Map<string, { version: string; parsed: NonNullable<Awaited<ReturnType<typeof readLocalTrace>>> }>();
+const fileKey = (file: LocalFile) => `${file.source}:${file.info.file}`;
+const fileVersion = (file: LocalFile) => JSON.stringify([file.info.version, file.session.id, file.session.cwd]);
 
 async function metadata(file: LocalFile) {
-    const { info } = file;
-    const version = JSON.stringify([info.size, info.mtimeMs, file.session.id, file.session.cwd]);
-    const cached = localMetadata.get(info.file);
+    const key = fileKey(file), version = fileVersion(file);
+    const cached = localMetadata.get(key);
     if (cached?.version === version) return cached.meta;
     const meta = (await readLocalTrace(file, false))?.meta;
     if (localMetadata.size >= 96) localMetadata.delete(localMetadata.keys().next().value!);
-    localMetadata.set(info.file, { version, meta });
+    localMetadata.set(key, { version, meta });
     return meta;
+}
+
+async function localDetail(file: LocalFile) {
+    const key = fileKey(file), version = fileVersion(file);
+    const cached = details.get(key);
+    details.delete(key);
+    const parsed = cached?.version === version ? cached.parsed : await readLocalTrace(file, true);
+    if (parsed) details.set(key, { version, parsed });
+    if (details.size > 24) details.delete(details.keys().next().value!);
+    return parsed;
 }
 
 function taskMetadata(task: AgentTask): TraceSessionSummary {
@@ -55,6 +69,15 @@ function taskMetadata(task: AgentTask): TraceSessionSummary {
 const newest = (a: TraceSessionSummary, b: TraceSessionSummary) =>
     (b.updatedAt ?? b.startedAt ?? '').localeCompare(a.updatedAt ?? a.startedAt ?? '') || a.id.localeCompare(b.id);
 
+interface TraceDirectory {
+    signature: string;
+    sessions: TraceSessionSummary[];
+    filesByKey: Map<string, LocalFile>;
+}
+const directories = new WeakMap<TaskStore, Map<string, TraceDirectory>>();
+const directoryKey = (repo: string, workspace: TraceWorkspace) =>
+    JSON.stringify([dataHome(), repo, !!workspace.workspaceOnly, workspace.activeDshSessionId, dshHome(), codexHome()]);
+
 async function catalog(repo: string, taskStore: TaskStore, workspace: TraceWorkspace, requested?: string) {
     const matches = await repoConversationMatcher(repo, workspace.workspaceOnly);
     const [dsh, codex, tasks] = await Promise.all([
@@ -64,7 +87,14 @@ async function catalog(repo: string, taskStore: TaskStore, workspace: TraceWorks
     ]);
     const dshFiles = dsh.sessions.map(({ info, header }): LocalFile => ({ source: 'dsh', info, session: header }));
     const codexFiles = codex.map(({ info, session }): LocalFile => ({ source: 'codex', info, session }));
+    const files = [...dshFiles, ...codexFiles];
+    const key = directoryKey(repo, workspace);
+    let known = directories.get(taskStore);
+    if (!known) directories.set(taskStore, known = new Map());
+    const snapshot = !requested ? known.get(key) : undefined;
     const sessions = tasks.map(taskMetadata).sort(newest).slice(0, sessionLimit);
+    const signature = JSON.stringify([files.map(file => [fileKey(file), fileVersion(file)]), sessions]);
+    if (snapshot?.signature === signature) return { sessions: snapshot.sessions, files, tasks, matches };
     // 逐个读元数据，避免同时展开多个达到解压上限的会话。
     for (const files of [dshFiles, codexFiles]) {
         const summaries: TraceSessionSummary[] = [];
@@ -74,7 +104,31 @@ async function catalog(repo: string, taskStore: TaskStore, workspace: TraceWorks
         }
         sessions.push(...summaries.sort(newest).slice(0, sessionLimit));
     }
-    return { sessions: sessions.sort(newest), files: [...dshFiles, ...codexFiles], tasks, matches };
+    sessions.sort(newest);
+    const filesByKey = new Map((known.get(key)?.filesByKey ?? []));
+    if (!requested) filesByKey.clear();
+    for (const file of files) filesByKey.set(`${file.source}:${file.session.id}`, file);
+    if (filesByKey.size > 96) filesByKey.delete(filesByKey.keys().next().value!);
+    known.delete(key);
+    known.set(key, { signature: requested ? '' : signature, sessions, filesByKey });
+    if (known.size > 16) known.delete(known.keys().next().value!);
+    return { sessions, files, tasks, matches };
+}
+
+async function knownDetail(repo: string, taskStore: TaskStore, workspace: TraceWorkspace, source: 'dsh' | 'codex', id: string) {
+    const known = directories.get(taskStore)?.get(directoryKey(repo, workspace));
+    const file = known?.filesByKey.get(`${source}:${id}`);
+    if (!file) return;
+    const [info, matches] = await Promise.all([
+        conversationFileWithin(source === 'dsh' ? dshHome() : codexHome(), file.info.file),
+        repoConversationMatcher(repo, workspace.workspaceOnly)
+    ]);
+    if (!info || !await matches(file.session.cwd)) return;
+    const parsed = await localDetail({ ...file, info });
+    if (!parsed?.trace) return;
+    const sessions = info.version === file.info.version ? known!.sessions :
+        known!.sessions.map(session => session.id === id && session.source === source ? parsed.meta : session).sort(newest);
+    return { parsed, sessions };
 }
 
 export async function listRepoTraceSessions(repo: string, taskStore: TaskStore, workspace: TraceWorkspace = {}): Promise<TraceSessionsResponse> {
@@ -156,7 +210,7 @@ async function taskTrace(repo: string, task: AgentTask, taskStore: TaskStore, in
             const found = files.find(file => file.session.id === task.codexSessionId);
             if (found) local = { source: 'codex', ...found };
         }
-        const trace = local && (await readLocalTrace(local, true))?.trace;
+        const trace = local && (await localDetail(local))?.trace;
         if (trace?.steps.length) return { ...trace, taskId: task.id };
     }
     return projectTask(task, taskStore);
@@ -232,6 +286,17 @@ export async function getChronicleExecutionTrace(repo: string, taskStore: TaskSt
     const directTask = query.taskId ?? (node?.[1] === 'task' && (!query.sessionId || query.sessionId === node[2]) ? node[2] : undefined);
     const task = directTask === undefined ? undefined : await taskStore.require(repoHash(repo), validateTaskId(directTask));
     const id = query.sessionId ?? (node && node[1] !== 'task' ? node[2] : undefined);
+    const directSource = query.source ?? node?.[1];
+    if (!task && id && (directSource === 'dsh' || directSource === 'codex')) {
+        const hit = await knownDetail(repo, taskStore, workspace, directSource, id);
+        if (hit) {
+            const { trace, turnByEvent } = hit.parsed;
+            const focus = node?.[1] === directSource && node[2] === id && nodeIndex !== undefined ?
+                turnByEvent?.get(nodeIndex) ?? nodeIndex : nodeIndex;
+            return { repoPath: repo, trace: query.nodeId ? { ...trace!, nodeId: query.nodeId } : trace!, sessions: hit.sessions,
+                focusTurnIndex: positiveIndex(query.turnIndex) ? query.turnIndex : positiveIndex(focus) ? focus : undefined };
+        }
+    }
     const index = await catalog(repo, taskStore, workspace, task?.codexSessionId ?? id);
     const latest = !task && !id && query.nodeId === undefined ? index.sessions[0] : undefined;
     let trace: ExecutionTrace | null = null;
@@ -242,7 +307,7 @@ export async function getChronicleExecutionTrace(repo: string, taskStore: TaskSt
         const source = id ? query.source ?? node?.[1] : latest?.source;
         const file = index.files.find(item => item.session.id === (id ?? latest?.id) && (!source || item.source === source));
         if (file) {
-            const parsed = await readLocalTrace(file, true);
+            const parsed = await localDetail(file);
             trace = parsed?.trace ?? null;
             if (node?.[1] === file.source && node[2] === file.session.id && nodeIndex !== undefined) {
                 focused = parsed?.turnByEvent?.get(nodeIndex) ?? nodeIndex;
@@ -257,7 +322,7 @@ export async function getChronicleExecutionTrace(repo: string, taskStore: TaskSt
             trace = linked ? await taskTrace(repo, linked, taskStore, index) : await gitTrace(repo, git, query.nodeId, workspace.baseBranch);
         }
     }
-    if (trace && query.nodeId) trace.nodeId = query.nodeId;
+    if (trace && query.nodeId) trace = { ...trace, nodeId: query.nodeId };
     return {
         repoPath: repo, trace, sessions: index.sessions,
         focusTurnIndex: positiveIndex(query.turnIndex) ? query.turnIndex : positiveIndex(focused) ? focused : undefined

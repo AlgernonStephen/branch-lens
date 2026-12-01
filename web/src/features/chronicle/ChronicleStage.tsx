@@ -1,7 +1,14 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../../styles/features/chronicle.css';
+import { api } from '../../api';
+import { ApiError, isAbortError } from '../../api/client';
 import { useHost } from '../../hooks/useHost';
 import { isNoGitCommitsRepo, useChronicleStore, useRepoStore } from '../../stores';
+import {
+  getCachedChronicle,
+  invalidateChronicleCache,
+  setCachedChronicle,
+} from '../../stores/chronicleStore';
 import type {
   AgentChronicleInput,
   ChronicleGranularity,
@@ -33,13 +40,7 @@ import {
 import { ChronicleSubmitForm } from './ChronicleSubmitForm';
 import { ChronicleSwimlaneGraph, type ChronicleCanvasHandle } from './ChronicleSwimlaneGraph';
 import { ChronicleTimelineView } from './ChronicleTimelineView';
-import {
-  chronicleCanvasKey,
-  getCachedChronicle,
-  invalidateChronicleCache,
-  setCachedChronicle,
-  useChronicleViewStore,
-} from './chronicleViewStore';
+import { chronicleCanvasKey, useChronicleViewStore } from './chronicleViewStore';
 
 const LazyExecutionTraceView = React.lazy(() =>
   import('../trace/ExecutionTraceView').then((m) => ({ default: m.ExecutionTraceView })),
@@ -210,11 +211,16 @@ export const ChronicleStage: React.FC = () => {
   const toggleShowPhaseSummary = useChronicleViewStore((s) => s.toggleShowPhaseSummary);
 
   const [submitOpen, setSubmitOpen] = useState(false);
-  const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'failed' | 'export-failed'>(
+    'idle',
+  );
+  const [markdownLoading, setMarkdownLoading] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatchIndex, setSearchMatchIndex] = useState(0);
   const [traceTarget, setTraceTarget] = useState<ChronicleTraceTarget | null>(null);
+  // 保活「执行轨迹」子 Tab：首次切入时挂载，同仓内来回切换保留已拉取会话与选中状态
+  const [traceMountedRepoKey, setTraceMountedRepoKey] = useState<string | null>(null);
 
   // REQ-027 Sub-item D: Non-Git or zero-commit workspace defaults cleanly to 'requirement' granularity
   useEffect(() => {
@@ -223,6 +229,12 @@ export const ChronicleStage: React.FC = () => {
     }
   }, [noGitCommits, granularity, setGranularity]);
 
+  useEffect(() => {
+    if (viewMode === 'trace' && repoKey) {
+      setTraceMountedRepoKey((prev) => (prev === repoKey ? prev : repoKey));
+    }
+  }, [viewMode, repoKey]);
+
   const canvasHandleRef = useRef<ChronicleCanvasHandle | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -230,12 +242,16 @@ export const ChronicleStage: React.FC = () => {
   const hasJumpedSearchRef = useRef(false);
   const prevRepoRef = useRef<{ repoPath: string; repoKey: string } | null>(null);
   const copyFeedbackTimerRef = useRef<number | null>(null);
+  const markdownAbortRef = useRef<AbortController | null>(null);
+  const markdownCacheRef = useRef<{ key: string; markdown: string } | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      markdownAbortRef.current?.abort();
+      markdownAbortRef.current = null;
       if (copyFeedbackTimerRef.current !== null) {
         window.clearTimeout(copyFeedbackTimerRef.current);
         copyFeedbackTimerRef.current = null;
@@ -262,7 +278,10 @@ export const ChronicleStage: React.FC = () => {
     if (!nextPath) return;
     const prev = prevRepoRef.current;
     if (prev && prev.repoPath !== nextPath) {
-      invalidateChronicleCache(prev.repoPath);
+      markdownAbortRef.current?.abort();
+      markdownAbortRef.current = null;
+      markdownCacheRef.current = null;
+      setTraceMountedRepoKey(null);
       setSubmitOpen(false);
       setMoreMenuOpen(false);
       setTraceTarget(null);
@@ -645,11 +664,19 @@ export const ChronicleStage: React.FC = () => {
     [displayCanvasKey, setRepoSelectedNodeId],
   );
 
-  const handleCopyMarkdown = async () => {
-    if (!chronicle?.fullMarkdown) return;
-    const ok = await copyTextToClipboard(chronicle.fullMarkdown);
-    if (!mountedRef.current) return;
-    setCopyFeedback(ok ? 'copied' : 'failed');
+  const handleBackToCanvas = useCallback(() => {
+    setRepoViewMode(repoKey, 'swimlane', true);
+  }, [repoKey, setRepoViewMode]);
+
+  const resolvedTraceTarget = useMemo<ChronicleTraceTarget | null>(
+    () =>
+      traceTarget ??
+      (activeDshSessionId ? { source: 'dsh', sessionId: activeDshSessionId } : null),
+    [traceTarget, activeDshSessionId],
+  );
+
+  const showCopyFeedback = useCallback((next: 'copied' | 'failed' | 'export-failed') => {
+    setCopyFeedback(next);
     if (copyFeedbackTimerRef.current !== null) {
       window.clearTimeout(copyFeedbackTimerRef.current);
     }
@@ -659,11 +686,98 @@ export const ChronicleStage: React.FC = () => {
         setCopyFeedback('idle');
       }
     }, 2200);
+  }, []);
+
+  const resolveChronicleMarkdown = useCallback(async (): Promise<{
+    markdown: string | null;
+    aborted?: boolean;
+  }> => {
+    if (!chronicle) return { markdown: null };
+    if (chronicle.fullMarkdown) {
+      return { markdown: chronicle.fullMarkdown };
+    }
+    const targetGranularity = chronicle.granularity ?? effectiveDisplayGranularity;
+    const cacheKey = `${chronicle.repoPath}::${targetGranularity}::${chronicle.fingerprint}::${chronicle.generatedAt}`;
+    if (markdownCacheRef.current?.key === cacheKey && markdownCacheRef.current.markdown) {
+      return { markdown: markdownCacheRef.current.markdown };
+    }
+
+    markdownAbortRef.current?.abort();
+    const controller = new AbortController();
+    markdownAbortRef.current = controller;
+    setMarkdownLoading(true);
+    try {
+      const res = await api.getProjectChronicleMarkdown(targetGranularity, controller.signal);
+      const md = typeof res?.markdown === 'string' ? res.markdown : '';
+      if (md) {
+        markdownCacheRef.current = { key: cacheKey, markdown: md };
+        return { markdown: md };
+      }
+      return { markdown: null };
+    } catch (err) {
+      if (isAbortError(err)) {
+        return { markdown: null, aborted: true };
+      }
+      // 兼容旧后端（尚未实现 /api/repo/chronicle/markdown 返回 404）时优雅回退到完整历程接口
+      if (err instanceof ApiError && err.status === 404) {
+        try {
+          const fallback = await api.getProjectChronicle(false, targetGranularity, {
+            includeMarkdown: true,
+            signal: controller.signal,
+          });
+          const fallbackMd =
+            typeof fallback?.fullMarkdown === 'string' ? fallback.fullMarkdown : '';
+          if (fallbackMd) {
+            markdownCacheRef.current = { key: cacheKey, markdown: fallbackMd };
+            return { markdown: fallbackMd };
+          }
+        } catch (fallbackErr) {
+          if (isAbortError(fallbackErr)) {
+            return { markdown: null, aborted: true };
+          }
+        }
+      }
+      return { markdown: null };
+    } finally {
+      if (markdownAbortRef.current === controller) {
+        markdownAbortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setMarkdownLoading(false);
+      }
+    }
+  }, [chronicle, effectiveDisplayGranularity]);
+
+  const handleCopyMarkdown = async () => {
+    if (!chronicle) return;
+    let markdown = chronicle.fullMarkdown;
+    if (!markdown) {
+      const resolved = await resolveChronicleMarkdown();
+      if (!mountedRef.current || resolved.aborted) return;
+      markdown = resolved.markdown ?? '';
+    }
+    if (!markdown) {
+      showCopyFeedback('failed');
+      return;
+    }
+    const ok = await copyTextToClipboard(markdown);
+    if (!mountedRef.current) return;
+    showCopyFeedback(ok ? 'copied' : 'failed');
   };
 
-  const handleDownloadMarkdown = () => {
-    if (!chronicle?.fullMarkdown) return;
-    const blob = new Blob([chronicle.fullMarkdown], { type: 'text/markdown;charset=utf-8' });
+  const handleDownloadMarkdown = async () => {
+    if (!chronicle) return;
+    let markdown = chronicle.fullMarkdown;
+    if (!markdown) {
+      const resolved = await resolveChronicleMarkdown();
+      if (!mountedRef.current || resolved.aborted) return;
+      markdown = resolved.markdown ?? '';
+    }
+    if (!markdown) {
+      showCopyFeedback('export-failed');
+      return;
+    }
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -675,12 +789,14 @@ export const ChronicleStage: React.FC = () => {
   };
 
   const handleSubmitChronicle = async (payload: AgentChronicleInput): Promise<boolean> => {
+    markdownCacheRef.current = null;
     if (repo?.repoPath) invalidateChronicleCache(repo.repoPath);
     const saved = await submitChronicle(payload);
     return Boolean(saved);
   };
 
   const handleClearChronicle = async () => {
+    markdownCacheRef.current = null;
     if (repo?.repoPath) invalidateChronicleCache(repo.repoPath);
     await clearChronicle();
     setSubmitOpen(false);
@@ -1133,7 +1249,11 @@ export const ChronicleStage: React.FC = () => {
                 role="status"
                 aria-live="polite"
               >
-                {copyFeedback === 'copied' ? '✓ 已复制' : '复制失败'}
+                {copyFeedback === 'copied'
+                  ? '✓ 已复制'
+                  : copyFeedback === 'export-failed'
+                    ? '导出失败'
+                    : '复制失败'}
               </span>
             )}
 
@@ -1180,6 +1300,7 @@ export const ChronicleStage: React.FC = () => {
                     disabled={loading}
                     onClick={() => {
                       setMoreMenuOpen(false);
+                      markdownCacheRef.current = null;
                       if (repo?.repoPath) invalidateChronicleCache(repo.repoPath, granularity);
                       void loadChronicle(true, granularity);
                     }}
@@ -1194,29 +1315,33 @@ export const ChronicleStage: React.FC = () => {
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={markdownLoading}
                     onClick={() => void handleCopyMarkdown()}
                     data-testid="chronicle-copy-md-btn"
                     className="bl-ch-more-item"
                   >
                     <span>
-                      {copyFeedback === 'copied'
-                        ? '✓ 已复制 Markdown'
-                        : copyFeedback === 'failed'
-                          ? '复制失败'
-                          : '复制 .md'}
+                      {markdownLoading
+                        ? '拉取 Markdown 中…'
+                        : copyFeedback === 'copied'
+                          ? '✓ 已复制 Markdown'
+                          : copyFeedback === 'failed'
+                            ? '复制失败'
+                            : '复制 .md'}
                     </span>
                   </button>
                   <button
                     type="button"
                     role="menuitem"
+                    disabled={markdownLoading}
                     onClick={() => {
-                      handleDownloadMarkdown();
                       setMoreMenuOpen(false);
+                      void handleDownloadMarkdown();
                     }}
                     data-testid="chronicle-download-md-btn"
                     className="bl-ch-more-item"
                   >
-                    <span>导出开发历程 (.md)</span>
+                    <span>{markdownLoading ? '准备导出中…' : '导出开发历程 (.md)'}</span>
                   </button>
 
                   <div className="bl-ch-more-sep" role="separator" />
@@ -1288,80 +1413,93 @@ export const ChronicleStage: React.FC = () => {
             </div>
           )}
 
-          {viewMode === 'trace' ? (
-            <Suspense
-              fallback={
-                <div className="flex-1 flex flex-col items-center justify-center gap-3">
-                  <div className="bl-spinner" />
-                  <span className="text-xs" style={{ color: 'var(--muted)' }}>
-                    正在加载执行轨迹检查器…
-                  </span>
-                </div>
+          {(viewMode === 'trace' || traceMountedRepoKey === repoKey) && (
+            <div
+              data-testid="chronicle-trace-keepalive-pane"
+              data-active={viewMode === 'trace' ? 'true' : 'false'}
+              hidden={viewMode !== 'trace'}
+              style={viewMode === 'trace' ? undefined : { display: 'none' }}
+              className={
+                viewMode === 'trace'
+                  ? 'flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden'
+                  : undefined
               }
             >
-              <LazyExecutionTraceView
-                mode="chronicle"
-                repoKey={repoKey}
-                target={
-                  traceTarget ??
-                  (activeDshSessionId ? { source: 'dsh', sessionId: activeDshSessionId } : null)
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex flex-col items-center justify-center gap-3">
+                    <div className="bl-spinner" />
+                    <span className="text-xs" style={{ color: 'var(--muted)' }}>
+                      正在加载执行轨迹检查器…
+                    </span>
+                  </div>
                 }
-                onTargetChange={setTraceTarget}
-                onBackToCanvas={() => setRepoViewMode(repoKey, 'swimlane', true)}
-              />
-            </Suspense>
-          ) : filteredNodes.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-center">
-              <div className="text-[14px] font-medium">当前筛选条件下暂无匹配节点</div>
-              <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
-                尝试放宽阶段、来源、状态或前后端类型筛选条件。
-              </div>
-              {filtersActive && (
-                <button
-                  type="button"
-                  onClick={() => setRepoFilters(displayCanvasKey, DEFAULT_CHRONICLE_FILTERS)}
-                  className="sheet-btn"
-                >
-                  重置全部筛选
-                </button>
-              )}
+              >
+                <LazyExecutionTraceView
+                  key={repoKey}
+                  mode="chronicle"
+                  repoKey={repoKey}
+                  target={resolvedTraceTarget}
+                  onTargetChange={setTraceTarget}
+                  onBackToCanvas={handleBackToCanvas}
+                />
+              </Suspense>
             </div>
-          ) : viewMode === 'swimlane' ? (
-            <ChronicleSwimlaneGraph
-              repoKey={displayCanvasKey}
-              baseBranch={chronicle.baseBranch}
-              phases={chronicle.phases}
-              nodes={chronicle.nodes}
-              edges={chronicle.edges}
-              filters={filters}
-              selectedNodeId={isShowingPreviousGranularity ? null : selectedNodeId}
-              focusedNodeId={focusedNodeId}
-              trunkCollapseEnabled={effectiveTrunkCollapseEnabled}
-              expandedTrunkSegmentIds={expandedTrunkSet}
-              collapsedBranchIds={collapsedBranchSet}
-              lockedPositions={lockedPositions}
-              trunkFold={sharedTrunkFold}
-              arrangeSeq={arrangeSeq}
-              canvasHandleRef={canvasHandleRef}
-              searchMatchIds={searchMatchIds}
-              activeDshSessionId={activeDshSessionId}
-              showPhaseSummary={showPhaseSummary}
-              onSelectNode={handleSelectNode}
-              onFocusNode={handleFocusNode}
-              onToggleCollapseBranch={handleToggleCollapseBranch}
-              onExpandTrunkSegment={handleExpandTrunkSegment}
-              onPersistCamera={handlePersistCamera}
-              onCommitCardDrag={handleCommitCardDrag}
-            />
-          ) : (
-            <ChronicleTimelineView
-              phases={chronicle.phases}
-              nodes={filteredNodes}
-              selectedNodeId={isShowingPreviousGranularity ? null : selectedNodeId}
-              showPhaseSummary={showPhaseSummary}
-              onSelectNode={handleSelectTimelineNode}
-            />
           )}
+
+          {viewMode !== 'trace' &&
+            (filteredNodes.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-center">
+                <div className="text-[14px] font-medium">当前筛选条件下暂无匹配节点</div>
+                <div className="text-[12px]" style={{ color: 'var(--muted)' }}>
+                  尝试放宽阶段、来源、状态或前后端类型筛选条件。
+                </div>
+                {filtersActive && (
+                  <button
+                    type="button"
+                    onClick={() => setRepoFilters(displayCanvasKey, DEFAULT_CHRONICLE_FILTERS)}
+                    className="sheet-btn"
+                  >
+                    重置全部筛选
+                  </button>
+                )}
+              </div>
+            ) : viewMode === 'swimlane' ? (
+              <ChronicleSwimlaneGraph
+                repoKey={displayCanvasKey}
+                baseBranch={chronicle.baseBranch}
+                phases={chronicle.phases}
+                nodes={chronicle.nodes}
+                edges={chronicle.edges}
+                filters={filters}
+                selectedNodeId={isShowingPreviousGranularity ? null : selectedNodeId}
+                focusedNodeId={focusedNodeId}
+                trunkCollapseEnabled={effectiveTrunkCollapseEnabled}
+                expandedTrunkSegmentIds={expandedTrunkSet}
+                collapsedBranchIds={collapsedBranchSet}
+                lockedPositions={lockedPositions}
+                trunkFold={sharedTrunkFold}
+                arrangeSeq={arrangeSeq}
+                canvasHandleRef={canvasHandleRef}
+                searchMatchIds={searchMatchIds}
+                activeDshSessionId={activeDshSessionId}
+                showPhaseSummary={showPhaseSummary}
+                onSelectNode={handleSelectNode}
+                onFocusNode={handleFocusNode}
+                onToggleCollapseBranch={handleToggleCollapseBranch}
+                onExpandTrunkSegment={handleExpandTrunkSegment}
+                onPersistCamera={handlePersistCamera}
+                onCommitCardDrag={handleCommitCardDrag}
+              />
+            ) : (
+              <ChronicleTimelineView
+                phases={chronicle.phases}
+                nodes={filteredNodes}
+                selectedNodeId={isShowingPreviousGranularity ? null : selectedNodeId}
+                showPhaseSummary={showPhaseSummary}
+                onSelectNode={handleSelectTimelineNode}
+              />
+            ))}
         </div>
 
         {viewMode !== 'trace' && selectedNode && !isShowingPreviousGranularity && (

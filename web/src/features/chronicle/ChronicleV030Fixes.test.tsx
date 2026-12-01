@@ -741,6 +741,7 @@ describe('BranchLens v0.3.0 Chronicle 精修回归（BL-P1-07/08/10 & BL-P2-13/1
         hasApiKey: false,
         apiKeyMasked: '',
         autoAnalyzeNewBranches: false,
+        autoPreloadAi: false,
       },
       chromePath: null,
     });
@@ -927,6 +928,7 @@ describe('BranchLens v0.3.0 Chronicle 精修回归（BL-P1-07/08/10 & BL-P2-13/1
           hasApiKey: false,
           apiKeyMasked: '',
           autoAnalyzeNewBranches: true,
+          autoPreloadAi: true,
         },
         chromePath: null,
       },

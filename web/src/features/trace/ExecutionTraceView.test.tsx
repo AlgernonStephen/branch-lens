@@ -66,6 +66,7 @@ function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigRespon
       hasApiKey: false,
       apiKeyMasked: '',
       autoAnalyzeNewBranches: false,
+      autoPreloadAi: false,
     },
     host: 'browser',
     ...overrides,
@@ -735,5 +736,95 @@ describe('REQ-027-WEB: 顶栏冗余清理 + 原生执行轨迹检查器 + 分屏
     expect(useRepoStore.getState().dshLayoutMode).toBe('split');
     expect(useRepoStore.getState().dshContext?.sessionId).toBe('sess-dsh-999');
     expect(useRepoStore.getState().repo?.activeDshSessionId).toBe('sess-dsh-999');
+  });
+
+  it('Phase 2 性能优化: formatRawPayload 仅在切到 raw Tab 时惰性解析 JSON，200 步步骤列表自动启用窗口虚拟滚动与延迟搜索', async () => {
+    const manySteps = Array.from({ length: 200 }, (_, idx) => ({
+      id: `bulk-step-${idx + 1}`,
+      turnIndex: Math.floor(idx / 10) + 1,
+      stepIndex: idx,
+      lane: (idx % 3 === 0 ? 'input' : idx % 3 === 1 ? 'model' : 'tool') as 'input' | 'model' | 'tool',
+      kind: (idx % 3 === 0 ? 'user' : idx % 3 === 1 ? 'assistant' : 'tool_call') as
+        | 'user'
+        | 'assistant'
+        | 'tool_call',
+      title: `批量执行步骤 #${idx + 1}`,
+      offsetMs: idx * 50,
+      durationMs: 40,
+      status: 'ok' as const,
+      summary: `步骤 ${idx + 1} 摘要`,
+      rawPayload: JSON.stringify({ stepIndex: idx + 1, tag: `payload-${idx + 1}` }),
+    }));
+
+    vi.spyOn(api, 'getChronicleTrace').mockResolvedValue({
+      repoPath: '/tmp/req027-repo',
+      sessions: [],
+      trace: {
+        id: 'trace-bulk-200',
+        source: 'codex',
+        title: '200 步长轨迹会话',
+        summary: {
+          turnCount: 20,
+          stepCount: 200,
+          callCount: 133,
+          toolCallCount: 66,
+          errorCount: 0,
+          totalDurationMs: 10000,
+        },
+        steps: manySteps,
+      },
+    });
+
+    const jsonParseSpy = vi.spyOn(JSON, 'parse');
+
+    await act(async () => {
+      root.render(<ExecutionTraceView mode="chronicle" repoKey="repo-bulk" />);
+    });
+    await flush();
+
+    // 1. 默认「概述」Tab 绝不执行 rawPayload 的 JSON.parse 重解析
+    const parsedRawInOverview = jsonParseSpy.mock.calls.some(
+      ([arg]) => typeof arg === 'string' && arg.includes('payload-1'),
+    );
+    expect(parsedRawInOverview).toBe(false);
+
+    // 2. 步骤列表（200 > 80 步）启用虚拟滚动，首屏常驻渲染步数远少于 200
+    const stepList = container.querySelector('[data-testid="trace-step-list"]') as HTMLDivElement;
+    expect(stepList.getAttribute('data-virtualized')).toBe('true');
+    const mountedStepItems = stepList.querySelectorAll('.bl-tr-step-item');
+    expect(mountedStepItems.length).toBeGreaterThan(10);
+    expect(mountedStepItems.length).toBeLessThan(80);
+    expect(stepList.querySelector('[data-testid="trace-step-item-bulk-step-1"]')).not.toBeNull();
+    expect(stepList.querySelector('[data-testid="trace-step-item-bulk-step-180"]')).toBeNull();
+
+    // 滚动到后段后渲染目标步骤
+    await act(async () => {
+      stepList.scrollTop = 6400;
+      stepList.dispatchEvent(new Event('scroll'));
+    });
+    expect(stepList.querySelector('[data-virtual-spacer="top"]')).not.toBeNull();
+    expect(stepList.querySelector('[data-testid="trace-step-item-bulk-step-180"]')).not.toBeNull();
+
+    // 3. 切至「原始内容」Tab 后才惰性触发 formatRawPayload 格式化 JSON
+    await act(async () => {
+      (container.querySelector('[data-testid="trace-tab-raw"]') as HTMLButtonElement).click();
+    });
+    const parsedRawAfterSwitch = jsonParseSpy.mock.calls.some(
+      ([arg]) => typeof arg === 'string' && arg.includes('payload-1'),
+    );
+    expect(parsedRawAfterSwitch).toBe(true);
+    expect(container.querySelector('[data-testid="trace-panel-raw"]')?.textContent).toContain(
+      '"payload-1"',
+    );
+
+    // 4. 延迟搜索（useDeferredValue）准确筛选到 #180 步骤
+    const searchInput = container.querySelector('[data-testid="trace-search-input"]') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(searchInput, '步骤 #180');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(stepList.querySelector('[data-testid="trace-step-item-bulk-step-180"]')).not.toBeNull();
+    expect(stepList.querySelectorAll('.bl-tr-step-item')).toHaveLength(1);
   });
 });

@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs';
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import * as zlib from 'node:zlib';
 import { git } from '../git/tree.js';
 
@@ -88,33 +89,53 @@ export const canonicalFile = (file: string) => realpath(file).catch((error: Node
     if (!missing(error)) throw error;
 });
 
+const commonDirs = new Map<string, { expires: number; result: Promise<string | null> }>();
+const temporaryDirs = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders'];
+
+function canonicalCommonDir(cwd: string) {
+    const hit = commonDirs.get(cwd);
+    commonDirs.delete(cwd);
+    if (hit && hit.expires > Date.now()) {
+        commonDirs.set(cwd, hit);
+        return hit.result;
+    }
+    const result = git(cwd, 'rev-parse', '--git-common-dir')
+        .then(dir => canonicalFile(path.resolve(cwd, dir)))
+        .then(dir => dir ?? null, error => {
+            if (error.code === 128 || missing(error)) return null;
+            throw error;
+        });
+    const entry = { expires: Date.now() + 60_000, result };
+    commonDirs.set(cwd, entry);
+    if (commonDirs.size > 500) commonDirs.delete(commonDirs.keys().next().value!);
+    const forget = () => { if (commonDirs.get(cwd) === entry) commonDirs.delete(cwd); };
+    void result.then(dir => {
+        if (!dir && temporaryDirs.some(root => containsPath(root, cwd))) forget();
+    }, forget);
+    return result;
+}
+
 export async function repoConversationMatcher(repo: string, workspaceOnly = false) {
-    const commonDir = async (cwd: string) => path.resolve(cwd, await git(cwd, 'rev-parse', '--git-common-dir'));
-    const common = !workspaceOnly && await commonDir(repo).catch((error: { code?: number }) => {
-        if (error.code !== 128) throw error;
-    });
-    if (!common) {
-        const root = await canonicalFile(repo) ?? repo;
+    const root = await canonicalFile(repo) ?? repo;
+    const canonicalCommon = !workspaceOnly && await canonicalCommonDir(root);
+    if (!canonicalCommon) {
         return async (cwd: unknown) => validConversationCwd(cwd) && containsPath(root, await canonicalFile(cwd) ?? cwd);
     }
     const worktrees = await git(repo, 'worktree', 'list', '--porcelain', '-z');
-    const canonicalCommon = await canonicalFile(common);
-    const roots = [repo, ...worktrees.split('\0').filter(line => line.startsWith('worktree ')).map(line => line.slice(9))];
+    const roots = [repo, root, ...worktrees.split('\0').filter(line => line.startsWith('worktree ')).map(line => line.slice(9))];
     const matched = new Map<string, Promise<boolean>>();
     async function match(cwd: string) {
         const canonical = await canonicalFile(cwd);
         if (!canonical) return roots.some(root => containsPath(root, cwd));
         if (roots.includes(canonical)) return true;
         // 现存子目录及外部 worktree 均以 Git common-dir 为准，排除嵌套仓库和无关临时仓库。
-        const dir = await commonDir(canonical).catch((error: { code?: number }) => {
-            if (error.code !== 128) throw error;
-        });
-        return !!dir && await canonicalFile(dir) === canonicalCommon;
+        return await canonicalCommonDir(canonical) === canonicalCommon;
     }
     return (cwd: unknown) => {
         if (!validConversationCwd(cwd)) return Promise.resolve(false);
-        if (!matched.has(cwd)) matched.set(cwd, match(cwd));
-        return matched.get(cwd)!;
+        const normalized = path.normalize(cwd);
+        if (!matched.has(normalized)) matched.set(normalized, match(normalized));
+        return matched.get(normalized)!;
     };
 }
 
@@ -129,28 +150,53 @@ export interface ConversationFile {
     file: string;
     size: number;
     mtimeMs: number;
+    version: string;
 }
 
 export async function conversationFile(file: string): Promise<ConversationFile | undefined> {
-    const info = await fileStat(file);
-    if (info?.isFile()) return { file, size: info.size, mtimeMs: info.mtimeMs };
+    const info = await lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+        if (!missing(error)) throw error;
+    });
+    if (info?.isFile()) return { file, size: Number(info.size), mtimeMs: Number(info.mtimeNs) / 1e6,
+        version: `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` };
 }
+
+export async function conversationFileWithin(home: string, file: string) {
+    const root = await canonicalFile(home);
+    if (!root) return;
+    const requested = path.resolve(home, file);
+    const expected = containsPath(home, requested) ? path.resolve(root, path.relative(home, requested)) : requested;
+    if (!containsPath(root, expected) || await canonicalFile(requested) !== expected) return;
+    return conversationFile(expected);
+}
+
+const directoryCache = new Map<string, { key: string; entries: Awaited<ReturnType<typeof listDirectory>> }>();
+const listDirectory = (dir: string) => readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (missing(error)) return [];
+    throw error;
+});
 
 export async function scanConversationFiles(root: string, pattern: RegExp) {
     const result: ConversationFile[] = [];
     async function scan(dir: string) {
-        const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-            if (missing(error)) return [];
-            throw error;
+        const version = await lstat(dir, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+            if (!missing(error)) throw error;
         });
-        for (const entry of entries) {
+        if (!version?.isDirectory()) return;
+        const key = `${version.ino}:${version.mtimeNs}:${version.ctimeNs}`;
+        const hit = directoryCache.get(dir);
+        const entries = hit?.key === key ? hit.entries : await listDirectory(dir);
+        directoryCache.delete(dir);
+        directoryCache.set(dir, { key, entries });
+        if (directoryCache.size > 1024) directoryCache.delete(directoryCache.keys().next().value!);
+        await Promise.all(entries.map(async entry => {
             const file = path.join(dir, entry.name);
             if (entry.isDirectory()) await scan(file);
             else if (entry.isFile() && pattern.test(entry.name)) {
                 const info = await conversationFile(file);
                 if (info) result.push(info);
             }
-        }
+        }));
     }
     await scan(root);
     return result.sort((a, b) => b.mtimeMs - a.mtimeMs || a.file.localeCompare(b.file));
@@ -226,9 +272,10 @@ async function* zstdFrames(input: AsyncIterable<Buffer>) {
 
 async function* zstdChunks(input: AsyncIterable<Buffer>, limit: number) {
     let remaining = limit;
+    const decompress = promisify(zlib.zstdDecompress);
     const params = { [zlib.constants.ZSTD_d_windowLogMax]: Math.max(10, Math.ceil(Math.log2(limit))) };
     for await (const frame of zstdFrames(input)) {
-        const chunk = zlib.zstdDecompressSync(frame, { params, maxOutputLength: Math.max(1, remaining) });
+        const chunk = await decompress(frame, { params, maxOutputLength: Math.max(1, remaining) });
         remaining -= chunk.length;
         if (remaining < 0) throw new ConversationLimitError();
         yield chunk;
@@ -238,7 +285,7 @@ async function* zstdChunks(input: AsyncIterable<Buffer>, limit: number) {
 export async function* conversationLines(info: ConversationFile, limits: { input: number; output: number; line: number },
     compressed = false) {
     if (info.size > limits.input) throw new ConversationLimitError();
-    if (compressed && !zlib.zstdDecompressSync) return;
+    if (compressed && typeof zlib.zstdDecompress !== 'function') return;
     const input = createReadStream(info.file, { end: limits.input });
     const stream = compressed ? zstdChunks(input, limits.output) : input as AsyncIterable<Buffer>;
     let total = 0;

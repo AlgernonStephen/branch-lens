@@ -247,6 +247,7 @@ export interface AiConfigInput {
   baseUrl?: string;
   model?: string;
   autoAnalyzeNewBranches?: boolean;
+  autoPreloadAi?: boolean;
   explainSourceMode?: ExplainSourceMode;
 }
 
@@ -257,6 +258,7 @@ export interface AiConfigPublic {
   hasApiKey: boolean;
   apiKeyMasked: string;
   autoAnalyzeNewBranches: boolean;
+  autoPreloadAi: boolean;
   explainSourceMode?: ExplainSourceMode;
 }
 
@@ -761,6 +763,7 @@ export interface PrDraftRequest {
   annotationCacheKey?: string;
   includeDiffExplain?: boolean;
   saveArtifact?: boolean;
+  fastMode?: boolean;
 }
 
 export interface PrDraftResult {
@@ -773,6 +776,9 @@ export interface PrDraftResult {
   assets: PrDraftAsset[];
   verificationSummary?: string;
   savedPath?: string;
+  aiExplainStatus?: 'ready' | 'in-flight' | 'pending' | 'static' | 'skipped';
+  aiPending?: boolean;
+  diffExplain?: DiffExplanationResult;
   createdAt: string;
 }
 
@@ -1212,17 +1218,34 @@ export interface SpotlightElementSnapshot {
   selector?: string;
 }
 
-export interface SpotlightExplainRequest {
-  baseRef: string;
-  targetRef: string;
-  route: string;
+export interface SpotlightBatchItemInput {
   spotId: number;
   kind: 'added' | 'removed' | 'changed' | 'style';
   label: string;
-  sideClicked: 'a' | 'b';
   elementA?: SpotlightElementSnapshot | null;
   elementB?: SpotlightElementSnapshot | null;
+}
+
+export interface SpotlightExplainRequest extends SpotlightBatchItemInput {
+  baseRef: string;
+  targetRef: string;
+  route: string;
+  sideClicked: 'a' | 'b';
   refresh?: boolean;
+}
+
+export type AiStreamEvent<T = unknown> =
+  | { type: 'status'; message: string }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; result: T; cached: boolean }
+  | { type: 'error'; message: string };
+
+export interface AiPreloadStatusResponse {
+  diffExplain: 'cached' | 'in-flight' | 'idle';
+  spotlight: { total: number; cached: number; inFlight: boolean };
+  aiConfigured: boolean;
+  spotlightAiConfigured: boolean;
+  autoPreloadAi: boolean;
 }
 
 export interface SpotlightExplainResponse {

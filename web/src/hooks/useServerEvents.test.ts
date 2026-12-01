@@ -26,7 +26,7 @@ vi.mock('react', () => ({
   },
 }));
 
-import { useServerEvents } from './useServerEvents';
+import { SSE_LOG_BATCH_MS, useServerEvents } from './useServerEvents';
 
 type Listener = (ev: { data: string }) => void;
 
@@ -129,6 +129,7 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       repo: makeTree([makeBranch({ ref: 'main' }), makeBranch({ ref: 'feat-1', isBase: false })]),
       booting: false,
       instances: {},
+      instanceLogsByRef: {},
       refreshing: false,
       cleaning: false,
     });
@@ -189,9 +190,14 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
     };
     es.emitNamed('instance:update', inst);
     expect(useRepoStore.getState().instances['feat-1']).toEqual(inst);
+    const instancesRefBeforeLog = useRepoStore.getState().instances;
 
     es.emitNamed('instance:log', { ref: 'feat-1', line: 'ready on 4410' });
-    expect(useRepoStore.getState().instances['feat-1'].logs).toEqual(['boot', 'ready on 4410']);
+    // 80ms 批处理窗口内尚未落库，到期后批量写入 instanceLogsByRef 且不重建 instances 引用
+    expect(useRepoStore.getState().instanceLogsByRef['feat-1']).toEqual(['boot']);
+    vi.advanceTimersByTime(SSE_LOG_BATCH_MS);
+    expect(useRepoStore.getState().instances).toBe(instancesRefBeforeLog);
+    expect(useRepoStore.getState().instanceLogsByRef['feat-1']).toEqual(['boot', 'ready on 4410']);
 
     es.emitNamed('ai:progress', { message: '正在截图…' });
     expect(useAnnotationStore.getState().annotateProgress).toBe('正在截图…');
@@ -234,6 +240,7 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       taskId: 't-sse-1',
       event: { ts: '2026-11-27T01:00:02Z', kind: 'command', text: 'npm run typecheck' },
     });
+    vi.advanceTimersByTime(SSE_LOG_BATCH_MS);
     expect(useTaskStore.getState().eventsByTaskId['t-sse-1']).toHaveLength(1);
     expect(useTaskStore.getState().eventsByTaskId['t-sse-1'][0].text).toBe('npm run typecheck');
 
@@ -404,5 +411,102 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
     });
     expect(useSnapshotStore.getState().showThumbs).toBe(false);
     expect(useSnapshotStore.getState().thumbnailVersions).toEqual({});
+  });
+
+  it('Phase 1 SSE 80ms 批处理：高频 instance:log / task:log 合帧提交、遇关键状态事件或卸载立即 flush 且保持顺序完整', () => {
+    useServerEvents();
+    const es = MockEventSource.instances[0];
+
+    const inst: PreviewInstance = {
+      id: 'i-batch',
+      ref: 'feat-1',
+      sha: 'bbb',
+      label: 'feat-1',
+      status: 'starting',
+      statusMessage: '启动中',
+      upstreamPort: 4410,
+      proxyPort: 4411,
+      previewUrl: 'http://127.0.0.1:4411',
+      worktreePath: null,
+      startedAt: 10,
+      lastUsedAt: 10,
+      logs: ['boot'],
+    };
+    es.emitNamed('instance:update', inst);
+    const instancesBeforeBurst = useRepoStore.getState().instances;
+
+    let repoNotifications = 0;
+    let taskNotifications = 0;
+    const unsubRepo = useRepoStore.subscribe(() => {
+      repoNotifications += 1;
+    });
+    const unsubTask = useTaskStore.subscribe(() => {
+      taskNotifications += 1;
+    });
+
+    try {
+      // 1. 80ms 窗口内连发 30 条 instance:log 与 30 条 task:log -> 仅触发各 1 次 store 更新
+      for (let i = 0; i < 30; i++) {
+        es.emitNamed('instance:log', { ref: 'feat-1', line: `log-${i}` });
+        es.emitNamed('task:log', {
+          taskId: 't-batch',
+          event: { seq: i + 1, ts: '2026-12-01T00:00:01Z', kind: 'command', text: `ev-${i}` },
+        });
+      }
+      expect(repoNotifications).toBe(0);
+      expect(taskNotifications).toBe(0);
+
+      vi.advanceTimersByTime(SSE_LOG_BATCH_MS - 1);
+      expect(repoNotifications).toBe(0);
+      expect(taskNotifications).toBe(0);
+
+      vi.advanceTimersByTime(1);
+      expect(repoNotifications).toBe(1);
+      expect(taskNotifications).toBe(1);
+      expect(useRepoStore.getState().instances).toBe(instancesBeforeBurst);
+      expect(useRepoStore.getState().instanceLogsByRef['feat-1']).toHaveLength(31);
+      expect(useRepoStore.getState().instanceLogsByRef['feat-1'][30]).toBe('log-29');
+      expect(useTaskStore.getState().eventsByTaskId['t-batch']).toHaveLength(30);
+      expect(useTaskStore.getState().eventsByTaskId['t-batch'][29].text).toBe('ev-29');
+
+      // 2. 收到 task:update / instance:update 时立刻 flush 挂起日志，不等 80ms
+      es.emitNamed('task:log', {
+        taskId: 't-batch',
+        event: { seq: 31, ts: '2026-12-01T00:00:02Z', kind: 'status', text: 'final-step' },
+      });
+      expect(useTaskStore.getState().eventsByTaskId['t-batch']).toHaveLength(30);
+      es.emitNamed('task:update', {
+        id: 't-batch',
+        repoHash: 'abc123',
+        kind: 'visual-fix',
+        title: '批处理任务',
+        instruction: '测试',
+        sourceRef: 'main',
+        taskBranch: 'bl/task-batch',
+        worktreePath: null,
+        context: {},
+        mode: 'direct',
+        agent: 'codex',
+        status: 'done',
+        processExitConfirmed: true,
+        version: 2,
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:02Z',
+      } satisfies AgentTask);
+      expect(useTaskStore.getState().eventsByTaskId['t-batch']).toHaveLength(31);
+      expect(useTaskStore.getState().eventsByTaskId['t-batch'][30].text).toBe('final-step');
+      expect(useTaskStore.getState().tasks[0]?.status).toBe('done');
+
+      // 3. 收到 instance:log 后未满 80ms 即卸载：cleanup 立刻 flush 不丢日志
+      es.emitNamed('instance:log', { ref: 'feat-1', line: 'before-unmount' });
+      expect(useRepoStore.getState().instanceLogsByRef['feat-1']).toHaveLength(31);
+      capturedCleanup?.();
+      capturedCleanup = undefined;
+      expect(useRepoStore.getState().instanceLogsByRef['feat-1']).toHaveLength(32);
+      expect(useRepoStore.getState().instanceLogsByRef['feat-1'][31]).toBe('before-unmount');
+    } finally {
+      unsubRepo();
+      unsubTask();
+    }
   });
 });

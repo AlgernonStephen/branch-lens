@@ -36,6 +36,7 @@ function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigRespon
       hasApiKey: true,
       apiKeyMasked: 'AIza****7890',
       autoAnalyzeNewBranches: true,
+      autoPreloadAi: true,
     },
     chromePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     ...overrides,
@@ -464,6 +465,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
         hasApiKey: false,
         apiKeyMasked: '',
         autoAnalyzeNewBranches: true,
+        autoPreloadAi: true,
         explainSourceMode: 'agent-only',
       },
       agent: {
@@ -490,6 +492,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
           hasApiKey: false,
           apiKeyMasked: '',
           autoAnalyzeNewBranches: true,
+          autoPreloadAi: true,
         },
         agent: {
           codexModel: 'gpt-6.2-astra',

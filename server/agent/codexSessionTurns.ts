@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { codexStatePath, CodexSnapshotUnavailable, withCodexSnapshot } from './codexSessions.js';
+import { cacheCodexIndex, codexIndexVersion, codexStatePath, CodexSnapshotUnavailable, withCodexSnapshot } from './codexSessions.js';
 import {
-    canonicalFile, cleanUserPrompt, containsPath, conversationFile, conversationLines, excerpt, isoDate, MiB,
+    canonicalFile, cleanUserPrompt, containsPath, conversationFile, conversationFileWithin, conversationLines, excerpt, isoDate, MiB,
     scanConversationFiles, sessionLimit, traceReadLimits, turnLimit, unavailableConversation,
     type ConversationFile, type ConversationTurn, type repoConversationMatcher
 } from './conversationFiles.js';
@@ -78,16 +78,11 @@ function readSessionRows(snapshot: string): Session[] {
     }
 }
 
-let cachedIndex: { version: string; sessions: Session[] } | undefined;
+const readIndex = cacheCodexIndex((db: string) => withCodexSnapshot(db, readSessionRows));
 
 async function indexedSessions(home: string) {
     try {
-        const db = await codexStatePath(home);
-        const version = JSON.stringify(await Promise.all([conversationFile(db), conversationFile(db + '-wal')]));
-        if (cachedIndex?.version === version) return cachedIndex.sessions;
-        const sessions = await withCodexSnapshot(db, readSessionRows);
-        cachedIndex = { version, sessions };
-        return sessions;
+        return await readIndex(await codexStatePath(home));
     } catch (error) {
         if (error instanceof CodexSnapshotUnavailable || unavailableConversation(error) ||
             (error as NodeJS.ErrnoException).code === 'ERR_SQLITE_ERROR') return undefined;
@@ -206,7 +201,26 @@ async function readRollout(info: ConversationFile, session: Session) {
     return turns;
 }
 
-const fallbackHeaders = new Map<string, { size: number; mtimeMs: number; session?: Session }>();
+type HeaderCache = Map<string, { version: string; session?: Session }>;
+const fallbackHeaders: HeaderCache = new Map();
+
+async function cachedHeader(info: ConversationFile, cache: HeaderCache, trace: boolean) {
+    const cached = cache.get(info.file);
+    if (cached?.version === info.version) return cached.session;
+    let session: Session | undefined;
+    try {
+        for await (const { text } of trace ? conversationLines(info, traceReadLimits) : rolloutLines(info)) {
+            if (!text.trim() && !trace) continue;
+            session = rolloutMeta(JSON.parse(text) ?? {});
+            break;
+        }
+    } catch (error) {
+        if (!unavailableConversation(error)) throw error;
+    }
+    cache.set(info.file, { version: info.version, session });
+    if (cache.size > 1024) cache.delete(cache.keys().next().value!);
+    return session;
+}
 
 async function fallbackSessions(home: string, matches: Awaited<ReturnType<typeof repoConversationMatcher>>,
     trace?: { sessionId?: string }) {
@@ -214,25 +228,8 @@ async function fallbackSessions(home: string, matches: Awaited<ReturnType<typeof
     const seen = new Set<string>();
     const cache = trace ? traceHeaders : fallbackHeaders;
     const files = await scanConversationFiles(path.join(home, 'sessions'), /\.jsonl$/);
-    const existing = new Set(files.map(info => info.file));
-    for (const file of cache.keys()) if (!existing.has(file)) cache.delete(file);
     for (const info of files) {
-        let cached = cache.get(info.file);
-        if (!cached || cached.size !== info.size || cached.mtimeMs !== info.mtimeMs) {
-            let session: Session | undefined;
-            try {
-                for await (const { text } of trace ? conversationLines(info, traceReadLimits) : rolloutLines(info)) {
-                    if (!text.trim()) continue;
-                    session = rolloutMeta(JSON.parse(text) ?? {});
-                    break;
-                }
-            } catch (error) {
-                if (!unavailableConversation(error)) throw error;
-            }
-            cached = { ...info, session };
-            cache.set(info.file, cached);
-        }
-        const { session } = cached;
+        const session = await cachedHeader(info, cache, !!trace);
         if (session && !seen.has(session.id) && (result.length < sessionLimit || session.id === trace?.sessionId) &&
             await matches(session.cwd)) {
             seen.add(session.id);
@@ -243,12 +240,41 @@ async function fallbackSessions(home: string, matches: Awaited<ReturnType<typeof
     return result;
 }
 
-const traceHeaders = new Map<string, { size: number; mtimeMs: number; session?: Session }>();
-const codexHome = () => path.resolve(process.env.BRANCH_LENS_CODEX_HOME || process.env.CODEX_HOME || path.join(homedir(), '.codex'));
+const traceHeaders: HeaderCache = new Map();
+export const codexHome = () => path.resolve(process.env.BRANCH_LENS_CODEX_HOME || process.env.CODEX_HOME || path.join(homedir(), '.codex'));
 
-export function discoverCodexRollouts(matches: Awaited<ReturnType<typeof repoConversationMatcher>>, sessionId?: string) {
-    // 轨迹的 ID 和 cwd 均须由实际日志头证明。
-    return fallbackSessions(codexHome(), matches, { sessionId });
+export async function codexConversationSignature() {
+    const home = codexHome();
+    const [index, files] = await Promise.all([
+        codexStatePath(home).then(codexIndexVersion).catch(error => {
+            if (!unavailableConversation(error)) throw error;
+        }),
+        scanConversationFiles(path.join(home, 'sessions'), /\.jsonl$/)
+    ]);
+    return [home, index, files];
+}
+
+export async function discoverCodexRollouts(matches: Awaited<ReturnType<typeof repoConversationMatcher>>, sessionId?: string) {
+    const home = codexHome();
+    const rows = await indexedSessions(home);
+    if (!rows || (sessionId && !rows.some(row => row.id === sessionId))) {
+        return fallbackSessions(home, matches, { sessionId });
+    }
+    const result: { session: Session; info: ConversationFile }[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+        if (!row.file?.endsWith('.jsonl') || row.file.includes('\0') || seen.has(row.id) ||
+            (result.length >= sessionLimit && row.id !== sessionId) || !await matches(row.cwd)) continue;
+        const info = await conversationFileWithin(home, row.file);
+        if (!info) continue;
+        // 会话 ID 与工作区归属均以实际日志头为准。
+        const session = await cachedHeader(info, traceHeaders, true);
+        if (!session || session.id !== row.id || !await matches(session.cwd)) continue;
+        seen.add(session.id);
+        result.push({ info, session });
+    }
+    if (sessionId && !seen.has(sessionId)) return fallbackSessions(home, matches, { sessionId });
+    return result;
 }
 
 export async function discoverCodexConversations(matches: Awaited<ReturnType<typeof repoConversationMatcher>>) {

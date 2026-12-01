@@ -18,39 +18,55 @@ export const repoApi = {
       body: JSON.stringify({ repoPath }),
     }),
 
-  getRepoTree: (refresh = false) =>
-    request<RepoTreeResponse>(refresh ? '/api/repo/tree?refresh=1' : '/api/repo/tree'),
+  getRepoTree: (refresh = false, signal?: AbortSignal) =>
+    request<RepoTreeResponse>(
+      refresh ? '/api/repo/tree?refresh=1' : '/api/repo/tree',
+      signal ? { signal } : undefined,
+    ),
 
-  getBranchDiff: (baseRef: string, targetRef: string, file?: string) => {
+  getBranchDiff: (baseRef: string, targetRef: string, file?: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ base: baseRef, target: targetRef });
     if (file) params.set('file', file);
-    return request<BranchDiffResponse>(`/api/repo/diff?${params.toString()}`);
+    return request<BranchDiffResponse>(
+      `/api/repo/diff?${params.toString()}`,
+      signal ? { signal } : undefined,
+    );
   },
 
-  explainBranchDiff: (payload: {
-    baseRef: string;
-    targetRef: string;
-    forceRefresh?: boolean;
-  }) =>
+  explainBranchDiff: (
+    payload: {
+      baseRef: string;
+      targetRef: string;
+      forceRefresh?: boolean;
+    },
+    signal?: AbortSignal,
+  ) =>
     request<DiffExplanationResult>('/api/repo/diff-explain', {
       method: 'POST',
       body: JSON.stringify(payload),
+      ...(signal ? { signal } : {}),
     }),
 
   explainSpotlightDiff: (payload: SpotlightExplainRequest, signal?: AbortSignal) =>
     request<SpotlightExplainResponse>('/api/repo/spotlight-explain', {
       method: 'POST',
       body: JSON.stringify(payload),
-      signal,
+      ...(signal ? { signal } : {}),
     }),
 
-  getCompareTargets: (baseRef: string, targetRef: string) => {
+  getCompareTargets: (baseRef: string, targetRef: string, signal?: AbortSignal) => {
     const params = new URLSearchParams({ base: baseRef, target: targetRef });
-    return request<CompareTargetsResponse>(`/api/repo/compare-targets?${params.toString()}`);
+    return request<CompareTargetsResponse>(
+      `/api/repo/compare-targets?${params.toString()}`,
+      signal ? { signal } : undefined,
+    );
   },
 
-  getRepoSession: () =>
-    request<{ hasSession: boolean; session: RepoSessionData }>('/api/repo/session'),
+  getRepoSession: (signal?: AbortSignal) =>
+    request<{ hasSession: boolean; session: RepoSessionData }>(
+      '/api/repo/session',
+      signal ? { signal } : undefined,
+    ),
 
   saveRepoSession: (payload: {
     localStorage?: Record<string, string>;
@@ -78,26 +94,31 @@ export const repoApi = {
       body: JSON.stringify(ref ? { ref } : {}),
     }),
 
-  sanitizePickedElements: (payload: {
-    ref?: string;
-    instanceId?: string;
-    elements: PickedElement[];
-  }) =>
+  sanitizePickedElements: (
+    payload: {
+      ref?: string;
+      instanceId?: string;
+      elements: PickedElement[];
+    },
+    signal?: AbortSignal,
+  ) =>
     request<{ elements: PickedElement[] }>('/api/repo/sanitize-picked-elements', {
       method: 'POST',
       body: JSON.stringify(payload),
+      ...(signal ? { signal } : {}),
     }),
 
-  getBranchReports: ((ref?: string) => {
+  getBranchReports: ((ref?: string, signal?: AbortSignal) => {
+    const init = signal ? { signal } : undefined;
     if (ref) {
       const params = new URLSearchParams({ ref });
-      return request<BranchChangeReport | null>(`/api/repo/branch-reports?${params.toString()}`);
+      return request<BranchChangeReport | null>(`/api/repo/branch-reports?${params.toString()}`, init);
     }
-    return request<{ reports: BranchChangeReport[] }>('/api/repo/branch-reports');
+    return request<{ reports: BranchChangeReport[] }>('/api/repo/branch-reports', init);
   }) as {
-    (ref: string): Promise<BranchChangeReport | null>;
-    (): Promise<{ reports: BranchChangeReport[] }>;
-    (ref?: string): Promise<BranchChangeReport | null | { reports: BranchChangeReport[] }>;
+    (ref: string, signal?: AbortSignal): Promise<BranchChangeReport | null>;
+    (ref?: undefined, signal?: AbortSignal): Promise<{ reports: BranchChangeReport[] }>;
+    (ref?: string, signal?: AbortSignal): Promise<BranchChangeReport | null | { reports: BranchChangeReport[] }>;
   },
 
   submitBranchReport: (payload: {

@@ -1,5 +1,6 @@
+import { loadCommitGraph } from './commitGraph.js';
 import { classifyFile } from './fileClassifier.js';
-import { GitRefNotFoundError, git, mapLimit, mergeBase, resolveRefToSha } from './tree.js';
+import { GitRefNotFoundError, git, gitRaw, mapLimit, mergeBase, resolveRefToSha } from './tree.js';
 import type { AgentTask, ChronicleEdge, ChronicleImpactCategory, ChronicleNode, RepoTreeResponse } from '../types.js';
 
 const milestoneLimit = 120;
@@ -28,6 +29,27 @@ export async function chronicleCommits(repo: string, ...args: string[]): Promise
         const [sha, parents, subject, date] = line.split('\0');
         return { sha, parents: parents.split(' ').filter(Boolean), subject, date };
     });
+}
+
+export async function chronicleCommitsWithFiles(repo: string, ...args: string[]) {
+    const raw = await gitRaw(repo, 'log', '--first-parent', '-m', '--no-renames', '--name-only', '-z',
+        '--format=%x00%x1e%H%x00%P%x00%s%x00%cI%x00', ...args);
+    const fields = raw.split('\0');
+    const commits: (ChronicleCommit & { files: string[] })[] = [];
+    // 额外的前导 NUL 标识记录边界，文件名即使包含换行或 RS 也不会被误认成提交。
+    for (let i = 0; i < fields.length - 1;) {
+        while (fields[i] === '') i++;
+        if (i >= fields.length) break;
+        const [marker, parents, subject, date] = fields.slice(i, i + 4);
+        i += 5;
+        const files: string[] = [];
+        if (fields[i]?.startsWith('\n')) {
+            files.push(fields[i++].slice(1));
+            while (fields[i]) files.push(fields[i++]);
+        }
+        commits.push({ sha: marker.slice(1), parents: parents.split(' ').filter(Boolean), subject, date, files });
+    }
+    return commits;
 }
 
 export async function chronicleChangedPaths(repo: string, sha: string, base?: string) {
@@ -79,7 +101,7 @@ function syntheticMergedRef(tip: string, occupiedRefs: ReadonlySet<string>) {
 }
 
 function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'parentRef' | 'status' | 'mergedIntoRef'>,
-    head: ChronicleCommit, base: string, files: string[], history: ChronicleCommit[], comparePair?: ChronicleNode['evidence']['comparePair']): ChronicleNode {
+    head: ChronicleCommit, base: string, files: string[], history: Pick<ChronicleCommit, 'sha' | 'subject'>[], comparePair?: ChronicleNode['evidence']['comparePair']): ChronicleNode {
     const working = identity.status === 'working';
     const shortSha = head.sha.replace(/^working-/, '').slice(0, 7);
     return {
@@ -99,9 +121,14 @@ function nodeFromGit(identity: Pick<ChronicleNode, 'id' | 'ref' | 'title' | 'par
 export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTask[], headSha: string, workingSha: string,
     tags: string, now: string, compact = false, { includeMerged = true }: { includeMerged?: boolean } = {}) {
     const { repoPath: repo, baseBranch } = tree;
-    const commits = (...args: string[]) => chronicleCommits(repo, ...(!compact ? [`-${milestoneLimit}`] : []), ...args);
+    const depth = `-${compact ? 500 : milestoneLimit}`;
+    const commits = (...args: string[]) => chronicleCommits(repo, depth, ...args);
     const trunkSha = tree.branches.find(branch => branch.isBase)!.sha;
-    const trunk = (await commits('--first-parent', trunkSha)).reverse();
+    const [graph, trunk] = await Promise.all([loadCommitGraph(repo), chronicleCommitsWithFiles(repo, depth, trunkSha)]);
+    trunk.reverse();
+    const hasAncestor = (ancestor: string, tip: string) =>
+        graph?.has(ancestor) && graph.has(tip) ? graph.isAncestor(ancestor, tip) : contains(repo, ancestor, tip);
+    const findMergeBase = (left: string, right: string) => mergeBase(repo, left, right, graph);
     const trunkBySha = new Map(trunk.map(commit => [commit.sha, commit]));
     const tagsBySha = new Map<string, string[]>();
     for (const row of tags.split('\n').filter(Boolean)) {
@@ -118,27 +145,31 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         let low = 0, high = history.length - 1;
         while (low < high) {
             const mid = Math.floor((low + high) / 2);
-            if (await contains(repo, tip, history[mid].sha)) high = mid;
+            if (await hasAncestor(tip, history[mid].sha)) high = mid;
             else low = mid + 1;
         }
         const commit = history[low];
-        if (low > 0 || !commit.parents[0] || !await contains(repo, tip, commit.parents[0])) return commit;
+        if (low > 0 || !commit.parents[0] || !await hasAncestor(tip, commit.parents[0])) return commit;
         // 合入点早于展示窗口。
     }
 
     const otherHistories = new Map<string, Promise<ChronicleCommit[]>>();
     async function localMerge(tip: string) {
-        const containing = await git(repo, 'for-each-ref', `--contains=${tip}`, '--format=%(refname:lstrip=2)%00%(objectname)', 'refs/heads');
+        const containing = graph?.has(tip) && local.every(branch => graph.has(branch.sha))
+            ? local.filter(branch => branch.sha !== tip && graph.isAncestor(tip, branch.sha))
+            : (await git(repo, 'for-each-ref', `--contains=${tip}`,
+                '--format=%(refname:lstrip=2)%00%(objectname)', 'refs/heads')).split('\n').flatMap(row => {
+                    const [ref, sha] = row.split('\0');
+                    const branch = branchByRef.get(ref);
+                    return branch && branch.sha === sha && sha !== tip ? [branch] : [];
+                });
         const merges = [];
-        for (const row of containing.split('\n')) {
-            const [ref, sha] = row.split('\0');
-            const branch = branchByRef.get(ref);
-            if (!branch || branch.sha !== sha || sha === tip) continue;
+        for (const branch of containing) {
             const history = otherHistories.get(branch.sha) ?? commits('--first-parent', branch.sha).then(list => list.reverse());
             otherHistories.set(branch.sha, history);
             const commit = await integration(tip, await history);
             // 任务或功能分支也可能是该分支的线性祖先。只有明确的合并提交能确定去向。
-            if (commit && commit.sha !== tip && commit.parents.length > 1) merges.push({ ref, commit });
+            if (commit && commit.sha !== tip && commit.parents.length > 1) merges.push({ ref: branch.ref, commit });
         }
         return merges.sort((a, b) => Date.parse(a.commit.date) - Date.parse(b.commit.date) || a.ref.localeCompare(b.ref))[0];
     }
@@ -153,12 +184,18 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         const parentRef = task?.sourceRef ?? (onTrunk ? baseBranch : nestedMerge?.ref ?? branch.parentBranch ?? baseBranch);
         // 已合并时，现时 merge-base 经常是分支自身。应回溯到合入前的主干。
         let fork = branch.mergeBaseSha ?? '';
-        if (merge?.parents[0]) fork = await mergeBase(repo, merge.parents[0], branch.sha);
+        if (merge?.parents[0]) fork = await findMergeBase(merge.parents[0], branch.sha);
         const taskSource = task?.sourceSha ? await resolveCommit(repo, task.sourceSha) : undefined;
-        if (taskSource && await contains(repo, taskSource, branch.sha)) fork = taskSource;
+        if (taskSource && await hasAncestor(taskSource, branch.sha)) fork = taskSource;
+        const inMemory = graph?.has(fork) && graph.has(branch.sha) ? graph : null;
+        const trunkBases = !onTrunk && inMemory?.has(trunkSha) ? inMemory.mergeBases(trunkSha, branch.sha) : [];
+        // 树的文件清单以主干合并基点为起点，即使后来调整了分支的父节点。
+        const useTreeFiles = !fork || (trunkBases.length === 1 && trunkBases[0] === fork);
+        const count = inMemory?.countExclusive(fork, branch.sha);
         const [files, history] = await Promise.all([
-            fork ? chronicleChangedPaths(repo, branch.sha, fork) : branch.changedFiles.map(file => file.path),
-            commits(fork ? `${fork}..${branch.sha}` : branch.sha)
+            useTreeFiles ? branch.changedFiles.map(file => file.path) : chronicleChangedPaths(repo, branch.sha, fork),
+            count === 0 ? [] : count === 1 ? [{ sha: branch.sha, subject: branch.subject }]
+                : commits(fork ? `${fork}..${branch.sha}` : branch.sha)
         ]);
         const node = nodeFromGit({
             id: 'branch:' + branch.ref, ref: branch.ref, title: task?.title || branch.ref, parentRef,
@@ -178,7 +215,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
             acceptedCommit(repo, task)
         ]);
         const sha = delivery ?? acceptedSha ?? source ?? '';
-        const base = source && await contains(repo, source, sha) ? source : sha;
+        const base = source && await hasAncestor(source, sha) ? source : sha;
         const hasDelivery = !!(delivery || acceptedSha);
         const [files, history] = hasDelivery
             ? await Promise.all([chronicleChangedPaths(repo, sha, base), commits(`${base}..${sha}`)])
@@ -206,7 +243,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
             const p1 = merge.parents[0];
             const history = await commits('--topo-order', `${p1}..${tip}`);
             if (!history.length) return;
-            const fork = await mergeBase(repo, p1, tip);
+            const fork = await findMergeBase(p1, tip);
             const files = fork ? await chronicleChangedPaths(repo, tip, fork) : await chronicleChangedPaths(repo, merge.sha, p1);
             const [tipCommit] = history;
             const head = { ...tipCommit, date: tipCommit.date || merge.date, subject: merge.subject || tipCommit.subject };
@@ -276,7 +313,7 @@ export async function buildChronicleGraph(tree: RepoTreeResponse, tasks: AgentTa
         const title = commit.subject || baseBranch;
         const node = nodeFromGit({
             id: idForTrunk(commit.sha), ref: baseBranch, title, parentRef: baseBranch, status: 'trunk'
-        }, commit, parent ?? commit.sha, await chronicleChangedPaths(repo, commit.sha, parent), [commit]);
+        }, commit, parent ?? commit.sha, from === to ? commit.files : await chronicleChangedPaths(repo, commit.sha, parent), [commit]);
         if (tagNames?.length) node.branchMeta = { isMilestone: true, tagNames, commitCount: 1 };
         if (compact) {
             const included = trunk.slice(from, to + 1).reverse();

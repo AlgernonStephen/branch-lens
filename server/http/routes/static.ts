@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AppContext } from '../../context.js';
 
-async function webRoot(overrideDir?: string): Promise<string> {
+async function resolveWebRoot(overrideDir?: string): Promise<string> {
     if (overrideDir)
         return path.resolve(overrideDir);
     const moduleDir = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +18,20 @@ async function webRoot(overrideDir?: string): Promise<string> {
             throw error;
         return path.resolve(moduleDir, '../../../dist/web');
     }
+}
+
+const webRoots = new Map<string, Promise<string>>();
+
+function webRoot(overrideDir?: string) {
+    const key = overrideDir ? path.resolve(overrideDir) : '';
+    const hit = webRoots.get(key);
+    if (hit) return hit;
+    const result = resolveWebRoot(key).catch(error => {
+        webRoots.delete(key);
+        throw error;
+    });
+    webRoots.set(key, result);
+    return result;
 }
 
 export function register(app: Hono, ctx: AppContext): void {
@@ -38,7 +52,10 @@ export function register(app: Hono, ctx: AppContext): void {
             const data = await fs.readFile(file);
             const ext = path.extname(file);
             if (ext === '.html') {
+                c.header('Cache-Control', 'no-cache');
                 c.header('Content-Security-Policy', ["frame-ancestors 'self'", ...ctx.allowedParentOrigins].join(' '));
+            } else if (file.startsWith(path.join(root, 'assets') + path.sep) && /-[\w-]{8}\.[^.]+$/.test(path.basename(file))) {
+                c.header('Cache-Control', 'public, max-age=31536000, immutable');
             }
             return c.body(data, 200, { 'Content-Type': ({
                     '.html': 'text/html; charset=utf-8',

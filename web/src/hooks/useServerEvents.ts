@@ -21,13 +21,19 @@ import type {
   SseEventPayload,
 } from '../types';
 
+export const SSE_LOG_BATCH_MS = 80;
+
 export function dispatchServerEvent(ev: SseEventPayload): void {
   if (ev.type === 'instance:update' && ev.data && typeof ev.data === 'object') {
     const inst = ev.data as PreviewInstance;
     useRepoStore.getState().upsertInstance(inst);
   } else if (ev.type === 'instance:log' && ev.data && typeof ev.data === 'object') {
-    const { ref, line } = ev.data as { ref: string; line: string };
-    useRepoStore.getState().appendInstanceLog(ref, line);
+    const { ref, line, lines } = ev.data as { ref?: string; line?: string; lines?: string[] };
+    if (ref && Array.isArray(lines) && lines.length > 0) {
+      useRepoStore.getState().appendInstanceLogsBatch({ [ref]: lines });
+    } else if (ref && typeof line === 'string') {
+      useRepoStore.getState().appendInstanceLog(ref, line);
+    }
   } else if (ev.type === 'ai:progress' && ev.data && typeof ev.data === 'object') {
     const { message } = ev.data as { message?: string };
     if (message) useAnnotationStore.getState().setAnnotateProgress(message);
@@ -115,8 +121,116 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
   }
 }
 
+export interface ServerEventBatcher {
+  dispatch: (ev: SseEventPayload) => void;
+  flush: () => void;
+  dispose: () => void;
+}
+
+export function createServerEventBatcher(intervalMs = SSE_LOG_BATCH_MS): ServerEventBatcher {
+  let pendingInstanceLogs: Record<string, string[]> = {};
+  let hasPendingInstanceLogs = false;
+  let pendingTaskEvents: Record<string, AgentEventBrief[]> = {};
+  let hasPendingTaskEvents = false;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimerIfEmpty = () => {
+    if (!hasPendingInstanceLogs && !hasPendingTaskEvents && flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  };
+
+  const flushInstanceLogs = () => {
+    if (!hasPendingInstanceLogs) return;
+    const batch = pendingInstanceLogs;
+    pendingInstanceLogs = {};
+    hasPendingInstanceLogs = false;
+    useRepoStore.getState().appendInstanceLogsBatch(batch);
+    clearTimerIfEmpty();
+  };
+
+  const flushTaskEvents = () => {
+    if (!hasPendingTaskEvents) return;
+    const batch = pendingTaskEvents;
+    pendingTaskEvents = {};
+    hasPendingTaskEvents = false;
+    useTaskStore.getState().appendTaskEventsBatch(batch);
+    clearTimerIfEmpty();
+  };
+
+  const flush = () => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    flushInstanceLogs();
+    flushTaskEvents();
+  };
+
+  const scheduleFlush = () => {
+    if (flushTimer !== null) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      flush();
+    }, intervalMs);
+  };
+
+  const dispatch = (ev: SseEventPayload) => {
+    if (ev.type === 'instance:log' && ev.data && typeof ev.data === 'object') {
+      const { ref, line, lines } = ev.data as { ref?: string; line?: string; lines?: string[] };
+      if (!ref) return;
+      if (Array.isArray(lines) && lines.length > 0) {
+        const bucket = pendingInstanceLogs[ref] ?? (pendingInstanceLogs[ref] = []);
+        bucket.push(...lines);
+        hasPendingInstanceLogs = true;
+        scheduleFlush();
+      } else if (typeof line === 'string') {
+        const bucket = pendingInstanceLogs[ref] ?? (pendingInstanceLogs[ref] = []);
+        bucket.push(line);
+        hasPendingInstanceLogs = true;
+        scheduleFlush();
+      }
+      return;
+    }
+
+    if (ev.type === 'task:log' && ev.data && typeof ev.data === 'object') {
+      const { taskId, event } = ev.data as { taskId?: string; event?: AgentEventBrief };
+      if (taskId && event) {
+        const bucket = pendingTaskEvents[taskId] ?? (pendingTaskEvents[taskId] = []);
+        bucket.push(event);
+        hasPendingTaskEvents = true;
+        scheduleFlush();
+      }
+      return;
+    }
+
+    // 关键状态事件到达前先立即 flush 对应缓冲，确保顺序与完整性
+    if (ev.type === 'instance:update') {
+      flushInstanceLogs();
+    } else if (ev.type === 'task:update') {
+      flushTaskEvents();
+    } else if (ev.type === 'repo:update') {
+      flush();
+    }
+
+    dispatchServerEvent(ev);
+  };
+
+  const dispose = () => {
+    flush();
+  };
+
+  return { dispatch, flush, dispose };
+}
+
 export function useServerEvents(): void {
   useEffect(() => {
-    return subscribeEvents(dispatchServerEvent);
+    const batcher = createServerEventBatcher(SSE_LOG_BATCH_MS);
+    const unsubscribe = subscribeEvents(batcher.dispatch);
+    return () => {
+      unsubscribe();
+      batcher.dispose();
+    };
   }, []);
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import React, { Profiler, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../../api';
@@ -636,6 +636,7 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
           hasApiKey: false,
           apiKeyMasked: '',
           autoAnalyzeNewBranches: false,
+          autoPreloadAi: false,
         },
         chromePath: null,
       },
@@ -773,6 +774,7 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
           hasApiKey: false,
           apiKeyMasked: '',
           autoAnalyzeNewBranches: false,
+          autoPreloadAi: false,
         },
         chromePath: null,
       },
@@ -867,5 +869,56 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
     });
     expect(useTaskStore.getState().verificationTaskId).toBeNull();
     expect(useUiStore.getState().taskPanelOpen).toBe(true);
+  });
+
+  it('Phase 1 渲染隔离: 后台非当前选中任务的 task:log 流不触发 TaskPanel 重渲染', async () => {
+    const t1 = makeTask('t-active', 'running');
+    const t2 = makeTask('t-bg', 'running');
+    useUiStore.setState({ taskPanelOpen: true });
+    useTaskStore.setState({
+      tasks: [t1, t2],
+      selectedTaskId: 't-active',
+      eventsByTaskId: { 't-active': [], 't-bg': [] },
+      historyLoaded: { 't-active': true, 't-bg': true },
+    });
+
+    const phases: string[] = [];
+    await act(async () => {
+      root.render(
+        <Profiler
+          id="task-panel"
+          onRender={(_id, phase) => {
+            phases.push(phase);
+          }}
+        >
+          <TaskPanel />
+        </Profiler>,
+      );
+    });
+    const baseline = phases.length;
+    expect(baseline).toBe(1);
+
+    // 后台任务 t-bg 收到高频事件流：TaskPanel 仅订阅当前任务，绝不重渲染
+    await act(async () => {
+      useTaskStore.getState().appendTaskEventsBatch({
+        't-bg': [
+          { seq: 1, ts: '2026-12-01T00:00:01Z', kind: 'command', text: 'bg-1' },
+          { seq: 2, ts: '2026-12-01T00:00:02Z', kind: 'command', text: 'bg-2' },
+        ],
+      });
+    });
+    expect(phases.length).toBe(baseline);
+
+    // 当前选中任务 t-active 收到事件才正常更新渲染
+    await act(async () => {
+      useTaskStore.getState().appendTaskEvent('t-active', {
+        seq: 1,
+        ts: '2026-12-01T00:00:03Z',
+        kind: 'message',
+        text: 'active-msg',
+      });
+    });
+    expect(phases.length).toBeGreaterThan(baseline);
+    expect(container.textContent).toContain('active-msg');
   });
 });

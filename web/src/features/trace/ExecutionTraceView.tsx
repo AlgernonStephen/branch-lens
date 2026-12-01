@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -69,6 +69,49 @@ export interface ExecutionTraceViewProps {
 
 const LANE_ORDER: readonly TraceLane[] = ['input', 'model', 'tool'];
 
+const TRACE_VIRTUALIZE_STEP_THRESHOLD = 80;
+const TRACE_TURN_HEAD_HEIGHT = 28;
+const TRACE_STEP_ROW_HEIGHT = 34;
+const TRACE_DEFAULT_VIEWPORT_HEIGHT = 600;
+const TRACE_OVERSCAN_ROWS = 12;
+
+type VirtualTraceRow =
+  | { kind: 'turn-head'; key: string; turnIndex: number; stepCount: number; height: number }
+  | { kind: 'step'; key: string; step: TraceStep; height: number };
+
+function findTraceRowIndex(offsets: number[], targetOffset: number): number {
+  const count = offsets.length - 1;
+  if (count <= 0 || targetOffset <= 0) return 0;
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (offsets[mid] <= targetOffset) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+function computeTraceVirtualRange(
+  offsets: number[],
+  scrollTop: number,
+  viewportHeight: number,
+): { start: number; end: number } {
+  const count = offsets.length - 1;
+  if (count <= 0) return { start: 0, end: 0 };
+  const safeTop = Math.max(0, scrollTop);
+  const safeHeight = viewportHeight > 0 ? viewportHeight : TRACE_DEFAULT_VIEWPORT_HEIGHT;
+  const firstVisible = findTraceRowIndex(offsets, safeTop);
+  const lastVisible = findTraceRowIndex(offsets, safeTop + safeHeight);
+  return {
+    start: Math.max(0, firstVisible - TRACE_OVERSCAN_ROWS),
+    end: Math.min(count, lastVisible + 1 + TRACE_OVERSCAN_ROWS),
+  };
+}
+
 const StepKindIcon: React.FC<{ kind: TraceStepKind }> = ({ kind }) => {
   switch (kind) {
     case 'system':
@@ -114,8 +157,12 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const reqSeqRef = useRef(0);
+  const stepListRef = useRef<HTMLDivElement>(null);
   const stepButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const copyTimerRef = useRef<number>(0);
+  const [stepListViewportHeight, setStepListViewportHeight] = useState(
+    TRACE_DEFAULT_VIEWPORT_HEIGHT,
+  );
 
   const targetSource = target?.source;
   const targetSessionId = target?.sessionId;
@@ -181,7 +228,8 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
     [],
   );
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const normalizedQuery = deferredSearchQuery.trim().toLowerCase();
 
   const waterfall = useMemo(
     () => computeWaterfallLayout(trace?.steps ?? [], timelineMode),
@@ -200,6 +248,98 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
 
   const turnGroups = useMemo(() => groupStepsByTurn(filteredSteps), [filteredSteps]);
 
+  const isStepListVirtualized = filteredSteps.length > TRACE_VIRTUALIZE_STEP_THRESHOLD;
+
+  const virtualStepRows = useMemo(() => {
+    const rows: VirtualTraceRow[] = [];
+    const stepOffsetById = new Map<string, { top: number; height: number }>();
+    let offset = 0;
+    const offsets: number[] = [0];
+    for (const group of turnGroups) {
+      rows.push({
+        kind: 'turn-head',
+        key: `turn-${group.turnIndex}`,
+        turnIndex: group.turnIndex,
+        stepCount: group.steps.length,
+        height: TRACE_TURN_HEAD_HEIGHT,
+      });
+      offset += TRACE_TURN_HEAD_HEIGHT;
+      offsets.push(offset);
+      for (const step of group.steps) {
+        stepOffsetById.set(step.id, { top: offset, height: TRACE_STEP_ROW_HEIGHT });
+        rows.push({
+          kind: 'step',
+          key: step.id,
+          step,
+          height: TRACE_STEP_ROW_HEIGHT,
+        });
+        offset += TRACE_STEP_ROW_HEIGHT;
+        offsets.push(offset);
+      }
+    }
+    return { rows, offsets, totalHeight: offset, stepOffsetById };
+  }, [turnGroups]);
+
+  const virtualStepWindowKey = `${trace?.id ?? ''}::${timelineMode}::${normalizedQuery}::${virtualStepRows.rows.length}::${stepListViewportHeight}`;
+  const [stepRangeState, setStepRangeState] = useState<{
+    key: string;
+    start: number;
+    end: number;
+  }>({ key: '', start: 0, end: 0 });
+
+  const activeStepRange = useMemo(() => {
+    if (!isStepListVirtualized) {
+      return { start: 0, end: virtualStepRows.rows.length };
+    }
+    if (stepRangeState.key === virtualStepWindowKey) {
+      return {
+        start: Math.min(stepRangeState.start, virtualStepRows.rows.length),
+        end: Math.min(stepRangeState.end, virtualStepRows.rows.length),
+      };
+    }
+    return computeTraceVirtualRange(virtualStepRows.offsets, 0, stepListViewportHeight);
+  }, [
+    isStepListVirtualized,
+    stepRangeState,
+    virtualStepWindowKey,
+    virtualStepRows,
+    stepListViewportHeight,
+  ]);
+
+  useEffect(() => {
+    if (loading || !trace || trace.steps.length === 0) return;
+    const el = stepListRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const next = el.clientHeight > 0 ? el.clientHeight : TRACE_DEFAULT_VIEWPORT_HEIGHT;
+      setStepListViewportHeight((prev) => (Math.abs(prev - next) >= 4 ? next : prev));
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [loading, trace]);
+
+  useEffect(() => {
+    if (stepListRef.current) {
+      stepListRef.current.scrollTop = 0;
+    }
+  }, [trace?.id, timelineMode, normalizedQuery]);
+
+  const handleStepListScroll = useCallback(() => {
+    if (!isStepListVirtualized) return;
+    const el = stepListRef.current;
+    if (!el) return;
+    const vpHeight = el.clientHeight > 0 ? el.clientHeight : TRACE_DEFAULT_VIEWPORT_HEIGHT;
+    const next = computeTraceVirtualRange(virtualStepRows.offsets, el.scrollTop, vpHeight);
+    setStepRangeState((prev) =>
+      prev.key === virtualStepWindowKey && prev.start === next.start && prev.end === next.end
+        ? prev
+        : { key: virtualStepWindowKey, start: next.start, end: next.end },
+    );
+  }, [isStepListVirtualized, virtualStepRows.offsets, virtualStepWindowKey]);
+
   const selectedStep = useMemo(() => {
     const all = trace?.steps ?? [];
     if (selectedStepId) {
@@ -213,15 +353,30 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
     setThinkingExpanded(false);
   }, [selectedStep?.id]);
 
-  const selectStep = useCallback((stepId: string, scrollIntoView = false) => {
-    setSelectedStepId(stepId);
-    if (scrollIntoView) {
+  const selectStep = useCallback(
+    (stepId: string, scrollIntoView = false) => {
+      setSelectedStepId(stepId);
+      if (!scrollIntoView) return;
       const el = stepButtonRefs.current.get(stepId);
       if (el && typeof el.scrollIntoView === 'function') {
         el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        return;
       }
-    }
-  }, []);
+      if (isStepListVirtualized) {
+        const listEl = stepListRef.current;
+        const pos = virtualStepRows.stepOffsetById.get(stepId);
+        if (listEl && pos) {
+          const vpHeight =
+            listEl.clientHeight > 0 ? listEl.clientHeight : TRACE_DEFAULT_VIEWPORT_HEIGHT;
+          const nextTop = Math.max(0, pos.top - Math.floor(vpHeight / 2));
+          listEl.scrollTop = nextTop;
+          const next = computeTraceVirtualRange(virtualStepRows.offsets, nextTop, vpHeight);
+          setStepRangeState({ key: virtualStepWindowKey, start: next.start, end: next.end });
+        }
+      }
+    },
+    [isStepListVirtualized, virtualStepRows, virtualStepWindowKey],
+  );
 
   const handleStepListKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -311,7 +466,53 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
 
   const summaryDuration = formatTraceDuration(trace?.summary.totalDurationMs);
   const summaryTotalTokens = formatTraceCount(trace?.summary.tokens?.totalTokens);
-  const formattedRaw = useMemo(() => formatRawPayload(selectedStep?.rawPayload), [selectedStep?.rawPayload]);
+  // 仅在切到「原始内容」Tab 时惰性解析格式化 JSON，默认概述 Tab 零同步解析阻塞
+  const formattedRaw = useMemo(
+    () => (inspectorTab === 'raw' ? formatRawPayload(selectedStep?.rawPayload) : ''),
+    [inspectorTab, selectedStep?.rawPayload],
+  );
+
+  const renderStepButton = (step: TraceStep) => {
+    const isSelected = selectedStep?.id === step.id;
+    const durText = formatTraceDuration(step.durationMs);
+    const hasErrorExit =
+      step.status === 'error' || (isFiniteNumber(step.exitCode) && step.exitCode !== 0);
+    return (
+      <button
+        key={step.id}
+        ref={(el) => {
+          if (el) {
+            stepButtonRefs.current.set(step.id, el);
+          } else {
+            stepButtonRefs.current.delete(step.id);
+          }
+        }}
+        type="button"
+        role="option"
+        aria-selected={isSelected}
+        data-testid={`trace-step-item-${step.id}`}
+        data-step-id={step.id}
+        data-lane={step.lane}
+        data-status={step.status}
+        data-selected={isSelected ? 'true' : 'false'}
+        onClick={() => selectStep(step.id, false)}
+        className="bl-tr-step-item"
+      >
+        <StepKindIcon kind={step.kind} />
+        <span className="bl-tr-step-title truncate" title={step.title}>
+          {step.title}
+        </span>
+        <span className="bl-tr-step-right mono shrink-0">
+          {hasErrorExit && (
+            <span className="bl-tr-err-tag">
+              {isFiniteNumber(step.exitCode) ? `exit ${step.exitCode}` : '错误'}
+            </span>
+          )}
+          {durText && <span className="bl-tr-step-dur">{durText}</span>}
+        </span>
+      </button>
+    );
+  };
 
   const renderSummaryMetrics = () => {
     if (!trace) return null;
@@ -530,17 +731,56 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
         </div>
       ) : (
         <div className="bl-tr-body">
-          {/* 左侧：按轮次分组的步骤流 */}
+          {/* 左侧：按轮次分组的步骤流（> 80 步自动启用窗口虚拟滚动） */}
           <div
+            ref={stepListRef}
             className="bl-tr-step-list"
             data-testid="trace-step-list"
+            data-virtualized={isStepListVirtualized ? 'true' : 'false'}
             role="listbox"
             aria-label="执行步骤列表"
             tabIndex={0}
             onKeyDown={handleStepListKeyDown}
+            onScroll={isStepListVirtualized ? handleStepListScroll : undefined}
           >
             {turnGroups.length === 0 ? (
               <div className="bl-tr-list-empty">没有匹配「{searchQuery.trim()}」的步骤</div>
+            ) : isStepListVirtualized ? (
+              <div className="flex flex-col gap-0.5 shrink-0">
+                {virtualStepRows.offsets[activeStepRange.start] > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-virtual-spacer="top"
+                    style={{
+                      height: virtualStepRows.offsets[activeStepRange.start],
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+                {virtualStepRows.rows
+                  .slice(activeStepRange.start, activeStepRange.end)
+                  .map((row) =>
+                    row.kind === 'turn-head' ? (
+                      <div key={row.key} className="bl-tr-turn-head mono">
+                        <span>{row.turnIndex > 0 ? `#${row.turnIndex} 轮` : '会话前置'}</span>
+                        <span className="opacity-60">{row.stepCount} 步</span>
+                      </div>
+                    ) : (
+                      renderStepButton(row.step)
+                    ),
+                  )}
+                {virtualStepRows.totalHeight - virtualStepRows.offsets[activeStepRange.end] > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-virtual-spacer="bottom"
+                    style={{
+                      height:
+                        virtualStepRows.totalHeight - virtualStepRows.offsets[activeStepRange.end],
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+              </div>
             ) : (
               turnGroups.map((group) => (
                 <div key={`turn-${group.turnIndex}`} className="bl-tr-turn-group">
@@ -548,50 +788,7 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
                     <span>{group.turnIndex > 0 ? `#${group.turnIndex} 轮` : '会话前置'}</span>
                     <span className="opacity-60">{group.steps.length} 步</span>
                   </div>
-                  <div className="bl-tr-turn-items">
-                    {group.steps.map((step) => {
-                      const isSelected = selectedStep?.id === step.id;
-                      const durText = formatTraceDuration(step.durationMs);
-                      const hasErrorExit =
-                        step.status === 'error' ||
-                        (isFiniteNumber(step.exitCode) && step.exitCode !== 0);
-                      return (
-                        <button
-                          key={step.id}
-                          ref={(el) => {
-                            if (el) {
-                              stepButtonRefs.current.set(step.id, el);
-                            } else {
-                              stepButtonRefs.current.delete(step.id);
-                            }
-                          }}
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          data-testid={`trace-step-item-${step.id}`}
-                          data-step-id={step.id}
-                          data-lane={step.lane}
-                          data-status={step.status}
-                          data-selected={isSelected ? 'true' : 'false'}
-                          onClick={() => selectStep(step.id, false)}
-                          className="bl-tr-step-item"
-                        >
-                          <StepKindIcon kind={step.kind} />
-                          <span className="bl-tr-step-title truncate" title={step.title}>
-                            {step.title}
-                          </span>
-                          <span className="bl-tr-step-right mono shrink-0">
-                            {hasErrorExit && (
-                              <span className="bl-tr-err-tag">
-                                {isFiniteNumber(step.exitCode) ? `exit ${step.exitCode}` : '错误'}
-                              </span>
-                            )}
-                            {durText && <span className="bl-tr-step-dur">{durText}</span>}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <div className="bl-tr-turn-items">{group.steps.map(renderStepButton)}</div>
                 </div>
               ))
             )}

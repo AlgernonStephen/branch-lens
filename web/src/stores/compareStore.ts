@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '../api';
+import { isAbortError, runWithRequestSignal } from '../api/client';
 import type {
   BranchNode,
   CompareTarget,
@@ -28,6 +29,48 @@ export function isCommitShaRef(ref: string | null | undefined): boolean {
 
 // 单调递增序号：用于拦截跨仓或快速切分支时的过期 getCompareTargets 响应（BL-QA-03）
 let resolveTargetsSeq = 0;
+let resolveTargetsAbortController: AbortController | null = null;
+
+function abortInFlightResolveTargets(): void {
+  if (resolveTargetsAbortController) {
+    resolveTargetsAbortController.abort();
+    resolveTargetsAbortController = null;
+  }
+}
+
+/**
+ * 依据分支树已有元数据判断是否可与 compare-targets 并行预热预览服务：
+ * - 强制界面对比、或涉及明确前端/混合改动的分支、或零改分支时直接并行发车；
+ * - 纯后端分支或元数据尚未提供时仍等待 compare-targets 确认，保证纯后端零 Vite 启动契约。
+ */
+function shouldPrestartPreview(
+  repo: RepoTreeResponse | null,
+  base: string,
+  target: string,
+  forceVisual: boolean,
+): boolean {
+  if (forceVisual) return true;
+  if (!repo) return false;
+  const baseNode = repo.branches.find((b) => b.ref === base);
+  const targetNode = repo.branches.find((b) => b.ref === target);
+  const hasFrontend = (node: BranchNode | undefined): boolean =>
+    Boolean(
+      node &&
+        (node.changeKind === 'frontend' ||
+          node.changeKind === 'mixed' ||
+          node.changedFrontendFilesCount > 0),
+    );
+  if (hasFrontend(targetNode) || (base !== repo.baseBranch && hasFrontend(baseNode))) {
+    return true;
+  }
+  if (
+    targetNode?.changeKind === 'none' &&
+    (base === repo.baseBranch || baseNode?.changeKind === 'none')
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export function readStoredCodeDiffMode(): CodeDiffDisplayMode {
   try {
@@ -147,6 +190,7 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     set((state) => ({ sessionSyncVersion: state.sessionSyncVersion + 1 })),
 
   clearSelection: () => {
+    abortInFlightResolveTargets();
     resolveTargetsSeq += 1;
     set({ compareBaseRef: null, compareTargetRef: null });
   },
@@ -177,11 +221,16 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     }),
 
   resolveTargetsForPair: async (base, target, autoJump = true) => {
+    abortInFlightResolveTargets();
+    const controller = new AbortController();
+    resolveTargetsAbortController = controller;
     const mySeq = ++resolveTargetsSeq;
     const capturedRoute = get().route;
     const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
     try {
-      const res = await api.getCompareTargets(base, target);
+      const res = await runWithRequestSignal(controller.signal, () =>
+        api.getCompareTargets(base, target),
+      );
       if (mySeq !== resolveTargetsSeq) {
         return capturedRoute;
       }
@@ -208,8 +257,15 @@ export const useCompareStore = create<CompareState>((set, get) => ({
         return res.recommendedRoute;
       }
       return capturedRoute;
-    } catch {
+    } catch (err) {
+      if (isAbortError(err)) {
+        return capturedRoute;
+      }
       return capturedRoute;
+    } finally {
+      if (resolveTargetsAbortController === controller) {
+        resolveTargetsAbortController = null;
+      }
     }
   },
 
@@ -223,7 +279,10 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       return;
     }
     const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    await get().resolveTargetsForPair(ref, target, true);
+    const prestart = shouldPrestartPreview(useRepoStore.getState().repo, ref, target, false);
+    const targetsPromise = get().resolveTargetsForPair(ref, target, true);
+    const previewPromise = prestart ? get().startPreviewPair() : null;
+    await targetsPromise;
     const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
     if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
     if (
@@ -237,7 +296,11 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       set({ compareSurface: 'code' });
       return;
     }
-    await get().startPreviewPair();
+    if (previewPromise) {
+      await previewPromise;
+    } else {
+      await get().startPreviewPair();
+    }
   },
 
   selectTarget: async (ref) => {
@@ -250,7 +313,10 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       return;
     }
     const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    await get().resolveTargetsForPair(base, ref, true);
+    const prestart = shouldPrestartPreview(useRepoStore.getState().repo, base, ref, false);
+    const targetsPromise = get().resolveTargetsForPair(base, ref, true);
+    const previewPromise = prestart ? get().startPreviewPair() : null;
+    await targetsPromise;
     const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
     if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
     if (
@@ -264,7 +330,11 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       set({ compareSurface: 'code' });
       return;
     }
-    await get().startPreviewPair();
+    if (previewPromise) {
+      await previewPromise;
+    } else {
+      await get().startPreviewPair();
+    }
   },
 
   // 在全屏分支树上点选两个节点（A & B）
@@ -296,9 +366,18 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     const target = targetOverride ?? get().compareTargetRef;
     if (!base || !target) return;
     const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    set({ compareBaseRef: base, compareTargetRef: target, changeSummary: null });
+    const prestart = shouldPrestartPreview(useRepoStore.getState().repo, base, target, forceVisual);
+    set({
+      compareBaseRef: base,
+      compareTargetRef: target,
+      changeSummary: null,
+      ...(prestart ? { compareSurface: 'visual' as CompareSurface } : {}),
+    });
     useUiStore.getState().setMode('compare');
-    await get().resolveTargetsForPair(base, target, !preserveRoute);
+    // 并行拉取 compare-targets 与预热预览实例（startPreviewPair 自动跳过已 ready/starting 实例，避免误杀健康 __working__）
+    const targetsPromise = get().resolveTargetsForPair(base, target, !preserveRoute);
+    const previewPromise = prestart ? get().startPreviewPair() : null;
+    await targetsPromise;
     const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
     if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
     if (get().compareBaseRef !== base || get().compareTargetRef !== target) return;
@@ -307,8 +386,11 @@ export const useCompareStore = create<CompareState>((set, get) => ({
       return;
     }
     set({ compareSurface: 'visual' });
-    const { ensureStart } = useRepoStore.getState();
-    await Promise.all([ensureStart(base), ensureStart(target)]);
+    if (previewPromise) {
+      await previewPromise;
+    } else {
+      await get().startPreviewPair();
+    }
   },
 
   quickCompareWithBase: async (branch, openAnnotate = false) => {
@@ -334,8 +416,8 @@ export const useCompareStore = create<CompareState>((set, get) => ({
     if (next === 'compare') {
       const { compareBaseRef, compareTargetRef } = get();
       if (compareBaseRef && compareTargetRef) {
+        // 已有合法对比对时直接切回实时对比视图，保留当前路由、changeSummary 与运行中实例
         useUiStore.getState().setMode('compare', { userInitiated: true });
-        void get().enterCompare(compareBaseRef, compareTargetRef);
         return;
       }
     }
@@ -356,6 +438,7 @@ registerStoreBridge({
   syncCompareWithTree: (tree) => useCompareStore.getState().syncSelectionWithTree(tree),
   setDefaultRoute: (route) => useCompareStore.getState().setRoute(route),
   resetCompareSelection: (baseBranch) => {
+    abortInFlightResolveTargets();
     resolveTargetsSeq += 1;
     useCompareStore.setState({
       compareBaseRef: baseBranch,

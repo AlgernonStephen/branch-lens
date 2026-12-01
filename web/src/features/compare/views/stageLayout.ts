@@ -16,6 +16,7 @@ export interface StageLayoutInput {
   viewport: ViewportPreset;
   baseUrl: string | null;
   targetUrl: string | null;
+  stageActive?: boolean;
 }
 
 export interface StageLayout {
@@ -61,7 +62,17 @@ export function computeHiddenSlots(
 }
 
 export function computeStageLayout(input: StageLayoutInput): StageLayout {
-  const { viewMode, holdingOriginal, sliderPos, opacity, draggingSlider, viewport, baseUrl, targetUrl } = input;
+  const {
+    viewMode,
+    holdingOriginal,
+    sliderPos,
+    opacity,
+    draggingSlider,
+    viewport,
+    baseUrl,
+    targetUrl,
+    stageActive = true,
+  } = input;
   const isAutoViewport = viewport.id === 'auto';
   const frameBoxStyle: React.CSSProperties = isAutoViewport
     ? { width: '100%', height: '100%' }
@@ -77,7 +88,9 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
   const isOverlayPending = isOverlayMode && (!baseUrl || !targetUrl);
   const isSplitMode = !showHoldingOriginal && viewMode === 'split';
   const isSingleMode = !showHoldingOriginal && viewMode === 'single';
-  const { a: hiddenA, b: hiddenB } = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
+  const rawHidden = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
+  const hiddenA = !stageActive || rawHidden.a;
+  const hiddenB = !stageActive || rawHidden.b;
 
   const slotBStyle: React.CSSProperties | undefined = isOverlayReady
     ? viewMode === 'slider'
@@ -128,7 +141,10 @@ export function computeStageLayout(input: StageLayoutInput): StageLayout {
     canvasInnerStyle: showHoldingOriginal
       ? { ...frameBoxStyle, border: '2px solid var(--accent)' }
       : isOverlayReady
-        ? frameBoxStyle
+        ? ({
+            ...frameBoxStyle,
+            ...(viewMode === 'slider' ? { '--bl-slider-pos': `${sliderPos}%` } : {}),
+          } as React.CSSProperties)
         : undefined,
     slotAClass: showHoldingOriginal
       ? 'w-full h-full'

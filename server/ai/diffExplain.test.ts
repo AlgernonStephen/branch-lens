@@ -2,7 +2,7 @@ import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ConfigStore } from '../store/configStore.js';
@@ -13,7 +13,10 @@ import { testEnv } from '../test/reportFixture.js';
 import { readCodexTraffic } from '../../test/fixtures/codexTraffic.js';
 import { inspectRepo, repoHash } from '../git/tree.js';
 import type { AiConfigInput } from '../types.js';
-import { explainBranchDiff } from './diffExplain.js';
+import { deferred } from '../test/deferred.js';
+import { cancelBackgroundFlights, runFlight } from './aiStreamFlight.js';
+import type { callJsonLlmStream } from './providers.js';
+import { explainBranchDiff, peekBranchDiffExplain } from './diffExplain.js';
 
 async function fixture(t: TestContext) {
     const root = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-explain-'));
@@ -443,4 +446,63 @@ test('本机 Codex 无密钥只读握手、分支与差异 Schema、配置模型
     assert.match(JSON.stringify(turns[1].params.outputSchema), /highlights/);
     assert.ok(traffic.some(m => m.method === 'thread/name/set' && m.params.name.startsWith('[枝镜解读] ')));
     assert.equal(f.git('status', '--porcelain'), oldStatus);
+});
+
+test('后台差异讲解向前台回放并续推同一次流，完成后探测命中磁盘缓存', { timeout: 8000 }, async t => {
+    const f = await fixture(t);
+    await f.configure({ provider: 'openai', apiKey: 'fixture-key', explainSourceMode: 'builtin' });
+    const first = deferred(), attached = deferred(), finish = deferred();
+    const answer = { overview: '更新成员接口。', contractChanges: [], risks: [], files: [] };
+    const provider = t.mock.fn<typeof callJsonLlmStream>(async (_ai, _prompt, options) => {
+        options?.onDelta?.('{"overview":');
+        first.resolve();
+        await finish.promise;
+        options?.onDelta?.('"更新成员接口。"}');
+        return answer;
+    });
+    const deps = { callJsonStreamFn: provider };
+    const run = (options: Parameters<typeof explainBranchDiff>[5]) =>
+        explainBranchDiff(f.repo, 'main', '__working__', f.store, false, { ...options, deps });
+    const background = run({ priority: 'background', scopeKey: 'diff-fixture' });
+    await first.promise;
+    assert.equal((await peekBranchDiffExplain(f.repo, 'main', '__working__', f.store)).status, 'in-flight');
+    const events: string[] = [];
+    const foreground = run({ onEvent: event => {
+        if (event.type === 'delta') {
+            events.push(event.text);
+            attached.resolve();
+        } else events.push(event.type);
+    } });
+    await attached.promise;
+    assert.equal(cancelBackgroundFlights('diff-fixture'), 0);
+    assert.equal(provider.mock.callCount(), 1);
+    finish.resolve();
+    const [a, b] = await Promise.all([background, foreground]);
+    assert.deepEqual(a, b);
+    assert.deepEqual(events, ['status', 'status', '{"overview":', '"更新成员接口。"}', 'done']);
+    const peek = await peekBranchDiffExplain(f.repo, 'main', '__working__', f.store);
+    assert.deepEqual(peek, { status: 'cached', cached: { ...a, cached: true }, aiConfigured: true, cacheKey: a.cacheKey });
+});
+
+test('差异讲解被抢占后，迟到的供应商结果不落盘', { timeout: 8000 }, async t => {
+    const f = await fixture(t);
+    await f.configure({ provider: 'openai', apiKey: 'fixture-key', explainSourceMode: 'builtin' });
+    const started = deferred<AbortSignal>(), finish = deferred();
+    const peek = await peekBranchDiffExplain(f.repo, 'main', '__working__', f.store);
+    const pending = explainBranchDiff(f.repo, 'main', '__working__', f.store, false, {
+        priority: 'background', scopeKey: 'old', deps: { callJsonStreamFn: async (_ai, _prompt, options) => {
+            started.resolve(options!.signal!);
+            await finish.promise;
+            return { overview: '迟到的结果', contractChanges: [], risks: [], files: [] };
+        } }
+    });
+    const cancelled = assert.rejects(pending, { name: 'AbortError' });
+    const signal = await started.promise;
+    await runFlight('unrelated-foreground', {}, async () => {});
+    assert.equal(signal.aborted, true);
+    finish.resolve();
+    await cancelled;
+    await runFlight('cleanup-barrier', { priority: 'background', scopeKey: 'new' }, async () => {});
+    await assert.rejects(access(f.cacheFile(peek.cacheKey)), { code: 'ENOENT' });
+    assert.equal((await peekBranchDiffExplain(f.repo, 'main', '__working__', f.store)).status, 'idle');
 });

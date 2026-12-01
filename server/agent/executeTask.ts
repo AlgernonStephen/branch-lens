@@ -2,7 +2,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { saveBranchReport } from '../store/branchReportStore.js';
 import { renderBranchReportMarkdown } from '../store/branchReportMarkdown.js';
-import { inspectRepo } from '../git/tree.js';
+import { chooseBaseBranch, git, inspectRepo } from '../git/tree.js';
 import { isCurrentProcessRuntimeLive } from '../mcp/runtime.js';
 import type { AgentEventBrief, AgentTask, BranchChangeReport, CodexSessionMode, PickedElement, TaskCompletionIntent, TaskStatus, TaskVerification } from '../types.js';
 import type { TaskRunnerOptions } from './taskRunner.js';
@@ -250,14 +250,17 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         }
 
         // 3. 确保 context.md 与批注图片就绪（仅写入 <taskDir>，不污染 worktree）
-        const treeInfo = await inspectRepo(repoPath, pubConfig.repoConfig.baseBranch);
         const typecheckCommand = await detectTypecheckCommand(repoPath);
         const taskDir = taskStore.taskDir(hash, taskId);
         const contextMdPath = path.join(taskDir, 'context.md');
         let screenshots = await existingImages(task.context.screenshots);
 
         const hasContextFile = existsSync(contextMdPath);
-        if (!hasContextFile || stage === 'direct' || (stage === 'plan' && !task.plan)) {
+        const needsContextBundle = !hasContextFile || stage === 'direct' || (stage === 'plan' && !task.plan);
+        let baseBranch: string;
+        if (needsContextBundle) {
+            const treeInfo = await inspectRepo(repoPath, pubConfig.repoConfig.baseBranch);
+            baseBranch = treeInfo.baseBranch;
             const sourceNode = treeInfo.branches.find(b => b.ref === task.sourceRef);
             const bundle = await generateContextBundle({
                 task,
@@ -285,9 +288,17 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             });
         }
 
+        else {
+            const [branches, current] = await Promise.all([
+                git(repoPath, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'),
+                git(repoPath, 'branch', '--show-current')
+            ]);
+            baseBranch = chooseBaseBranch(branches.split('\n').filter(Boolean), current, pubConfig.repoConfig.baseBranch);
+        }
+
         const session = sessionForStage(task, stage);
         const prompt = await buildTaskPrompt({
-            stage, task, contextMdPath, screenshots, typecheckCommand, baseBranch: treeInfo.baseBranch,
+            stage, task, contextMdPath, screenshots, typecheckCommand, baseBranch,
             followUpMessage: entry.followUpMessage, attachVerification: entry.attachVerification, enableMcp
         });
         const planning = stage === 'plan';

@@ -14,7 +14,7 @@ export function register(app: Hono, ctx: AppContext): void {
         const body = await readJsonObjectBody(c.req);
         const requestedRefs = parseOptionalRefs(body.refs);
         const input = parseOptionalPreviewOptions(body);
-        const r = await ctx.repo(), t = await ctx.tree(false), cfg = (await ctx.store.public()).repoConfig;
+        const r = await ctx.repo(), t = await ctx.tree(false), cfg = await ctx.store.getRepoConfig(r);
         const refs = requestedRefs ?? t.branches.filter(b => !b.isWorkingTree).map(b => b.ref);
         const result: BatchSnapshotItem[] = [];
         for (const [index, ref] of refs.entries()) {

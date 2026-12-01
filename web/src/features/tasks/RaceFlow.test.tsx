@@ -102,6 +102,7 @@ describe('M4-1 多方案赛马 UI（TaskComposer + TaskPanel + RaceComparisonStr
           hasApiKey: true,
           apiKeyMasked: 'AIza***',
           autoAnalyzeNewBranches: true,
+          autoPreloadAi: true,
         },
         chromePath: null,
         agent: {

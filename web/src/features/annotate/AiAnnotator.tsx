@@ -87,6 +87,8 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   const [drawMode, setDrawMode] = useState(false);
   const [sliderPos, setSliderPos] = useState(50);
   const [draggingSlider, setDraggingSlider] = useState(false);
+  const sliderPosRef = useRef(sliderPos);
+  sliderPosRef.current = sliderPos;
   const [rightTab, setRightTab] = useState<'regions' | 'files'>('regions');
   const [routeBarCollapsed, setRouteBarCollapsed] = useState<boolean>(readRouteBarCollapsed);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
@@ -229,18 +231,67 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
 
   useEffect(() => {
     if (!draggingSlider) return;
-    const onMove = (e: MouseEvent) => {
-      const rect = stageRef.current?.getBoundingClientRect();
+    let cachedRect = stageRef.current?.getBoundingClientRect() ?? null;
+    let rafId: number | null = null;
+    let pendingClientX: number | null = null;
+
+    const applyClientX = (clientX: number) => {
+      const rect =
+        cachedRect && cachedRect.width > 0
+          ? cachedRect
+          : stageRef.current?.getBoundingClientRect() ?? null;
       if (!rect || rect.width <= 0) return;
-      const pct = Math.max(1, Math.min(99, ((e.clientX - rect.left) / rect.width) * 100));
-      setSliderPos(pct);
+      cachedRect = rect;
+      const pct = Math.max(1, Math.min(99, ((clientX - rect.left) / rect.width) * 100));
+      sliderPosRef.current = pct;
+      stageRef.current?.style.setProperty('--bl-slider-pos', `${pct}%`);
     };
-    const onUp = () => setDraggingSlider(false);
+
+    const onMove = (e: MouseEvent | PointerEvent) => {
+      pendingClientX = e.clientX;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (pendingClientX !== null) {
+          const x = pendingClientX;
+          pendingClientX = null;
+          applyClientX(x);
+        }
+      });
+    };
+
+    const onResize = () => {
+      cachedRect = stageRef.current?.getBoundingClientRect() ?? null;
+    };
+
+    const onUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (pendingClientX !== null) {
+        const x = pendingClientX;
+        pendingClientX = null;
+        applyClientX(x);
+      }
+      setSliderPos(sliderPosRef.current);
+      setDraggingSlider(false);
+    };
+
+    window.addEventListener('pointermove', onMove);
     window.addEventListener('mousemove', onMove);
+    window.addEventListener('pointerup', onUp);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('resize', onResize);
     return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('pointermove', onMove);
       window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('pointerup', onUp);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('resize', onResize);
     };
   }, [draggingSlider]);
 

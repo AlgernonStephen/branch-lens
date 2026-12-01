@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { closeBrowser } from './ai/capture.js';
 import { createApp } from './app.js';
-import { inspectRepo } from './git/tree.js';
+import { git } from './git/tree.js';
 import { buildHealthResponse } from './http/routes/health.js';
 import { generateMcpToken, isProcessAlive, readLiveRuntimeInfo, removeRuntimeInfo, runtimeFilePath, writeRuntimeInfo } from './mcp/runtime.js';
 import { parseExtraParentOrigins, resolveDevMode } from './runner/proxy.js';
@@ -20,6 +20,7 @@ export { APP_VERSION, API_LEVEL } from './version.js';
 export { buildDoctorReport } from './core/doctor.js';
 export { parseExtraParentOrigins } from './runner/proxy.js';
 export type { BranchLensHost, DoctorResponse, HealthResponse, RepoTreeResponse } from './types.js';
+export { runtimeFilePath } from './mcp/runtime.js';
 
 export interface StartOptions {
     port?: number;
@@ -49,6 +50,13 @@ export class IncompatibleRuntimeError extends Error {
     constructor(public readonly runningHealth: HealthResponse) {
         super(`运行中的枝镜版本与当前版本不兼容（PID ${runningHealth.pid}，端口 ${runningHealth.port}）。请关闭该实例后重开，或将两端升级到兼容版本。`);
         this.name = 'IncompatibleRuntimeError';
+    }
+}
+
+export class RuntimeBusyError extends Error {
+    constructor(public readonly pid: number, public readonly port: number) {
+        super('枝镜服务当前正忙，暂未响应健康检查，请稍后重试。');
+        this.name = 'RuntimeBusyError';
     }
 }
 
@@ -174,20 +182,20 @@ async function withStartupLock<T>(action: () => Promise<T>): Promise<T> {
     }
 }
 
-export async function probeHealthyRuntime(opts: { dataHome?: string } = {}): Promise<HealthResponse | null> {
+export async function probeHealthyRuntime(opts: { dataHome?: string; timeoutMs?: number } = {}): Promise<HealthResponse | null> {
     const info = await readLiveRuntimeInfo({ cleanupStale: true, dataHome: opts.dataHome });
     if (!info) return null;
     let health: HealthResponse | undefined;
     try {
         const response = await fetch(`${serviceUrl(info.port)}/api/health`, {
-            signal: AbortSignal.timeout(1500), redirect: 'error'
+            signal: AbortSignal.timeout(opts.timeoutMs ?? 4000), redirect: 'error'
         });
         if (response.ok) health = await response.json() as HealthResponse;
     }
     catch (error) {
-        if (!(error instanceof TypeError || error instanceof SyntaxError || (error instanceof DOMException
-            && (error.name === 'TimeoutError' || error.name === 'AbortError')))) throw error;
-        // 连接失败、探活超时或无效 JSON 都按陈旧记录处理。
+        const timedOut = error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError');
+        if (timedOut && isProcessAlive(info.pid)) throw new RuntimeBusyError(info.pid, info.port);
+        if (!(timedOut || error instanceof TypeError || error instanceof SyntaxError)) throw error;
     }
     // 0.1.0 的健康接口只有 ok、version 和 activeRepoPath，升级时应先关闭该实例。
     if (health?.ok === true && health.pid === undefined && health.version === '0.1.0'
@@ -197,7 +205,7 @@ export async function probeHealthyRuntime(opts: { dataHome?: string } = {}): Pro
             startedAt: info.startedAt, dataHome: path.dirname(runtimeFilePath(opts.dataHome)), apiLevel: 0
         });
     }
-    if (health?.ok !== true || health.pid !== info.pid) {
+    if (health?.ok !== true || health.name !== 'branch-lens' || health.pid !== info.pid || !isProcessAlive(info.pid)) {
         await removeRuntimeInfo(info.pid, opts.dataHome);
         return null;
     }
@@ -226,17 +234,25 @@ function closeServer(server: ServerType): Promise<void> {
 }
 
 async function selectInitialRepo(store: ReturnType<typeof createApp>['store'], cwd: string, repo?: string) {
-    let tree: Awaited<ReturnType<typeof inspectRepo>>;
+    let root: string;
     try {
-        tree = await inspectRepo(path.resolve(cwd, repo ?? '.'));
+        root = await git(path.resolve(cwd, repo ?? '.'), 'rev-parse', '--show-toplevel');
     }
     catch (error) {
         const message = (error as Error).message;
         if (repo !== undefined) throw new Error(`无法选择仓库：${message}`, { cause: error });
-        if (Number(errorCode(error)) === 128 || errorCode(error) === 'ENOENT' || message === '仓库没有本地分支或提交') return;
+        if (Number(errorCode(error)) === 128 || errorCode(error) === 'ENOENT') return;
         throw error;
     }
-    await store.select(tree.repoPath);
+    const head = await git(root, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(error => {
+        if (error.code === 1) return '';
+        throw error;
+    });
+    if (!head) {
+        if (repo !== undefined) throw new Error('无法选择仓库：仓库没有本地分支或提交');
+        return;
+    }
+    await store.select(root);
 }
 
 function startPort(port = 4950): number {

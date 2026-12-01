@@ -135,6 +135,7 @@ describe('M2-F1 前端闭环：方案卡片 / 验收视图 / 结果操作栏', (
           hasApiKey: true,
           apiKeyMasked: 'AIza***',
           autoAnalyzeNewBranches: true,
+          autoPreloadAi: true,
         },
         chromePath: null,
         agent: {
@@ -192,6 +193,14 @@ describe('M2-F1 前端闭环：方案卡片 / 验收视图 / 结果操作栏', (
           onRejectPlan={vi.fn(async () => {})}
         />,
       );
+    });
+    // Phase 2 惰性挂载：折叠态 <details> 未展开时不挂载 SafeMarkdown（避免提前触发 120KB Markdown chunk）
+    expect(container.querySelector('[data-markdown-ready="true"]')).toBeNull();
+    const summaryEl = container.querySelector('details > summary') as HTMLElement;
+    expect(summaryEl).not.toBeNull();
+    await act(async () => {
+      summaryEl.click();
+      await Promise.resolve();
     });
     expect(container.querySelector('[data-markdown-ready="true"]')).not.toBeNull();
 

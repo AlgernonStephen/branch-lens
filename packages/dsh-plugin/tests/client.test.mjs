@@ -592,7 +592,7 @@ test('打开默认分屏收缩宿主，窄窗口临时全屏，切换和退场�
     restored();
 });
 
-test('分割条拖动实时调宽，松手保存，取消自动还原，并支持双击和键盘复位', t => {
+test('分割条拖动 rAF 合帧调宽且拖拽期不派发 resize，松手统一派发一次并保存，取消自动还原', async t => {
     const { entry, window, context } = browser(t);
     const { document, localStorage } = window;
     window.innerWidth = 1000;
@@ -609,36 +609,52 @@ test('分割条拖动实时调宽，松手保存，取消自动还原，并支�
     splitter.hasPointerCapture = id => capture === id;
     splitter.releasePointerCapture = () => { capture = undefined; };
     const hostWidth = () => document.documentElement.style.getPropertyValue('--bl-dsh-split-width');
+    const resize = t.mock.fn();
+    window.addEventListener('resize', resize);
 
     pointer(window, splitter, 'pointerdown', 382, 300);
     assert.equal(capture, 1);
     assert.equal(branch.overlay.dataset.resizing, 'true');
     assert.equal(window.getComputedStyle(frame).pointerEvents, 'none');
+    // 同一帧内高频连发多次 pointermove 应合帧到最后一帧值且零次触发 resize
+    pointer(window, document.querySelector('input'), 'pointermove', 360, 300);
     pointer(window, document.querySelector('input'), 'pointermove', 332, 300);
+    assert.equal(hostWidth(), '620px', 'pointermove 仅排入 rAF，不在此同步重排');
+    await nextLayout(window);
     assert.equal(hostWidth(), '670px', '按下位置到分界线的偏移不引起跳动');
     assert.equal(splitter.getAttribute('aria-valuenow'), '670');
     assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
+    assert.equal(resize.mock.callCount(), 0, '拖拽过程中不派发 resize');
     pointer(window, window, 'pointermove', 200, 300);
+    await nextLayout(window);
     assert.equal(hostWidth(), '680px', '左拖达到最小对话宽度后钳制');
+    assert.equal(resize.mock.callCount(), 0);
     capture = undefined;
     pointer(window, splitter, 'lostpointercapture', 200, 300);
     for (const [x, width] of [[352, '650px'], [402, '600px'], [502, '500px'], [552, '460px']]) {
         pointer(window, frame, 'pointermove', x, 300);
+        await nextLayout(window);
         assert.equal(hostWidth(), width);
     }
+    assert.equal(resize.mock.callCount(), 0, '多轮拖动期间仍零次派发 resize');
     pointer(window, window, 'pointermove', 332, 300);
     pointer(window, window, 'pointerup', 332, 300);
     assert.equal(capture, undefined);
     assert.equal(branch.overlay.hasAttribute('data-resizing'), false);
     assert.equal(window.getComputedStyle(frame).pointerEvents, 'auto');
+    assert.equal(hostWidth(), '670px');
     assert.equal(readSplitRatio(localStorage), 0.67);
+    assert.equal(resize.mock.callCount(), 1, '仅在 pointerup 结束拖拽时派发一次 resize');
 
     pointer(window, splitter, 'pointerdown', 330, 300);
     pointer(window, window, 'pointermove', 500, 300);
+    await nextLayout(window);
     assert.equal(hostWidth(), '500px');
+    assert.equal(resize.mock.callCount(), 1);
     pointer(window, window, 'pointercancel', 500, 300);
     assert.equal(hostWidth(), '670px');
     assert.equal(readSplitRatio(localStorage), 0.67);
+    assert.equal(resize.mock.callCount(), 2, '拖拽取消还原宽度时派发一次 resize');
     splitter.dispatchEvent(new window.MouseEvent('dblclick'));
     assert.equal(hostWidth(), '620px');
     assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
@@ -841,16 +857,25 @@ test('右键菜单选样式后同步 iframe、重算避让，支持复位及多�
     assert.equal(menu.style.top, '342px', '菜单底部空间不足时向上翻转');
 });
 
-for (const [name, response, expected] of [
-    ['有真实分支', { branches: [{ name: 'main' }, { name: 'dev' }] }, '2'],
-    ['空仓库', { branches: [] }, '0'],
+for (const [name, reply, expected] of [
+    ['有真实分支', { ok: true, status: 200, body: { branches: [{ name: 'main' }, { name: 'dev' }] } }, '2'],
+    ['空仓库', { ok: true, status: 200, body: { branches: [] } }, '0'],
+    ['守护进程未运行返回 204', { ok: true, status: 204, forbidJson: true }, ''],
+    ['非 200 状态静默忽略', { ok: true, status: 202, forbidJson: true }, ''],
     ['请求失败', null, '']
 ]) {
-    test(`内凹白键按需读取真实分支数（${name}）`, async t => {
+    test(`内凹白键携带被动请求头按需读取真实分支数（${name}）`, async t => {
         const { entry, window, context } = browser(t, 'recessed-segmented');
         const request = t.mock.fn(async () => {
-            if (!response) throw new Error('网络错误');
-            return { ok: true, json: async () => response };
+            if (!reply) throw new Error('网络错误');
+            return {
+                ok: reply.ok,
+                status: reply.status,
+                json: async () => {
+                    if (reply.forbidJson) throw new Error('不应解析 204/非 200 响应体');
+                    return reply.body;
+                }
+            };
         });
         window.fetch = request;
         entry.factory().apply(context);
@@ -860,6 +885,7 @@ for (const [name, response, expected] of [
         assert.equal(request.mock.callCount(), 1);
         const [url, options] = request.mock.calls[0].arguments;
         assert.equal(url, 'branch-lens/api/repo/tree');
+        assert.equal(options.headers['x-branch-lens-passive'], '1');
         assert.equal(options.signal.aborted, false);
         await nextTurn();
         assert.equal(badge.textContent, expected);
@@ -1143,4 +1169,62 @@ testSwitchStyles('DSH 深浅色主题（body[data-ds-dark-theme]）在初始化�
         data: { source: 'branch-lens-dsh', type: 'bl:host-theme', mode: 'dark' },
         origin: window.location.origin
     });
+});
+
+test('高频流式 DOM 变更不触发全树同步扫描，且挂在 #root 内的 Synapse 节点不漏检', async t => {
+    const { entry, window, context } = browser(t);
+    const { document } = window;
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.append(root);
+    entry.factory().apply(context);
+    const branch = branchView(document);
+    branch.pill.getBoundingClientRect = () => rect(parseFloat(branch.pill.style.left) || 190, parseFloat(branch.pill.style.top) || 24, 120, 32);
+
+    const querySpy = t.mock.method(document, 'querySelector');
+    // 模拟 DSH 对话流式输出：连续插入 40 个节点并高频改 class/style
+    for (let i = 0; i < 40; i++) {
+        const token = document.createElement('span');
+        token.className = `tok-${i}`;
+        token.style.opacity = '1';
+        token.textContent = `字${i}`;
+        root.append(token);
+        token.setAttribute('class', `tok-${i} done`);
+    }
+    await Promise.resolve();
+    assert.equal(querySpy.mock.callCount(), 0, '流式子节点与属性变更不触发同步全树 querySelector');
+
+    // 在 #root 内动态挂载 Synapse 节点，确认 150ms 合帧扫描不会漏检
+    const nestedHost = document.createElement('div');
+    nestedHost.className = 'dsh-synapse-host';
+    nestedHost.innerHTML = `
+        <div class="dsh-synapse-switch"></div>
+        <section class="dsh-synapse-overlay" hidden></section>
+    `;
+    const nestedSwitch = nestedHost.querySelector('.dsh-synapse-switch');
+    const nestedOverlay = nestedHost.querySelector('.dsh-synapse-overlay');
+    nestedSwitch.getBoundingClientRect = () => rect(260, 24, 100, 36);
+    root.append(nestedHost);
+
+    await new Promise(resolve => window.setTimeout(resolve, 180));
+    await nextLayout(window);
+    assert.equal(branch.pill.style.left, '372px', '#root 内 Synapse 胶囊触发正常避让');
+    assert.ok(querySpy.mock.callCount() <= 4, '40 次流式变更合并为极少次探测');
+
+    // 绑定后再次流式输出不应再触发任何 querySelector
+    querySpy.mock.resetCalls();
+    for (let i = 0; i < 20; i++) {
+        const token = document.createElement('span');
+        token.textContent = `后${i}`;
+        root.append(token);
+    }
+    await new Promise(resolve => window.setTimeout(resolve, 180));
+    assert.equal(querySpy.mock.callCount(), 0, 'Synapse 节点已绑定时流式输出零次扫树');
+
+    // 触发 #root 内 Synapse 浮层展开，枝镜在微任务内立即退场
+    branch.workbench.click();
+    assert.equal(branch.overlay.hidden, false);
+    nestedOverlay.removeAttribute('hidden');
+    await Promise.resolve();
+    assert.equal(branch.overlay.hidden, true, '#root 内 Synapse 浮层展开时枝镜即时退场');
 });

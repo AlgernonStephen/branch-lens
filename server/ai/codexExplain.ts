@@ -18,6 +18,8 @@ interface CodexExplainOptions {
     effort: CodexReasoningEffort;
     binary?: string;
     timeoutMs?: number;
+    signal?: AbortSignal;
+    onStatus?: (msg: string) => void;
 }
 
 export async function codexExplainOptions(ai: AiConfigInput, store: ConfigStore): Promise<CodexExplainOptions> {
@@ -44,6 +46,7 @@ function readOnlyRequest(repo: string, title: string, schema: z.ZodObject, optio
         signal?.addEventListener('abort', cancel, { once: true });
         try {
             const result = await run;
+            signal?.throwIfAborted();
             if (result.status !== 'succeeded') throw new Error('本地 Codex 解读失败');
             return result.rawStructured;
         } finally {
@@ -52,7 +55,7 @@ function readOnlyRequest(repo: string, title: string, schema: z.ZodObject, optio
     };
 }
 
-export function explainCodeDiffWithCodex(
+export async function explainCodeDiffWithCodex(
     repo: string, targetRef: string, input: Parameters<typeof explainCodeDiff>[1], options: CodexExplainOptions
 ) {
     const schema = diffNarrativeSchema.extend({
@@ -61,7 +64,12 @@ export function explainCodeDiffWithCodex(
             highlights: z.array(diffPlainHighlightSchema.required()).max(5)
         })
     });
-    return explainCodeDiff({ provider: 'codex-agent' }, input, readOnlyRequest(repo, targetRef, schema, options));
+    options.signal?.throwIfAborted();
+    options.onStatus?.('正在通过本机 Codex 解读代码…');
+    const result = await explainCodeDiff({ provider: 'codex-agent' }, input,
+        readOnlyRequest(repo, targetRef, schema, options, options.signal));
+    options.onStatus?.('本机 Codex 讲解已生成，正在整理结果…');
+    return result;
 }
 
 export function analyzeBranchDiffWithCodex(

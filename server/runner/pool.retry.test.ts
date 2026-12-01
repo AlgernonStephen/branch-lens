@@ -8,6 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { InstancePool } from './pool.js';
 import { respondsToHttp } from './previewProcess.js';
+import { withRepoLock } from '../core/repoLock.js';
+import { setTimeout as delay } from 'node:timers/promises';
 
 test('HTTP 探活在静默超时或仅收到 close 时返回 false', async t => {
     let expire!: () => void;
@@ -59,6 +61,43 @@ console.warn('WebSocket HMR: Port ' + (port === 24678 ? 24679 : 24678) + ' is al
 http.createServer((_req, res) => res.end(String(port))).listen(port, '127.0.0.1');
 `;
 const options = { waitReady: true, config: { devCommand: 'node serve.mjs' } };
+
+test('工作区预览绕过仓库锁，在启动期间用不同 HEAD SHA 仍复用同一实例', async () => {
+    let reached!: () => void;
+    const allocated = new Promise<void>(resolve => { reached = resolve; });
+    let finish!: () => void;
+    const finishAllocation = new Promise<void>(resolve => { finish = resolve; });
+    let allocations = 0;
+    await withPool(serve, async (pool, repo) => {
+        let release!: () => void;
+        let acquired!: () => void;
+        const entered = new Promise<void>(resolve => { acquired = resolve; });
+        const lock = withRepoLock(repo, () => new Promise<void>(resolve => { release = resolve; acquired(); }));
+        await entered;
+        const start = (sha: string) => pool.start(repo, '__working__', { ...options, waitReady: false, sha });
+        const controller = new AbortController();
+        try {
+            const first = await start('a'.repeat(40));
+            await Promise.race([allocated, delay(2000, undefined, { signal: controller.signal })
+                .then(() => assert.fail('工作区启动被仓库锁阻塞'))]);
+            assert.match(first.sha, /^working-[a-f0-9]{16}$/);
+            const reused = await Promise.race([start('b'.repeat(40)), delay(2000, undefined, { signal: controller.signal })
+                .then(() => assert.fail('复用工作区时等待了旧实例退出'))]);
+            assert.equal(reused.id, first.id);
+            assert.equal(allocations, 1);
+        } finally {
+            controller.abort();
+            finish();
+            release();
+            await lock;
+        }
+    }, async () => {
+        allocations++;
+        reached();
+        await finishAllocation;
+        throw new Error('测试结束，取消端口分配');
+    });
+});
 
 test('并发的工作区和分支各有可用预览，重复启动复用实例，停止其一后另一实例仍可访问', async () => {
     await withPool(serve, async (pool, repo) => {

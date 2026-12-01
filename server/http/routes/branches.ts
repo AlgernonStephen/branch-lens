@@ -23,20 +23,21 @@ function parsePositiveNumberQuery(raw: string | undefined, defaultValue: number,
 export function register(app: Hono, ctx: AppContext): void {
     app.get('/api/branches/stale', async (c) => {
         const r = await ctx.repo();
-        const cfg = (await ctx.store.public()).repoConfig;
+        const cfg = await ctx.store.getRepoConfig(r);
         const days = parsePositiveNumberQuery(c.req.query('days'), 30, 'days', false);
         const behind = parsePositiveNumberQuery(c.req.query('behind'), 50, 'behind', true);
         return c.json(await listStaleBranches(r, {
             days,
             behind,
-            baseBranchOverride: cfg.baseBranch
+            baseBranchOverride: cfg.baseBranch,
+            cachedTree: ctx.getCachedTree(r)
         }));
     });
 
     app.get('/api/branches/:ref/delete-plan', async (c) => {
         const ref = c.req.param('ref');
         const r = await ctx.repo();
-        const cfg = (await ctx.store.public()).repoConfig;
+        const cfg = await ctx.store.getRepoConfig(r);
         return c.json(await planBranchDelete(r, ref, {
             pool: ctx.pool,
             baseBranchOverride: cfg.baseBranch
@@ -49,7 +50,7 @@ export function register(app: Hono, ctx: AppContext): void {
         const deleteRemote = parseOptionalBoolean(body.deleteRemote, 'deleteRemote');
         const force = parseOptionalBoolean(body.force, 'force');
         const r = await ctx.repo();
-        const cfg = (await ctx.store.public()).repoConfig;
+        const cfg = await ctx.store.getRepoConfig(r);
         return c.json(await deleteBranch(
             r,
             {

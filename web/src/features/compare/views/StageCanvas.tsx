@@ -24,11 +24,18 @@ interface StageCanvasProps {
   targetLabel: string;
   baseUrl: string | null;
   targetUrl: string | null;
+  /** 稳定的 iframe 实际加载 src（SPA 无刷新导航时保持不变，避免重设 src 触发整页白屏重载） */
+  baseFrameSrc?: string | null;
+  targetFrameSrc?: string | null;
+  onFrameLoadA?: () => void;
+  onFrameLoadB?: () => void;
   baseInst: PreviewInstance | undefined;
   targetInst: PreviewInstance | undefined;
   sliderContainerRef: RefObject<HTMLDivElement | null>;
+  sliderPercentRef?: RefObject<HTMLSpanElement | null>;
   iframeARef: RefObject<HTMLIFrameElement | null>;
   iframeBRef: RefObject<HTMLIFrameElement | null>;
+  stageActive?: boolean;
   onDragStart: () => void;
   onBaseChange: (ref: string) => void;
   onTargetChange: (ref: string) => void;
@@ -56,11 +63,17 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   targetLabel,
   baseUrl,
   targetUrl,
+  baseFrameSrc,
+  targetFrameSrc,
+  onFrameLoadA,
+  onFrameLoadB,
   baseInst,
   targetInst,
   sliderContainerRef,
+  sliderPercentRef,
   iframeARef,
   iframeBRef,
+  stageActive = true,
   onDragStart,
   onBaseChange,
   onTargetChange,
@@ -68,6 +81,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   onBackToTree,
   onOpenLogs,
 }) => {
+  const resolvedBaseFrameSrc = baseFrameSrc !== undefined ? baseFrameSrc : baseUrl;
+  const resolvedTargetFrameSrc = targetFrameSrc !== undefined ? targetFrameSrc : targetUrl;
   const layout = computeStageLayout({
     viewMode,
     holdingOriginal,
@@ -77,6 +92,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     viewport,
     baseUrl,
     targetUrl,
+    stageActive,
   });
 
   return (
@@ -95,6 +111,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               baseLabel={baseLabel}
               targetLabel={targetLabel}
               sliderPos={sliderPos}
+              percentRef={sliderPercentRef}
             />
           ) : viewMode === 'blend' ? (
             <BlendView.Legend baseLabel={baseLabel} targetLabel={targetLabel} />
@@ -115,11 +132,12 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           <div key="slot-a" className={layout.slotAClass} aria-hidden={layout.hiddenA ? 'true' : undefined}>
             {layout.isSplitMode ? <SplitView.Header slot="A" label={baseLabel} url={baseUrl} /> : null}
             <div key="host-a" className={layout.hostAClass} style={layout.hostAStyle}>
-              {baseUrl ? (
+              {resolvedBaseFrameSrc ? (
                 <iframe
                   key="iframe-a"
                   ref={iframeARef}
-                  src={baseUrl}
+                  src={resolvedBaseFrameSrc}
+                  onLoad={onFrameLoadA}
                   title={
                     layout.showHoldingOriginal
                       ? '原版快览'
@@ -174,11 +192,12 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               <SingleView.Header label={targetLabel} url={targetUrl} />
             ) : null}
             <div key="host-b" className={layout.hostBClass} style={layout.hostBStyle}>
-              {targetUrl ? (
+              {resolvedTargetFrameSrc ? (
                 <iframe
                   key="iframe-b"
                   ref={iframeBRef}
-                  src={targetUrl}
+                  src={resolvedTargetFrameSrc}
+                  onLoad={onFrameLoadB}
                   title={
                     layout.isSingleMode
                       ? `独览-${targetRef}`

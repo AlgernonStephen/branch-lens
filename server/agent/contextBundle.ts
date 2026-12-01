@@ -1,3 +1,4 @@
+import { asBuffer, getCpuPool } from '../workers/cpuPool.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
@@ -75,14 +76,21 @@ export function computeCropRect(
     return { x: left, y: top, width, height };
 }
 
-function cropRegionPng(srcPng: PNG, region: AnnotatedRegion): Buffer | null {
-    const rect = computeCropRect(region.box, srcPng.width, srcPng.height);
-    if (!rect) {
-        return null;
+export function cropRegionsPngSync(imgBuf: Buffer, regions: Array<{ id: number; box: CropRect }>) {
+    const source = PNG.sync.read(imgBuf);
+    const cropped: Array<{ id: number; png: Buffer }> = [];
+    const outOfBoundsIds: number[] = [];
+    for (const { id, box } of regions) {
+        const rect = computeCropRect(box, source.width, source.height);
+        if (!rect) {
+            outOfBoundsIds.push(id);
+            continue;
+        }
+        const target = new PNG({ width: rect.width, height: rect.height });
+        PNG.bitblt(source, target, rect.x, rect.y, rect.width, rect.height, 0, 0);
+        cropped.push({ id, png: PNG.sync.write(target) });
     }
-    const dst = new PNG({ width: rect.width, height: rect.height });
-    PNG.bitblt(srcPng, dst, rect.x, rect.y, rect.width, rect.height, 0, 0);
-    return PNG.sync.write(dst);
+    return { cropped, outOfBoundsIds };
 }
 
 function formatPickedElements(items: PickedElement[]) {
@@ -154,15 +162,15 @@ export async function generateContextBundle(input: ContextBundleInput): Promise<
         screenshots.push(beforePath);
 
         if (regions.length > 0) {
-            const parsedPng = PNG.sync.read(imgBuf);
-            for (const region of regions) {
-                const croppedBuf = cropRegionPng(parsedPng, region);
-                if (!croppedBuf) {
-                    outOfBoundsIds.add(region.id);
-                    continue;
-                }
-                const regionFile = path.join(taskDir, `region-${region.id}.png`);
-                await fs.writeFile(regionFile, croppedBuf);
+            const boxes = regions.map(({ id, box }) => ({ id, box }));
+            const { cropped, outOfBoundsIds: skipped } = await getCpuPool().run(
+                { kind: 'cropRegions', image: imgBuf, regions: boxes },
+                () => cropRegionsPngSync(imgBuf, boxes)
+            );
+            for (const id of skipped) outOfBoundsIds.add(id);
+            for (const { id, png } of cropped) {
+                const regionFile = path.join(taskDir, `region-${id}.png`);
+                await fs.writeFile(regionFile, asBuffer(png));
                 screenshots.push(regionFile);
             }
         }

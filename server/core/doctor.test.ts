@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -7,6 +8,8 @@ import { createAppContext } from '../context.js';
 import { testEnv } from '../test/reportFixture.js';
 import { APP_VERSION } from '../version.js';
 import { buildDoctorReport, type DoctorProbes } from './doctor.js';
+import { Hono } from 'hono';
+import { register as registerDoctor } from '../http/routes/doctor.js';
 
 async function fixture(t: TestContext, installed = true) {
     const home = await mkdtemp(path.join(os.tmpdir(), 'branch-lens-doctor-'));
@@ -148,4 +151,79 @@ test('隔离可选能力缺失并提示 Node、包管理器和仓库的修复方
     assert.equal(configured.checks.find(check => check.id === 'git')?.status, 'missing');
     assert.equal(configured.checks.find(check => check.id === 'ai')?.status, 'ok');
     assert.doesNotMatch(JSON.stringify(configured), /doctor-test-key/);
+});
+
+test('包管理器仅探查锁文件，且在 Chrome、Codex 和提交探针完成前启动', async t => {
+    const ctx = await fixture(t);
+    const file = path.join(ctx.cwd, 'pnpm-lock.yaml');
+    await writeFile(file, 'lockfileVersion: 9.0');
+    const access = t.mock.method(fs, 'access');
+    const read = t.mock.method(fs, 'readFile');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let managerStarted!: () => void;
+    const manager = new Promise<void>(resolve => { managerStarted = resolve; });
+    const started: string[] = [];
+    t.mock.method(ctx.codexAdapter, 'detect', async () => {
+        started.push('codex'); await gate; return { installed: false };
+    });
+    const report = buildDoctorReport(ctx, {
+        gitRoot: async cwd => cwd,
+        gitHasCommits: async () => { started.push('commits'); await gate; return true; },
+        chrome: async () => { started.push('chrome'); await gate; return null; },
+        commandVersion: async command => {
+            started.push(command);
+            if (command === 'pnpm') managerStarted();
+            return '1.0';
+        }
+    });
+    try {
+        await Promise.race([manager, report.then(() => assert.fail('包管理器探针未执行'))]);
+        assert.deepEqual(started, ['git', 'chrome', 'codex', 'commits', 'pnpm']);
+        assert.ok(access.mock.calls.some(call => call.arguments[0] === file));
+        assert.ok(!read.mock.calls.some(call => call.arguments[0] === file));
+    } finally { release(); }
+    assert.equal((await report).cwdHasGitCommits, true);
+});
+
+test('环境自检缓存 60 秒，刷新、自定义探针、配置和 Chrome 权限能即时触发重探', async t => {
+    const ctx = await fixture(t);
+    const detect = t.mock.method(ctx.codexAdapter, 'detect');
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const chrome = path.join(ctx.cwd, 'chrome');
+    testEnv(t, 'BRANCH_LENS_CHROME_PATH', chrome);
+    const app = new Hono();
+    registerDoctor(app, ctx);
+    const get = async (query = '') => {
+        const res = await app.request('/api/doctor' + query);
+        assert.equal(res.status, 200);
+        return await res.json() as Awaited<ReturnType<typeof buildDoctorReport>>;
+    };
+    const initial = await get();
+    assert.equal(detect.mock.callCount(), 1);
+    now += 59_999;
+    assert.deepEqual(await get(), initial);
+    assert.equal(detect.mock.callCount(), 1);
+    now++;
+    await get();
+    assert.equal(detect.mock.callCount(), 2);
+    await get('?refresh=1');
+    assert.equal(detect.mock.callCount(), 3);
+    const custom = await buildDoctorReport(ctx, { chrome: async () => '/test/chromium', commandVersion: async () => null });
+    assert.match(custom.checks.find(check => check.id === 'chrome')!.detail, /\/test\/chromium/);
+    assert.equal(detect.mock.callCount(), 4);
+    await ctx.store.update({ ai: { provider: 'openai', apiKey: 'doctor-test' } });
+    assert.equal((await get()).checks.find(check => check.id === 'ai')?.status, 'ok');
+    assert.equal(detect.mock.callCount(), 5);
+    process.env.BRANCH_LENS_CHROME_PATH = chrome + '-changed';
+    assert.match((await get()).checks.find(check => check.id === 'chrome')!.detail, /chrome-changed/);
+    assert.equal(detect.mock.callCount(), 6);
+    if (process.platform !== 'win32') {
+        process.env.BRANCH_LENS_CHROME_PATH = chrome;
+        await writeFile(chrome, '', { mode: 0o600 });
+        assert.equal((await get()).checks.find(check => check.id === 'chrome')?.status, 'warn');
+        await chmod(chrome, 0o700);
+        assert.equal((await get()).checks.find(check => check.id === 'chrome')?.status, 'ok');
+    }
 });

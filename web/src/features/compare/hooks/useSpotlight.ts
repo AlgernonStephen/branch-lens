@@ -21,43 +21,67 @@ export function useSpotlight({
   activeDiffIdx,
   onActiveDiffIdxChange,
   interactive = false,
-  hoverId = null,
+  hoverId,
 }: UseSpotlightOptions) {
   const wasInteractiveRef = useRef(false);
+  const hoverIdRef = useRef<number | null>(hoverId ?? null);
+  if (hoverId !== undefined) {
+    hoverIdRef.current = hoverId;
+  }
 
-  // Push highlight boxes to both live iframes whenever liveDiffs / activeDiffIdx / toggle / interactive / hoverId updates
+  const pushHighlightPayload = useCallback(
+    (nextHoverId: number | null, includeInteractive: boolean) => {
+      const interactiveFields = includeInteractive
+        ? { interactive, hoverId: interactive ? nextHoverId : null }
+        : {};
+
+      if (paused || !spotlightEnabled || liveDiffs.length === 0) {
+        postToFrame('a', { type: 'bl:highlight', highlights: [], activeId: null, ...interactiveFields });
+        postToFrame('b', { type: 'bl:highlight', highlights: [], activeId: null, ...interactiveFields });
+        return;
+      }
+      const active = liveDiffs[activeDiffIdx] ?? liveDiffs[0];
+      const highlightsA = liveDiffs
+        .filter((d) => typeof d.idxA === 'number')
+        .map((d) => ({ id: d.id, idx: d.idxA }));
+      const highlightsB = liveDiffs
+        .filter((d) => typeof d.idxB === 'number')
+        .map((d) => ({ id: d.id, idx: d.idxB }));
+      postToFrame('a', {
+        type: 'bl:highlight',
+        highlights: highlightsA,
+        activeId: active?.id ?? null,
+        ...interactiveFields,
+      });
+      postToFrame('b', {
+        type: 'bl:highlight',
+        highlights: highlightsB,
+        activeId: active?.id ?? null,
+        ...interactiveFields,
+      });
+    },
+    [liveDiffs, activeDiffIdx, spotlightEnabled, postToFrame, paused, interactive],
+  );
+
+  // Push highlight boxes to both live iframes whenever liveDiffs / activeDiffIdx / toggle / interactive updates
   useEffect(() => {
     const includeInteractive = interactive || wasInteractiveRef.current;
-    const interactiveFields = includeInteractive
-      ? { interactive, hoverId: interactive ? hoverId : null }
-      : {};
     wasInteractiveRef.current = interactive;
-
-    if (paused || !spotlightEnabled || liveDiffs.length === 0) {
-      postToFrame('a', { type: 'bl:highlight', highlights: [], activeId: null, ...interactiveFields });
-      postToFrame('b', { type: 'bl:highlight', highlights: [], activeId: null, ...interactiveFields });
-      return;
+    if (!interactive) {
+      hoverIdRef.current = null;
     }
-    const active = liveDiffs[activeDiffIdx] ?? liveDiffs[0];
-    const highlightsA = liveDiffs
-      .filter((d) => typeof d.idxA === 'number')
-      .map((d) => ({ id: d.id, idx: d.idxA }));
-    const highlightsB = liveDiffs
-      .filter((d) => typeof d.idxB === 'number')
-      .map((d) => ({ id: d.id, idx: d.idxB }));
-    postToFrame('a', {
-      type: 'bl:highlight',
-      highlights: highlightsA,
-      activeId: active?.id ?? null,
-      ...interactiveFields,
-    });
-    postToFrame('b', {
-      type: 'bl:highlight',
-      highlights: highlightsB,
-      activeId: active?.id ?? null,
-      ...interactiveFields,
-    });
-  }, [liveDiffs, activeDiffIdx, spotlightEnabled, postToFrame, paused, interactive, hoverId]);
+    pushHighlightPayload(hoverIdRef.current, includeInteractive);
+  }, [pushHighlightPayload, interactive, hoverId]);
+
+  // 局部化悬停高亮：直接向双侧 iframe 推送最新 hoverId，不触发外层 CompareStage React 重渲染
+  const setHoverId = useCallback(
+    (nextHoverId: number | null) => {
+      hoverIdRef.current = nextHoverId;
+      if (!interactive || paused || !spotlightEnabled || liveDiffs.length === 0) return;
+      pushHighlightPayload(nextHoverId, true);
+    },
+    [interactive, paused, spotlightEnabled, liveDiffs.length, pushHighlightPayload],
+  );
 
   const focusDiffSpot = useCallback(
     (nextIndex: number) => {
@@ -71,7 +95,7 @@ export function useSpotlight({
       const highlightsB = liveDiffs
         .filter((d) => typeof d.idxB === 'number')
         .map((d) => ({ id: d.id, idx: d.idxB }));
-      const interactiveFields = interactive ? { interactive: true, hoverId } : {};
+      const interactiveFields = interactive ? { interactive: true, hoverId: hoverIdRef.current } : {};
       if (typeof spot.idxA === 'number') {
         postToFrame('a', {
           type: 'bl:focus',
@@ -95,8 +119,8 @@ export function useSpotlight({
         postToFrame('b', { type: 'bl:scroll', x: 0, y: Math.max(0, spot.y - 160) });
       }
     },
-    [liveDiffs, postToFrame, paused, interactive, hoverId, onActiveDiffIdxChange],
+    [liveDiffs, postToFrame, paused, interactive, onActiveDiffIdxChange],
   );
 
-  return { focusDiffSpot };
+  return { focusDiffSpot, setHoverId };
 }

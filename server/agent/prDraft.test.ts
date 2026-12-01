@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { PNG } from 'pngjs';
+import { explainBranchDiff } from '../ai/diffExplain.js';
+import { deferred } from '../test/deferred.js';
 import { git, localBranchExists, repoHash } from '../git/tree.js';
 import { saveBranchReport } from '../store/branchReportStore.js';
 import { ConfigStore, writePrivateJson } from '../store/configStore.js';
@@ -226,4 +228,54 @@ test('请求校验返回 400，找不到任务或显式指定的批注缓存返�
     for (const source of [pair, { taskId: f.task.id }]) {
         await assert.rejects(f.draft({ ...source, annotationCacheKey: cacheKey }), { name: 'HttpError', status: 404 });
     }
+});
+
+test('默认快速草稿在慢速 AI 返回前生成文件和视觉验收清单，缓存完成后直接复用', { timeout: 8000 }, async t => {
+    const f = await fixture(t);
+    await f.store.update({ ai: { provider: 'openai', apiKey: 'fixture-key', explainSourceMode: 'builtin' } });
+    await writePrivateJson(path.join(f.cacheDir, 'result.json'), f.annotation);
+    const modelStarted = deferred(), modelResponse = deferred<Response>();
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+        modelStarted.resolve();
+        return modelResponse.promise;
+    });
+    const request = { baseRef, targetRef, annotationCacheKey: cacheKey };
+
+    const pending = await f.draft(request);
+    assert.deepEqual([pending.aiExplainStatus, pending.aiPending, pending.diffExplain], ['pending', true, undefined]);
+    assert.equal(fetch.mock.callCount(), 0);
+    assert.deepEqual(pending.changedFiles.map(file => file.path), ['server/banner.ts']);
+    assert.match(pending.markdown, /共改动 1 个文件，新增 1 行，删除 1 行/);
+    assert.match(pending.markdown, /卡片外观已更新/);
+    assert.match(pending.markdown, /## 自检清单/);
+
+    const flight = explainBranchDiff(f.repo, baseRef, targetRef, f.store);
+    await modelStarted.promise;
+    const inFlight = await f.draft({ ...request, fastMode: true });
+    assert.deepEqual([inFlight.aiExplainStatus, inFlight.aiPending], ['in-flight', true]);
+    assert.equal(inFlight.markdown, pending.markdown);
+    modelResponse.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({
+        overview: '卡片展示使用新标题。', contractChanges: ['更新标题字段'], risks: [], files: []
+    }) } }] }));
+    const explanation = await flight;
+    const ready = await f.draft(request);
+    assert.deepEqual([ready.aiExplainStatus, ready.aiPending, ready.diffExplain], ['ready', false, { ...explanation, cached: true }]);
+    assert.match(ready.markdown, /卡片展示使用新标题/);
+    assert.match(ready.markdown, /更新标题字段/);
+    assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('快速草稿使用本地统计并校验 fastMode，显式关闭仍调用同步讲解', async t => {
+    const f = await fixture(t);
+    await f.store.update({ ai: { provider: 'none', explainSourceMode: 'builtin' } });
+    const request = { baseRef, targetRef };
+    const draft = await f.draft(request);
+    assert.deepEqual([draft.aiExplainStatus, draft.aiPending], ['static', false]);
+    assert.match(draft.markdown, /共改动 1 个文件/);
+    await assert.rejects(f.draft({ ...request, fastMode: 'true' as unknown as boolean }), /fastMode.*布尔值/);
+    const explain = t.mock.fn(async () => explainBranchDiff(f.repo, baseRef, targetRef, f.store));
+    await f.draft({ ...request, fastMode: false }, explain);
+    assert.equal(explain.mock.callCount(), 1);
+    await f.draft({ ...request, fastMode: true }, explain);
+    assert.equal(explain.mock.callCount(), 1);
 });

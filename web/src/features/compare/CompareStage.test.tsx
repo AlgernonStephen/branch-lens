@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import fs from 'node:fs';
 import path from 'node:path';
-import React, { act } from 'react';
+import React, { Profiler, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
@@ -981,5 +981,488 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     });
     expect(container.textContent).not.toContain('正在闪看原版');
     expect(iframeB.getAttribute('aria-hidden')).toBeNull();
+  });
+
+  it('Phase 2 安全保活 5 大护栏: 非激活态强制双侧惰性、不劫持 Space、暂停 ResizeObserver 防 0×0 误扫、自动退出点选，恢复后防抖 rescanAll', async () => {
+    vi.useFakeTimers();
+    const originalResizeObserver = globalThis.ResizeObserver;
+    let resizeCb: ResizeObserverCallback | null = null;
+    let disconnectCount = 0;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCb = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        disconnectCount += 1;
+      }
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const instances: Record<string, PreviewInstance> = {
+        main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+        'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+      };
+
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} active={true} instances={instances} />);
+      });
+
+      const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+      const winA = iframeA.contentWindow!;
+      const winB = iframeB.contentWindow!;
+      const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+      const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+      const blurSpyA = vi.spyOn(iframeA, 'blur');
+      const originA = 'http://127.0.0.1:4411';
+      const originB = 'http://127.0.0.1:4412';
+
+      // 先开启点选模式并聚焦 iframeA
+      const pickBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('点选元素'),
+      ) as HTMLButtonElement;
+      await act(async () => {
+        pickBtn.click();
+      });
+      expect(container.textContent).toContain('点选模式已开启');
+      iframeA.focus();
+
+      postA.mockClear();
+      postB.mockClear();
+      const disconnectsBefore = disconnectCount;
+
+      // 切换至非激活态（模拟切至 Annotate / Tree 等其他 ModeTab，CompareStage 后台保活）
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} active={false} instances={instances} />);
+      });
+
+      // 护栏 1：双 iframe 保持同一 DOM 引用、全部设为惰性且已 blur
+      const keptIframes = Array.from(container.querySelectorAll('iframe'));
+      expect(keptIframes[0]).toBe(iframeA);
+      expect(keptIframes[1]).toBe(iframeB);
+      expect(blurSpyA).toHaveBeenCalled();
+      expect(iframeA.getAttribute('aria-hidden')).toBe('true');
+      expect(iframeB.getAttribute('aria-hidden')).toBe('true');
+      expect(iframeA.tabIndex).toBe(-1);
+      expect(iframeB.tabIndex).toBe(-1);
+      expect(iframeA.style.pointerEvents).toBe('none');
+      expect(iframeB.style.pointerEvents).toBe('none');
+
+      // 护栏 4：非激活时自动调用 stopPicking() 并向双侧发送 bl:pick:stop（不再劫持 Escape）
+      expect(container.textContent).not.toContain('点选模式已开启');
+      expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originA);
+      expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:pick:stop' }, originB);
+      const escEv = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      await act(async () => {
+        window.dispatchEvent(escEv);
+      });
+      expect(escEv.defaultPrevented).toBe(false);
+
+      // 护栏 2：非激活时绝不劫持全局 Space 快捷键（防止破坏 Annotate 按住 Space 闪看原图）
+      const spaceEv = new KeyboardEvent('keydown', {
+        code: 'Space',
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        window.dispatchEvent(spaceEv);
+      });
+      expect(spaceEv.defaultPrevented).toBe(false);
+      expect(container.textContent).not.toContain('正在闪看原版');
+
+      // 护栏 3：ResizeObserver 已 disconnect，即使触发 0×0 假尺寸也不发送 bl:scan-dom
+      expect(disconnectCount).toBeGreaterThan(disconnectsBefore);
+      postA.mockClear();
+      postB.mockClear();
+      await act(async () => {
+        resizeCb?.(
+          [
+            {
+              target: container,
+              contentRect: { width: 0, height: 0 } as DOMRectReadOnly,
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+        vi.advanceTimersByTime(200);
+      });
+      expect(postA).not.toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originA);
+      expect(postB).not.toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originB);
+
+      // 护栏 5：回到激活态后解除惰性并在防抖后触发一次 rescanAll（bl:scan-dom）
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} active={true} instances={instances} />);
+      });
+      expect(iframeA.getAttribute('aria-hidden')).toBeNull();
+      expect(iframeB.getAttribute('aria-hidden')).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(postA).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originA);
+      expect(postB).toHaveBeenCalledWith({ __bl_cmd: true, type: 'bl:scan-dom' }, originB);
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver;
+      vi.useRealTimers();
+    }
+  });
+
+  it('Phase 2 卷帘滑杆 rAF + CSS 变量直写 & 红框悬停局部化: 拖拽滑杆与悬停红框均不触发 CompareStage 整树重渲染', async () => {
+    const instances: Record<string, PreviewInstance> = {
+      main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+    const renderPhases: string[] = [];
+
+    await act(async () => {
+      root.render(
+        <Profiler
+          id="compare-stage"
+          onRender={(_id, phase) => {
+            renderPhases.push(phase);
+          }}
+        >
+          <CompareStage {...baseProps} instances={instances} />
+        </Profiler>,
+      );
+    });
+
+    const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+    const winA = iframeA.contentWindow!;
+    const winB = iframeB.contentWindow!;
+    const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+    const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+    const originA = 'http://127.0.0.1:4411';
+    const originB = 'http://127.0.0.1:4412';
+
+    // 1. 推送双端差异并开启 AI 讲解模式
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winA,
+          origin: originA,
+          data: {
+            __bl: true,
+            slot: 'a',
+            type: 'bl:dom-snapshot',
+            route: '/',
+            isLoginLike: false,
+            scrollHeight: 800,
+            items: [
+              { idx: 0, tag: 'H1', text: '旧标题', x: 10, y: 10, w: 100, h: 30, bg: '', color: '' },
+              { idx: 1, tag: 'P', text: '旧段落', x: 10, y: 60, w: 100, h: 20, bg: '', color: '' },
+            ],
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: winB,
+          origin: originB,
+          data: {
+            __bl: true,
+            slot: 'b',
+            type: 'bl:dom-snapshot',
+            route: '/',
+            isLoginLike: false,
+            scrollHeight: 800,
+            items: [
+              { idx: 0, tag: 'H1', text: '新标题', x: 10, y: 10, w: 100, h: 30, bg: '', color: '' },
+              { idx: 1, tag: 'P', text: '新段落', x: 10, y: 60, w: 100, h: 20, bg: '', color: '' },
+            ],
+          },
+        }),
+      );
+    });
+
+    const aiBtn = container.querySelector<HTMLButtonElement>('[data-testid="live-diff-ai-explain-btn"]')!;
+    await act(async () => {
+      aiBtn.click();
+    });
+
+    // 连续触发多次红框悬停：双侧 iframe 收到 hoverId 同步，但 CompareStage 重渲染次数为 0！
+    const rendersBeforeHover = renderPhases.length;
+    postA.mockClear();
+    postB.mockClear();
+    await act(async () => {
+      for (const hoverId of [1, 2, 1, null]) {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: originA,
+            data: { __bl: true, slot: 'a', type: 'bl:spotlight-hover', id: hoverId },
+          }),
+        );
+      }
+    });
+    expect(renderPhases.length).toBe(rendersBeforeHover);
+    expect(postB).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'bl:highlight', interactive: true, hoverId: 2 }),
+      originB,
+    );
+    expect(postB).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'bl:highlight', interactive: true, hoverId: null }),
+      originB,
+    );
+
+    // 2. 切到卷帘模式，模拟拖拽滑杆多帧 mousemove：仅更新 CSS 变量与百分比 DOM，不触发 React 重渲染，松手后才提交
+    await act(async () => {
+      findButton(container, '卷帘').click();
+    });
+    const handle = container.querySelector('[data-testid="compare-slider-handle"]') as HTMLDivElement;
+    expect(handle).not.toBeNull();
+    const canvasInner = handle.parentElement as HTMLDivElement;
+    vi.spyOn(canvasInner, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 600,
+      right: 1000,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+
+    await act(async () => {
+      handle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    const rendersDuringDragStart = renderPhases.length;
+
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 300 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 650 }));
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: 720 }));
+      while (rafQueue.length > 0) {
+        rafQueue.shift()?.(16);
+      }
+    });
+    // 拖拽移动期间零 React 重渲染，且 CSS 变量实时更新到 72%
+    expect(renderPhases.length).toBe(rendersDuringDragStart);
+    expect(canvasInner.style.getPropertyValue('--bl-slider-pos')).toBe('72%');
+    expect(container.textContent).toContain('72%');
+
+    // 松手结束拖拽：提交最终 state（72%）
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mouseup'));
+    });
+    expect(renderPhases.length).toBeGreaterThan(rendersDuringDragStart);
+    expect(container.textContent).toContain('72%');
+    rafSpy.mockRestore();
+  });
+
+  it('Phase 3.4 SPA 路由无刷新切换：收到同源 bl:navigated(ok:true) 不改 iframe.src，且递增 reqId、拒收伪造 origin/reqId', async () => {
+    vi.useFakeTimers();
+    try {
+      const instances: Record<string, PreviewInstance> = {
+        main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+        'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+      };
+
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} route="/" instances={instances} />);
+      });
+
+      const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+      const winA = iframeA.contentWindow!;
+      const winB = iframeB.contentWindow!;
+      const originA = 'http://127.0.0.1:4411';
+      const originB = 'http://127.0.0.1:4412';
+      const initialSrcA = iframeA.getAttribute('src');
+      const initialSrcB = iframeB.getAttribute('src');
+      expect(initialSrcA).toBe('http://127.0.0.1:4411/?_bl_slot=a');
+      expect(initialSrcB).toBe('http://127.0.0.1:4412/?_bl_slot=b');
+
+      const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+      const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+
+      // 1. 仅改变 route，预览实例 origin/端口未变：发送 bl:navigate(reqId=1)，不改 iframe.src
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} route="/settings" instances={instances} />);
+      });
+
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:navigate', route: '/settings', path: '/settings', reqId: 1 },
+        originA,
+      );
+      expect(postB).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:navigate', route: '/settings', path: '/settings', reqId: 1 },
+        originB,
+      );
+      expect(iframeA.getAttribute('src')).toBe(initialSrcA);
+      expect(iframeB.getAttribute('src')).toBe(initialSrcB);
+
+      // 独立打开外链实时更新至新路由
+      const externalLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]'));
+      expect(externalLinks.map((a) => a.getAttribute('href'))).toEqual([
+        'http://127.0.0.1:4411/settings?_bl_slot=a',
+        'http://127.0.0.1:4412/settings?_bl_slot=b',
+      ]);
+
+      // 2. 伪造 origin 或错误 reqId 的 bl:navigated 回执必须被忽略
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: 'https://evil.example',
+            data: { __bl: true, slot: 'a', type: 'bl:navigated', reqId: 1, route: '/settings', ok: true },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: originB,
+            data: { __bl: true, slot: 'b', type: 'bl:navigated', reqId: 999, route: '/settings', ok: true },
+          }),
+        );
+      });
+
+      // 3. 收到合法同源回执（兼容带 __bl 与不带 __bl 的桥接实现）后取消降级，2000ms 后仍不改 iframe.src
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: originA,
+            data: { __bl: true, slot: 'a', type: 'bl:navigated', reqId: 1, route: '/settings', ok: true },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: originB,
+            data: { type: 'bl:navigated', reqId: 1, route: '/settings', ok: true },
+          }),
+        );
+        vi.advanceTimersByTime(2000);
+      });
+
+      expect(iframeA.getAttribute('src')).toBe(initialSrcA);
+      expect(iframeB.getAttribute('src')).toBe(initialSrcB);
+      expect(Array.from(container.querySelectorAll('iframe'))).toEqual([iframeA, iframeB]);
+
+      // 4. 再次切路由，reqId 严格递增为 2
+      postA.mockClear();
+      postB.mockClear();
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} route="/profile?tab=1" instances={instances} />);
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:navigate', route: '/profile?tab=1', path: '/profile?tab=1', reqId: 2 },
+        originA,
+      );
+      expect(postB).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:navigate', route: '/profile?tab=1', path: '/profile?tab=1', reqId: 2 },
+        originB,
+      );
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: originA,
+            data: { __bl: true, slot: 'a', type: 'bl:navigated', reqId: 2, route: '/profile?tab=1', ok: true },
+          }),
+        );
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: originB,
+            data: { __bl: true, slot: 'b', type: 'bl:navigated', reqId: 2, route: '/profile?tab=1', ok: true },
+          }),
+        );
+        vi.advanceTimersByTime(2000);
+      });
+      expect(iframeA.getAttribute('src')).toBe(initialSrcA);
+      expect(iframeB.getAttribute('src')).toBe(initialSrcB);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('Phase 3.4 SPA 路由优雅降级与强制重载：ok:false 立即降级、1500ms 无回执降级改 iframe.src；切换实例或点刷新直接更新 iframe.src', async () => {
+    vi.useFakeTimers();
+    try {
+      const instances: Record<string, PreviewInstance> = {
+        main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+        'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+      };
+
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} route="/" instances={instances} />);
+      });
+
+      const [iframeA, iframeB] = Array.from(container.querySelectorAll('iframe'));
+      const winA = iframeA.contentWindow!;
+      const winB = iframeB.contentWindow!;
+      const originA = 'http://127.0.0.1:4411';
+      const postA = vi.spyOn(winA, 'postMessage').mockImplementation(() => {});
+      const postB = vi.spyOn(winB, 'postMessage').mockImplementation(() => {});
+
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} route="/legacy" instances={instances} />);
+      });
+      expect(postA).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:navigate', route: '/legacy', path: '/legacy', reqId: 1 },
+        originA,
+      );
+      expect(postB).toHaveBeenCalledWith(
+        { __bl_cmd: true, type: 'bl:navigate', route: '/legacy', path: '/legacy', reqId: 1 },
+        'http://127.0.0.1:4412',
+      );
+      expect(iframeA.getAttribute('src')).toBe('http://127.0.0.1:4411/?_bl_slot=a');
+      expect(iframeB.getAttribute('src')).toBe('http://127.0.0.1:4412/?_bl_slot=b');
+
+      // 1. A 侧显式回报 ok: false -> 立刻降级更新 iframeA.src；B 侧仍等待 1500ms 超时
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winA,
+            origin: originA,
+            data: { __bl: true, slot: 'a', type: 'bl:navigated', reqId: 1, route: '/legacy', ok: false },
+          }),
+        );
+      });
+      expect(iframeA.getAttribute('src')).toBe('http://127.0.0.1:4411/legacy?_bl_slot=a');
+      expect(iframeB.getAttribute('src')).toBe('http://127.0.0.1:4412/?_bl_slot=b');
+
+      // 2. 1400ms 时 B 侧仍未超时；满 1500ms 无回执后自动降级更新 iframeB.src
+      await act(async () => {
+        vi.advanceTimersByTime(1400);
+      });
+      expect(iframeB.getAttribute('src')).toBe('http://127.0.0.1:4412/?_bl_slot=b');
+
+      await act(async () => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(iframeB.getAttribute('src')).toBe('http://127.0.0.1:4412/legacy?_bl_slot=b');
+
+      // 3. 预览实例 origin/端口切换时，直接更新 iframe.src（不走 bl:navigate）
+      postB.mockClear();
+      const switchedInstances: Record<string, PreviewInstance> = {
+        main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+        'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4418'),
+      };
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} route="/legacy" instances={switchedInstances} />);
+      });
+      expect(iframeB.getAttribute('src')).toBe('http://127.0.0.1:4418/legacy?_bl_slot=b');
+      expect(postB).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bl:navigate' }), expect.anything());
+
+      // 4. 显式点击「刷新预览画面」按钮时，直接更新双侧 iframe.src（带 _bl=1）
+      const reloadBtn = container.querySelector<HTMLButtonElement>('button[title="刷新预览画面"]')!;
+      expect(reloadBtn).not.toBeNull();
+      await act(async () => {
+        reloadBtn.click();
+      });
+      expect(iframeA.getAttribute('src')).toBe('http://127.0.0.1:4411/legacy?_bl_slot=a&_bl=1');
+      expect(iframeB.getAttribute('src')).toBe('http://127.0.0.1:4418/legacy?_bl_slot=b&_bl=1');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

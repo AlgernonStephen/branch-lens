@@ -143,6 +143,23 @@ export function isDshLayoutMode(value: unknown): value is DshLayoutMode {
   return value === 'split' || value === 'fullscreen';
 }
 
+export function normalizeFsPath(p: string): string {
+  const unified = p.trim().replace(/\\/g, '/');
+  if (unified === '/' || /^[A-Za-z]:\/$/.test(unified)) {
+    return unified;
+  }
+  return unified.replace(/\/+$/, '');
+}
+
+export function isSameOrSubdirPath(candidatePath: string, repoRootPath: string): boolean {
+  const normCandidate = normalizeFsPath(candidatePath);
+  const normRoot = normalizeFsPath(repoRootPath);
+  if (!normCandidate || !normRoot) return false;
+  if (normCandidate === normRoot) return true;
+  if (normRoot === '/') return normCandidate.startsWith('/');
+  return normCandidate.startsWith(`${normRoot}/`);
+}
+
 function parseDshActiveContext(raw: unknown): DshActiveContext | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
@@ -271,8 +288,15 @@ export function useHarnessPageBridge(): void {
         const repoStore = useRepoStore.getState();
         const prevSessionId = repoStore.dshContext?.sessionId || repoStore.repo?.activeDshSessionId;
         const prevRepoPath = repoStore.repo?.repoPath;
+        const prevCwd = repoStore.dshContext?.cwd;
         repoStore.setDshContext(ctx);
-        if (ctx.cwd && prevRepoPath && ctx.cwd !== prevRepoPath) {
+        const sameRepoOrSubdir = Boolean(
+          ctx.cwd && prevRepoPath && isSameOrSubdirPath(ctx.cwd, prevRepoPath),
+        );
+        const sameSyncedCwd = Boolean(
+          ctx.cwd && prevCwd && normalizeFsPath(ctx.cwd) === normalizeFsPath(prevCwd),
+        );
+        if (ctx.cwd && prevRepoPath && !sameRepoOrSubdir && !sameSyncedCwd) {
           storeBridge.markChronicleStale?.();
           void repoStore.loadRepoTree(true);
         } else if (ctx.sessionId && ctx.sessionId !== prevSessionId) {

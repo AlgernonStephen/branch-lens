@@ -1,14 +1,17 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, promises as fs, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const MIN_WINDOW_WIDTH = 720;
 export const MIN_WINDOW_HEIGHT = 520;
+export const STATE_WRITE_DEBOUNCE_MS = 300;
 export type CloseBehavior = 'ask' | 'minimize-to-tray' | 'quit';
 type WindowBounds = { x?: number; y?: number; width: number; height: number };
 export interface DesktopState {
     bounds: WindowBounds;
     closeBehavior: CloseBehavior;
 }
+
+let asyncWriteCounter = 0;
 
 function normalizeState(value: unknown): DesktopState {
     const state = value as Partial<DesktopState> | null;
@@ -39,13 +42,127 @@ export function readDesktopState(dataHome: string): DesktopState {
 export function writeDesktopState(dataHome: string, state: DesktopState): void {
     mkdirSync(dataHome, { recursive: true });
     const file = path.join(dataHome, 'desktop-state.json');
-    const temporary = file + '.tmp';
+    const temporary = `${file}.${process.pid}.sync.tmp`;
     try {
         writeFileSync(temporary, JSON.stringify(normalizeState(state), null, 2) + '\n', { mode: 0o600 });
         renameSync(temporary, file);
     } finally {
         rmSync(temporary, { force: true });
     }
+}
+
+export async function writeDesktopStateAsync(
+    dataHome: string,
+    state: DesktopState,
+    shouldCommit?: () => boolean
+): Promise<boolean> {
+    await fs.mkdir(dataHome, { recursive: true });
+    const file = path.join(dataHome, 'desktop-state.json');
+    const temporary = `${file}.${process.pid}.${++asyncWriteCounter}.tmp`;
+    try {
+        const payload = JSON.stringify(normalizeState(state), null, 2) + '\n';
+        await fs.writeFile(temporary, payload, { mode: 0o600 });
+        if (shouldCommit && !shouldCommit()) return false;
+        await fs.rename(temporary, file);
+        return true;
+    } finally {
+        await fs.rm(temporary, { force: true }).catch(() => {});
+    }
+}
+
+export interface DesktopStatePersister {
+    schedule: (state: DesktopState) => void;
+    flush: () => Promise<void>;
+    flushSync: (state?: DesktopState) => void;
+    cancel: () => void;
+}
+
+export function createDesktopStatePersister(
+    dataHome: string,
+    options?: {
+        debounceMs?: number;
+        onError?: (error: unknown) => void;
+        writeAsync?: (dataHome: string, state: DesktopState, shouldCommit?: () => boolean) => Promise<boolean | void>;
+        writeSync?: (dataHome: string, state: DesktopState) => void;
+    }
+): DesktopStatePersister {
+    const debounceMs = options?.debounceMs ?? STATE_WRITE_DEBOUNCE_MS;
+    const writeAsync = options?.writeAsync ?? writeDesktopStateAsync;
+    const writeSync = options?.writeSync ?? writeDesktopState;
+
+    let latestState: DesktopState | null = null;
+    let latestSeq = 0;
+    let dirty = false;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let inFlight: Promise<void> = Promise.resolve();
+
+    const clearTimer = () => {
+        if (timer !== null) {
+            clearTimeout(timer);
+            timer = null;
+        }
+    };
+
+    const enqueueWrite = (): Promise<void> => {
+        if (disposed || !dirty || !latestState) return inFlight;
+        const snapshot = latestState;
+        const seq = latestSeq;
+        dirty = false;
+
+        inFlight = inFlight.then(async () => {
+            if (disposed || seq !== latestSeq) return;
+            try {
+                await writeAsync(dataHome, snapshot, () => !disposed && seq === latestSeq);
+            } catch (error) {
+                if (seq === latestSeq && !disposed) {
+                    dirty = true;
+                    options?.onError?.(error);
+                }
+            }
+        });
+        return inFlight;
+    };
+
+    return {
+        schedule(state: DesktopState) {
+            if (disposed) return;
+            latestState = normalizeState(state);
+            latestSeq += 1;
+            dirty = true;
+            clearTimer();
+            timer = setTimeout(() => {
+                timer = null;
+                void enqueueWrite();
+            }, debounceMs);
+            timer.unref?.();
+        },
+        flush() {
+            clearTimer();
+            return enqueueWrite();
+        },
+        flushSync(state?: DesktopState) {
+            clearTimer();
+            if (state !== undefined) {
+                latestState = normalizeState(state);
+                latestSeq += 1;
+                dirty = true;
+            } else if (dirty) {
+                // 递增序号使任何在途异步写入放弃 rename，避免覆盖同步落盘结果
+                latestSeq += 1;
+            }
+            if (!dirty || !latestState) return;
+            const snapshot = latestState;
+            dirty = false;
+            writeSync(dataHome, snapshot);
+        },
+        cancel() {
+            clearTimer();
+            disposed = true;
+            dirty = false;
+            latestSeq += 1;
+        }
+    };
 }
 
 export function decideCloseAction(input: {

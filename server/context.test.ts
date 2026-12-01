@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { createAppContext } from './context.js';
+import { annotationSummaryDirectoryMtime, createAppContext, recordAnnotationSummary } from './context.js';
 import { repoHash } from './git/tree.js';
 import { reportFixture } from './test/reportFixture.js';
 import type { AgentTask } from './types.js';
@@ -19,6 +20,49 @@ async function chronicleFixture(t: TestContext, chronicleDebounceMs?: number) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     return { f, ctx, hashes, hash: repoHash(f.repo) };
 }
+
+test('树热读复用批注摘要，增量写入立即可见，外部目录变化和切换数据目录会刷新', async t => {
+    const f = await reportFixture(t);
+    const ctx = createAppContext({ serverPort: 14950 });
+    t.after(ctx.closeChronicleEnrichment);
+    await ctx.taskRunner.ensureRecovered();
+    await ctx.store.select(f.repo);
+    await ctx.store.update({ ai: { provider: 'none' } });
+    const hash = repoHash(f.repo);
+    const root = path.join(f.home, 'cache', hash);
+    const summary = async () => (await ctx.tree(false)).branches.find(b => b.ref === 'main')?.aiSummary;
+    const write = async (dir: string, name: string, summary: string, createdAt: string) => {
+        const cacheKey = name.repeat(16);
+        const folder = path.join(dir, cacheKey);
+        await fs.mkdir(folder, { recursive: true });
+        await fs.writeFile(path.join(folder, 'result.json'), JSON.stringify({ cacheKey, targetRef: 'main', targetSha: f.base, summary, createdAt }));
+    };
+    const read = t.mock.method(fs, 'readFile');
+    const reads = () => read.mock.calls.filter(call => String(call.arguments[0]).startsWith(root) && String(call.arguments[0]).endsWith('result.json')).length;
+    await write(root, 'a', '首次批注', '2026-01-01T00:00:00Z');
+    assert.equal(await summary(), '首次批注');
+    assert.equal(reads(), 1);
+    assert.equal(await summary(), '首次批注');
+    assert.equal(reads(), 1);
+    const before = await annotationSummaryDirectoryMtime(root);
+    const createdAt = '2026-01-02T00:00:00Z';
+    await write(root, 'b', '增量批注', createdAt);
+    const after = await annotationSummaryDirectoryMtime(root);
+    recordAnnotationSummary(hash, 'main', f.base, '增量批注', createdAt, { root, before, after });
+    assert.equal(await summary(), '增量批注');
+    assert.equal(reads(), 1);
+    await write(root, 'c', '外部批注', '2026-01-03T00:00:00Z');
+    await fs.utimes(root, new Date(), new Date(Date.now() + 2000));
+    assert.equal(await summary(), '外部批注');
+    assert.equal(reads(), 4);
+    await fs.rm(root, { recursive: true });
+    assert.equal(await summary(), null);
+    const otherHome = path.join(f.dir, 'other-home');
+    process.env.BRANCH_LENS_HOME = otherHome;
+    await ctx.store.select(f.repo);
+    await write(path.join(otherHome, 'cache', hash), 'd', '另一个数据目录', '2026-01-01T00:00:00Z');
+    assert.equal(await summary(), '另一个数据目录');
+});
 
 test('任务终态在默认 800ms 窗口内只广播一次，进行中任务不触发', async t => {
     const { ctx, hash, hashes } = await chronicleFixture(t);

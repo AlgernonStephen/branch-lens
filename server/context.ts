@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ConfigStore, dataHome } from './store/configStore.js';
 import { drainChronicleJobs } from './store/chronicleStore.js';
-import { git, inspectRepo, mapLimit, repoHash, resolveRefToSha, snapshotFolder } from './git/tree.js';
+import { branchHeadsSignature, git, inspectRepo, mapLimit, repoHash, resolveRefToSha, snapshotFolder } from './git/tree.js';
 import { InstancePool } from './runner/pool.js';
 import { buildAllowedParentOrigins, parseExtraParentOrigins } from './runner/proxy.js';
 import { RepoSessionStore } from './runner/sessionStore.js';
@@ -25,41 +25,117 @@ import type { AgentTask, BranchAnalysis, BranchLensHost, DshActiveContext, RepoT
 
 export { snapshotFolder };
 
-async function latestSummaries(hash: string): Promise<Map<string, string>> {
-    const root = path.join(dataHome(), 'cache', hash);
-    let folders: string[];
-    try {
-        folders = await fs.readdir(root);
-    }
+type AnnotationSummaries = Map<string, { date: number; summary: string }>;
+interface AnnotationSummaryIndex {
+    mtimeMs: number;
+    latest: AnnotationSummaries;
+    legacyFiles: Map<string, string | undefined>;
+    targetsByCacheKey: Map<string, string>;
+    loading?: Promise<void>;
+}
+const summaryIndexes = new Map<string, AnnotationSummaryIndex>();
+const summaryRoot = (hash: string) => path.resolve(dataHome(), 'cache', hash);
+
+export async function annotationSummaryDirectoryMtime(root: string) {
+    try { return (await fs.stat(root)).mtimeMs; }
     catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-            return new Map();
-        throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    const latest = new Map<string, {
-        date: number;
-        summary: string;
-    }>();
-    for (const folder of folders) {
-        if (!/^[a-f0-9]{16}$/.test(folder))
-            continue;
+}
+
+async function annotationFileKey(file: string) {
+    try {
+        const stat = await fs.stat(file, { bigint: true });
+        return `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+}
+
+function setLatestSummary(latest: AnnotationSummaries, targetRef: string, targetSha: string, summary: string, createdAt: string) {
+    const date = Date.parse(createdAt);
+    if (!Number.isFinite(date)) return;
+    const key = JSON.stringify([targetRef, targetSha]);
+    if ((latest.get(key)?.date ?? -Infinity) < date) latest.set(key, { date, summary });
+}
+
+export function recordAnnotationSummary(hash: string, targetRef: string, targetSha: string, summary: string, createdAt: string,
+    directory?: { root: string; cacheKey?: string; before?: number; after?: number }) {
+    const root = directory?.root ?? summaryRoot(hash);
+    const index = summaryIndexes.get(root);
+    if (!index) return;
+    if (directory?.cacheKey) {
+        const targetKey = JSON.stringify([targetRef, targetSha]);
+        const previousTarget = index.targetsByCacheKey.get(directory.cacheKey);
+        if (previousTarget && previousTarget !== targetKey) {
+            // 指向同一提交的不同分支可以共用图像缓存，覆写后重新择取旧分支的最新摘要。
+            summaryIndexes.delete(root);
+            return;
+        }
+        index.targetsByCacheKey.set(directory.cacheKey, targetKey);
+        index.legacyFiles.delete(path.join(root, directory.cacheKey, 'result.json'));
+    }
+    setLatestSummary(index.latest, targetRef, targetSha, summary, createdAt);
+    // 只吸收本次写入前后一致的目录快照，保留外部目录变动触发的重读。
+    if (directory?.after !== undefined && index.mtimeMs === directory.before) index.mtimeMs = directory.after;
+}
+
+async function loadSummaries(root: string, index: AnnotationSummaryIndex) {
+    const folders = await fs.readdir(root).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    });
+    const results = await mapLimit(folders.filter(folder => /^[a-f0-9]{16}$/.test(folder)), 16, async folder => {
+        const file = path.join(root, folder, 'result.json');
         try {
-            const result = JSON.parse(await fs.readFile(path.join(root, folder, 'result.json'), 'utf8'));
-            if (typeof result.targetRef !== 'string' || typeof result.targetSha !== 'string' || typeof result.summary !== 'string')
-                continue;
-            const date = Date.parse(result.createdAt);
-            if (!Number.isFinite(date))
-                continue;
-            const key = JSON.stringify([result.targetRef, result.targetSha]);
-            if (!latest.has(key) || latest.get(key)!.date < date)
-                latest.set(key, { date, summary: result.summary });
+            const result = JSON.parse(await fs.readFile(file, 'utf8'));
+            // 旧版或外部写入的结果可能复用目录保存不同目标，按文件签名兼容原地覆盖。
+            if (result?.cacheKey !== folder) index.legacyFiles.set(file, await annotationFileKey(file));
+            return { result, folder };
         }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError))
                 throw error;
         }
+    });
+    for (const entry of results) {
+        if (!entry) continue;
+        const { result, folder } = entry;
+        if (typeof result?.targetRef === 'string' && typeof result.targetSha === 'string' && typeof result.summary === 'string') {
+            const targetKey = JSON.stringify([result.targetRef, result.targetSha]);
+            const recorded = index.targetsByCacheKey.get(folder);
+            if (recorded && recorded !== targetKey) continue;
+            index.targetsByCacheKey.set(folder, targetKey);
+            setLatestSummary(index.latest, result.targetRef, result.targetSha, result.summary, result.createdAt);
+        }
     }
-    return new Map([...latest].map(([key, value]) => [key, value.summary]));
+}
+
+async function latestSummaries(hash: string): Promise<AnnotationSummaries> {
+    const root = summaryRoot(hash);
+    const mtimeMs = await annotationSummaryDirectoryMtime(root);
+    if (mtimeMs === undefined) {
+        summaryIndexes.delete(root);
+        return new Map();
+    }
+    let hit = summaryIndexes.get(root);
+    if (hit?.mtimeMs === mtimeMs && hit.legacyFiles.size > 0 && !hit.loading) {
+        const matches = await mapLimit([...hit.legacyFiles], 16, async ([file, key]) => await annotationFileKey(file) === key);
+        if (matches.includes(false)) hit = undefined;
+    }
+    summaryIndexes.delete(root);
+    const index: AnnotationSummaryIndex = hit?.mtimeMs === mtimeMs ? hit
+        : { mtimeMs, latest: new Map(), legacyFiles: new Map(), targetsByCacheKey: new Map() };
+    summaryIndexes.set(root, index);
+    if (summaryIndexes.size > 32) summaryIndexes.delete(summaryIndexes.keys().next().value!);
+    if (index !== hit) {
+        index.loading = loadSummaries(root, index).catch(error => {
+            if (summaryIndexes.get(root) === index) summaryIndexes.delete(root);
+            throw error;
+        }).finally(() => { index.loading = undefined; });
+    }
+    await index.loading;
+    return index.latest;
 }
 
 export interface AppContextOptions {
@@ -84,6 +160,7 @@ export interface AppContextOptions {
     taskSquashAcceptOptions?: SquashAcceptOptions;
     taskHygieneHooks?: HygieneTestHooks;
     chronicleDebounceMs?: number;
+    treeCacheMaxEntries?: number;
     /** `/api/mcp/*` 鉴权令牌，未传入时自动使用 crypto.randomBytes(32) 生成 */
     mcpToken?: string;
     /** 测试注入钩子：替代真实 Playwright 截图 */
@@ -119,6 +196,7 @@ export interface AppContext {
     selectRepo: (root: string) => Promise<RepoTreeResponse>;
     setDshContext: (context: DshActiveContext) => Promise<RepoTreeResponse>;
     tree: (triggerAutoAnalyze?: boolean, forceRefresh?: boolean) => Promise<RepoTreeResponse>;
+    getCachedTree: (repoPath: string) => { data: RepoTreeResponse; heads: string; ts: number } | undefined;
     runAnalysisBatch: (
         repoPath: string,
         t: RepoTreeResponse,
@@ -186,7 +264,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         () => allowedParentOrigins,
         options.poolTerminateOptions,
         options.poolAllocatePortFn,
-        async hash => Object.entries((await store.read()).repoConfigs).find(([root]) => repoHash(root) === hash)?.[1]
+        hash => store.getRepoConfigByHash(hash)
     );
     const bus = createEventBus(event => {
         if (event.type !== 'task:update') return;
@@ -199,7 +277,23 @@ export function createAppContext(options: AppContextOptions): AppContext {
     let repoGeneration = 0;
     let treeGeneration = 0;
     const inFlightAnalysis = new Map<string, Promise<BranchAnalysis | null>>();
-    const treeCache = new Map<string, { data: RepoTreeResponse; ts: number; heads: string; detachedHead?: string }>();
+    type TreeCacheEntry = { data: RepoTreeResponse; ts: number; heads: string; detachedHead?: string };
+    const treeCache = new Map<string, TreeCacheEntry>();
+    const treeCacheMaxEntries = Math.max(0, options.treeCacheMaxEntries ?? 16);
+
+    function setCachedTree(repoPath: string, entry: TreeCacheEntry) {
+        treeCache.delete(repoPath);
+        treeCache.set(repoPath, entry);
+        if (treeCache.size > treeCacheMaxEntries) treeCache.delete(treeCache.keys().next().value!);
+    }
+
+    function getCachedTree(repoPath: string) {
+        const cached = treeCache.get(repoPath);
+        if (!cached || Date.now() - cached.ts >= 5 * 60 * 1000) return undefined;
+        setCachedTree(repoPath, cached);
+        return cached;
+    }
+
     const treeInFlight = new Map<string, Promise<RepoTreeResponse>>();
     const chronicleTimers = new Map<string, NodeJS.Timeout>();
     const chronicleController = new AbortController();
@@ -249,9 +343,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
         return result;
     }
 
-    async function stopPreviews() {
-        await pool.stopAll();
-        pool.instances.clear();
+    function stopPreviewsInBackground() {
+        pool.detachAndStopAllInBackground();
         repoGeneration++;
     }
 
@@ -374,7 +467,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
                 if (preferred?.stale) Object.assign(b.aiAnalysis, { reportStale: true, reportSha: preferred.headSha });
                 if (sourceMode === 'agent-only') b.aiAnalysis.fallbackReason = agentOnlyReason(preferred);
             }
-            b.aiSummary = b.aiAnalysis?.summary || summaries.get(key) || null;
+            b.aiSummary = b.aiAnalysis?.summary || summaries.get(key)?.summary || null;
             try {
                 await fs.access(path.join(dataHome(), 'snapshots', t.repoHash, folder, 'thumbnail.png'));
                 b.thumbnailUrl = `/api/assets/snapshots/${t.repoHash}/${folder}/thumbnail.png`;
@@ -397,21 +490,20 @@ export function createAppContext(options: AppContextOptions): AppContext {
         const gen = repoGeneration, version = treeGeneration;
         const task = (async () => {
             const [c, root] = await Promise.all([
-                store.public(),
+                store.read(),
                 git(r, 'rev-parse', '--show-toplevel')
             ]);
             const taskBranchMap = await taskStore.getTaskBranchMap(repoHash(root));
-            const t = await inspectRepo(r, c.repoConfig.baseBranch, undefined, taskBranchMap);
+            const t = await inspectRepo(r, c.repoConfigs[r]?.baseBranch, undefined, taskBranchMap);
             const recent = c.recentRepos.find(item => item.path === t.repoPath);
             if (recent?.name) t.repoName = recent.name;
             await hydrateTreeMeta(r, t);
             // 与 tree() 的 Git 引用快照使用相同的字段及顺序。
-            const heads = t.branches.filter(b => !b.isWorkingTree)
-                .map(b => `${b.ref}\0${b.sha}\0${b.isCurrent ? '*' : ' '}\0`).sort().join('\n');
+            const heads = branchHeadsSignature(t.branches.filter(b => !b.isWorkingTree), t.currentBranch);
             const detachedHead = t.currentBranch ? undefined : await git(r, 'rev-parse', 'HEAD');
             if (gen === repoGeneration && version === treeGeneration) {
                 const cached = treeCache.get(r);
-                treeCache.set(r, { data: t, ts: Date.now(), heads, detachedHead });
+                setCachedTree(r, { data: t, ts: Date.now(), heads, detachedHead });
                 if (cached && (cached.heads !== heads || cached.detachedHead !== detachedHead)) {
                     scheduleChronicleUpdate(t.repoHash);
                 }
@@ -446,6 +538,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
                 (cached.detachedHead && await git(r, 'rev-parse', 'HEAD') !== cached.detachedHead)) {
                 return treeWithContext(await buildTreeFresh(r, triggerAutoAnalyze), workspace);
             }
+            if (treeCache.get(r) === cached) setCachedTree(r, cached);
             await hydrateTreeMeta(r, cached.data);
             if (Date.now() - cached.ts > 60000) {
                 // 超过 60s 时后台静默更新 Git 拓扑，前台 0 阻塞毫秒秒出
@@ -471,10 +564,12 @@ export function createAppContext(options: AppContextOptions): AppContext {
         if (!(await gitWorkspace(root)).hasGitCommits) {
             throw new HttpError(400, '该 Git 仓库刚初始化、尚无首次提交，暂时读不到分支。请先在该目录执行 git add . && git commit -m "init" 创建第一条提交后再打开。');
         }
-        await stopPreviews();
+        stopPreviewsInBackground();
         await store.select(root);
         dshWorkspace = undefined;
-        return publishWorkspace();
+        const current = await publishWorkspace();
+        pool.schedulePrewarm(root, await store.getRepoConfig(root));
+        return current;
     });
 
     const setDshContext = (input: DshActiveContext) => switchWorkspace(async () => {
@@ -484,7 +579,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         const next = !input.cwd && dshWorkspace ? dshWorkspace : await gitWorkspace(cwd);
         const change = selected !== next.repoPath || (!!dshWorkspace && dshWorkspace.hasGitCommits !== next.hasGitCommits);
         if (change) {
-            await stopPreviews();
+            stopPreviewsInBackground();
             if (next.hasGitCommits) await store.select(next.repoPath);
         } else {
             // 刷新中的旧树不可覆盖新会话元数据。
@@ -496,7 +591,9 @@ export function createAppContext(options: AppContextOptions): AppContext {
             ...next,
             dshContext: { ...sameCwd && previous, ...sessionChanged && { sessionTitle: undefined }, ...input, cwd }
         };
-        return publishWorkspace();
+        const current = await publishWorkspace();
+        if (change && next.hasGitCommits) pool.schedulePrewarm(next.repoPath, await store.getRepoConfig(next.repoPath));
+        return current;
     });
 
     function invalidateRepoCache(repoPath?: string) {
@@ -574,6 +671,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         selectRepo,
         setDshContext,
         tree,
+        getCachedTree,
         runAnalysisBatch,
         invalidateRepoCache,
         onRepoMutated,

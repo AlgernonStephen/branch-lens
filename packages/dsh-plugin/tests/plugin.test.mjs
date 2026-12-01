@@ -169,7 +169,7 @@ test('真实 Cordis 复用已运行服务时使用浏览器模式并按动作读
     const pid = process.pid;
     const startedAt = new Date().toISOString();
     const origin = `http://127.0.0.1:${port}`;
-    const common = { port, pid, startedAt };
+    const common = { port, pid, startedAt, name: 'branch-lens' };
     const branches = [
         { ref: '__working__', isWorkingTree: true, isCurrent: true, dirtyFilesCount: 0 },
         { ref: 'main', isBase: true },

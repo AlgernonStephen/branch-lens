@@ -14,6 +14,7 @@ import { api } from '../../api';
 import { useHost } from '../../hooks/useHost';
 import {
   readStoredCodeDiffMode,
+  useRepoStore,
   useUiStore,
   writeStoredCodeDiffMode,
   type CodeDiffDisplayMode,
@@ -27,7 +28,14 @@ import type {
 } from '../../types';
 import { resolveExplainOriginBadge } from '../../ui/explainSource';
 import { PlainDiffSummaryView } from './PlainDiffSummaryView';
-import { parseUnifiedDiff } from './lib/parseUnifiedDiff';
+import { parseUnifiedDiff, type DiffLine, type SplitDiffRow } from './lib/parseUnifiedDiff';
+import {
+  buildStageCacheKey,
+  codeDiffStageCache,
+  setBoundedPatch,
+  type CachedDiffPatch,
+  type CodeDiffStageCacheEntry,
+} from './lib/stageCache';
 
 export interface CodeDiffStageProps {
   baseRef: string | null;
@@ -43,9 +51,52 @@ export interface CodeDiffStageProps {
 type FileGroupFilter = 'all' | 'backend' | 'frontend' | 'config-test';
 type DiffViewMode = 'split' | 'unified';
 
-interface CachedPatch {
-  patch: string;
-  truncated: boolean;
+type VirtualDiffRow =
+  | { kind: 'binary'; key: string; height: number }
+  | { kind: 'hunk'; key: string; header: string; hasTopBorder: boolean; height: number }
+  | { kind: 'split'; key: string; row: SplitDiffRow; height: number }
+  | { kind: 'unified'; key: string; line: DiffLine; height: number };
+
+const VIRTUALIZE_ROW_THRESHOLD = 120;
+const DIFF_ROW_HEIGHT = 22;
+const DIFF_HUNK_HEIGHT = 28;
+const DIFF_BINARY_HEIGHT = 56;
+const DEFAULT_DIFF_VIEWPORT_HEIGHT = 600;
+const SPLIT_OVERSCAN_ROWS = 8;
+const UNIFIED_OVERSCAN_ROWS = 16;
+
+function findRowIndexAtOffset(offsets: number[], targetOffset: number): number {
+  const count = offsets.length - 1;
+  if (count <= 0 || targetOffset <= 0) return 0;
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (offsets[mid] <= targetOffset) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo;
+}
+
+function computeDiffVirtualRange(
+  offsets: number[],
+  scrollTop: number,
+  viewportHeight: number,
+  overscan: number,
+): { start: number; end: number } {
+  const count = offsets.length - 1;
+  if (count <= 0) return { start: 0, end: 0 };
+  const safeTop = Math.max(0, scrollTop);
+  const safeHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_DIFF_VIEWPORT_HEIGHT;
+  const firstVisible = findRowIndexAtOffset(offsets, safeTop);
+  const lastVisible = findRowIndexAtOffset(offsets, safeTop + safeHeight);
+  return {
+    start: Math.max(0, firstVisible - overscan),
+    end: Math.min(count, lastVisible + 1 + overscan),
+  };
 }
 
 const FILTER_OPTIONS: ReadonlyArray<{ id: FileGroupFilter; label: string }> = [
@@ -118,13 +169,34 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
 
   const [patchLoading, setPatchLoading] = useState(false);
   const [patchError, setPatchError] = useState<string | null>(null);
-  const [currentPatch, setCurrentPatch] = useState<CachedPatch | null>(null);
+  const [currentPatch, setCurrentPatch] = useState<CachedDiffPatch | null>(null);
 
   const [explanation, setExplanation] = useState<DiffExplanationResult | null>(null);
   const [explainLoading, setExplainLoading] = useState(false);
   const [explainError, setExplainError] = useState<string | null>(null);
 
-  const patchCacheRef = useRef<Map<string, CachedPatch>>(new Map());
+  const repoHash = useRepoStore((s) => s.repo?.repoHash ?? null);
+  const baseSha = useRepoStore(
+    (s) => (baseRef ? s.repo?.branches.find((b) => b.ref === baseRef)?.sha ?? null : null),
+  );
+  const targetSha = useRepoStore(
+    (s) => (targetRef ? s.repo?.branches.find((b) => b.ref === targetRef)?.sha ?? null : null),
+  );
+  const aiFingerprint = useRepoStore((s) =>
+    s.config?.ai
+      ? `${s.config.ai.provider}|${s.config.ai.model}|${s.config.ai.baseUrl}|${s.config.ai.hasApiKey ? 1 : 0}`
+      : '',
+  );
+  const stageCacheKey = useMemo(
+    () => buildStageCacheKey(repoHash, baseRef, targetRef, baseSha, targetSha),
+    [repoHash, baseRef, targetRef, baseSha, targetSha],
+  );
+  const stageCacheKeyRef = useRef<string | null>(stageCacheKey);
+  stageCacheKeyRef.current = stageCacheKey;
+  const aiFingerprintRef = useRef(aiFingerprint);
+  aiFingerprintRef.current = aiFingerprint;
+
+  const patchCacheRef = useRef<Map<string, CachedDiffPatch>>(new Map());
   const pairSeqRef = useRef(0);
   const fileSeqRef = useRef(0);
   const userPickedFileRef = useRef<string | null>(null);
@@ -132,6 +204,23 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   preferBackendRef.current = changeSummary?.mode === 'code';
   const initialFilePathRef = useRef(initialFilePath);
   initialFilePathRef.current = initialFilePath;
+  const diffScrollRef = useRef<HTMLDivElement>(null);
+  const [diffViewportHeight, setDiffViewportHeight] = useState(DEFAULT_DIFF_VIEWPORT_HEIGHT);
+
+  const ensureStageCacheEntry = useCallback((cacheKey: string): CodeDiffStageCacheEntry => {
+    const existing = codeDiffStageCache.get(cacheKey);
+    if (existing) return existing;
+    const created: CodeDiffStageCacheEntry = {
+      filesLoaded: false,
+      files: [],
+      selectedFile: null,
+      patchCache: patchCacheRef.current,
+      explanation: null,
+      aiFingerprint: aiFingerprintRef.current,
+    };
+    codeDiffStageCache.set(cacheKey, created);
+    return created;
+  }, []);
 
   const handleDisplayModeChange = useCallback(
     (next: CodeDiffDisplayMode) => {
@@ -162,8 +251,8 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
       try {
         const res = await api.getBranchDiff(baseRef, targetRef, filePath);
         if (pairSeq !== pairSeqRef.current || reqSeq !== fileSeqRef.current) return;
-        const entry: CachedPatch = { patch: res.patch || '', truncated: !!res.truncated };
-        patchCacheRef.current.set(filePath, entry);
+        const entry: CachedDiffPatch = { patch: res.patch || '', truncated: !!res.truncated };
+        setBoundedPatch(patchCacheRef.current, filePath, entry);
         setCurrentPatch(entry);
       } catch (err) {
         if (pairSeq !== pairSeqRef.current || reqSeq !== fileSeqRef.current) return;
@@ -182,6 +271,7 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
     async (forceRefresh = false) => {
       if (!baseRef || !targetRef) return;
       const seq = pairSeqRef.current;
+      const keyAtCall = stageCacheKeyRef.current;
       setExplainLoading(true);
       setExplainError(null);
       try {
@@ -192,6 +282,11 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         });
         if (seq !== pairSeqRef.current) return;
         setExplanation(res);
+        if (keyAtCall) {
+          const entry = ensureStageCacheEntry(keyAtCall);
+          entry.explanation = res;
+          entry.aiFingerprint = aiFingerprintRef.current;
+        }
       } catch (err) {
         if (seq !== pairSeqRef.current) return;
         setExplainError(err instanceof Error ? err.message : String(err));
@@ -201,76 +296,141 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         }
       }
     },
-    [baseRef, targetRef],
+    [baseRef, targetRef, ensureStageCacheEntry],
   );
 
-  // 分支对变化时：重置单文件缓存、加载文件清单、首文件完整 diff 与 AI 讲解
+  // 分支对变化时：优先命中模块级有界 LRU 缓存；未命中则加载文件清单、首文件完整 diff 与 AI 讲解
   useEffect(() => {
     const pairSeq = ++pairSeqRef.current;
     fileSeqRef.current += 1;
     userPickedFileRef.current = null;
-    patchCacheRef.current = new Map();
-    setFiles([]);
-    setSelectedFile(null);
-    setCurrentPatch(null);
     setFilesError(null);
     setPatchError(null);
-    setExplanation(null);
     setExplainError(null);
     setFilter('all');
 
-    if (!baseRef || !targetRef) return;
+    if (!baseRef || !targetRef) {
+      patchCacheRef.current = new Map();
+      setFiles([]);
+      setSelectedFile(null);
+      setCurrentPatch(null);
+      setExplanation(null);
+      setFilesLoading(false);
+      setPatchLoading(false);
+      setExplainLoading(false);
+      return;
+    }
 
-    setFilesLoading(true);
-    void api
-      .getBranchDiff(baseRef, targetRef)
-      .then((res) => {
-        if (pairSeq !== pairSeqRef.current) return;
-        const list = res.files || [];
-        setFiles(list);
-        if (userPickedFileRef.current) {
-          return;
+    const cachedStage = stageCacheKey ? codeDiffStageCache.get(stageCacheKey) : undefined;
+    patchCacheRef.current = cachedStage ? cachedStage.patchCache : new Map();
+
+    if (cachedStage && cachedStage.filesLoaded) {
+      const list = cachedStage.files;
+      setFiles(list);
+      setFilesLoading(false);
+      const requestedPath =
+        initialFilePathRef.current && list.some((f) => f.path === initialFilePathRef.current)
+          ? initialFilePathRef.current
+          : undefined;
+      const restoredSelected =
+        cachedStage.selectedFile && list.some((f) => f.path === cachedStage.selectedFile)
+          ? cachedStage.selectedFile
+          : undefined;
+      const preferred =
+        requestedPath ||
+        restoredSelected ||
+        (preferBackendRef.current
+          ? list.find((f) => classifyGroup(f) === 'backend')?.path
+          : undefined) ||
+        list[0]?.path ||
+        null;
+      setSelectedFile(preferred);
+      cachedStage.selectedFile = preferred;
+      if (preferred) {
+        const hitPatch = cachedStage.patchCache.get(preferred);
+        if (hitPatch) {
+          setPatchLoading(false);
+          setCurrentPatch(hitPatch);
+        } else {
+          setCurrentPatch(null);
+          void loadFilePatch(preferred, pairSeq);
         }
-        const requestedPath =
-          initialFilePathRef.current && list.some((f) => f.path === initialFilePathRef.current)
-            ? initialFilePathRef.current
-            : undefined;
-        const preferred =
-          requestedPath ||
-          (preferBackendRef.current
-            ? list.find((f) => classifyGroup(f) === 'backend')?.path
-            : undefined) ||
-          res.selectedFile ||
-          list[0]?.path ||
-          null;
-        setSelectedFile(preferred);
-        if (preferred) {
-          if (res.selectedFile === preferred && res.patch) {
-            const cachedEntry = { patch: res.patch, truncated: !!res.truncated };
-            patchCacheRef.current.set(preferred, cachedEntry);
-            setCurrentPatch(cachedEntry);
-          } else {
-            void loadFilePatch(preferred, pairSeq);
+      } else {
+        setCurrentPatch(null);
+      }
+    } else {
+      setFiles([]);
+      setSelectedFile(null);
+      setCurrentPatch(null);
+      setFilesLoading(true);
+      void api
+        .getBranchDiff(baseRef, targetRef)
+        .then((res) => {
+          if (pairSeq !== pairSeqRef.current) return;
+          const list = res.files || [];
+          setFiles(list);
+          const stageEntry = stageCacheKey ? ensureStageCacheEntry(stageCacheKey) : null;
+          if (stageEntry) {
+            stageEntry.filesLoaded = true;
+            stageEntry.files = list;
+            stageEntry.patchCache = patchCacheRef.current;
           }
-        }
-      })
-      .catch((err) => {
-        if (pairSeq !== pairSeqRef.current) return;
-        setFilesError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (pairSeq === pairSeqRef.current) {
-          setFilesLoading(false);
-        }
-      });
+          if (userPickedFileRef.current) {
+            if (stageEntry) stageEntry.selectedFile = userPickedFileRef.current;
+            return;
+          }
+          const requestedPath =
+            initialFilePathRef.current && list.some((f) => f.path === initialFilePathRef.current)
+              ? initialFilePathRef.current
+              : undefined;
+          const preferred =
+            requestedPath ||
+            (preferBackendRef.current
+              ? list.find((f) => classifyGroup(f) === 'backend')?.path
+              : undefined) ||
+            res.selectedFile ||
+            list[0]?.path ||
+            null;
+          setSelectedFile(preferred);
+          if (stageEntry) stageEntry.selectedFile = preferred;
+          if (preferred) {
+            if (res.selectedFile === preferred && res.patch) {
+              const cachedEntry = { patch: res.patch, truncated: !!res.truncated };
+              setBoundedPatch(patchCacheRef.current, preferred, cachedEntry);
+              setCurrentPatch(cachedEntry);
+            } else {
+              void loadFilePatch(preferred, pairSeq);
+            }
+          }
+        })
+        .catch((err) => {
+          if (pairSeq !== pairSeqRef.current) return;
+          setFilesError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          if (pairSeq === pairSeqRef.current) {
+            setFilesLoading(false);
+          }
+        });
+    }
 
-    void loadExplanation(false);
-  }, [baseRef, targetRef, loadFilePatch, loadExplanation]);
+    if (cachedStage?.explanation && cachedStage.aiFingerprint === aiFingerprintRef.current) {
+      setExplanation(cachedStage.explanation);
+      setExplainLoading(false);
+    } else {
+      setExplanation(null);
+      void loadExplanation(false);
+    }
+  }, [baseRef, targetRef, stageCacheKey, loadFilePatch, loadExplanation, ensureStageCacheEntry]);
 
   const handleSelectFile = useCallback(
     (filePath: string) => {
       userPickedFileRef.current = filePath;
       setSelectedFile(filePath);
+      if (stageCacheKeyRef.current) {
+        const entry = codeDiffStageCache.get(stageCacheKeyRef.current);
+        if (entry) entry.selectedFile = filePath;
+      }
       void loadFilePatch(filePath, pairSeqRef.current);
     },
     [loadFilePatch],
@@ -282,6 +442,10 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
       setFilter('all');
       handleDisplayModeChange('code');
       setSelectedFile(filePath);
+      if (stageCacheKeyRef.current) {
+        const entry = codeDiffStageCache.get(stageCacheKeyRef.current);
+        if (entry) entry.selectedFile = filePath;
+      }
       void loadFilePatch(filePath, pairSeqRef.current);
     },
     [handleDisplayModeChange, loadFilePatch],
@@ -334,6 +498,131 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
     () => (explanation ? resolveExplainOriginBadge(explanation, '本地静态总结') : null),
     [explanation],
   );
+
+  // 将所有 hunk 行扁平化以支持大文件窗口虚拟滚动（> 120 行启用，常驻 DOM <= 500 节点）
+  const virtualRowsData = useMemo(() => {
+    const rows: VirtualDiffRow[] = [];
+    for (let fileIdx = 0; fileIdx < parsedFiles.length; fileIdx += 1) {
+      const pf = parsedFiles[fileIdx];
+      const filePrefix = `${pf.newPath || pf.oldPath}-${fileIdx}`;
+      if (pf.isBinary) {
+        rows.push({ kind: 'binary', key: `${filePrefix}:bin`, height: DIFF_BINARY_HEIGHT });
+        continue;
+      }
+      for (let hunkIdx = 0; hunkIdx < pf.hunks.length; hunkIdx += 1) {
+        const hunk = pf.hunks[hunkIdx];
+        rows.push({
+          kind: 'hunk',
+          key: `${filePrefix}:h-${hunkIdx}`,
+          header: hunk.header,
+          hasTopBorder: hunkIdx > 0,
+          height: DIFF_HUNK_HEIGHT,
+        });
+        if (diffViewMode === 'split') {
+          for (let rowIdx = 0; rowIdx < hunk.splitRows.length; rowIdx += 1) {
+            rows.push({
+              kind: 'split',
+              key: `${filePrefix}:h-${hunkIdx}:s-${rowIdx}`,
+              row: hunk.splitRows[rowIdx],
+              height: DIFF_ROW_HEIGHT,
+            });
+          }
+        } else {
+          for (let lineIdx = 0; lineIdx < hunk.lines.length; lineIdx += 1) {
+            rows.push({
+              kind: 'unified',
+              key: `${filePrefix}:h-${hunkIdx}:u-${lineIdx}`,
+              line: hunk.lines[lineIdx],
+              height: DIFF_ROW_HEIGHT,
+            });
+          }
+        }
+      }
+    }
+    const offsets = new Array<number>(rows.length + 1);
+    offsets[0] = 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      offsets[i + 1] = offsets[i] + rows[i].height;
+    }
+    return { rows, offsets, totalHeight: offsets[rows.length] };
+  }, [parsedFiles, diffViewMode]);
+
+  const isVirtualized = virtualRowsData.rows.length > VIRTUALIZE_ROW_THRESHOLD;
+  const virtualOverscan =
+    diffViewMode === 'split' ? SPLIT_OVERSCAN_ROWS : UNIFIED_OVERSCAN_ROWS;
+  const virtualWindowKey = `${selectedFile ?? ''}::${diffViewMode}::${virtualRowsData.rows.length}::${diffViewportHeight}`;
+
+  const [virtualRangeState, setVirtualRangeState] = useState<{
+    key: string;
+    start: number;
+    end: number;
+  }>({ key: '', start: 0, end: 0 });
+
+  const activeVirtualRange = useMemo(() => {
+    if (!isVirtualized) {
+      return { start: 0, end: virtualRowsData.rows.length };
+    }
+    if (virtualRangeState.key === virtualWindowKey) {
+      return {
+        start: Math.min(virtualRangeState.start, virtualRowsData.rows.length),
+        end: Math.min(virtualRangeState.end, virtualRowsData.rows.length),
+      };
+    }
+    return computeDiffVirtualRange(
+      virtualRowsData.offsets,
+      0,
+      diffViewportHeight,
+      virtualOverscan,
+    );
+  }, [
+    isVirtualized,
+    virtualRangeState,
+    virtualWindowKey,
+    virtualRowsData,
+    diffViewportHeight,
+    virtualOverscan,
+  ]);
+
+  // 切换文件或模式时将滚动容器归零
+  useEffect(() => {
+    if (diffScrollRef.current) {
+      diffScrollRef.current.scrollTop = 0;
+    }
+  }, [selectedFile, diffViewMode, baseRef, targetRef]);
+
+  // 监听滚动容器高度变化（jsdom 中 clientHeight === 0 时回落默认 600px，避免单测渲染空列表）
+  useEffect(() => {
+    if (activeDisplayMode !== 'code') return;
+    const el = diffScrollRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const next = el.clientHeight > 0 ? el.clientHeight : DEFAULT_DIFF_VIEWPORT_HEIGHT;
+      setDiffViewportHeight((prev) => (Math.abs(prev - next) >= 4 ? next : prev));
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeDisplayMode]);
+
+  const handleDiffScroll = useCallback(() => {
+    if (!isVirtualized) return;
+    const el = diffScrollRef.current;
+    if (!el) return;
+    const vpHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_DIFF_VIEWPORT_HEIGHT;
+    const next = computeDiffVirtualRange(
+      virtualRowsData.offsets,
+      el.scrollTop,
+      vpHeight,
+      virtualOverscan,
+    );
+    setVirtualRangeState((prev) =>
+      prev.key === virtualWindowKey && prev.start === next.start && prev.end === next.end
+        ? prev
+        : { key: virtualWindowKey, start: next.start, end: next.end },
+    );
+  }, [isVirtualized, virtualRowsData.offsets, virtualOverscan, virtualWindowKey]);
 
   if (!baseRef || !targetRef) {
     return (
@@ -679,7 +968,12 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-auto mono text-[11.5px] leading-5">
+        <div
+          ref={diffScrollRef}
+          data-testid="codediff-scroll-container"
+          onScroll={isVirtualized ? handleDiffScroll : undefined}
+          className="flex-1 min-h-0 overflow-auto mono text-[11.5px] leading-5"
+        >
           {patchLoading ? (
             <div className="py-12 text-center text-xs" style={{ color: 'var(--muted)' }}>
               正在加载文件代码差异…
@@ -696,11 +990,163 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
             <div className="py-12 text-center text-xs" style={{ color: 'var(--faint)' }}>
               该文件无文本差异
             </div>
+          ) : isVirtualized ? (
+            <div
+              data-diff-file-body="true"
+              data-virtualized="true"
+              data-diff-mode={diffViewMode}
+              data-wrap={wrapLines ? 'true' : 'false'}
+              className={diffViewMode === 'unified' && !wrapLines ? 'min-w-max' : 'w-full'}
+            >
+              {virtualRowsData.offsets[activeVirtualRange.start] > 0 && (
+                <div
+                  aria-hidden="true"
+                  data-virtual-spacer="top"
+                  style={{ height: virtualRowsData.offsets[activeVirtualRange.start] }}
+                />
+              )}
+              {virtualRowsData.rows
+                .slice(activeVirtualRange.start, activeVirtualRange.end)
+                .map((item) => {
+                  if (item.kind === 'binary') {
+                    return (
+                      <div
+                        key={item.key}
+                        className="p-6 text-center text-xs"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        二进制文件已变更（不支持文本差异对比）
+                      </div>
+                    );
+                  }
+                  if (item.kind === 'hunk') {
+                    return (
+                      <div
+                        key={item.key}
+                        className="px-3 py-1 text-[11px] sticky top-0 z-10"
+                        style={{
+                          background: 'var(--surface)',
+                          color: 'var(--accent)',
+                          borderTop: item.hasTopBorder ? '1px solid var(--hair)' : undefined,
+                          borderBottom: '1px solid var(--hair)',
+                        }}
+                      >
+                        {item.header}
+                      </div>
+                    );
+                  }
+                  if (item.kind === 'split') {
+                    const { row } = item;
+                    return (
+                      <div
+                        key={item.key}
+                        className="bl-diff-split-row"
+                        data-wrap={wrapLines ? 'true' : 'false'}
+                      >
+                        <div
+                          className="bl-diff-cell"
+                          style={
+                            row.left?.kind === 'del'
+                              ? {
+                                  background: 'var(--diff-del-bg)',
+                                  color: 'var(--diff-del-ink)',
+                                }
+                              : row.left === null
+                                ? { background: 'var(--surface)' }
+                                : { color: 'var(--ink)' }
+                          }
+                        >
+                          <span className="bl-diff-lineno">{row.left?.oldLine ?? ''}</span>
+                          <span className="bl-diff-sign">
+                            {row.left?.kind === 'del' ? '-' : ''}
+                          </span>
+                          <span
+                            className={`bl-diff-code ${
+                              wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
+                            }`}
+                          >
+                            {row.left?.text ?? ''}
+                          </span>
+                        </div>
+
+                        <div
+                          className="bl-diff-cell bl-diff-cell-right"
+                          style={
+                            row.right?.kind === 'add'
+                              ? {
+                                  background: 'var(--diff-add-bg)',
+                                  color: 'var(--diff-add-ink)',
+                                }
+                              : row.right === null
+                                ? { background: 'var(--surface)' }
+                                : { color: 'var(--ink)' }
+                          }
+                        >
+                          <span className="bl-diff-lineno">{row.right?.newLine ?? ''}</span>
+                          <span className="bl-diff-sign">
+                            {row.right?.kind === 'add' ? '+' : ''}
+                          </span>
+                          <span
+                            className={`bl-diff-code ${
+                              wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
+                            }`}
+                          >
+                            {row.right?.text ?? ''}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }
+                  const { line } = item;
+                  const rowStyle: React.CSSProperties =
+                    line.kind === 'add'
+                      ? {
+                          background: 'var(--diff-add-bg)',
+                          color: 'var(--diff-add-ink)',
+                        }
+                      : line.kind === 'del'
+                        ? {
+                            background: 'var(--diff-del-bg)',
+                            color: 'var(--diff-del-ink)',
+                          }
+                        : line.kind === 'meta'
+                          ? { color: 'var(--muted)' }
+                          : { color: 'var(--ink)' };
+                  const sign = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : '';
+                  return (
+                    <div key={item.key} className="bl-diff-unified-row" style={rowStyle}>
+                      <span className="bl-diff-lineno">{line.oldLine ?? ''}</span>
+                      <span className="bl-diff-lineno">{line.newLine ?? ''}</span>
+                      <span className="bl-diff-sign">{sign}</span>
+                      <span
+                        className={`bl-diff-code ${
+                          wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
+                        }`}
+                      >
+                        {line.text}
+                      </span>
+                    </div>
+                  );
+                })}
+              {virtualRowsData.totalHeight - virtualRowsData.offsets[activeVirtualRange.end] >
+                0 && (
+                <div
+                  aria-hidden="true"
+                  data-virtual-spacer="bottom"
+                  style={{
+                    height:
+                      virtualRowsData.totalHeight -
+                      virtualRowsData.offsets[activeVirtualRange.end],
+                  }}
+                />
+              )}
+            </div>
           ) : (
             parsedFiles.map((pf, fileIdx) => (
               <div
                 key={`${pf.newPath || pf.oldPath}-${fileIdx}`}
                 data-diff-file-body="true"
+                data-virtualized="false"
                 className={diffViewMode === 'unified' && !wrapLines ? 'min-w-max' : 'w-full'}
               >
                 {pf.isBinary ? (

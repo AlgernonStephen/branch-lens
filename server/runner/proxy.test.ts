@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 import { PassThrough, Readable } from 'node:stream';
 import { text as streamText } from 'node:stream/consumers';
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
@@ -296,7 +298,7 @@ function bridgeWindow(t: TestContext) {
     t.after(() => win.close());
     const origin = 'http://127.0.0.1:4955';
     const messages: Array<{ type: string; localStorage: Record<string, string>; sessionStorage: Record<string, string>;
-        route: string; navKind: string; isLoginRoute: boolean; isLoginLike: boolean;
+        route: string; reqId?: string; ok?: boolean; navKind: string; isLoginRoute: boolean; isLoginLike: boolean;
         items?: Array<SpotlightElementSnapshot & { idx: number }>; id?: number | null }> = [];
     const parent = { postMessage(message: typeof messages[number], dest: string) {
         assert.equal(dest, origin);
@@ -308,6 +310,7 @@ function bridgeWindow(t: TestContext) {
     }));
     let reloads = 0;
     const location = {
+        get pathname() { return win.location.pathname; }, get hash() { return win.location.hash; },
         get search() { return win.location.search; }, get origin() { return win.location.origin; },
         get protocol() { return win.location.protocol; }, get href() { return win.location.href; },
         set href(value: string) { win.location.href = value; }, reload() { reloads++; }
@@ -517,6 +520,41 @@ test('桥接脚本先同步 Storage 再上报路由，识别登录跳转，接�
     assert.equal(messages.at(-1)!.isLoginRoute, true);
 });
 
+test('桥接 SPA 导航保持文档、触发路由事件并回执，跨源与静态文件交给父窗口', t => {
+    const { win, messages, send, install, reloadCount } = bridgeWindow(t);
+    const push = t.mock.method(win.history, 'pushState');
+    const pop = t.mock.fn(), hash = t.mock.fn();
+    win.addEventListener('popstate', pop);
+    win.addEventListener('hashchange', hash);
+    install();
+    const ack = (reqId: string, route: string, ok: boolean) =>
+        assert.deepEqual(messages.at(-1), { __bl: true, slot: 'b', type: 'bl:navigated', reqId, route, ok });
+
+    const document = win.document;
+    send({ __bl_cmd: undefined, type: 'bl:navigate', path: '/items?view=list#details', reqId: 'a' });
+    assert.equal(win.document, document);
+    assert.equal(win.location.href, 'http://127.0.0.1:4411/items?view=list&_bl_slot=b#details');
+    assert.equal(push.mock.callCount(), 1);
+    assert.equal(pop.mock.callCount(), 1);
+    assert.equal(hash.mock.callCount(), 1);
+    assert.equal(messages.filter(m => m.type === 'bl:route').length, 0);
+    ack('a', '/items?view=list#details', true);
+
+    send({ type: 'bl:navigate', route: '/items?view=list&_bl_slot=b#details', reqId: 'same' });
+    ack('same', '/items?view=list#details', true);
+    for (const [reqId, route] of [['origin', '//outside.invalid/items'], ['invalid', 'http://[broken'], ['static', '/items.html']]) {
+        send({ type: 'bl:navigate', route, reqId });
+        ack(reqId, route, false);
+    }
+    send({ type: 'bl:navigate', route: '/ignored', reqId: 'ignored' }, 'https://outside.invalid');
+    ack('static', '/items.html', false);
+    assert.equal(push.mock.callCount(), 1);
+    assert.equal(pop.mock.callCount(), 1);
+    assert.equal(reloadCount(), 0);
+    send({ type: 'bl:navigate', route: '/items?view=list#details', forceReload: true });
+    assert.equal(reloadCount(), 1);
+});
+
 interface UpstreamReply {
     status?: number;
     headers?: http.IncomingHttpHeaders;
@@ -569,6 +607,107 @@ test('已创建的预览代理在下一次桥接脚本请求中读取新登记�
     assert.equal(updated.status, 200);
     assert.equal(updated.headers['cache-control'], 'no-store');
     assert.deepEqual(extractInjectedOrigins(updated.body), [...origins, origin]);
+});
+
+test('来源列表相同时复用构建的 bridge.js 并保持 no-store', async t => {
+    await testHome(t);
+    const origins = ['http://127.0.0.1:57692'];
+    const build = t.mock.fn(Array.prototype.map);
+    origins.map = build;
+    const handle = createProxyHandler(9000, undefined, () => origins);
+    const request = () => proxyRequest(handle, '/__branch_lens_bridge.js');
+    const initial = await request();
+    assert.equal(initial.headers['cache-control'], 'no-store');
+    assert.deepEqual(await request(), initial);
+    assert.equal(build.mock.callCount(), 1);
+    origins.push('http://localhost:57692');
+    const updated = await request();
+    assert.equal(updated.headers['cache-control'], 'no-store');
+    assert.deepEqual(extractInjectedOrigins(updated.body), [...origins]);
+    assert.equal(build.mock.callCount(), 2);
+});
+
+test('客户端响应流中途关闭会销毁上游，完整请求会清理断连监听', async t => {
+    await testHome(t);
+    const upstream = new PassThrough({ autoDestroy: false });
+    upstream.resume();
+    t.mock.method(http, 'request', () => upstream);
+    const req = Object.assign(Readable.from([]), { url: '/', method: 'GET', headers: {}, complete: true });
+    const res = Object.assign(new PassThrough(), { writeHead() { assert.fail('客户端已断开'); } });
+    const run = createProxyHandler(9000)(req as http.IncomingMessage, res as unknown as http.ServerResponse);
+    assert.equal(req.listenerCount('aborted'), 0);
+    await once(upstream, 'finish');
+    assert.equal(req.listenerCount('aborted'), 1);
+    const closed = once(upstream, 'close');
+    // PassThrough 模拟待定的 HTTP ClientRequest，关闭传输时按 Node 请求语义通知错误。
+    upstream.once('close', () => upstream.emit('error', new Error('客户端主动断开')));
+    res.destroy();
+    await closed;
+    await run;
+    assert.equal(upstream.destroyed, true);
+    assert.equal(req.listenerCount('aborted'), 0);
+    assert.equal(res.listenerCount('close'), 0);
+});
+
+test('会话热读在写锁持有时返回上次已落盘状态，切换数据目录后隔离', async t => {
+    const root = await testHome(t);
+    const sessions = new RepoSessionStore();
+    await sessions.mergeStorage('repo', { cookies: { sid: 'previous' } });
+    let entered!: () => void, release!: () => void;
+    const writing = new Promise<void>(resolve => { entered = resolve; });
+    const unblock = new Promise<void>(resolve => { release = resolve; });
+    const rename = fs.rename;
+    const spy = t.mock.method(fs, 'rename', async (...args: Parameters<typeof fs.rename>) => {
+        entered();
+        await unblock;
+        return rename(...args);
+    });
+    const write = sessions.mergeStorage('repo', { cookies: { sid: 'new' } });
+    const controller = new AbortController();
+    try {
+        await writing;
+        const { cookies } = await Promise.race([sessions.get('repo'),
+            new Promise<never>((_, reject) => {
+                const timer = setTimeout(() => reject(new Error('热读等待了会话写锁')), 1000);
+                controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+            })]);
+        assert.equal(cookies.sid, 'previous');
+    } finally {
+        controller.abort();
+        release();
+        await write;
+        spy.mock.restore();
+    }
+    assert.equal((await sessions.get('repo')).cookies.sid, 'new');
+    process.env.BRANCH_LENS_HOME = path.join(root, 'another-home');
+    assert.deepEqual((await sessions.get('repo')).cookies, {});
+});
+
+test('配置热缓存保护嵌套字段并在外部替换、删除数据文件后失效', async t => {
+    const root = await testHome(t);
+    const store = new ConfigStore();
+    await store.select(root);
+    await store.update({ repoConfig: { routeParams: { id: 'original' } } });
+    const file = path.join(process.env.BRANCH_LENS_HOME!, 'config.json');
+    const read = t.mock.method(fs, 'readFile');
+    const reads = () => read.mock.calls.filter(call => call.arguments[0] === file).length;
+    const config = await store.read();
+    config.recentRepos.length = 0;
+    config.repoConfigs[root].routeParams!.id = 'mutated';
+    assert.equal((await store.read()).recentRepos.length, 1);
+    assert.equal((await store.getRepoConfigByHash(repoHash(root)))?.routeParams?.id, 'original');
+    assert.equal(reads(), 0);
+    const other = path.join(root, 'other');
+    config.activeRepoPath = other;
+    config.repoConfigs = { [other]: { defaultRoute: '/external' } };
+    await fs.writeFile(file + '.tmp', JSON.stringify(config));
+    await fs.rename(file + '.tmp', file);
+    assert.equal((await store.getRepoConfig()).defaultRoute, '/external');
+    assert.equal(await store.getRepoConfigByHash(repoHash(root)), undefined);
+    assert.equal((await store.getRepoConfigByHash(repoHash(other)))?.defaultRoute, '/external');
+    assert.equal(reads(), 1);
+    await fs.rm(file);
+    assert.deepEqual(await store.getRepoConfig(), {});
 });
 
 test('同一代理动态切换鉴权，真实 Cookie 覆盖旧 Cookie 与预置值，仅在变更后广播名称', async t => {

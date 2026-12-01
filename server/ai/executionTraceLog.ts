@@ -10,12 +10,14 @@ import type {
 export const traceStepLimit = 600;
 const fieldLimit = 16_000;
 const credential = /\b(?:sk-[a-z0-9_-]{16,}|(?:ghp|gho|npm)_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|Bearer\s+[a-z0-9._~+\/-]{16,}={0,2})/gi;
-const assignment = /(?<![\w.-])[\w.-]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\\r\n]){8,}"|'(?:\\.|[^'\\\r\n]){8,}'|[^\s"',;}\]]{8,})/gi;
-const encryptedField = /["']?\bencrypted_content["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)/gi;
+const assignment = /(?<![\w.-])[\w.-]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD)["']?\s*[:=]\s*(?:"(?:\\[^\r\n]|[^"\\\r\n]){8,}(?:"|\\?$)|'(?:\\[^\r\n]|[^'\\\r\n]){8,}(?:'|\\?$)|[^\s"',;}\]]{8,})/gi;
+const encryptedField = /["']?\bencrypted_content["']?\s*[:=]\s*(?:"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$)|[^\s,;}\]]+)/gi;
 
 export function traceText(value: unknown, limit = fieldLimit) {
-    if (typeof value !== 'string' || !value.trim()) return;
-    return value.replace(encryptedField, '[REDACTED]').replace(assignment, '[REDACTED]').replace(credential, '[REDACTED]').slice(0, limit);
+    if (typeof value !== 'string') return;
+    const text = value.slice(0, limit + 512);
+    if (!text.trim()) return;
+    return text.replace(encryptedField, '[REDACTED]').replace(assignment, '[REDACTED]').replace(credential, '[REDACTED]').slice(0, limit);
 }
 
 function contentText(value: unknown) {
@@ -32,7 +34,7 @@ function valueText(value: unknown) {
 }
 
 function rawToolRecord(type: 'tool_call' | 'tool_result', callId: string | undefined, name: string | undefined, content?: string) {
-    const meta = { type, callId: traceText(callId, 250), name };
+    const meta = { type, callId: callId?.slice(0, 250), name };
     const payload = JSON.stringify({ ...meta, [type === 'tool_call' ? 'arguments' : 'output']: content });
     return payload.length <= fieldLimit ? payload : JSON.stringify(meta);
 }
@@ -81,6 +83,7 @@ type TraceIdentity = Pick<ExecutionTrace, 'source' | 'title' | 'sessionId' | 'ta
 
 export class TraceBuilder {
     private readonly steps: TraceStep[] = [];
+    private readonly toolValues = new WeakMap<TraceStep, { value: unknown; failed?: boolean; recordedExit?: unknown }>();
     private readonly turns = new Set<number>();
     private sequence = 0;
     private stepIndex = 0;
@@ -129,28 +132,19 @@ export class TraceBuilder {
             id: String(++this.sequence), turnIndex: this.turn, stepIndex: ++this.stepIndex,
             lane: lanes[kind], kind, title, startedAt: time, offsetMs: 0, status: 'ok', ...info
         };
-        step.title = traceText(step.title, 160) ?? title;
-        for (const key of ['summary', 'previewText', 'thinkingText', 'toolName', 'toolCallId', 'toolArgs', 'toolOutput', 'rawPayload'] as const) {
-            step[key] = traceText(step[key]);
-        }
-        step.model = traceText(step.model, 160);
-        if (this.steps.length === traceStepLimit) {
-            this.steps.shift();
-            this.truncated = true;
-        }
-        this.steps.push(step);
+        if (this.sequence > traceStepLimit) this.truncated = true;
+        this.steps[(this.sequence - 1) % traceStepLimit] = step;
         return step;
     }
 
     toolCall(idValue: unknown, nameValue: unknown, arg: unknown, at?: string) {
         if (!this.detail) return this.add('tool_call', '工具调用', at);
         const id = typeof idValue === 'string' ? idValue : undefined;
-        const name = traceText(nameValue, 160);
-        const toolArgs = traceText(valueText(arg));
+        const name = typeof nameValue === 'string' ? nameValue : undefined;
         if (id) this.toolCalls.set(id, { startedAt: at, toolName: name });
-        return this.add('tool_call', name ?? '工具调用', at, {
-            toolCallId: id, toolName: name, toolArgs, rawPayload: rawToolRecord('tool_call', id, name, toolArgs), status: 'unknown'
-        });
+        const step = this.add('tool_call', '工具调用', at, { toolCallId: id, toolName: name, status: 'unknown' })!;
+        this.toolValues.set(step, { value: arg });
+        return step;
     }
 
     toolResult(idValue: unknown, output: unknown, at?: string, failed = false, recordedExit?: unknown) {
@@ -158,16 +152,37 @@ export class TraceBuilder {
         const id = typeof idValue === 'string' ? idValue : undefined;
         const call = id ? this.toolCalls.get(id) : undefined;
         if (id) this.toolCalls.delete(id);
-        const text = valueText(output);
-        const code = /\b(?:exit code|Process exited with code)\s*:?\s*(-?\d+)\b/i.exec(text ?? '')?.[1];
-        const parsed = typeof recordedExit === 'number' ? recordedExit : code && Number(code);
-        const exitCode = typeof parsed === 'number' && Number.isSafeInteger(parsed) ? parsed : undefined;
-        const toolOutput = traceText(text);
-        return this.add('tool_result', call?.toolName ? `${call.toolName} 执行结果` : '工具结果', call?.startedAt ?? at, {
-            toolCallId: id, toolName: call?.toolName, toolOutput, endedAt: at, exitCode,
-            rawPayload: rawToolRecord('tool_result', id, call?.toolName, toolOutput),
-            durationMs: duration(call?.startedAt, at), status: failed || (exitCode !== undefined && exitCode !== 0) ? 'error' : 'ok'
-        });
+        const step = this.add('tool_result', '工具结果', call?.startedAt ?? at, {
+            toolCallId: id, toolName: call?.toolName, endedAt: at, durationMs: duration(call?.startedAt, at)
+        })!;
+        this.toolValues.set(step, { value: output, failed, recordedExit });
+        return step;
+    }
+
+    private formatStep(raw: TraceStep): TraceStep {
+        const step = { ...raw };
+        const tool = this.toolValues.get(raw);
+        step.title = traceText(step.title, 160) ?? step.title;
+        step.model = traceText(step.model, 160);
+        step.toolName = traceText(step.toolName, tool ? 160 : fieldLimit);
+        for (const key of ['summary', 'previewText', 'thinkingText', 'toolCallId', 'toolArgs', 'toolOutput', 'rawPayload'] as const) {
+            step[key] = traceText(step[key]);
+        }
+        if (tool && step.kind === 'tool_call') {
+            step.title = step.toolName ?? step.title;
+            step.toolArgs = traceText(valueText(tool.value));
+            step.rawPayload = rawToolRecord(step.kind, step.toolCallId, step.toolName, step.toolArgs);
+        } else if (tool && step.kind === 'tool_result') {
+            if (step.toolName) step.title = `${step.toolName} 执行结果`.slice(0, 160);
+            const text = valueText(tool.value);
+            const code = /\b(?:exit code|Process exited with code)\s*:?\s*(-?\d+)\b/i.exec(text ?? '')?.[1];
+            const parsed = typeof tool.recordedExit === 'number' ? tool.recordedExit : code && Number(code);
+            step.exitCode = typeof parsed === 'number' && Number.isSafeInteger(parsed) ? parsed : undefined;
+            step.status = tool.failed || (step.exitCode !== undefined && step.exitCode !== 0) ? 'error' : 'ok';
+            step.toolOutput = traceText(text);
+            step.rawPayload = rawToolRecord(step.kind, step.toolCallId, step.toolName, step.toolOutput);
+        }
+        return step;
     }
 
     metadata(updatedAt?: string): TraceSessionSummary {
@@ -181,18 +196,21 @@ export class TraceBuilder {
 
     build(): ExecutionTrace {
         const meta = this.metadata();
+        const first = this.sequence > traceStepLimit ? this.sequence % traceStepLimit : 0;
+        const steps = Array.from({ length: this.steps.length }, (_, index) =>
+            this.formatStep(this.steps[(first + index) % traceStepLimit]));
         const local = this.identity.source === 'dsh' || this.identity.source === 'codex';
         let startedAt = local ? undefined : this.start;
         let endedAt = local ? undefined : this.end;
         if (local) {
-            for (const step of this.steps) {
+            for (const step of steps) {
                 if (step.startedAt && (!startedAt || step.startedAt < startedAt)) startedAt = step.startedAt;
                 endedAt = step.endedAt ?? step.startedAt ?? endedAt;
             }
         }
         const tokens: TraceTokenUsage = {};
         let ttft = 0, speed = 0, ttftCount = 0, speedCount = 0, errors = 0, tools = 0;
-        for (const step of this.steps) {
+        for (const step of steps) {
             step.offsetMs = duration(startedAt, step.startedAt) ?? 0;
             if (step.kind === 'tool_call') tools++;
             if (step.status === 'error') errors++;
@@ -206,9 +224,9 @@ export class TraceBuilder {
         return {
             ...this.identity, id: `${this.identity.source}:${meta.id}`, title: meta.title, model: meta.model,
             startedAt, endedAt, gitBranch: meta.gitBranch,
-            truncated: this.truncated || undefined, steps: this.steps,
+            truncated: this.truncated || undefined, steps,
             summary: {
-                turnCount: meta.turnCount, stepCount: this.steps.length, callCount: this.calls, toolCallCount: tools,
+                turnCount: meta.turnCount, stepCount: steps.length, callCount: this.calls, toolCallCount: tools,
                 errorCount: errors, totalDurationMs: duration(startedAt, endedAt),
                 tokens: Object.keys(tokens).length ? tokens : undefined, avgTtftMs: ttftCount ? ttft / ttftCount : undefined,
                 avgTps: speedCount ? speed / speedCount : undefined

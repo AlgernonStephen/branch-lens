@@ -1,5 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import '../../styles/features/compare.css';
 import { useHost } from '../../hooks/useHost';
 import {
   VIEWPORT_PRESETS,
@@ -35,6 +36,7 @@ import { useElementPicker, type PickedElementEntry } from './hooks/useElementPic
 import { useFrameBridge, type FrameSlot } from './hooks/useFrameBridge';
 import { useScrollSync } from './hooks/useScrollSync';
 import { useSessionCapture } from './hooks/useSessionCapture';
+import { useSpaRouteSync } from './hooks/useSpaRouteSync';
 import { useSpotlight } from './hooks/useSpotlight';
 import { useSpotlightExplain } from './hooks/useSpotlightExplain';
 import { buildFrameUrl } from './lib/buildFrameUrl';
@@ -46,6 +48,8 @@ import { computeHiddenSlots } from './views/stageLayout';
 export type { CompareViewMode };
 
 interface CompareStageProps {
+  /** 跨 ModeTab 保活态门控：仅在 Compare 视图处于前台时为 true（默认 true 兼容独立渲染） */
+  active?: boolean;
   branches: BranchNode[];
   instances: Record<string, PreviewInstance>;
   baseRef: string | null;
@@ -83,6 +87,7 @@ interface CompareStageProps {
 }
 
 export const CompareStage: React.FC<CompareStageProps> = ({
+  active = true,
   branches,
   instances,
   baseRef,
@@ -151,6 +156,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
 
   const stageBodyRef = useRef<HTMLDivElement>(null);
   const sliderContainerRef = useRef<HTMLDivElement>(null);
+  const sliderPercentRef = useRef<HTMLSpanElement>(null);
+  const sliderPosRef = useRef(sliderPos);
+  sliderPosRef.current = sliderPos;
   const iframeARef = useRef<HTMLIFrameElement>(null);
   const iframeBRef = useRef<HTMLIFrameElement>(null);
   const rescanTimerRef = useRef<number | null>(null);
@@ -159,6 +167,19 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     paused: boolean;
   } | null>(null);
   const prevContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const spotlightHoverSyncRef = useRef<((id: number | null) => void) | null>(null);
+  const handleSpotlightHoverChange = useCallback((id: number | null) => {
+    spotlightHoverSyncRef.current?.(id);
+  }, []);
+
+  // 一级/二级统一安全保活门控：仅当前台处于 compare 且子舞台为 visual 时激活
+  const stageActive = active && compareSurface === 'visual';
+  const [hasMountedVisual, setHasMountedVisual] = useState(() => stageActive);
+  useEffect(() => {
+    if (stageActive && !hasMountedVisual) {
+      setHasMountedVisual(true);
+    }
+  }, [stageActive, hasMountedVisual]);
 
   const baseInst = baseRef ? instances[baseRef] : undefined;
   const targetInst = targetRef ? instances[targetRef] : undefined;
@@ -169,9 +190,16 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   const trustedTargetPreviewUrl = targetInst?.status === 'ready' ? targetInst.previewUrl : null;
   const baseInstanceId = baseInst?.status === 'ready' ? baseInst.id : null;
   const targetInstanceId = targetInst?.status === 'ready' ? targetInst.id : null;
+  const baseInstanceStartedAt = baseInst?.status === 'ready' ? baseInst.startedAt : null;
+  const targetInstanceStartedAt = targetInst?.status === 'ready' ? targetInst.startedAt : null;
   const baseUrl = buildFrameUrl(trustedBasePreviewUrl, route, reloadNonce, 'a');
   const targetUrl = buildFrameUrl(trustedTargetPreviewUrl, route, reloadNonce, 'b');
-  const hiddenSlots = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
+  const rawHiddenSlots = computeHiddenSlots(viewMode, holdingOriginal, baseUrl, targetUrl);
+  // 护栏 1：非激活时强制双侧隐藏，暂停桥接/同步/采集并自动 blur iframe 焦点
+  const hiddenSlots = useMemo(
+    () => (stageActive ? rawHiddenSlots : { a: true, b: true }),
+    [stageActive, rawHiddenSlots.a, rawHiddenSlots.b],
+  );
   const anySlotHidden = hiddenSlots.a || hiddenSlots.b;
 
   const bridgeA = useFrameBridge(iframeARef, 'a', baseUrl, route, hiddenSlots.a);
@@ -197,6 +225,40 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     if (!hiddenSlots.a) rescanA();
     if (!hiddenSlots.b) rescanB();
   }, [rescanA, rescanB, hiddenSlots.a, hiddenSlots.b]);
+
+  const rescanSlot = useCallback(
+    (slot: FrameSlot) => {
+      if (slot === 'a') {
+        if (!hiddenSlots.a) rescanA();
+      } else if (!hiddenSlots.b) {
+        rescanB();
+      }
+    },
+    [rescanA, rescanB, hiddenSlots.a, hiddenSlots.b],
+  );
+
+  const { baseFrameSrc, targetFrameSrc, onFrameLoadA, onFrameLoadB } = useSpaRouteSync({
+    route,
+    reloadNonce,
+    slotA: {
+      iframeRef: iframeARef,
+      previewUrl: trustedBasePreviewUrl,
+      refName: baseRef,
+      instanceId: baseInstanceId,
+      startedAt: baseInstanceStartedAt,
+      hidden: hiddenSlots.a,
+    },
+    slotB: {
+      iframeRef: iframeBRef,
+      previewUrl: trustedTargetPreviewUrl,
+      refName: targetRef,
+      instanceId: targetInstanceId,
+      startedAt: targetInstanceStartedAt,
+      hidden: hiddenSlots.b,
+    },
+    postToFrame,
+    rescanSlot,
+  });
 
   const clearSpotlightBoxes = useCallback(() => {
     postToFrame('a', { type: 'bl:highlight', highlights: [], activeId: null });
@@ -225,13 +287,13 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       if (clearFirst) {
         clearSpotlightBoxes();
       }
-      if (compareSurface !== 'visual' || spotlightPaused) return;
+      if (!stageActive || spotlightPaused) return;
       rescanTimerRef.current = window.setTimeout(() => {
         rescanTimerRef.current = null;
         triggerDomRescan();
       }, 120);
     },
-    [clearSpotlightBoxes, compareSurface, spotlightPaused, triggerDomRescan],
+    [clearSpotlightBoxes, stageActive, spotlightPaused, triggerDomRescan],
   );
 
   // 切换对比模式或视口尺寸（含 auto/满屏 ↔ 固定 1280px 等预设 id 变化）时，先清旧高亮并短防抖重算最新 DOM 坐标
@@ -244,9 +306,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     scheduleLayoutRescan(clearFirst);
   }, [viewMode, viewport.id, viewport.width, viewport.height, spotlightPaused, scheduleLayoutRescan]);
 
-  // 监听预览容器尺寸变化（窗口缩放、侧栏显隐等），重算差异红框坐标
+  // 护栏 3：非激活时暂停 ResizeObserver，防止 display:none 的 0×0 假尺寸触发 bl:scan-dom 污染 liveDiffs
   useEffect(() => {
-    if (compareSurface !== 'visual' || typeof ResizeObserver === 'undefined') return;
+    if (!stageActive || typeof ResizeObserver === 'undefined') return;
     const el = stageBodyRef.current;
     if (!el) return;
     prevContainerSizeRef.current = null;
@@ -255,6 +317,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       if (!rect) return;
       const w = Math.round(rect.width);
       const h = Math.round(rect.height);
+      if (w <= 0 || h <= 0) return;
       const prev = prevContainerSizeRef.current;
       prevContainerSizeRef.current = { width: w, height: h };
       if (!prev) return;
@@ -265,7 +328,24 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [compareSurface, spotlightPaused, scheduleLayoutRescan]);
+  }, [stageActive, spotlightPaused, scheduleLayoutRescan]);
+
+  // 护栏 5：切离激活态立刻取消挂起重扫；切回激活态时触发一次防抖 rescanAll()
+  const prevStageActiveRef = useRef(stageActive);
+  useEffect(() => {
+    const wasActive = prevStageActiveRef.current;
+    prevStageActiveRef.current = stageActive;
+    if (!stageActive) {
+      if (rescanTimerRef.current !== null) {
+        window.clearTimeout(rescanTimerRef.current);
+        rescanTimerRef.current = null;
+      }
+      return;
+    }
+    if (!wasActive) {
+      scheduleLayoutRescan(false);
+    }
+  }, [stageActive, scheduleLayoutRescan]);
 
   useEffect(() => {
     return () => {
@@ -299,10 +379,16 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     postToFrame,
   });
 
+  // 护栏 4：非激活态自动退出元素点选模式，清除全局 Escape 键盘监听
+  useEffect(() => {
+    if (!stageActive && picking) {
+      stopPicking();
+    }
+  }, [stageActive, picking, stopPicking]);
+
   const {
     aiExplainMode,
     interactive: spotlightInteractive,
-    hoveredSpotId,
     activeExplain,
     toggleAiExplainMode,
     disableAiExplainMode,
@@ -327,9 +413,10 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     onEnableSpotlight: enableSpotlight,
     onStopPicking: stopPicking,
     onSelectDiffIdx: setActiveDiffIdx,
+    onHoverSpotChange: handleSpotlightHoverChange,
   });
 
-  const { focusDiffSpot } = useSpotlight({
+  const { focusDiffSpot, setHoverId: setSpotlightHoverId } = useSpotlight({
     liveDiffs,
     postToFrame,
     paused: spotlightPaused,
@@ -337,8 +424,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     activeDiffIdx,
     onActiveDiffIdxChange: setActiveDiffIdx,
     interactive: spotlightInteractive,
-    hoverId: hoveredSpotId,
   });
+  spotlightHoverSyncRef.current = setSpotlightHoverId;
 
   const handleNavigateExplain = useCallback(
     (delta: -1 | 1) => {
@@ -550,8 +637,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     [onRouteChange, onViewportChange, onCompareSurfaceChange],
   );
 
+  // 护栏 2：非激活态解绑全局 Space 快捷键，绝不劫持 Annotate 或其他页面的 Space
   useEffect(() => {
-    if (compareSurface !== 'visual') return;
+    if (!stageActive) return;
     const isInteractiveOrDialogElement = (el: HTMLElement | null): boolean => {
       if (!el) return false;
       const tag = el.tagName;
@@ -602,24 +690,62 @@ export const CompareStage: React.FC<CompareStageProps> = ({
       document.removeEventListener('visibilitychange', onVisibilityChange);
       setHoldingOriginal(false);
     };
-  }, [compareSurface]);
+  }, [stageActive]);
 
+  // 卷帘滑杆拖拽：rAF 合帧直写 CSS 变量与百分比 DOM ref，松手时再提交 React state，消灭每像素整页重渲染
   useEffect(() => {
     if (!draggingSlider) return;
-    const onMove = (e: MouseEvent) => {
-      const rect = sliderContainerRef.current?.getBoundingClientRect();
-      if (!rect || rect.width <= 0) return;
-      const pct = Math.max(2, Math.min(98, ((e.clientX - rect.left) / rect.width) * 100));
-      setSliderPos(pct);
+    if (!stageActive) {
+      setDraggingSlider(false);
+      return;
+    }
+    let cachedRect = sliderContainerRef.current?.getBoundingClientRect() ?? null;
+    let pendingPct: number | null = null;
+    let rafId = 0;
+
+    const applyPctToDom = (pct: number) => {
+      sliderPosRef.current = pct;
+      sliderContainerRef.current?.style.setProperty('--bl-slider-pos', `${pct}%`);
+      if (sliderPercentRef.current) {
+        sliderPercentRef.current.textContent = String(Math.round(pct));
+      }
     };
-    const onUp = () => setDraggingSlider(false);
+
+    const onMove = (e: MouseEvent) => {
+      if (!cachedRect || cachedRect.width <= 0) {
+        cachedRect = sliderContainerRef.current?.getBoundingClientRect() ?? null;
+      }
+      if (!cachedRect || cachedRect.width <= 0) return;
+      pendingPct = Math.max(2, Math.min(98, ((e.clientX - cachedRect.left) / cachedRect.width) * 100));
+      if (rafId === 0) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          if (pendingPct !== null) {
+            applyPctToDom(pendingPct);
+          }
+        });
+      }
+    };
+    const onUp = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      const finalPct = pendingPct ?? sliderPosRef.current;
+      applyPctToDom(finalPct);
+      setSliderPos(finalPct);
+      setDraggingSlider(false);
+    };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
     return () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [draggingSlider]);
+  }, [draggingSlider, stageActive]);
 
   return (
     <div className="bl-stage-enter flex-1 flex flex-col min-w-0 h-full relative z-10">
@@ -673,7 +799,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             }
           />
         </Suspense>
-      ) : compareSurface === 'matrix' ? (
+      ) : null}
+
+      {compareSurface === 'matrix' ? (
         <Suspense
           fallback={
             <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs" style={{ color: 'var(--muted)' }}>
@@ -692,7 +820,9 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             onJumpToViewport={handleJumpToViewport}
           />
         </Suspense>
-      ) : (
+      ) : null}
+
+      {compareSurface === 'visual' ? (
         <>
           <LiveDiffPanel
             route={route}
@@ -763,83 +893,102 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             onClearAll={clearPicked}
             onSendToCodex={handleSendPickedToCodex}
           />
+        </>
+      ) : null}
 
-          <div
-            ref={stageBodyRef}
-            className="bl-compare-stage-body flex-1 min-h-0 relative overflow-hidden p-3 sm:p-4 flex flex-col"
-            data-compare-view-mode={viewMode}
-          >
-            <div className="relative flex-1 min-h-0 flex flex-col">
-              <StageCanvas
-                viewMode={viewMode}
-                holdingOriginal={holdingOriginal}
-                sliderPos={sliderPos}
-                opacity={opacity}
-                draggingSlider={draggingSlider}
-                viewport={viewport}
-                branches={branches}
-                baseRef={baseRef}
-                targetRef={targetRef}
-                baseLabel={baseLabel}
-                targetLabel={targetLabel}
-                baseUrl={baseUrl}
-                targetUrl={targetUrl}
-                baseInst={baseInst}
-                targetInst={targetInst}
-                sliderContainerRef={sliderContainerRef}
-                iframeARef={iframeARef}
-                iframeBRef={iframeBRef}
-                onDragStart={() => setDraggingSlider(true)}
-                onBaseChange={onBaseChange}
-                onTargetChange={onTargetChange}
-                onRetryStart={onRetryStart}
-                onBackToTree={onBackToTree}
-                onOpenLogs={onOpenLogs}
-              />
+      {/* 一级保活：视觉舞台切换至 code/matrix 时通过 CSS hidden 保留双 iframe 实例与登录态，由 stageActive 门控 5 大副作用 */}
+      {hasMountedVisual ? (
+        <div
+          key="compare-visual-stage"
+          ref={stageBodyRef}
+          data-testid="compare-visual-stage"
+          data-stage-active={stageActive ? 'true' : 'false'}
+          aria-hidden={!stageActive ? 'true' : undefined}
+          className={
+            compareSurface === 'visual'
+              ? 'bl-compare-stage-body flex-1 min-h-0 relative overflow-hidden p-3 sm:p-4 flex flex-col'
+              : 'hidden'
+          }
+          data-compare-view-mode={viewMode}
+        >
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <StageCanvas
+              viewMode={viewMode}
+              holdingOriginal={holdingOriginal}
+              sliderPos={sliderPos}
+              opacity={opacity}
+              draggingSlider={draggingSlider}
+              viewport={viewport}
+              branches={branches}
+              baseRef={baseRef}
+              targetRef={targetRef}
+              baseLabel={baseLabel}
+              targetLabel={targetLabel}
+              baseUrl={baseUrl}
+              targetUrl={targetUrl}
+              baseFrameSrc={baseFrameSrc}
+              targetFrameSrc={targetFrameSrc}
+              onFrameLoadA={onFrameLoadA}
+              onFrameLoadB={onFrameLoadB}
+              baseInst={baseInst}
+              targetInst={targetInst}
+              sliderContainerRef={sliderContainerRef}
+              sliderPercentRef={sliderPercentRef}
+              iframeARef={iframeARef}
+              iframeBRef={iframeBRef}
+              stageActive={stageActive}
+              onDragStart={() => setDraggingSlider(true)}
+              onBaseChange={onBaseChange}
+              onTargetChange={onTargetChange}
+              onRetryStart={onRetryStart}
+              onBackToTree={onBackToTree}
+              onOpenLogs={onOpenLogs}
+            />
 
-              {spotlightInteractive && !activeExplain && (
-                <div
-                  role="status"
-                  data-testid="spotlight-explain-guide"
-                  className="bl-spotlight-guide-pill"
+            {spotlightInteractive && !activeExplain && (
+              <div
+                role="status"
+                data-testid="spotlight-explain-guide"
+                className="bl-spotlight-guide-pill"
+              >
+                <span className="bl-picker-dot" aria-hidden="true" />
+                <span>悬停并点击任意红框查看 AI 对比讲解</span>
+                <button
+                  type="button"
+                  onClick={disableAiExplainMode}
+                  className="bl-spotlight-guide-exit"
                 >
-                  <span className="bl-picker-dot" aria-hidden="true" />
-                  <span>悬停并点击任意红框查看 AI 对比讲解</span>
-                  <button
-                    type="button"
-                    onClick={disableAiExplainMode}
-                    className="bl-spotlight-guide-exit"
-                  >
-                    退出
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <ViewportRuler route={route} viewport={viewport} onViewportChange={onViewportChange} />
+                  退出
+                </button>
+              </div>
+            )}
           </div>
 
-          <SpotlightExplainPopover
-            activeExplain={activeExplain}
-            baseLabel={baseLabel}
-            targetLabel={targetLabel}
-            totalDiffs={liveDiffs.length}
-            currentIdx={
-              activeExplain
-                ? Math.max(0, liveDiffs.findIndex((d) => d.id === activeExplain.spot.id))
-                : activeDiffIdx
-            }
-            onClose={closeExplain}
-            onNavigate={handleNavigateExplain}
-            onRetry={retryExplain}
-            onOpenCodeDiff={
-              onCompareSurfaceChange || onOpenBackendDiff
-                ? handleOpenCodeDiffFromExplain
-                : undefined
-            }
-          />
-        </>
-      )}
+          <ViewportRuler route={route} viewport={viewport} onViewportChange={onViewportChange} />
+        </div>
+      ) : null}
+
+      {compareSurface === 'visual' ? (
+        <SpotlightExplainPopover
+          activeExplain={activeExplain}
+          baseLabel={baseLabel}
+          targetLabel={targetLabel}
+          totalDiffs={liveDiffs.length}
+          currentIdx={
+            activeExplain
+              ? Math.max(0, liveDiffs.findIndex((d) => d.id === activeExplain.spot.id))
+              : activeDiffIdx
+          }
+          onClose={closeExplain}
+          onNavigate={handleNavigateExplain}
+          onRetry={retryExplain}
+          onOpenCodeDiff={
+            onCompareSurfaceChange || onOpenBackendDiff
+              ? handleOpenCodeDiffFromExplain
+              : undefined
+          }
+        />
+      ) : null}
     </div>
   );
 };

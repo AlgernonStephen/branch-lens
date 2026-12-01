@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { dataHome } from '../store/configStore.js';
-import { git, localBranchExists, mapLimit, repoHash, validRef } from './tree.js';
+import { branchHeadsSignature, git, localBranchExists, mapLimit, repoHash, validRef } from './tree.js';
 import { buildDeletePlan, inspectLocalBranches, listMergedBranches } from './branchDeletePlan.js';
-import { removeWorktreeUnlocked } from './worktree.js';
+import { moveToRepoTrash, removeWorktreeUnlocked, sweepRepoTrash } from './worktree.js';
+import { loadCommitGraph } from './commitGraph.js';
 import { withRepoLock } from '../core/repoLock.js';
 import { HttpError } from '../http/errors.js';
 import { BRANCH_DELETED_START_CANCEL_MSG, type InstancePool } from '../runner/pool.js';
@@ -13,6 +14,7 @@ import type {
     BranchDeleteRequest,
     BranchDeleteResult,
     BranchUndoDeleteResult,
+    RepoTreeResponse,
     StaleBranchItem
 } from '../types.js';
 
@@ -186,10 +188,19 @@ export async function deleteBranch(
     const root = await git(repo, 'rev-parse', '--show-toplevel');
     const hooks = deps.hooks;
 
-    return withRepoLock(root, async () => {
+    let usedTrash = false;
+    const relocate = (target: string) => {
+        usedTrash = true;
+        return moveToRepoTrash(root, target);
+    };
+    const result = await withRepoLock(root, async () => {
         await hooks?.onLockAcquired?.();
 
-        // ① 生成只读删除计划
+        // ① 生成只读删除计划。提前读取注册信息，锁定状态在实际移除 worktree 时使用。
+        const registrations = hooks?.removeWorktree ? null :
+            git(root, 'worktree', 'list', '--porcelain', '-z').then(
+                list => ({ list }), (error: unknown) => ({ error })
+            );
         const info = await buildDeletePlan(root, ref, deps);
         const { plan, hash, baseBranch, currentBranch, unmergedCount, remoteName, remoteBranch, remoteSha: localTrackedRemoteSha } = info;
 
@@ -282,16 +293,54 @@ export async function deleteBranch(
             }
             if (hadInstance) deleted.push(`预览实例:${ref}`);
         });
-        const removeWt = hooks?.removeWorktree ?? removeWorktreeUnlocked;
         await cleanupStep('remove-worktree', '移除关联 worktree 失败', async () => {
-            for (const wt of plan.worktrees) {
-                if (await removeWt(root, wt)) deleted.push(`worktree:${path.basename(wt)}`);
+            if (!plan.worktrees.length) return;
+            const registered = new Map<string, boolean>();
+            if (registrations) {
+                const result = await registrations;
+                if ('error' in result) throw result.error;
+                for (const record of result.list.split('\0\0')) {
+                    const [folder, ...fields] = record.split('\0');
+                    if (folder.startsWith('worktree ')) {
+                        const worktreePath = folder.slice(9);
+                        const canonical = await fs.realpath(worktreePath).catch(() => path.resolve(worktreePath));
+                        registered.set(canonical, fields.some(field => field === 'locked' || field.startsWith('locked ')));
+                    }
+                }
+            }
+            let prune = false;
+            try {
+                for (const wt of plan.worktrees) {
+                    let removed: boolean;
+                    if (hooks?.removeWorktree) removed = await hooks.removeWorktree(root, wt);
+                    // 保留 Git 对锁定 worktree 的保护。
+                    else if (registered.get(wt)) removed = await removeWorktreeUnlocked(root, wt);
+                    else {
+                        try {
+                            removed = await relocate(wt);
+                            prune ||= removed || registered.has(wt);
+                        } catch (error) {
+                            if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+                            removed = await removeWorktreeUnlocked(root, wt);
+                        }
+                    }
+                    if (removed) deleted.push(`worktree:${path.basename(wt)}`);
+                }
+            } finally {
+                if (prune) await git(root, 'worktree', 'prune', '--expire', 'now');
             }
         });
-        const removeCache = hooks?.removeCachePath ?? (p => fs.rm(p, { recursive: true, force: true }));
         await cleanupStep('clean-cache', '清理分支缓存失败', async () => {
             for (const dir of plan.cacheDirs) {
-                await removeCache(dir);
+                if (hooks?.removeCachePath) await hooks.removeCachePath(dir);
+                else {
+                    try {
+                        if (!await relocate(dir)) continue;
+                    } catch (error) {
+                        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+                        await fs.rm(dir, { recursive: true, force: true });
+                    }
+                }
                 deleted.push(`缓存:${path.basename(dir)}`);
             }
         });
@@ -348,7 +397,7 @@ export async function deleteBranch(
             );
         }
 
-        // ⑧ 将撤销记录标记为 committed，并广播 repo:update；此步失败不改写删除成功结果
+        // ⑧ 将撤销记录标记为 committed；此步失败不改写删除成功结果
         const warnings: string[] = [];
         const commitUndo = hooks?.commitUndo ?? writeJsonAtomic;
         try {
@@ -364,13 +413,6 @@ export async function deleteBranch(
             warnings.push(`分支已删除，但提交撤销记录状态失败（仍可使用该 undoToken 恢复本地分支）：${reason}`);
         }
 
-        try {
-            await deps.onRepoMutated?.();
-        }
-        catch (error) {
-            console.error('广播 repo:update 失败：', error);
-        }
-
         return {
             ref,
             sha: plan.sha,
@@ -378,7 +420,16 @@ export async function deleteBranch(
             undoToken,
             ...(warnings.length > 0 ? { warnings } : {})
         };
+    }).finally(() => {
+        if (usedTrash) void sweepRepoTrash(root);
     });
+    try {
+        await deps.onRepoMutated?.();
+    }
+    catch (error) {
+        console.error('广播 repo:update 失败：', error);
+    }
+    return result;
 }
 
 export async function undoBranchDelete(
@@ -393,7 +444,7 @@ export async function undoBranchDelete(
     const root = await git(repo, 'rev-parse', '--show-toplevel');
     const hash = repoHash(root);
 
-    return withRepoLock(root, async () => {
+    const result = await withRepoLock(root, async () => {
         const now = Date.now();
         const { records, pruned } = await readUndoRecords(hash, now);
         const index = records.findIndex(item => item.token === token);
@@ -428,13 +479,6 @@ export async function undoBranchDelete(
         const remaining = records.filter((_, i) => i !== index);
         await writeJsonAtomic(undoFilePath(hash), remaining);
 
-        try {
-            await deps.onRepoMutated?.();
-        }
-        catch (error) {
-            console.error('撤销后广播 repo:update 失败：', error);
-        }
-
         const result: BranchUndoDeleteResult = {
             ref: record.ref,
             sha: record.sha,
@@ -450,6 +494,13 @@ export async function undoBranchDelete(
 
         return result;
     });
+    try {
+        await deps.onRepoMutated?.();
+    }
+    catch (error) {
+        console.error('撤销后广播 repo:update 失败：', error);
+    }
+    return result;
 }
 
 export async function listStaleBranches(
@@ -459,6 +510,7 @@ export async function listStaleBranches(
         behind?: number;
         baseBranchOverride?: string;
         now?: number;
+        cachedTree?: { data: RepoTreeResponse; heads: string; baseBranch?: string };
     } = {}
 ): Promise<StaleBranchItem[]> {
     const days = opts.days ?? 30;
@@ -470,13 +522,24 @@ export async function listStaleBranches(
         throw new HttpError(400, 'behind 参数必须为正整数');
     }
 
-    const root = await git(repo, 'rev-parse', '--show-toplevel');
-    const { branches, baseBranch, currentBranch } = await inspectLocalBranches(root, opts.baseBranchOverride);
-    const mergedSet = await listMergedBranches(root, baseBranch);
+    const cached = opts.cachedTree;
+    // Git 从任意仓库子目录都能读取本地引用。无缓存时并行读取提交图。
+    const graphRead = cached ? undefined : loadCommitGraph(repo);
+    const { branches, baseBranch, currentBranch } = await inspectLocalBranches(repo, opts.baseBranchOverride);
+    const cachedBranches = cached?.data.baseBranch === baseBranch && cached.heads === branchHeadsSignature(branches, currentBranch)
+        ? new Map(cached.data.branches.filter(branch => !branch.isWorkingTree).map(branch => [branch.ref, branch])) : null;
+    const graph = cachedBranches ? null : await (graphRead ?? loadCommitGraph(repo));
+    const baseSha = branches.find(branch => branch.ref === baseBranch)!.sha;
+    let mergedSet: ReturnType<typeof listMergedBranches> | undefined;
     const now = opts.now ?? Date.now();
     const candidates = branches.filter(branch => branch.ref !== baseBranch && branch.ref !== currentBranch);
     const assessed = await mapLimit(candidates, 6, async (branch): Promise<StaleBranchItem | undefined> => {
-        if (mergedSet.has(branch.ref)) {
+        const cachedBranch = cachedBranches?.get(branch.ref);
+        const inMemory = graph?.has(baseSha) && graph.has(branch.sha) ? graph : null;
+        const isMerged = cachedBranch ? cachedBranch.ahead === 0 : inMemory
+            ? inMemory.isAncestor(branch.sha, baseSha)
+            : (await (mergedSet ??= listMergedBranches(repo, baseBranch))).has(branch.ref);
+        if (isMerged) {
             return {
                 ref: branch.ref,
                 reason: '已合并',
@@ -485,7 +548,9 @@ export async function listStaleBranches(
             };
         }
 
-        const behindCount = Number(await git(root, 'rev-list', '--count', `${branch.ref}..${baseBranch}`)) || 0;
+        const behindCount = cachedBranch ? cachedBranch.behind : inMemory
+            ? inMemory.countExclusive(branch.sha, baseSha)
+            : Number(await git(repo, 'rev-list', '--count', `${branch.ref}..${baseBranch}`)) || 0;
         if (behindCount >= behind) {
             return {
                 ref: branch.ref,

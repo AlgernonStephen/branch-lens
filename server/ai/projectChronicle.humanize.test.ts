@@ -575,6 +575,8 @@ test('HTTP 主动刷新取消旧任务，关闭服务取消并回收其待完成
     const f = await httpFixture(t);
     const { promise: started, resolve: onStarted } = deferred<AbortSignal>();
     const { promise: oldResponse, resolve: finishOld } = deferred<void>();
+    const { promise: nextResponse, resolve: finishNext } = deferred<void>();
+    const events = await openEvents(f.app);
     const fetch = t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
         onStarted(init!.signal!);
         await oldResponse;
@@ -583,13 +585,20 @@ test('HTTP 主动刷新取消旧任务，关闭服务取消并回收其待完成
     try {
         assert.equal((await f.get()).aiEnriching, true);
         const oldSignal = await started;
-        fetch.mock.mockImplementation(async (_url: unknown, init?: RequestInit) => aiResponse(init, '用户主动重新梳理'));
+        fetch.mock.mockImplementation(async (_url: unknown, init?: RequestInit) => {
+            await nextResponse;
+            return aiResponse(init, '用户主动重新梳理');
+        });
         const refreshed = await f.get(true);
         assert.equal(oldSignal.aborted, true);
-        assert.deepEqual([refreshed.aiEnriching, refreshed.aiPendingCount, refreshed.aiPowered], [false, 0, true]);
-        assert.ok(refreshed.nodes.every(node => node.title === '用户主动重新梳理'));
+        assert.equal(refreshed.aiEnriching, true);
+        assert.ok(refreshed.aiPendingCount! > 0);
+        finishNext();
+        assert.deepEqual(await events.nextUpdate(), { repoHash: repoHash(f.repo), granularity: 'branch' });
         finishOld();
-        assert.ok((await f.get()).nodes.every(node => node.title === '用户主动重新梳理'));
+        const savedRefresh = await f.get();
+        assert.equal(savedRefresh.cached, true);
+        assert.ok(savedRefresh.nodes.every(node => node.title === '用户主动重新梳理'));
 
         await f.write('web/View.tsx', 'export default 3;\n');
         await f.commit('fix(web): update branch tree');
@@ -610,6 +619,8 @@ test('HTTP 主动刷新取消旧任务，关闭服务取消并回收其待完成
         assert.ok(Object.values(nodeCache).every(node => node.title === '用户主动重新梳理'));
     } finally {
         finishOld();
+        finishNext();
+        await events.close();
         await f.closeChronicleEnrichment();
     }
 });

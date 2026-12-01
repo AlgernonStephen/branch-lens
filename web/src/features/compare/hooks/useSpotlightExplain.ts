@@ -45,6 +45,7 @@ interface UseSpotlightExplainOptions {
   onEnableSpotlight: () => void;
   onStopPicking: () => void;
   onSelectDiffIdx: (idx: number) => void;
+  onHoverSpotChange?: (id: number | null) => void;
 }
 
 const MAX_CACHE_SIZE = 64;
@@ -102,10 +103,11 @@ export function useSpotlightExplain({
   onEnableSpotlight,
   onStopPicking,
   onSelectDiffIdx,
+  onHoverSpotChange,
 }: UseSpotlightExplainOptions) {
   const [aiExplainMode, setAiExplainMode] = useState(false);
-  const [hoveredSpotId, setHoveredSpotId] = useState<number | null>(null);
   const [activeExplain, setActiveExplain] = useState<ActiveSpotlightExplain | null>(null);
+  const hoveredSpotIdRef = useRef<number | null>(null);
 
   const repoPath = useRepoStore((s) => s.repo?.repoPath ?? null);
   const aiFingerprint = useRepoStore((s) =>
@@ -117,6 +119,15 @@ export function useSpotlightExplain({
   const cacheRef = useRef<Map<string, SpotlightExplainResponse>>(new Map());
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+
+  const setHoveredSpot = useCallback(
+    (nextId: number | null) => {
+      if (hoveredSpotIdRef.current === nextId) return;
+      hoveredSpotIdRef.current = nextId;
+      onHoverSpotChange?.(nextId);
+    },
+    [onHoverSpotChange],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -142,22 +153,22 @@ export function useSpotlightExplain({
   const disableAiExplainMode = useCallback(() => {
     abortInFlight();
     setAiExplainMode(false);
-    setHoveredSpotId(null);
+    setHoveredSpot(null);
     setActiveExplain(null);
-  }, [abortInFlight]);
+  }, [abortInFlight, setHoveredSpot]);
 
   const toggleAiExplainMode = useCallback(() => {
     if (aiExplainMode) {
       abortInFlight();
       setAiExplainMode(false);
-      setHoveredSpotId(null);
+      setHoveredSpot(null);
       setActiveExplain(null);
       return;
     }
     onEnableSpotlight();
     onStopPicking();
     setAiExplainMode(true);
-  }, [aiExplainMode, abortInFlight, onEnableSpotlight, onStopPicking]);
+  }, [aiExplainMode, abortInFlight, onEnableSpotlight, onStopPicking, setHoveredSpot]);
 
   // 双向礼貌互斥：开启点选元素或关闭红框高亮时自动关闭 AI 讲解与浮窗
   useEffect(() => {
@@ -169,17 +180,27 @@ export function useSpotlightExplain({
   // 路由、分支、仓库、刷新、非视觉舞台或暂停高亮（blend / single / 按住对比原版）时自动关闭浮窗与 hover
   useEffect(() => {
     abortInFlight();
-    setHoveredSpotId(null);
+    setHoveredSpot(null);
     setActiveExplain(null);
-  }, [repoPath, route, baseRef, targetRef, reloadNonce, compareSurface, spotlightPaused, abortInFlight]);
+  }, [
+    repoPath,
+    route,
+    baseRef,
+    targetRef,
+    reloadNonce,
+    compareSurface,
+    spotlightPaused,
+    abortInFlight,
+    setHoveredSpot,
+  ]);
 
   useEffect(() => {
     if (liveDiffs.length === 0) {
       abortInFlight();
-      setHoveredSpotId(null);
+      setHoveredSpot(null);
       setActiveExplain(null);
     }
-  }, [liveDiffs.length, abortInFlight]);
+  }, [liveDiffs.length, abortInFlight, setHoveredSpot]);
 
   const explainSpot = useCallback(
     (
@@ -310,7 +331,7 @@ export function useSpotlightExplain({
 
       const hover = parseSpotlightHoverMessage(verified.data);
       if (hover) {
-        setHoveredSpotId(hover.id);
+        setHoveredSpot(hover.id);
         return;
       }
 
@@ -361,12 +382,12 @@ export function useSpotlightExplain({
     liveDiffs,
     onSelectDiffIdx,
     explainSpot,
+    setHoveredSpot,
   ]);
 
   return {
     aiExplainMode,
     interactive,
-    hoveredSpotId,
     activeExplain,
     toggleAiExplainMode,
     disableAiExplainMode,

@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import { buildImportGraph, traceAffectedEntries } from './importGraph.js';
 import { promises as fs } from 'node:fs';
 import { discoverCompareTargets } from './routeFinder.js';
+import { testEnv } from '../test/reportFixture.js';
 
 async function fixture(t: TestContext, files: Record<string, string>) {
     const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'branch-lens-pages-'));
@@ -31,6 +32,34 @@ async function fixture(t: TestContext, files: Record<string, string>) {
     }
     return { repo, base, write, revisionPair, discover: () => discoverCompareTargets(repo, base, '__working__') };
 }
+
+test('同一提交复用路由静态分析，配置参数、目录和新提交分别生效', async t => {
+    const files = await fixture(t, {
+        'src/App.tsx': 'export const App = () => <Router.Route path="/items/:id" element={<Details />} />;',
+        'src/mock/items.ts': 'export const item = { id: 42 };',
+        'one/index.html': '<h1>一</h1>', 'two/index.html': '<h1>二</h1>'
+    });
+    const [base, target] = files.revisionPair();
+    const trace = path.join(files.repo, '.git', 'trace.jsonl');
+    testEnv(t, 'GIT_TRACE2_EVENT', trace);
+    const routes = (ref: string, directory: string, id?: string) => discoverCompareTargets(files.repo, base, ref, {
+        devCommand: `serve --directory ${directory}`, routeParams: id ? { id } : {}
+    });
+    const first = await routes(target, 'one', 'override');
+    assert.ok(first.allRoutes.some(route => route.resolvedRoute === '/items/override'));
+    assert.ok(first.allRoutes.some(route => route.sourceFile === 'one/index.html'));
+    assert.match(await fs.readFile(trace, 'utf8'), /"ls-tree"/);
+    await fs.writeFile(trace, '');
+    const next = await routes(target, 'one');
+    assert.ok(next.allRoutes.some(route => route.resolvedRoute === '/items/42'));
+    assert.doesNotMatch(await fs.readFile(trace, 'utf8'), /"ls-tree"|"cat-file"|--no-textconv/);
+    assert.ok((await routes(target, 'two')).allRoutes.some(route => route.sourceFile === 'two/index.html'));
+    await files.write('src/App.tsx', 'export const App = () => <Route path="/changed" element={<Details />} />;');
+    const [, newTarget] = files.revisionPair();
+    const changed = await routes(newTarget, 'one');
+    assert.ok(changed.allRoutes.some(route => route.route === '/changed'));
+    assert.ok(!changed.allRoutes.some(route => route.route === '/items/:id'));
+});
 
 test('房间组件变更时推荐免登录设计审查页', async t => {
     const f = await fixture(t, {

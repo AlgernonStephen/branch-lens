@@ -1,6 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
+import { isSameOrSubdirPath, normalizeFsPath } from '../hooks/useDshSwitchStyle';
 import { dispatchServerEvent } from '../hooks/useServerEvents';
+import { clearDiffCache } from './diffStore';
+import {
+  MAX_CHRONICLE_CACHE_ENTRIES,
+  MAX_CHRONICLE_CACHE_REPOS,
+  getCachedChronicle,
+  getChronicleCacheStats,
+  invalidateChronicleCache,
+  setCachedChronicle,
+} from './chronicleStore';
 import {
   CODE_DIFF_MODE_STORAGE_KEY,
   MANUAL_REGIONS_STORAGE_KEY,
@@ -83,6 +93,7 @@ function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigRespon
       hasApiKey: false,
       apiKeyMasked: '',
       autoAnalyzeNewBranches: true,
+      autoPreloadAi: true,
     },
     chromePath: null,
     ...overrides,
@@ -106,6 +117,7 @@ describe('R2 domain stores & SSE dispatch', () => {
       repo: null,
       booting: true,
       instances: {},
+      instanceLogsByRef: {},
       refreshing: false,
       cleaning: false,
     });
@@ -145,6 +157,7 @@ describe('R2 domain stores & SSE dispatch', () => {
       analyzingRefs: {},
       analysisProgress: '',
     });
+    clearDiffCache();
     useDiffStore.setState({
       diffOpen: false,
       diffLoading: false,
@@ -295,9 +308,12 @@ describe('R2 domain stores & SSE dispatch', () => {
     };
     dispatchServerEvent({ type: 'instance:update', data: inst });
     expect(useRepoStore.getState().instances['feat-1']).toEqual(inst);
+    const instancesRefBeforeLog = useRepoStore.getState().instances;
 
     dispatchServerEvent({ type: 'instance:log', data: { ref: 'feat-1', line: 'line-250' } });
-    const logs = useRepoStore.getState().instances['feat-1'].logs;
+    // instance:log 独立写入 instanceLogsByRef，绝不重建 instances 引用
+    expect(useRepoStore.getState().instances).toBe(instancesRefBeforeLog);
+    const logs = useRepoStore.getState().instanceLogsByRef['feat-1'];
     expect(logs).toHaveLength(250);
     expect(logs[0]).toBe('line-1');
     expect(logs[249]).toBe('line-250');
@@ -938,25 +954,48 @@ describe('R2 domain stores & SSE dispatch', () => {
     expect(readStoredManualRegions()).toEqual({});
   });
 
-  it('BL-QA-16: saveSettings 保存配置后以 forceRefresh=true 强制刷新分支树并兼容 autoLogin: null', async () => {
+  it('BL-QA-16 & Phase 1: saveSettings 仅在 baseBranch 变更时强制刷新分支树，非拓扑设置免刷树且 Mock 免登乐观更新与失败回滚', async () => {
     const tree = makeTree();
-    const updatedCfg = makeConfig();
-    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValueOnce(updatedCfg);
-    const treeSpy = vi.spyOn(api, 'getRepoTree').mockResolvedValueOnce(tree);
+    const updatedCfg = makeConfig({ repoConfig: { auth: { mockAuthEnabled: false } } });
+    const updatedBaseCfg = makeConfig({ repoConfig: { baseBranch: 'develop' } });
+    const updateSpy = vi
+      .spyOn(api, 'updateConfig')
+      .mockResolvedValueOnce(updatedCfg)
+      .mockResolvedValueOnce(updatedBaseCfg)
+      .mockRejectedValueOnce(new Error('保存失败'));
+    const treeSpy = vi.spyOn(api, 'getRepoTree').mockResolvedValue(tree);
     vi.spyOn(api, 'getAgentStatus').mockResolvedValue({
       codex: { installed: true, model: 'gpt-6.2-sol' },
     });
 
-    useRepoStore.setState({ repo: tree });
+    useRepoStore.setState({ repo: tree, config: makeConfig({ repoConfig: { baseBranch: 'main' } }) });
+
+    // 1. 仅改 devCommand / auth（兼容 autoLogin: null）：不重刷整仓 Git 分支树
     await useRepoStore.getState().saveSettings({
       repoConfig: {
         devCommand: '',
         auth: { mockAuthEnabled: false, autoLogin: null },
       },
     });
-
     expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(treeSpy).not.toHaveBeenCalled();
+
+    // 2. 修改 baseBranch：立即触发 loadRepoTree(true)
+    await useRepoStore.getState().saveSettings({
+      repoConfig: { baseBranch: 'develop' },
+    });
+    expect(updateSpy).toHaveBeenCalledTimes(2);
+    expect(treeSpy).toHaveBeenCalledTimes(1);
     expect(treeSpy).toHaveBeenCalledWith(true);
+
+    // 3. Mock 免登切换：立即乐观置 true，失败时自动回滚为 false
+    useCompareStore.setState({ mockAuthEnabled: false });
+    const failPromise = useRepoStore.getState().saveSettings({
+      repoConfig: { auth: { mockAuthEnabled: true } },
+    });
+    expect(useCompareStore.getState().mockAuthEnabled).toBe(true);
+    await expect(failPromise).rejects.toThrow('保存失败');
+    expect(useCompareStore.getState().mockAuthEnabled).toBe(false);
   });
 
   it('BL-QA-18: selectRepo 请求失败（400）时绝不提前清空当前仓库的任务/快照/分析状态', async () => {
@@ -1027,7 +1066,7 @@ describe('R2 domain stores & SSE dispatch', () => {
       useRepoStore.setState({ repo: tree });
       const loadTreeSpy = vi.spyOn(useRepoStore.getState(), 'loadRepoTree').mockResolvedValue(undefined);
 
-      let resolveFirst!: (items: []) => void;
+      let resolveFirst!: (items: Array<{ ref: string; sha: string; status: 'ok' | 'error'; thumbnailUrl?: string }>) => void;
       batchSpy.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
@@ -1050,10 +1089,22 @@ describe('R2 domain stores & SSE dispatch', () => {
         }),
       );
 
-      resolveFirst([]);
+      resolveFirst([
+        {
+          ref: 'feat/ui',
+          sha: 'aaa111',
+          status: 'ok',
+          thumbnailUrl: '/api/assets/snapshots/abc123/feat-ui/thumbnail.png',
+        },
+      ]);
       await firstRun;
 
-      expect(loadTreeSpy).toHaveBeenCalledTimes(1);
+      // 抓图完成后局部同步缩略图与版本号，不再冗余全量重拉分支树
+      expect(loadTreeSpy).not.toHaveBeenCalled();
+      expect(
+        useRepoStore.getState().repo?.branches.find((b) => b.ref === 'feat/ui')?.thumbnailUrl,
+      ).toBe('/api/assets/snapshots/abc123/feat-ui/thumbnail.png');
+      expect(useSnapshotStore.getState().thumbnailVersions['feat/ui']).toBe(1);
       expect(useSnapshotStore.getState().batchSnapshotting).toBe(false);
       expect(useSnapshotStore.getState().snapshottingRef).toBeNull();
 
@@ -1065,5 +1116,475 @@ describe('R2 domain stores & SSE dispatch', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('Phase 1 compareStore: changeMode(compare) 保留现态不重跑、enterCompare 并行发车且跳过已运行 __working__ 实例', async () => {
+    const workingInst: PreviewInstance = {
+      id: 'w-1',
+      ref: '__working__',
+      sha: 'working-12345678',
+      label: '当前工作区',
+      status: 'ready',
+      statusMessage: '就绪',
+      upstreamPort: 4410,
+      proxyPort: 4411,
+      previewUrl: 'http://127.0.0.1:4411',
+      worktreePath: null,
+      startedAt: 100,
+      lastUsedAt: 100,
+      logs: [],
+    };
+    const startSpy = vi.spyOn(api, 'startInstance').mockImplementation(async ({ ref }) => ({
+      ...workingInst,
+      id: `inst-${ref}`,
+      ref,
+      label: ref,
+    }));
+
+    let resolveTargets!: (val: {
+      baseRef: string;
+      targetRef: string;
+      recommendedRoute: string;
+      targets: [];
+      hasSavedSession: boolean;
+      changeSummary: {
+        totalFiles: 2;
+        frontendFiles: 2;
+        backendFiles: 0;
+        configOrTestFiles: 0;
+        mode: 'visual';
+      };
+    }) => void;
+    const targetsSpy = vi.spyOn(api, 'getCompareTargets').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTargets = resolve;
+        }),
+    );
+
+    useRepoStore.setState({
+      repo: makeTree([
+        makeBranch({ ref: 'main', isBase: true }),
+        makeBranch({
+          ref: '__working__',
+          label: '当前工作区',
+          isWorkingTree: true,
+          isBase: false,
+          changedFilesCount: 2,
+          changedFrontendFilesCount: 2,
+          changeKind: 'frontend',
+        }),
+      ]),
+      instances: { __working__: workingInst },
+    });
+
+    // 1. enterCompare 对前端分支立即并行启动缺失的 main，且跳过已 ready 的 __working__（不误杀）
+    const enterPromise = useCompareStore.getState().enterCompare('main', '__working__');
+    expect(targetsSpy).toHaveBeenCalledTimes(1);
+    // 尚未等待 compare-targets 返回，main 预览已并行发车；__working__ 因 ready 被跳过！
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ ref: 'main' }));
+
+    resolveTargets({
+      baseRef: 'main',
+      targetRef: '__working__',
+      recommendedRoute: '/checkout',
+      targets: [],
+      hasSavedSession: false,
+      changeSummary: {
+        totalFiles: 2,
+        frontendFiles: 2,
+        backendFiles: 0,
+        configOrTestFiles: 0,
+        mode: 'visual',
+      },
+    });
+    await enterPromise;
+    expect(useCompareStore.getState().route).toBe('/checkout');
+
+    // 2. 切去分支树再切回实时对比：零请求、保留当前路由与 changeSummary
+    targetsSpy.mockClear();
+    startSpy.mockClear();
+    useCompareStore.getState().setRoute('/custom-page');
+    useCompareStore.getState().changeMode('tree');
+    expect(useUiStore.getState().mode).toBe('tree');
+
+    useCompareStore.getState().changeMode('compare');
+    expect(useUiStore.getState().mode).toBe('compare');
+    expect(useCompareStore.getState().route).toBe('/custom-page');
+    expect(useCompareStore.getState().changeSummary?.mode).toBe('visual');
+    expect(targetsSpy).not.toHaveBeenCalled();
+    expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it('Phase 1 annotationStore: enterAnnotate 立即切入批注态并呈现加载状态，不等 compare-targets 返回', async () => {
+    let resolveTargets!: (val: {
+      baseRef: string;
+      targetRef: string;
+      recommendedRoute: string;
+      targets: [];
+      hasSavedSession: boolean;
+    }) => void;
+    vi.spyOn(api, 'getCompareTargets').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTargets = resolve;
+        }),
+    );
+    const annotateSpy = vi.spyOn(api, 'runAnnotation').mockResolvedValueOnce({
+      cacheKey: 'ann-fast',
+      cached: false,
+      aiPowered: false,
+      baseRef: 'main',
+      baseSha: '111',
+      targetRef: 'feat-ui',
+      targetSha: '222',
+      route: '/pricing',
+      viewport: { width: 1280, height: 800 },
+      imageSize: { width: 1280, height: 800 },
+      baseImageUrl: '/b.png',
+      targetImageUrl: '/t.png',
+      diffImageUrl: '/d.png',
+      annotatedImageUrl: '/a.png',
+      totalDiffRatio: 0.01,
+      summary: '摘要',
+      highlights: [],
+      regions: [],
+      changedFiles: [],
+      createdAt: '2026-12-01T00:00:00Z',
+    });
+
+    useRepoStore.setState({ repo: makeTree([makeBranch({ ref: 'main' }), makeBranch({ ref: 'feat-ui', isBase: false })]) });
+    useUiStore.setState({ mode: 'tree' });
+
+    const p = useAnnotationStore.getState().enterAnnotate('main', 'feat-ui');
+    // 在 compare-targets 尚未返回前已立即切入 annotate 并显示 loading
+    expect(useUiStore.getState().mode).toBe('annotate');
+    expect(useAnnotationStore.getState().annotating).toBe(true);
+
+    resolveTargets({
+      baseRef: 'main',
+      targetRef: 'feat-ui',
+      recommendedRoute: '/pricing',
+      targets: [],
+      hasSavedSession: false,
+    });
+    await p;
+    expect(annotateSpy).toHaveBeenCalledWith(expect.objectContaining({ route: '/pricing' }));
+    expect(useAnnotationStore.getState().annotating).toBe(false);
+    expect(useAnnotationStore.getState().annotation?.cacheKey).toBe('ann-fast');
+  });
+
+  it('Phase 1 diffStore: reqSeq 拦截乱序响应且 LRU 缓存实现切回已看文件 0ms 瞬开', async () => {
+    const makeDiff = (file: string) => ({
+      baseRef: 'main',
+      targetRef: 'feat-a',
+      baseSha: 'aaa',
+      targetSha: 'bbb',
+      files: [
+        { path: 'src/A.tsx', status: 'M' as const, additions: 2, deletions: 1, isFrontend: true },
+        { path: 'src/B.tsx', status: 'M' as const, additions: 3, deletions: 0, isFrontend: true },
+      ],
+      selectedFile: file,
+      patch: `diff -- ${file}`,
+      truncated: false,
+    });
+
+    useRepoStore.setState({
+      repo: makeTree([makeBranch({ ref: 'main' }), makeBranch({ ref: 'feat-a', isBase: false, sha: 'bbb222' })]),
+    });
+
+    let resolveSlow!: (res: ReturnType<typeof makeDiff>) => void;
+    let resolveFast!: (res: ReturnType<typeof makeDiff>) => void;
+    const diffSpy = vi
+      .spyOn(api, 'getBranchDiff')
+      .mockImplementationOnce(() => new Promise((r) => { resolveSlow = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveFast = r; }))
+      .mockResolvedValueOnce(makeDiff('src/A.tsx'));
+
+    // 1. 快速从 A 切到 B，B 先回、A 后回 -> A 不得覆盖 B 且不提前复位 loading
+    const pSlow = useDiffStore.getState().openFileDiff('main', 'feat-a', 'src/A.tsx');
+    const pFast = useDiffStore.getState().openFileDiff('main', 'feat-a', 'src/B.tsx');
+    resolveFast(makeDiff('src/B.tsx'));
+    await pFast;
+    expect(useDiffStore.getState().diffData?.selectedFile).toBe('src/B.tsx');
+    expect(useDiffStore.getState().diffLoading).toBe(false);
+
+    resolveSlow(makeDiff('src/A.tsx'));
+    await pSlow;
+    expect(useDiffStore.getState().diffData?.selectedFile).toBe('src/B.tsx');
+
+    // 2. 首次看 A 走接口，再切回 B 命中 LRU 缓存 0ms 瞬开（不额外发请求）
+    await useDiffStore.getState().openFileDiff('main', 'feat-a', 'src/A.tsx');
+    expect(diffSpy).toHaveBeenCalledTimes(3);
+    expect(useDiffStore.getState().diffData?.selectedFile).toBe('src/A.tsx');
+
+    await useDiffStore.getState().openFileDiff('main', 'feat-a', 'src/B.tsx');
+    expect(diffSpy).toHaveBeenCalledTimes(3);
+    expect(useDiffStore.getState().diffData?.selectedFile).toBe('src/B.tsx');
+    expect(useDiffStore.getState().diffLoading).toBe(false);
+  });
+
+  it('Phase 1 taskStore: 顺序追加走 O(1) 快速路径复用 Map 并裁剪至 500 条，乱序时间/seq 自动重排', () => {
+    useTaskStore.getState().appendTaskEvent('t-fast', {
+      seq: 1,
+      ts: '2026-12-01T00:00:01Z',
+      kind: 'status',
+      text: 'e1',
+    });
+    const mapRef = useTaskStore.getState().eventMapByTaskId['t-fast'];
+    expect(mapRef).toBeDefined();
+
+    // 顺序批量追加 510 条：复用同一 Map 引用，裁剪至 500 条
+    const batch = Array.from({ length: 510 }, (_, idx) => ({
+      seq: idx + 2,
+      ts: '2026-12-01T00:00:02Z',
+      kind: 'command' as const,
+      text: `e${idx + 2}`,
+    }));
+    useTaskStore.getState().appendTaskEventsBatch({ 't-fast': batch });
+    expect(useTaskStore.getState().eventMapByTaskId['t-fast']).toBe(mapRef);
+    expect(useTaskStore.getState().eventsByTaskId['t-fast']).toHaveLength(500);
+    expect(useTaskStore.getState().eventsByTaskId['t-fast'][0].seq).toBe(12);
+    expect(useTaskStore.getState().eventsByTaskId['t-fast'][499].seq).toBe(511);
+    expect(useTaskStore.getState().truncatedByTaskId['t-fast']).toBe(true);
+
+    // 无 seq 但时间戳乱序时自动按时间戳排序
+    useTaskStore.getState().appendTaskEvent('t-unseq', {
+      ts: '2026-12-01T00:00:10Z',
+      kind: 'message',
+      text: 'later',
+    });
+    useTaskStore.getState().appendTaskEvent('t-unseq', {
+      ts: '2026-12-01T00:00:05Z',
+      kind: 'message',
+      text: 'earlier',
+    });
+    expect(useTaskStore.getState().eventsByTaskId['t-unseq'].map((e) => e.text)).toEqual([
+      'earlier',
+      'later',
+    ]);
+  });
+
+  it('Phase 1 BLIND-1: normalizeFsPath 与 isSameOrSubdirPath 正确识别同仓根目录与子目录并排除兄弟前缀碰撞', () => {
+    expect(normalizeFsPath('/tmp/my-repo///')).toBe('/tmp/my-repo');
+    expect(normalizeFsPath('C:\\work\\repo\\')).toBe('C:/work/repo');
+    expect(isSameOrSubdirPath('/tmp/my-repo/', '/tmp/my-repo')).toBe(true);
+    expect(isSameOrSubdirPath('/tmp/my-repo/packages/web', '/tmp/my-repo')).toBe(true);
+    expect(isSameOrSubdirPath('C:\\work\\repo\\apps\\web', 'C:\\work\\repo')).toBe(true);
+    expect(isSameOrSubdirPath('/tmp/my-repo-2', '/tmp/my-repo')).toBe(false);
+    expect(isSameOrSubdirPath('/tmp/other', '/tmp/my-repo')).toBe(false);
+  });
+
+  it('Phase 2: 快速连点触发 repoStore/diffStore/compareStore/chronicleStore 时自动 abort 上一在途请求且静默不报错', async () => {
+    const originalFetch = globalThis.fetch;
+    interface PendingFetch {
+      url: string;
+      signal: AbortSignal | undefined;
+      resolveJson: (payload: unknown) => void;
+    }
+    const pending: PendingFetch[] = [];
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const signal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve, reject) => {
+        const entry: PendingFetch = {
+          url,
+          signal,
+          resolveJson: (payload) =>
+            resolve(
+              new Response(JSON.stringify(payload), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+              }),
+            ),
+        };
+        pending.push(entry);
+        signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      // 1. repoStore.loadRepoTree 快速连点 -> 第一条请求被 abort，不写 globalError，第二条正常落盘
+      const tree1 = useRepoStore.getState().loadRepoTree(true);
+      const tree2 = useRepoStore.getState().loadRepoTree(false);
+      expect(pending).toHaveLength(2);
+      expect(pending[0].signal?.aborted).toBe(true);
+      expect(pending[1].signal?.aborted).toBe(false);
+
+      const latestTree = makeTree([makeBranch({ ref: 'main', subject: 'latest-tree' })]);
+      pending[1].resolveJson(latestTree);
+      await Promise.all([tree1, tree2]);
+      expect(useUiStore.getState().globalError).toBeNull();
+      expect(useRepoStore.getState().repo?.branches[0].subject).toBe('latest-tree');
+      expect(useRepoStore.getState().refreshing).toBe(false);
+
+      // 2. diffStore.openFileDiff 快速切文件 -> 第一个文件请求被 abort，不设 diffError
+      pending.length = 0;
+      const d1 = useDiffStore.getState().openFileDiff('main', 'feat-a', 'src/A.tsx');
+      const d2 = useDiffStore.getState().openFileDiff('main', 'feat-a', 'src/B.tsx');
+      expect(pending).toHaveLength(2);
+      expect(pending[0].signal?.aborted).toBe(true);
+      expect(pending[1].signal?.aborted).toBe(false);
+
+      pending[1].resolveJson({
+        baseRef: 'main',
+        targetRef: 'feat-a',
+        baseSha: 'aaa',
+        targetSha: 'bbb',
+        files: [{ path: 'src/B.tsx', status: 'M', additions: 1, deletions: 0, isFrontend: true }],
+        selectedFile: 'src/B.tsx',
+        patch: 'diff -- src/B.tsx',
+        truncated: false,
+      });
+      await Promise.all([d1, d2]);
+      expect(useDiffStore.getState().diffError).toBeNull();
+      expect(useDiffStore.getState().diffData?.selectedFile).toBe('src/B.tsx');
+      expect(useDiffStore.getState().diffLoading).toBe(false);
+
+      // closeDiff 同样立即 abort 在途 diff 请求且不报错
+      pending.length = 0;
+      const d3 = useDiffStore.getState().openFileDiff('main', 'feat-a', 'src/C.tsx');
+      expect(pending).toHaveLength(1);
+      useDiffStore.getState().closeDiff();
+      expect(pending[0].signal?.aborted).toBe(true);
+      await d3;
+      expect(useDiffStore.getState().diffError).toBeNull();
+      expect(useDiffStore.getState().diffOpen).toBe(false);
+
+      // 3. compareStore.resolveTargetsForPair 快速切换对比对 -> 前一请求立即 abort
+      pending.length = 0;
+      useCompareStore.setState({ compareBaseRef: 'main', compareTargetRef: 'feat-1', route: '/' });
+      const c1 = useCompareStore.getState().resolveTargetsForPair('main', 'feat-1', true);
+      useCompareStore.setState({ compareTargetRef: 'feat-2' });
+      const c2 = useCompareStore.getState().resolveTargetsForPair('main', 'feat-2', true);
+      expect(pending).toHaveLength(2);
+      expect(pending[0].signal?.aborted).toBe(true);
+      expect(pending[1].signal?.aborted).toBe(false);
+      pending[1].resolveJson({
+        baseRef: 'main',
+        targetRef: 'feat-2',
+        recommendedRoute: '/v2',
+        targets: [],
+        allRoutes: [],
+        hasSavedSession: false,
+      });
+      const [r1, r2] = await Promise.all([c1, c2]);
+      expect(r1).toBe('/');
+      expect(r2).toBe('/v2');
+      expect(useCompareStore.getState().route).toBe('/v2');
+
+      // 4. chronicleStore.loadChronicle 快速切粒度 -> 前一粒度请求立即 abort 且不写 error
+      pending.length = 0;
+      useChronicleStore.getState().resetChronicle();
+      useChronicleStore.setState({ granularity: 'branch' });
+      const ch1 = useChronicleStore.getState().loadChronicle(false, 'branch');
+      useChronicleStore.setState({ granularity: 'requirement' });
+      const ch2 = useChronicleStore.getState().loadChronicle(false, 'requirement');
+      expect(pending).toHaveLength(2);
+      expect(pending[0].signal?.aborted).toBe(true);
+      expect(pending[1].signal?.aborted).toBe(false);
+      expect(pending[1].url).toContain('omitMarkdown=1');
+
+      pending[1].resolveJson({
+        granularity: 'requirement',
+        repoPath: '/tmp/demo',
+        repoName: 'demo',
+        baseBranch: 'main',
+        fingerprint: 'fp-req',
+        generatedAt: '2026-12-01T00:00:00Z',
+        cached: false,
+        sourceMode: 'agent-first',
+        primaryOrigin: 'git-static',
+        aiPowered: false,
+        overview: '需求视角',
+        stats: {
+          totalPhases: 0,
+          totalNodes: 0,
+          mergedCount: 0,
+          activeCount: 0,
+          agentNativeCount: 0,
+          branchLensTaskCount: 0,
+          aiOrStaticCount: 0,
+        },
+        phases: [],
+        nodes: [],
+        edges: [],
+        fullMarkdown: '',
+      });
+      await Promise.all([ch1, ch2]);
+      expect(useChronicleStore.getState().error).toBeNull();
+      expect(useChronicleStore.getState().chronicle?.granularity).toBe('requirement');
+      expect(useChronicleStore.getState().loading).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('Phase 2: chronicleStore 内存缓存严格遵循 2 仓 × 3 粒度 LRU 上限，连续 12 轮跨仓切换零无限增长', () => {
+    invalidateChronicleCache();
+    expect(MAX_CHRONICLE_CACHE_REPOS).toBe(2);
+    expect(MAX_CHRONICLE_CACHE_ENTRIES).toBe(6);
+
+    const makeChronicle = (repoPath: string, granularity: 'branch' | 'requirement' | 'commit') => ({
+      granularity,
+      repoPath,
+      repoName: repoPath.split('/').pop() || 'repo',
+      baseBranch: 'main',
+      fingerprint: `fp-${repoPath}-${granularity}`,
+      generatedAt: '2026-12-01T00:00:00Z',
+      cached: false,
+      sourceMode: 'agent-first' as const,
+      primaryOrigin: 'git-static' as const,
+      aiPowered: false,
+      overview: `${repoPath}:${granularity}`,
+      stats: {
+        totalPhases: 0,
+        totalNodes: 0,
+        mergedCount: 0,
+        activeCount: 0,
+        agentNativeCount: 0,
+        branchLensTaskCount: 0,
+        aiOrStaticCount: 0,
+      },
+      phases: [],
+      nodes: [],
+      edges: [],
+      fullMarkdown: '',
+    });
+
+    // 写入 repo-1 与 repo-2 全部 3 粒度 -> 满额 2 仓 × 3 粒度 = 6 条
+    for (const g of ['branch', 'requirement', 'commit'] as const) {
+      setCachedChronicle('/tmp/repo-1', g, makeChronicle('/tmp/repo-1', g));
+      setCachedChronicle('/tmp/repo-2', g, makeChronicle('/tmp/repo-2', g));
+    }
+    expect(getChronicleCacheStats()).toEqual({ repoCount: 2, entryCount: 6 });
+
+    // 访问 repo-1 刷新其 LRU 活跃度 -> 随后写入 repo-3 应淘汰最久未用的 repo-2
+    expect(getCachedChronicle('/tmp/repo-1', 'branch')?.overview).toBe('/tmp/repo-1:branch');
+    setCachedChronicle('/tmp/repo-3', 'branch', makeChronicle('/tmp/repo-3', 'branch'));
+    expect(getCachedChronicle('/tmp/repo-2', 'branch')).toBeNull();
+    expect(getCachedChronicle('/tmp/repo-1', 'commit')?.overview).toBe('/tmp/repo-1:commit');
+    expect(getCachedChronicle('/tmp/repo-3', 'branch')?.overview).toBe('/tmp/repo-3:branch');
+
+    // 模拟 12 轮跨仓全粒度切换：始终严守 <= 2 仓 & <= 6 条
+    for (let i = 4; i <= 15; i += 1) {
+      const repoPath = `/tmp/repo-${i}`;
+      for (const g of ['branch', 'requirement', 'commit'] as const) {
+        setCachedChronicle(repoPath, g, makeChronicle(repoPath, g));
+      }
+      const stats = getChronicleCacheStats();
+      expect(stats.repoCount).toBeLessThanOrEqual(MAX_CHRONICLE_CACHE_REPOS);
+      expect(stats.entryCount).toBeLessThanOrEqual(MAX_CHRONICLE_CACHE_ENTRIES);
+    }
+
+    expect(getCachedChronicle('/tmp/repo-14', 'branch')).not.toBeNull();
+    expect(getCachedChronicle('/tmp/repo-15', 'commit')).not.toBeNull();
+    expect(getCachedChronicle('/tmp/repo-13', 'branch')).toBeNull();
+
+    invalidateChronicleCache();
+    expect(getChronicleCacheStats()).toEqual({ repoCount: 0, entryCount: 0 });
   });
 });

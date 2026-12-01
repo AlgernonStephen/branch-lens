@@ -10,8 +10,16 @@ export function register(app: Hono, _ctx: AppContext): void {
         if (!['cache', 'snapshots'].includes(kind) || !/^[a-f0-9]{12}$/.test(hash) || !/^[a-zA-Z0-9_-]+$/.test(folder) || !['base.png', 'target.png', 'diff.png', 'annotated.png', 'thumbnail.png'].includes(filename))
             return c.notFound();
         try {
-            const data = await fs.readFile(path.join(dataHome(), kind, hash, folder, filename));
-            return c.body(data, 200, { 'Content-Type': 'image/png' });
+            const file = path.join(dataHome(), kind, hash, folder, filename);
+            const stat = await fs.stat(file);
+            if (!stat.isFile()) return c.notFound();
+            const tag = `"${stat.mtimeMs}-${stat.size}"`;
+            const headers = { ETag: `W/${tag}`, 'Cache-Control': 'no-cache' };
+            if (c.req.header('If-None-Match')?.split(',').some(value => {
+                const candidate = value.trim();
+                return candidate === '*' || candidate.replace(/^W\//, '') === tag;
+            })) return c.body(null, 304, headers);
+            return c.body(await fs.readFile(file), 200, { ...headers, 'Content-Type': 'image/png' });
         }
         catch {
             return c.notFound();
