@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ConfigStore, dataHome } from './store/configStore.js';
 import { drainChronicleJobs } from './store/chronicleStore.js';
 import { branchHeadsSignature, git, inspectRepo, mapLimit, repoHash, resolveRefToSha, snapshotFolder } from './git/tree.js';
-import { InstancePool } from './runner/pool.js';
+import { InstancePool, type PoolDepsOptions } from './runner/pool.js';
 import { buildAllowedParentOrigins, parseExtraParentOrigins } from './runner/proxy.js';
 import { RepoSessionStore } from './runner/sessionStore.js';
 import { analyzeBranchEvolution, branchAnalysisSettings, loadCachedBranchAnalyses, localNodeAnalysis } from './ai/branchAnalysis.js';
@@ -169,6 +169,7 @@ export interface AppContextOptions {
     poolTerminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>;
     /** 测试注入钩子：覆盖 InstancePool 端口分配器（如模拟 EADDRINUSE 竞争后自动重试） */
     poolAllocatePortFn?: () => Promise<number>;
+    poolDepsOptions?: PoolDepsOptions;
 }
 
 export interface AppContext {
@@ -193,7 +194,8 @@ export interface AppContext {
     closeChronicleEnrichment: () => Promise<void>;
     repo: () => Promise<string>;
     activeWorkspace: () => Promise<ActiveWorkspace>;
-    selectRepo: (root: string) => Promise<RepoTreeResponse>;
+    withWorkspaceLock: <T>(action: () => Promise<T>) => Promise<T>;
+    selectRepo: (root: string, opts?: { prewarmAllBranches?: boolean }) => Promise<RepoTreeResponse>;
     setDshContext: (context: DshActiveContext) => Promise<RepoTreeResponse>;
     tree: (triggerAutoAnalyze?: boolean, forceRefresh?: boolean) => Promise<RepoTreeResponse>;
     getCachedTree: (repoPath: string) => { data: RepoTreeResponse; heads: string; ts: number } | undefined;
@@ -264,7 +266,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
         () => allowedParentOrigins,
         options.poolTerminateOptions,
         options.poolAllocatePortFn,
-        hash => store.getRepoConfigByHash(hash)
+        hash => store.getRepoConfigByHash(hash),
+        options.poolDepsOptions
     );
     const bus = createEventBus(event => {
         if (event.type !== 'task:update') return;
@@ -321,7 +324,8 @@ export function createAppContext(options: AppContextOptions): AppContext {
     const poolEvents = [
         'instance:update',
         'instance:log',
-        'session:update'
+        'session:update',
+        'deps-prewarm:update'
     ] as const;
     for (const type of poolEvents) {
         pool.on(type, data => emit(type, data));
@@ -337,15 +341,15 @@ export function createAppContext(options: AppContextOptions): AppContext {
     };
     const repo = async () => (await activeWorkspace()).repoPath;
 
-    function switchWorkspace(action: () => Promise<RepoTreeResponse>) {
+    function withWorkspaceLock<T>(action: () => Promise<T>) {
         const result = workspaceSwitch.then(action);
         workspaceSwitch = result.then(() => {}, () => {});
         return result;
     }
 
     function stopPreviewsInBackground() {
-        pool.detachAndStopAllInBackground();
         repoGeneration++;
+        return pool.detachAndStopAllInBackground();
     }
 
     const runAnalysisBatch = async (
@@ -560,26 +564,26 @@ export function createAppContext(options: AppContextOptions): AppContext {
         return current;
     }
 
-    const selectRepo = (root: string) => switchWorkspace(async () => {
+    const selectRepo: AppContext['selectRepo'] = (root, opts) => withWorkspaceLock(async () => {
         if (!(await gitWorkspace(root)).hasGitCommits) {
             throw new HttpError(400, '该 Git 仓库刚初始化、尚无首次提交，暂时读不到分支。请先在该目录执行 git add . && git commit -m "init" 创建第一条提交后再打开。');
         }
-        stopPreviewsInBackground();
-        await store.select(root);
+        await stopPreviewsInBackground();
+        await store.select(root, opts);
         dshWorkspace = undefined;
         const current = await publishWorkspace();
         pool.schedulePrewarm(root, await store.getRepoConfig(root));
         return current;
     });
 
-    const setDshContext = (input: DshActiveContext) => switchWorkspace(async () => {
+    const setDshContext = (input: DshActiveContext) => withWorkspaceLock(async () => {
         const selected = dshWorkspace?.repoPath ?? (await store.read()).activeRepoPath;
         const previous = dshWorkspace?.dshContext;
         const cwd = input.cwd ?? previous?.cwd ?? selected ?? await fs.realpath(options.cwd ?? process.cwd());
         const next = !input.cwd && dshWorkspace ? dshWorkspace : await gitWorkspace(cwd);
         const change = selected !== next.repoPath || (!!dshWorkspace && dshWorkspace.hasGitCommits !== next.hasGitCommits);
         if (change) {
-            stopPreviewsInBackground();
+            await stopPreviewsInBackground();
             if (next.hasGitCommits) await store.select(next.repoPath);
         } else {
             // 刷新中的旧树不可覆盖新会话元数据。
@@ -668,6 +672,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         },
         repo,
         activeWorkspace,
+        withWorkspaceLock,
         selectRepo,
         setDshContext,
         tree,

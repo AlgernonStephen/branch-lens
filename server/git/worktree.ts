@@ -3,13 +3,14 @@ import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { git, repoHash } from './tree.js';
 import { dataHome } from '../store/configStore.js';
-import { withRepoLock } from '../core/repoLock.js';
+import { normalizeRepoKeySync, withRepoLock } from '../core/repoLock.js';
 
 const projectDir = (repo: string) => path.join(dataHome(), 'projects', repoHash(repo));
 const dir = (repo: string) => path.join(projectDir(repo), 'worktrees');
 const trashDir = (repo: string) => path.join(projectDir(repo), '.trash');
 export const worktreeSlotsFile = (repo: string) => path.join(projectDir(repo), 'worktree-slots.json');
 export const worktreeSlotPath = (repo: string, slot: string) => path.join(dir(repo), slot);
+export const prewarmWorktreePath = (repo: string) => path.join(projectDir(repo), 'prewarm-worktree');
 
 /**
  * 锁策略说明：
@@ -21,8 +22,26 @@ export const worktreeSlotPath = (repo: string, slot: string) => path.join(dir(re
 export async function prepareWorktreeUnlocked(repo: string, slot: string, sha: string, copyFiles: string[] = []) {
     if (!/^[a-zA-Z0-9_-]+$/.test(slot))
         throw new Error('无效的工作树槽位');
-    const root = dir(repo), dest = path.join(root, slot);
-    await fs.mkdir(root, { recursive: true });
+    const dest = worktreeSlotPath(repo, slot);
+    await checkoutWorktreeUnlocked(repo, dest, sha);
+    for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
+        const source = path.resolve(repo, file), target = path.resolve(dest, file);
+        if (!source.startsWith(repo + path.sep) || !target.startsWith(dest + path.sep))
+            throw new Error('复制文件路径无效');
+        try {
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await fs.cp(source, target, { recursive: true });
+        }
+        catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
+                throw e;
+        }
+    }
+    return dest;
+}
+
+export async function checkoutWorktreeUnlocked(repo: string, dest: string, sha: string) {
+    await fs.mkdir(path.dirname(dest), { recursive: true });
     try {
         await fs.access(path.join(dest, '.git'));
         const [head, status] = await Promise.all([
@@ -41,20 +60,6 @@ export async function prepareWorktreeUnlocked(repo: string, slot: string, sha: s
         // 槽位目录可能被外部删除，Git 此时仍保留原注册记录。
         await git(repo, 'worktree', 'add', '--force', '--detach', dest, sha);
     }
-    for (const file of ['.env', '.env.local', '.env.development', '.env.development.local', ...copyFiles]) {
-        const source = path.resolve(repo, file), target = path.resolve(dest, file);
-        if (!source.startsWith(repo + path.sep) || !target.startsWith(dest + path.sep))
-            throw new Error('复制文件路径无效');
-        try {
-            await fs.mkdir(path.dirname(target), { recursive: true });
-            await fs.cp(source, target, { recursive: true });
-        }
-        catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
-                throw e;
-        }
-    }
-    return dest;
 }
 
 export async function prepareWorktree(repo: string, slot: string, sha: string, copyFiles: string[] = []) {
@@ -135,6 +140,33 @@ async function directoryEntries(root: string) {
             return [];
         throw e;
     }
+}
+
+export async function listLocalWorktreePaths(repo: string) {
+    return (await git(repo, 'worktree', 'list', '--porcelain', '-z')).split('\0')
+        .filter(field => field.startsWith('worktree ')).map(field => field.slice('worktree '.length));
+}
+
+export async function cleanOrphanWorktreesUnlocked(repo: string, activePaths?: ReadonlySet<string>) {
+    const entries = (await directoryEntries(dir(repo))).filter(entry => !/^slot-\d+$/.test(entry));
+    if (!entries.length) return 0;
+    const protectedPaths = new Set([...(activePaths ?? [])].map(normalizeRepoKeySync));
+    let count = 0;
+    for (const entry of entries) {
+        const target = worktreeSlotPath(repo, entry);
+        // 不跟随历史目录中的符号链接。
+        const stat = await fs.lstat(target).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+        });
+        if (stat?.isDirectory() && !protectedPaths.has(normalizeRepoKeySync(target)) &&
+            await removeWorktreeUnlocked(repo, target)) count++;
+    }
+    return count;
+}
+
+export async function cleanOrphanWorktrees(repo: string, activePaths?: ReadonlySet<string>) {
+    if (!(await directoryEntries(dir(repo))).some(entry => !/^slot-\d+$/.test(entry))) return 0;
+    return withRepoLock(repo, () => cleanOrphanWorktreesUnlocked(repo, activePaths));
 }
 
 // EXDEV 交给调用方使用对应资源的原有删除流程。

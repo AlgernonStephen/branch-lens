@@ -24,12 +24,11 @@ export function register(app: Hono, ctx: AppContext): void {
         await Promise.all(refs.map(r => ctx.pool.stop(r)));
         return c.json({ stopped: refs });
     });
-    app.post('/api/worktrees/clean', async (c) => {
+    app.post('/api/worktrees/clean', c => ctx.withWorkspaceLock(async () => {
         const r = await ctx.repo();
-        const cancelled = ctx.pool.cancelPrewarm(r);
         try {
+            await ctx.pool.cancelPrewarm(r);
             const cleaned = await withRepoLock(r, async () => {
-                await cancelled;
                 await ctx.pool.stopAllUnlocked();
                 const count = await cleanRepoWorktreesUnlocked(r);
                 ctx.pool.resetWorktreeSlots(r);
@@ -39,5 +38,5 @@ export function register(app: Hono, ctx: AppContext): void {
         } finally {
             void sweepRepoTrash(r);
         }
-    });
+    }));
 }

@@ -26,6 +26,8 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'PUT', path: '/api/config' },
     { method: 'GET', path: '/api/events' },
     { method: 'POST', path: '/api/repo/select' },
+    { method: 'GET', path: '/api/repo/deps-prewarm/status' },
+    { method: 'POST', path: '/api/repo/deps-cache/clear' },
     { method: 'POST', path: '/api/repo/dsh-context' },
     { method: 'GET', path: '/api/repo/tree' },
     { method: 'GET', path: '/api/repo/chronicle/traces' },

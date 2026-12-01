@@ -3,14 +3,21 @@ import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { PreviewInstance, RepoOverrideConfig } from '../types.js';
+import type { DepsCacheClearResponse, DepsPrewarmStatus, PreviewInstance, RepoOverrideConfig } from '../types.js';
 import { git, repoHash, resolveRefToSha } from '../git/tree.js';
-import { prepareWorktreeUnlocked, worktreeSlotsFile, worktreeSlotPath } from '../git/worktree.js';
+import {
+    checkoutWorktreeUnlocked, cleanOrphanWorktrees, prepareWorktreeUnlocked, prewarmWorktreePath,
+    removeWorktreeUnlocked, worktreeSlotsFile, worktreeSlotPath
+} from '../git/worktree.js';
 import { withRepoLock } from '../core/repoLock.js';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../core/processTree.js';
 import { dataHome, writePrivateJson } from '../store/configStore.js';
 import { HttpError } from '../http/errors.js';
-import { committedLockHash, hasInstalledDeps, installDeps, readPackageManagerLock } from './deps.js';
+import {
+    cacheInstalledDeps, committedLockHash, copyDepsDir, copyInstalledDeps, getDepsCloner, hasInstalledDeps, installDeps,
+    listOtherWorktrees, readPackageManagerLock, readReusableWorktreeDeps, type InstallDepsOptions
+} from './deps.js';
+import { clearRepoDepsCache, depsDirectoryExists, inspectDepsCache, listCachedDeps } from './depsCache.js';
 import { createProxy, type ParentOriginsSource } from './proxy.js';
 import { findFreePort, killProcessGroupOnExit, previewCommand, PreviewPortInUse, spawnPreview } from './previewProcess.js';
 import type { RepoSessionStore } from './sessionStore.js';
@@ -70,14 +77,47 @@ interface Prewarm {
     timer?: NodeJS.Timeout;
     activity?: Promise<void>;
     completion?: Promise<void>;
+    full: boolean;
+    flight?: InFlightDepInstall;
 }
 
-async function isDirectory(dir: string) {
-    try { return (await fs.stat(dir)).isDirectory(); }
-    catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-        throw error;
-    }
+interface InFlightDepInstall {
+    cwd: string;
+    controller: AbortController;
+    promise: Promise<void>;
+    foregroundCount: number;
+    background: boolean;
+    logs: string[];
+    listeners: Set<(line: string) => void>;
+    drained: Promise<void>;
+    release: () => void;
+}
+
+interface BranchLock {
+    branch: string;
+    sha: string;
+    hash: string;
+}
+
+export interface PoolDepsOptions extends Pick<InstallDepsOptions, 'platform' | 'cloneDirFn' | 'cacheMaxEntries' | 'terminateGraceMs'> {
+    install?: typeof installDeps;
+}
+
+export function emptyDepsPrewarmStatus(hash = '', enabled = false): DepsPrewarmStatus {
+    return {
+        repoHash: hash, enabled, running: false, totalLocks: 0, readyLocks: 0,
+        currentBranch: null, currentPhase: 'idle', cacheEntries: 0, cacheBytes: 0
+    };
+}
+
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    return new Promise<T>((resolve, reject) => {
+        const cleanup = () => signal.removeEventListener('abort', abort);
+        const abort = () => { cleanup(); reject(signal.reason); };
+        signal.addEventListener('abort', abort, { once: true });
+        void pending.then(resolve, reject).finally(cleanup);
+    });
 }
 
 interface PreviewTarget {
@@ -96,6 +136,11 @@ export class InstancePool extends EventEmitter {
     private readonly slots = new Map<string, Map<string, WorktreeSlot>>();
     private readonly occupiedSlots = new Set<string>();
     private readonly prewarms = new Set<Prewarm>();
+    private readonly prewarmStatus = new Map<string, DepsPrewarmStatus>();
+    private readonly inFlightDeps = new Map<string, InFlightDepInstall>();
+    private readonly installingPaths = new Set<string>();
+    private readonly foregroundInstallWaiters = new Set<() => void>();
+    private foregroundOtherLockCount = 0;
     private generation = 0;
 
     constructor(
@@ -103,7 +148,8 @@ export class InstancePool extends EventEmitter {
         private readonly allowedParentOrigins: ParentOriginsSource = [],
         private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'initialSignal'>,
         private readonly allocatePort = findFreePort,
-        private readonly getRepoConfig?: (repoHash: string) => Promise<RepoOverrideConfig | undefined>
+        private readonly getRepoConfig?: (repoHash: string) => Promise<RepoOverrideConfig | undefined>,
+        private readonly deps: PoolDepsOptions = {}
     ) { super(); }
 
     getAllowedParentOrigins(): readonly string[] {
@@ -169,7 +215,7 @@ export class InstancePool extends EventEmitter {
         const candidates = await Promise.all([...slots].map(async ([name, meta]) => {
             const dest = worktreeSlotPath(repo, name);
             if (this.occupiedSlots.has(dest)) return;
-            if (!await isDirectory(dest)) {
+            if (!await depsDirectoryExists(dest)) {
                 slots.delete(name);
                 return;
             }
@@ -210,28 +256,44 @@ export class InstancePool extends EventEmitter {
 
     schedulePrewarm(repo: string, config: RepoOverrideConfig = {}) {
         if (process.env.BRANCH_LENS_DISABLE_PREWARM === '1') return;
-        void this.cancelPrewarm(repo);
-        const warm: Prewarm = { repo, controller: new AbortController() };
+        const preceding = [...this.prewarms].filter(warm => warm.repo === repo).map(warm => warm.completion);
+        const cancelled = this.cancelPrewarm(repo, config);
+        const warm: Prewarm = { repo, controller: new AbortController(), full: config.prewarmAllBranches === true };
         this.watchExit();
         this.prewarms.add(warm);
-        warm.timer = setTimeout(() => {
+        const start = () => {
             warm.timer = undefined;
-            warm.completion = this.prewarm(warm, config).catch(error => {
+            warm.completion = (async () => {
+                const { signal } = warm.controller;
+                await untilAborted(cancelled, signal);
+                await untilAborted(Promise.all(preceding), signal);
+                if (signal.aborted) return;
+                await cleanOrphanWorktrees(repo, new Set([
+                    ...this.occupiedSlots,
+                    ...[...this.runs.values(), ...this.drainingRuns].flatMap(run =>
+                        run.instance.worktreePath ? [run.instance.worktreePath] : [])
+                ]));
+                if (signal.aborted) return;
+                if (warm.full) await this.prewarmAll(warm, config);
+                else await this.prewarmHead(warm, config);
+            })().catch(error => {
                 if (error.name !== 'AbortError') console.error('预热工作树失败：', error);
             }).finally(() => {
                 this.prewarms.delete(warm);
                 this.unwatchExit();
             });
-        }, 800).unref();
+        };
+        if (warm.full) start();
+        else warm.timer = setTimeout(start, 800).unref();
     }
 
-    private async prewarm(warm: Prewarm, config: RepoOverrideConfig) {
+    private async prewarmHead(warm: Prewarm, config: RepoOverrideConfig) {
         const { repo, controller: { signal } } = warm;
         const [manifest, installed] = await Promise.all([
             fs.stat(path.join(repo, 'package.json')).catch(error => {
                 if (error.code !== 'ENOENT') throw error;
             }),
-            isDirectory(path.join(repo, 'node_modules'))
+            depsDirectoryExists(path.join(repo, 'node_modules'))
         ]);
         if (!manifest?.isFile() || !installed || signal.aborted) return;
         const [{ hash }, sha, ref] = await Promise.all([
@@ -245,7 +307,7 @@ export class InstancePool extends EventEmitter {
         if (!slot) return;
         try {
             if (!signal.aborted && !slot.installed) {
-                warm.activity = installDeps(repo, slot.cwd, () => {}, config.installCommand, signal);
+                warm.activity = this.runDeps(repo, slot.cwd, () => {}, config.installCommand, { signal, branchHint: ref || 'HEAD' });
                 await warm.activity;
             }
         } finally {
@@ -253,8 +315,33 @@ export class InstancePool extends EventEmitter {
         }
     }
 
-    async cancelPrewarm(repo?: string) {
+    private setPrewarmStatus(warm: Prewarm, patch: Partial<DepsPrewarmStatus>) {
+        if (warm.controller.signal.aborted) return;
+        const hash = repoHash(warm.repo);
+        const status = { ...(this.prewarmStatus.get(hash) ?? emptyDepsPrewarmStatus(hash, true)), ...patch };
+        this.prewarmStatus.set(hash, status);
+        this.emit('deps-prewarm:update', status);
+    }
+
+    async getDepsPrewarmStatus(repo: string, config?: RepoOverrideConfig): Promise<DepsPrewarmStatus> {
+        const hash = repoHash(repo);
+        const cache = await inspectDepsCache(repo);
+        const current = this.prewarmStatus.get(hash) ?? emptyDepsPrewarmStatus(hash);
+        return { ...current, enabled: config ? config.prewarmAllBranches === true : current.enabled, ...cache };
+    }
+
+    async clearDepsCache(repo: string, config?: RepoOverrideConfig): Promise<DepsCacheClearResponse> {
+        await this.cancelPrewarm(repo, config);
+        const counts = await clearRepoDepsCache(repo);
+        const status = await this.getDepsPrewarmStatus(repo, config);
+        this.prewarmStatus.set(status.repoHash, status);
+        this.emit('deps-prewarm:update', status);
+        return { ok: true, ...counts, status };
+    }
+
+    async cancelPrewarm(repo?: string, config?: RepoOverrideConfig) {
         const active: Promise<void>[] = [];
+        const reset = new Set<string>();
         for (const warm of this.prewarms) {
             if (repo !== undefined && warm.repo !== repo) continue;
             warm.controller.abort();
@@ -262,12 +349,263 @@ export class InstancePool extends EventEmitter {
                 clearTimeout(warm.timer);
                 this.prewarms.delete(warm);
             }
-            if (warm.activity) active.push(warm.activity);
+            if (warm.full) {
+                reset.add(warm.repo);
+                // 被前台接管的工作树保留到交接完成，关闭队列可立即返回。
+                if (warm.completion && !warm.flight?.foregroundCount) active.push(warm.completion);
+            } else if (warm.activity) {
+                active.push(warm.activity);
+            }
+        }
+        if (repo !== undefined && (config?.prewarmAllBranches !== undefined || this.prewarmStatus.has(repoHash(repo)))) reset.add(repo);
+        for (const root of reset) {
+            const hash = repoHash(root);
+            const current = this.prewarmStatus.get(hash);
+            const enabled = config ? config.prewarmAllBranches === true : current?.enabled ?? true;
+            const status = {
+                ...emptyDepsPrewarmStatus(hash, enabled),
+                cacheEntries: current?.cacheEntries ?? 0, cacheBytes: current?.cacheBytes ?? 0
+            };
+            this.prewarmStatus.set(hash, status);
+            this.emit('deps-prewarm:update', status);
         }
         this.unwatchExit();
         await Promise.all(active.map(activity => activity.catch(error => {
             if (error.name !== 'AbortError') console.error('停止预热工作树失败：', error);
         })));
+    }
+
+    private async scanBranchLocks(repo: string, signal: AbortSignal) {
+        const refs = await git(repo, 'for-each-ref', '--format=%(refname:short)%00%(objectname)', 'refs/heads');
+        const items = new Map<string, BranchLock>();
+        for (const line of refs.split('\n').filter(Boolean)) {
+            signal.throwIfAborted();
+            const [branch, sha] = line.split('\0');
+            if (!await git(repo, 'ls-tree', '--name-only', sha, '--', 'package.json')) continue;
+            const hash = await committedLockHash(repo, sha);
+            if (!items.has(hash)) items.set(hash, { branch, sha, hash });
+        }
+        return [...items.values()];
+    }
+
+    private async readyBranchLocks(repo: string, cwd: string, items: BranchLock[], signal: AbortSignal) {
+        const ready = await listCachedDeps(repo);
+        const wanted = new Map(items.map(item => [item.hash, item.branch]));
+        const paths = await listOtherWorktrees(repo, repo);
+        const clone = getDepsCloner(repo, () => {}, this.deps);
+        for (const dir of [repo, ...paths]) {
+            signal.throwIfAborted();
+            if (dir === cwd || this.installingPaths.has(dir)) continue;
+            const lock = dir === repo
+                ? await depsDirectoryExists(path.join(dir, 'node_modules')) && await readPackageManagerLock(dir)
+                : await readReusableWorktreeDeps(dir);
+            if (!lock || !wanted.has(lock.hash) || ready.has(lock.hash)) continue;
+            ready.add(lock.hash);
+            if (clone) {
+                await cacheInstalledDeps(repo, path.join(dir, 'node_modules'), lock, clone, console.error, {
+                    ...this.deps, signal, branchHint: wanted.get(lock.hash)
+                });
+            }
+        }
+        return ready;
+    }
+
+    private async waitForForeground(warm: Prewarm) {
+        const { signal } = warm.controller;
+        while (this.foregroundOtherLockCount) {
+            signal.throwIfAborted();
+            await new Promise<void>((resolve, reject) => {
+                const cleanup = () => {
+                    this.foregroundInstallWaiters.delete(wake);
+                    signal.removeEventListener('abort', abort);
+                };
+                const wake = () => { cleanup(); resolve(); };
+                const abort = () => { cleanup(); reject(signal.reason); };
+                this.foregroundInstallWaiters.add(wake);
+                signal.addEventListener('abort', abort, { once: true });
+                this.setPrewarmStatus(warm, { currentPhase: 'paused', currentBranch: null });
+            });
+        }
+        signal.throwIfAborted();
+    }
+
+    private async prewarmAll(warm: Prewarm, config: RepoOverrideConfig) {
+        const { repo, controller: { signal } } = warm;
+        const cwd = prewarmWorktreePath(repo);
+        let prepared = false;
+        this.setPrewarmStatus(warm, { enabled: true, running: true, currentPhase: 'scanning' });
+        try {
+            const items = await this.scanBranchLocks(repo, signal);
+            const ready = await this.readyBranchLocks(repo, cwd, items, signal);
+            const pending = items.filter(item => !ready.has(item.hash));
+            let readyLocks = items.length - pending.length;
+            this.setPrewarmStatus(warm, {
+                ...await inspectDepsCache(repo), totalLocks: items.length, readyLocks, running: pending.length > 0
+            });
+            for (const item of pending) {
+                await this.waitForForeground(warm);
+                if ((await listCachedDeps(repo)).has(item.hash)) {
+                    this.setPrewarmStatus(warm, { ...await inspectDepsCache(repo), readyLocks: ++readyLocks });
+                    continue;
+                }
+                const key = this.depsKey(repo, item.hash);
+                let flight = this.getDepsFlight(key);
+                let ownsFlight = false;
+                if (!flight) {
+                    await withRepoLock(repo, async () => {
+                        signal.throwIfAborted();
+                        prepared = true;
+                        await checkoutWorktreeUnlocked(repo, cwd, item.sha);
+                    });
+                    await this.waitForForeground(warm);
+                    flight = this.getDepsFlight(key);
+                    if (!flight) {
+                        ownsFlight = true;
+                        this.setPrewarmStatus(warm, { currentBranch: item.branch, currentPhase: 'installing' });
+                        signal.throwIfAborted();
+                        const options = {
+                            lowPriority: true, branchHint: item.branch, cloneDirFn: this.depsClonerForPrewarm(),
+                            onPhase: (phase: 'cloning' | 'seeding' | 'installing') => this.setPrewarmStatus(warm, {
+                                currentPhase: phase === 'seeding' ? 'installing' : phase
+                            })
+                        };
+                        flight = this.startDepsFlight(key, cwd, async (log, flightSignal) => {
+                            await this.runDeps(repo, cwd, log, config.installCommand, { ...options, signal: flightSignal });
+                            if (config.installCommand && await depsDirectoryExists(path.join(cwd, 'node_modules'))) {
+                                const clone = getDepsCloner(cwd, log, options) ?? copyDepsDir;
+                                await cacheInstalledDeps(repo, path.join(cwd, 'node_modules'), await readPackageManagerLock(cwd),
+                                    clone, log, { ...this.deps, ...options, signal: flightSignal });
+                            }
+                        });
+                    }
+                }
+                warm.flight = flight;
+                try {
+                    await this.joinDepsFlight(flight, signal, false);
+                    readyLocks++;
+                    this.setPrewarmStatus(warm, { ...await inspectDepsCache(repo), readyLocks });
+                } catch (error) {
+                    signal.throwIfAborted();
+                    console.error(`预热分支 ${item.branch} 的依赖失败：`, error);
+                } finally {
+                    if (ownsFlight) await flight.drained;
+                    warm.flight = undefined;
+                }
+            }
+        } finally {
+            if (prepared) {
+                await withRepoLock(repo, () => removeWorktreeUnlocked(repo, cwd)).catch(error =>
+                    console.error('清理预热工作树失败：', error));
+            }
+            if (!signal.aborted) {
+                this.setPrewarmStatus(warm, { running: false, currentBranch: null, currentPhase: 'done' });
+            }
+        }
+    }
+
+    private depsKey(repo: string, hash: string) { return `${repoHash(repo)}:${hash}`; }
+
+    private depsClonerForPrewarm() {
+        return this.deps.cloneDirFn ?? ((this.deps.platform ?? process.platform) === 'darwin' ? undefined : copyDepsDir);
+    }
+
+    private async runDeps(repo: string, cwd: string, log: (s: string) => void, command: string | undefined, opts: InstallDepsOptions) {
+        this.installingPaths.add(cwd);
+        try {
+            const { install = installDeps, ...defaults } = this.deps;
+            await install(repo, cwd, log, command, {
+                ...defaults, ...opts, cloneDirFn: opts.cloneDirFn ?? defaults.cloneDirFn, excludedWorktreePaths: this.installingPaths
+            });
+        } finally {
+            this.installingPaths.delete(cwd);
+        }
+    }
+
+    private getDepsFlight(key: string) {
+        const flight = this.inFlightDeps.get(key);
+        return flight?.controller.signal.aborted ? undefined : flight;
+    }
+
+    private startDepsFlight(key: string, cwd: string, run: (log: (s: string) => void, signal: AbortSignal) => Promise<void>) {
+        const controller = new AbortController();
+        let resolve!: () => void;
+        const drained = new Promise<void>(done => { resolve = done; });
+        const flight: InFlightDepInstall = {
+            cwd, controller, drained, foregroundCount: 0, background: false, logs: [], listeners: new Set(),
+            release: () => {
+                if (this.inFlightDeps.get(key) === flight) this.inFlightDeps.delete(key);
+                resolve();
+            },
+            promise: Promise.resolve().then(() => run(line => {
+                flight.logs.push(line);
+                if (flight.logs.length > 250) flight.logs.shift();
+                for (const listener of flight.listeners) listener(line);
+            }, controller.signal))
+        };
+        this.inFlightDeps.set(key, flight);
+        return flight;
+    }
+
+    private async joinDepsFlight(flight: InFlightDepInstall, signal: AbortSignal, foreground: boolean,
+        log?: (s: string) => void, use?: () => Promise<void>) {
+        if (foreground) flight.foregroundCount++;
+        else flight.background = true;
+        if (log) {
+            flight.logs.forEach(log);
+            flight.listeners.add(log);
+        }
+        try {
+            await untilAborted(flight.promise, signal);
+            signal.throwIfAborted();
+            await use?.();
+        } finally {
+            if (log) flight.listeners.delete(log);
+            if (foreground) flight.foregroundCount--;
+            else flight.background = false;
+            if (!flight.foregroundCount && !flight.background) {
+                flight.controller.abort();
+                await flight.promise.catch(() => {});
+                flight.release();
+            }
+        }
+    }
+
+    private async installForeground(run: PreviewRun, repo: string, cwd: string, config: RepoOverrideConfig) {
+        const { instance: i, controller: { signal } } = run;
+        const log = (line: string) => this.log(i, line);
+        const onPhase: InstallDepsOptions['onPhase'] = (_, message) => this.update(i, 'installing', message);
+        if (!config.installCommand && !await fs.stat(path.join(cwd, 'package.json')).then(stat => stat.isFile(), error => {
+            if (error.code === 'ENOENT') return false;
+            throw error;
+        })) return;
+        const { hash } = await readPackageManagerLock(cwd);
+        signal.throwIfAborted();
+        const key = this.depsKey(repo, hash);
+        const opts = {
+            cloneDirFn: config.prewarmAllBranches === true ? this.depsClonerForPrewarm() : this.deps.cloneDirFn,
+            onPhase, branchHint: i.ref
+        };
+        const current = config.installCommand ? undefined : this.getDepsFlight(key);
+        if (current) {
+            this.update(i, 'installing', '正在接管后台依赖预热…');
+            return this.joinDepsFlight(current, signal, true, log, () =>
+                copyInstalledDeps(current.cwd, cwd, hash, log, { ...this.deps, ...opts, signal }));
+        }
+        this.foregroundOtherLockCount++;
+        try {
+            if (config.installCommand) {
+                await this.runDeps(repo, cwd, log, config.installCommand, { ...opts, signal });
+            } else {
+                const flight = this.startDepsFlight(key, cwd, (flightLog, flightSignal) =>
+                    this.runDeps(repo, cwd, flightLog, undefined, { ...opts, signal: flightSignal }));
+                try { await this.joinDepsFlight(flight, signal, true, log); }
+                finally { await flight.drained; }
+            }
+        } finally {
+            if (--this.foregroundOtherLockCount === 0) {
+                for (const wake of this.foregroundInstallWaiters) wake();
+            }
+        }
     }
 
     start(repo: string, ref: string, opts: StartOptions & { sha?: string; label?: string } = {}) {
@@ -387,7 +725,7 @@ export class InstancePool extends EventEmitter {
         if (i.ref !== '__working__' && !installed) {
             this.update(i, 'installing', '正在准备依赖');
             await hooks?.onInstallStart?.();
-            await installDeps(target.repo, cwd, line => this.log(i, line), config.installCommand, signal);
+            await this.installForeground(run, target.repo, cwd, config);
         }
 
         const maxAttempts = 5;
@@ -447,7 +785,7 @@ export class InstancePool extends EventEmitter {
                 const code = ((error as Error).cause as NodeJS.ErrnoException | undefined)?.code;
                 if (process.platform !== 'darwin' || options.killFn || code !== 'EPERM') throw error;
                 // 端口冲突会立即唤醒探活，macOS 上此时进程组可能正在退出。
-                await delay(50, undefined, { ref: false });
+                await delay(50);
                 await terminateProcessTree(run.process.pid, options);
             }
             run.process = undefined;
@@ -515,7 +853,6 @@ export class InstancePool extends EventEmitter {
 
     async stopAllUnlocked() {
         await Promise.all([
-            this.cancelPrewarm(),
             ...[...this.instances.keys()].map(ref => this.stopUnlocked(ref)),
             ...[...this.drainingRuns].map(run => this.stopTrackedRun(run))
         ]);
@@ -523,7 +860,8 @@ export class InstancePool extends EventEmitter {
 
     detachAndStopAllInBackground() {
         this.generation++;
-        void this.cancelPrewarm();
+        const fullPrewarms = [...this.prewarms].filter(warm => warm.full).map(warm => warm.completion);
+        const flights = [...this.inFlightDeps.values()].map(flight => flight.drained);
         const detached = [...this.runs.values()];
         this.runs.clear();
         this.instances.clear();
@@ -531,11 +869,13 @@ export class InstancePool extends EventEmitter {
         for (const run of detached) {
             void this.stopTrackedRun(run).catch(error => console.error('后台停止预览失败：', error));
         }
+        return Promise.all([this.cancelPrewarm(), ...fullPrewarms, ...flights]);
     }
 
-    stopAll() { return this.stopAllUnlocked(); }
-    async dispose() {
+    async stopAll() {
         const prewarms = [...this.prewarms].map(warm => warm.completion);
-        await Promise.all([this.stopAllUnlocked(), ...prewarms]);
+        await Promise.all([this.cancelPrewarm(), this.stopAllUnlocked(), ...prewarms]);
     }
+
+    dispose() { return this.stopAll(); }
 }

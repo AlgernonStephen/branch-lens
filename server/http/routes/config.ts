@@ -9,9 +9,18 @@ export function register(app: Hono, ctx: AppContext): void {
     app.get('/api/config', async (c) => c.json({ ...await ctx.store.public(), ...runtime }));
     app.put('/api/config', async c => {
         const body = await readJsonObjectBody(c.req);
-        const prevBaseBranch = (await ctx.store.getRepoConfig()).baseBranch;
-        const config = await ctx.store.update(body);
-        if (prevBaseBranch !== config.repoConfig.baseBranch) ctx.invalidateRepoCache(config.activeRepoPath ?? undefined);
+        const config = await ctx.withWorkspaceLock(async () => {
+            const previous = await ctx.store.getRepoConfig();
+            const next = await ctx.store.update(body);
+            if (previous.baseBranch !== next.repoConfig.baseBranch) ctx.invalidateRepoCache(next.activeRepoPath ?? undefined);
+            const prewarm = Boolean(next.repoConfig.prewarmAllBranches);
+            if (next.activeRepoPath && (Boolean(previous.prewarmAllBranches) !== prewarm ||
+                (prewarm && previous.installCommand !== next.repoConfig.installCommand))) {
+                if (prewarm) ctx.pool.schedulePrewarm(next.activeRepoPath, next.repoConfig);
+                else await ctx.pool.cancelPrewarm(next.activeRepoPath, next.repoConfig);
+            }
+            return next;
+        });
         return c.json({ ...config, ...runtime });
     });
 }

@@ -15,6 +15,7 @@ import { parsePickedElements, resolvePickedSources } from '../../agent/pickedEle
 import { parseBody, parseOptionalBoolean, readJsonObjectBody } from '../body.js';
 import { compareRefs, spotlightRoute, spotlightItem, spotlightSpots } from '../spotlightBody.js';
 import { HttpError } from '../errors.js';
+import { emptyDepsPrewarmStatus } from '../../runner/pool.js';
 import { deleteBranchReport, listResolvedBranchReports, resolveBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
 import { deleteStoredAgentChronicle, saveAgentChronicle } from '../../store/chronicleStore.js';
 import type { AiPreloadStatusResponse, DiffExplanationResult, DshActiveContext, ProjectChronicle, SpotlightExplainResponse } from '../../types.js';
@@ -112,9 +113,10 @@ export function register(app: Hono, ctx: AppContext): void {
     };
 
     app.post('/api/repo/select', async (c) => {
-        const { repoPath } = await readJsonObjectBody(c.req);
+        const { repoPath, prewarmAllBranches } = await readJsonObjectBody(c.req);
         if (typeof repoPath !== 'string' || !repoPath)
             throw new HttpError(400, '请输入仓库路径');
+        const prewarm = prewarmAllBranches === undefined ? undefined : parseOptionalBoolean(prewarmAllBranches, 'prewarmAllBranches');
         let root: string;
         try {
             root = await git(path.resolve(repoPath), 'rev-parse', '--show-toplevel');
@@ -123,8 +125,21 @@ export function register(app: Hono, ctx: AppContext): void {
             if ((error as { code?: number }).code !== 128) throw error;
             throw new HttpError(400, '指定路径不是有效的 Git 仓库');
         }
-        return c.json(await ctx.selectRepo(root));
+        return c.json(await ctx.selectRepo(root, { prewarmAllBranches: prewarm }));
     });
+    app.get('/api/repo/deps-prewarm/status', async c => {
+        if (!(await ctx.store.read()).activeRepoPath) return c.json(emptyDepsPrewarmStatus());
+        const { repoPath, hasGitCommits } = await ctx.activeWorkspace();
+        const head = hasGitCommits && await git(repoPath, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(error => {
+            if (error.code !== 1 && error.code !== 128) throw error;
+        });
+        if (!head) return c.json(emptyDepsPrewarmStatus());
+        return c.json(await ctx.pool.getDepsPrewarmStatus(repoPath, await ctx.store.getRepoConfig(repoPath)));
+    });
+    app.post('/api/repo/deps-cache/clear', c => ctx.withWorkspaceLock(async () => {
+        const repo = await ctx.repo();
+        return c.json(await ctx.pool.clearDepsCache(repo, await ctx.store.getRepoConfig(repo)));
+    }));
     app.post('/api/repo/dsh-context', async c => {
         const body = await readJsonObjectBody(c.req);
         const input: DshActiveContext = {};

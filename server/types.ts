@@ -312,6 +312,7 @@ export interface RepoOverrideConfig {
   codexSessionTitle?: string;
   devCommand?: string;
   installCommand?: string;
+  prewarmAllBranches?: boolean;
   copyFiles?: string[];
   baseBranch?: string;
   defaultRoute?: string;
@@ -856,9 +857,31 @@ export interface SseEventPayload {
     | 'repo:update'
     | 'chronicle:update'
     | 'session:update'
+    | 'deps-prewarm:update'
     | 'task:update'
     | 'task:log';
   data: unknown;
+}
+
+export type DepsPrewarmPhase = 'idle' | 'scanning' | 'cloning' | 'installing' | 'paused' | 'done';
+
+export interface DepsPrewarmStatus {
+  repoHash: string;
+  enabled: boolean;
+  running: boolean;
+  totalLocks: number;
+  readyLocks: number;
+  currentBranch: string | null;
+  currentPhase: DepsPrewarmPhase;
+  cacheEntries: number;
+  cacheBytes: number;
+}
+
+export interface DepsCacheClearResponse {
+  ok: true;
+  removedEntries: number;
+  freedBytes: number;
+  status: DepsPrewarmStatus;
 }
 
 export interface BranchDeletePlan {

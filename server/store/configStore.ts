@@ -235,6 +235,10 @@ function normalizeConfig(parsed: Partial<Config>): Config {
 
 const configStatKey = (stat: { ino: bigint; size: bigint; mtimeNs: bigint }) => `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
 
+function assertPrewarmAllBranches(value: unknown): asserts value is boolean {
+    if (typeof value !== 'boolean') throw new Error('后台预加载所有分支依赖开关必须为布尔值');
+}
+
 export class ConfigStore {
     private cached?: { file: string; statKey: string; config: Config; hashIndex: Map<string, string> };
     private chrome?: { key: string; expiresAt: number; result: ReturnType<typeof findChrome> };
@@ -291,8 +295,12 @@ export class ConfigStore {
         const stat = await replacePrivateText(file, content, undefined, true);
         this.cache(file, configStatKey(stat!), normalizeConfig(JSON.parse(content)));
     }
-    async select(repoPath: string) {
+    async select(repoPath: string, opts?: { prewarmAllBranches?: boolean }) {
         const c = await this.read();
+        if (opts?.prewarmAllBranches !== undefined) {
+            assertPrewarmAllBranches(opts.prewarmAllBranches);
+            c.repoConfigs[repoPath] = { ...c.repoConfigs[repoPath], prewarmAllBranches: opts.prewarmAllBranches };
+        }
         c.activeRepoPath = repoPath;
         const existing = c.recentRepos.find(r => r.path === repoPath);
         c.recentRepos = [{
@@ -325,6 +333,10 @@ export class ConfigStore {
             if (!isPlainObject(patch)) throw new Error('仓库配置必须为对象');
             const { codexSessionMode, codexSessionId, codexProjectId, codexSessionTitle } = patch;
             const next: RepoOverrideConfig = { ...(c.activeRepoPath ? c.repoConfigs[c.activeRepoPath] : undefined) };
+            if (patch.prewarmAllBranches !== undefined) {
+                assertPrewarmAllBranches(patch.prewarmAllBranches);
+                next.prewarmAllBranches = patch.prewarmAllBranches;
+            }
             for (const field of ['devCommand', 'installCommand', 'baseBranch'] as const) {
                 const value = patch[field];
                 if (value === undefined) continue;

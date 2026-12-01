@@ -1,9 +1,11 @@
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { git } from '../git/tree.js';
+import { listLocalWorktreePaths } from '../git/worktree.js';
+import { depsDirectoryExists, saveDepsSnapshot, useCachedDeps, type CloneDepsDir } from './depsCache.js';
 import { terminateProcessTree } from '../core/processTree.js';
 import { killProcessGroupOnExit } from './previewProcess.js';
 
@@ -60,6 +62,14 @@ export async function readPackageManagerLock(dir: string) {
 export interface InstallDepsOptions {
     signal?: AbortSignal;
     terminateGraceMs?: number;
+    lowPriority?: boolean;
+    onPhase?: (phase: 'cloning' | 'seeding' | 'installing', message: string) => void;
+    cacheMaxEntries?: number;
+    branchHint?: string;
+    platform?: NodeJS.Platform;
+    cloneDirFn?: CloneDepsDir;
+    extraWorktreePaths?: string[];
+    excludedWorktreePaths?: ReadonlySet<string>;
 }
 
 export function resolvePackageManagerSpawn(
@@ -72,6 +82,150 @@ export function resolvePackageManagerSpawn(
         : { command: manager, args };
 }
 
+export function buildPackageManagerInstallArgs(manager: Awaited<ReturnType<typeof readPackageManagerLock>>['manager']) {
+    if (manager === 'npm') return ['install', '--prefer-offline', '--no-audit', '--no-fund'];
+    return manager === 'bun' ? ['install'] : ['install', '--prefer-offline'];
+}
+
+const modulesPath = (dir: string) => path.join(dir, 'node_modules');
+const markerPath = (dir: string) => path.join(dir, '.branch-lens-lockhash');
+
+export function getDepsCloner(cwd: string, log: (s: string) => void, opts: InstallDepsOptions): CloneDepsDir | undefined {
+    if (opts.cloneDirFn) return opts.cloneDirFn;
+    if ((opts.platform ?? process.platform) === 'darwin') {
+        return async (src, dest, signal) => run('cp', ['-c', '-R', await fs.realpath(src), dest],
+            cwd, log, false, signal, opts.terminateGraceMs);
+    }
+}
+
+export const copyDepsDir: CloneDepsDir = async (src, dest, signal) => {
+    throwIfAborted(signal);
+    await fs.cp(await fs.realpath(src), dest, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE });
+    throwIfAborted(signal);
+};
+
+export async function findMainDeps(main: string, hash: string) {
+    if (await depsDirectoryExists(modulesPath(main)) && (await readPackageManagerLock(main)).hash === hash) {
+        return modulesPath(main);
+    }
+}
+
+export async function listOtherWorktrees(main: string, worktree: string, extra: string[] = []) {
+    const excluded = new Set(await Promise.all([main, worktree].map(dir => fs.realpath(dir))));
+    const entries = await Promise.all([...new Set([...await listLocalWorktreePaths(main), ...extra])].map(dir =>
+        fs.realpath(dir).catch(error => {
+            if (error.code !== 'ENOENT') throw error;
+        })));
+    return [...new Set(entries)].flatMap(dir => dir && !excluded.has(dir) ? [dir] : []);
+}
+
+export async function readReusableWorktreeDeps(dir: string) {
+    if (!await depsDirectoryExists(modulesPath(dir))) return;
+    const lock = await readPackageManagerLock(dir);
+    const marker = await fs.readFile(markerPath(dir), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+    });
+    if (marker === undefined || marker === lock.hash) return lock;
+}
+
+async function replaceModules(source: string, worktree: string, clone: CloneDepsDir, signal?: AbortSignal) {
+    throwIfAborted(signal);
+    const dest = modulesPath(worktree);
+    await fs.rm(dest, { recursive: true, force: true });
+    try {
+        await clone(source, dest, signal);
+        throwIfAborted(signal);
+    } catch (error) {
+        await fs.rm(dest, { recursive: true, force: true });
+        throw error;
+    }
+}
+
+export async function copyInstalledDeps(source: string, worktree: string, hash: string, log: (s: string) => void, opts: InstallDepsOptions) {
+    const { signal } = opts;
+    throwIfAborted(signal);
+    if (await hasInstalledDeps(worktree, hash)) return;
+    if (!await hasInstalledDeps(source, hash)) throw new Error('共享依赖安装未生成完整依赖目录');
+    await fs.rm(markerPath(worktree), { force: true });
+    const clone = getDepsCloner(worktree, log, opts);
+    try {
+        await replaceModules(modulesPath(source), worktree, clone ?? copyDepsDir, signal);
+    } catch (error) {
+        throwIfAborted(signal);
+        if (!clone || clone === copyDepsDir) throw error;
+        log('依赖零拷贝复用失败，改为复制共享依赖');
+        await replaceModules(modulesPath(source), worktree, copyDepsDir, signal);
+    }
+    await fs.writeFile(markerPath(worktree), hash);
+}
+
+export async function cacheInstalledDeps(repo: string, source: string, lock: Awaited<ReturnType<typeof readPackageManagerLock>>,
+    clone: CloneDepsDir, log: (s: string) => void, opts: InstallDepsOptions) {
+    try {
+        await saveDepsSnapshot(repo, lock, source, clone, {
+            signal: opts.signal, maxEntries: opts.cacheMaxEntries, branchHint: opts.branchHint
+        });
+    } catch (error) {
+        throwIfAborted(opts.signal);
+        log(`保存依赖快照失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+}
+
+async function reuseExactDeps(main: string, worktree: string, lock: Awaited<ReturnType<typeof readPackageManagerLock>>,
+    clone: CloneDepsDir, log: (s: string) => void, opts: InstallDepsOptions) {
+    const { signal } = opts;
+    const use = async (source: string) => {
+        opts.onPhase?.('cloning', clone === copyDepsDir ? '正在复用依赖快照…' : '正在零拷贝复用依赖…');
+        await replaceModules(source, worktree, clone, signal);
+    };
+    try {
+        const source = await findMainDeps(main, lock.hash);
+        if (source) await use(source);
+        else if (await useCachedDeps(main, lock.hash, use)) return 'cache';
+        else {
+            const paths = await listOtherWorktrees(main, worktree, opts.extraWorktreePaths);
+            const match = await findWorktree(paths, lock.hash, opts.excludedWorktreePaths, signal);
+            if (!match) return;
+            await use(match);
+        }
+    } catch (error) {
+        throwIfAborted(signal);
+        log('依赖克隆失败，改为安装依赖');
+        return;
+    }
+    return 'worktree';
+}
+
+async function findWorktree(paths: string[], hash: string, excluded?: ReadonlySet<string>, signal?: AbortSignal) {
+    for (const dir of paths) {
+        throwIfAborted(signal);
+        if (!excluded?.has(dir) && (await readReusableWorktreeDeps(dir))?.hash === hash) return modulesPath(dir);
+    }
+}
+
+async function seedDeps(main: string, worktree: string, clone: CloneDepsDir, log: (s: string) => void, opts: InstallDepsOptions) {
+    const reportSeeding = () => opts.onPhase?.('seeding', '正在基于现有依赖增量安装…');
+    if (await depsDirectoryExists(modulesPath(worktree))) {
+        reportSeeding();
+        return true;
+    }
+    const use = async (source: string) => {
+        reportSeeding();
+        await replaceModules(source, worktree, clone, opts.signal);
+    };
+    try {
+        if (await depsDirectoryExists(modulesPath(main))) {
+            await use(modulesPath(main));
+            return true;
+        }
+        return await useCachedDeps(main, undefined, use);
+    } catch (error) {
+        throwIfAborted(opts.signal);
+        log('依赖种子克隆失败，继续安装依赖');
+        return false;
+    }
+}
+
 export async function installDeps(
     main: string,
     worktree: string,
@@ -79,51 +233,44 @@ export async function installDeps(
     command?: string,
     signalOrOpts?: AbortSignal | InstallDepsOptions
 ) {
-    const opts: InstallDepsOptions = signalOrOpts instanceof AbortSignal
-        ? { signal: signalOrOpts }
-        : (signalOrOpts || {});
-    const signal = opts.signal;
-    const terminateGraceMs = opts.terminateGraceMs ?? 3000;
-
+    const opts = signalOrOpts instanceof AbortSignal ? { signal: signalOrOpts } : (signalOrOpts ?? {});
+    const { signal, terminateGraceMs, platform = process.platform } = opts;
     throwIfAborted(signal);
     if (!command) {
         try {
             await fs.access(path.join(worktree, 'package.json'));
-        }
-        catch (e) {
-            if ((e as NodeJS.ErrnoException).code === 'ENOENT')
-                return;
-            throw e;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+            throw error;
         }
     }
-    const l = await readPackageManagerLock(worktree);
+    const lock = await readPackageManagerLock(worktree);
     throwIfAborted(signal);
-    const marker = path.join(worktree, '.branch-lens-lockhash');
-    if (await hasInstalledDeps(worktree, l.hash)) return;
+    if (await hasInstalledDeps(worktree, lock.hash)) return;
     // 中止或失败的安装不得留下此前锁文件的有效标记。
-    await fs.rm(marker, { force: true });
-    if (!command && process.platform === 'darwin' && (await readPackageManagerLock(main)).hash === l.hash) {
-        try {
-            await fs.rm(path.join(worktree, 'node_modules'), { recursive: true, force: true });
-            await run('cp', ['-c', '-R', path.join(main, 'node_modules'), path.join(worktree, 'node_modules')], worktree, log, false, signal, terminateGraceMs);
-            throwIfAborted(signal);
-            await fs.writeFile(marker, l.hash);
-            return;
+    await fs.rm(markerPath(worktree), { force: true });
+    const clone = command ? undefined : getDepsCloner(worktree, log, opts);
+    const reused = clone && await reuseExactDeps(main, worktree, lock, clone, log, opts);
+    if (!reused) {
+        const seeded = clone && await seedDeps(main, worktree, clone, log, opts);
+        if (!seeded) opts.onPhase?.('installing', '正在安装依赖…');
+        const lowPriority = opts.lowPriority && platform !== 'win32';
+        if (command) {
+            if (lowPriority) await run('nice', ['-n', '10', '/bin/sh', '-c', command], worktree, log, false, signal, terminateGraceMs);
+            else await run(command, [], worktree, log, true, signal, terminateGraceMs);
+        } else {
+            const spec = resolvePackageManagerSpawn(lock.manager, buildPackageManagerInstallArgs(lock.manager), platform);
+            await run(lowPriority ? 'nice' : spec.command, lowPriority ? ['-n', '10', spec.command, ...spec.args] : spec.args,
+                worktree, log, false, signal, terminateGraceMs);
         }
-        catch (e) {
-            if (signal?.aborted) throw e;
-            log('依赖克隆失败，改为安装依赖');
-        }
-    }
-    const args = l.manager === 'pnpm' ? ['install', '--prefer-offline'] : l.manager === 'npm' ? ['install', '--no-audit', '--no-fund'] : l.manager === 'yarn' ? ['install', '--prefer-offline'] : ['install'];
-    if (command)
-        await run(command, [], worktree, log, true, signal, terminateGraceMs);
-    else {
-        const spawnSpec = resolvePackageManagerSpawn(l.manager, args);
-        await run(spawnSpec.command, spawnSpec.args, worktree, log, false, signal, terminateGraceMs);
     }
     throwIfAborted(signal);
-    await fs.writeFile(marker, l.hash);
+    if (!command) await fs.mkdir(modulesPath(worktree), { recursive: true });
+    throwIfAborted(signal);
+    await fs.writeFile(markerPath(worktree), lock.hash);
+    if (reused !== 'cache' && clone && await depsDirectoryExists(modulesPath(worktree))) {
+        await cacheInstalledDeps(main, modulesPath(worktree), lock, clone, log, opts);
+    }
 }
 
 /**
