@@ -120,7 +120,7 @@ export function createGitHubClient(env: Env, token: string, fetcher: Fetch, now:
         try {
             response = await fetcher(`https://api.github.com/repos/${encodeURIComponent(owner)}/${path}`, {
                 method,
-                redirect: 'error',
+                redirect: 'manual',
                 headers: {
                     Authorization: `Bearer ${secret}`,
                     Accept: 'application/vnd.github+json',

@@ -25,7 +25,7 @@ async function verifyTurnstile(fetcher: Fetch, secret: string, token: string, ip
     const body = new URLSearchParams({ secret, response: token });
     if (ip !== 'unknown') body.set('remoteip', ip);
     try {
-        const response = await fetcher(TURNSTILE_URL, { method: 'POST', body, redirect: 'error' });
+        const response = await fetcher(TURNSTILE_URL, { method: 'POST', body, redirect: 'manual' });
         if (!response.ok) {
             await response.body?.cancel();
             return false;

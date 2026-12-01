@@ -70,6 +70,7 @@ function fixture(customFetch: Fetch = async url => githubResponse(url), env: Env
 function issuePayload(call: Call): { title: string; labels: string[]; body: string } {
     assert.equal(call.url, ISSUES);
     assert.equal(call.init.method, 'POST');
+    assert.equal(call.init.redirect, 'manual');
     assert.equal(typeof call.init.body, 'string');
     return JSON.parse(call.init.body as string);
 }
@@ -247,7 +248,7 @@ test('按四种图片魔数生成上传路径、Base64 和公开 Markdown 链接
     for (const [index, { ext, bytes }] of images.entries()) {
         const { url, init } = f.calls[index];
         assert.equal(init.method, 'PUT');
-        assert.equal(init.redirect, 'error');
+        assert.equal(init.redirect, 'manual');
         const path = url.slice(ASSETS.length);
         assert.ok(url.startsWith(ASSETS));
         assert.match(path, new RegExp(`^uploads/2026-12/${NOW}-[0-9a-f]{8}\\.${ext}$`));
@@ -478,7 +479,7 @@ test('Turnstile 配置后先验 token，验过后才调用 GitHub', async () => 
     const f = fixture(async (url, init) => {
         if (url !== SITEVERIFY) return githubResponse(url);
         assert.equal(init.method, 'POST');
-        assert.equal(init.redirect, 'error');
+        assert.equal(init.redirect, 'manual');
         assert.ok(init.body instanceof URLSearchParams);
         assert.equal(init.body.get('secret'), secret);
         assert.equal(init.body.get('remoteip'), '192.0.2.10');
@@ -510,10 +511,42 @@ test('Turnstile 上游失败时拒绝，空配置时跳过', async () => {
     assert.deepEqual(f.calls.map(call => call.url), [ISSUES]);
 });
 
+test('Turnstile 302 重定向返回 403，取消响应体且不调用 GitHub', async t => {
+    const upstream = Response.json({ success: true }, {
+        status: 302,
+        headers: { Location: 'https://redirect.example/verify' },
+    });
+    assert.ok(upstream.body);
+    const cancel = t.mock.method(upstream.body, 'cancel');
+    const f = fixture(async () => upstream, { TURNSTILE_SECRET_KEY: 'fixture-turnstile-secret' });
+
+    await expectError(await f.submit(form({ turnstileToken: 'fixture-response' })), 403, 'TURNSTILE_FAILED');
+    assert.deepEqual(f.calls.map(({ url, init }) => [url, init.redirect]), [[SITEVERIFY, 'manual']]);
+    assert.equal(cancel.mock.callCount(), 1);
+});
+
 test('缺少 GitHub Token 返回 503 且不请求 GitHub', async () => {
     const f = fixture(undefined, { GITHUB_TOKEN: ' ' });
     await expectError(await f.submit(), 503, 'NOT_CONFIGURED');
     assert.equal(f.calls.length, 0);
+});
+
+test('GitHub 302 重定向返回 502，取消响应体并只记录上游状态码', async t => {
+    const upstream = Response.json({ number: 47, html_url: ISSUE_URL }, {
+        status: 302,
+        headers: { Location: 'https://redirect.example/issues' },
+    });
+    assert.ok(upstream.body);
+    const cancel = t.mock.method(upstream.body, 'cancel');
+    const log = t.mock.method(console, 'error', () => {});
+    const f = fixture(async () => upstream);
+
+    await expectError(await f.submit(), 502, 'UPSTREAM_ERROR');
+    assert.deepEqual(f.calls.map(({ url, init }) => [url, init.redirect]), [[ISSUES, 'manual']]);
+    assert.equal(cancel.mock.callCount(), 1);
+    assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+        [{ event: 'feedback_github_failure', operation: 'create_issue', status: 302 }],
+    ]);
 });
 
 test('GitHub HTTP/网络或响应格式错误返回 502，日志仅记录结构化状态', async t => {
