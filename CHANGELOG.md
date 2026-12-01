@@ -1,5 +1,11 @@
 # 更新日志
 
+## [0.3.7] - 2026-12-01
+
+- **全端反馈升级：三合一附件上传 + 零绑卡 Cloudflare Worker 匿名直传网关（REQ-047）**：
+  - **点击 / 拖拽 / 直接 `⌘+V` 粘贴截图**：工作台（4 套主题 + DSH 800px 窄屏）、官网中英双语版与安装指南图纸风反馈弹窗全面支持最多 4 个附件（PNG / JPEG / WebP / GIF 与 `.txt` / `.log` / `.md` / `.json`）；拖入文件呈现冰川蓝高亮落区；剪贴板图片直接粘贴生成 `screenshot-N.png` 且不拦截普通文字粘贴；大图 `> 1.8 MB` 客户端 Canvas 等比压缩（最大宽 `1920px`）；图片卡片附缩略图与一键「复制图片」，文本日志前后端双重脱敏路径与密钥并折叠进 `<details>`。
+  - **免登录一步直传与优雅兜底**：新增独立 Cloudflare Worker 网关 `services/feedback-worker/`（严格 CORS 白名单、蜜罐反垃圾、文件头魔数验证拒收 SVG/可执行文件、Cloudflare Free Plan SQLite Durable Objects 滑动窗口限流与可选 Turnstile，图床托管至独立匿名仓库 `AlgernonStephen/branch-lens-feedback-assets`）；默认启用线上匿名直传通道，免登录 GitHub 一步提交并在弹窗内直接返回可点击的 `Issue #N` 成功卡片；遇网络异常或限流时完整保留草稿与附件，提供单图自动复制剪贴板 + `⌘+V` 贴图指引与「复制 Markdown」/「手动去 GitHub 提交」无缝兜底。
+
 ## [0.3.6] - 2026-12-01
 
 - **全端「反馈」入口与脱敏提交弹窗（REQ-046）** · 统一将反馈汇流至公开匿名仓库 `AlgernonStephen/branch-lens/issues`：
