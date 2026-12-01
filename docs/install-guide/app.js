@@ -1,6 +1,17 @@
 (() => {
   'use strict';
 
+  // REQ-047: 反馈直传网关单点配置（默认留空，走 GitHub Issue 优雅降级模式）
+  const FEEDBACK_ENDPOINT = '';
+  function getFeedbackEndpoint() {
+    return (
+      FEEDBACK_ENDPOINT ||
+      (typeof window !== 'undefined' && typeof window.__BRANCHLENS_FEEDBACK_ENDPOINT__ === 'string'
+        ? window.__BRANCHLENS_FEEDBACK_ENDPOINT__
+        : '')
+    ).trim();
+  }
+
   const STORAGE_KEY = 'branch-lens-install-progress-v1';
 
   /* ========================================================================
@@ -1343,18 +1354,40 @@ npm run dist:desktop:win`
   updateActiveNav();
 
   /* ========================================================================
-     10. Drawing Sheet 工程图纸风轻量反馈弹窗（REQ-046）
+     10. Drawing Sheet 工程图纸风反馈弹窗（REQ-047：附件 + 直传/降级双模式）
      ======================================================================== */
 
   const GUIDE_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const GUIDE_MAX_URL_LENGTH = 6000;
   const GUIDE_VERSION = 'v0.3.6';
+  const GUIDE_MAX_ATTACHMENTS = 4;
+  const GUIDE_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
+  const GUIDE_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+  const GUIDE_MAX_TEXT_BYTES = 100 * 1024;
+  const GUIDE_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+  const GUIDE_MAX_COMPRESS_WIDTH = 1920;
+  const GUIDE_ALLOWED_IMG_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+  const GUIDE_ALLOWED_IMG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+  const GUIDE_ALLOWED_TXT_EXTS = new Set(['.txt', '.log', '.md', '.json']);
+  const GUIDE_MIME_TO_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+  const GUIDE_EXT_TO_MIME = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.txt': 'text/plain',
+    '.log': 'text/plain',
+    '.md': 'text/markdown',
+    '.json': 'application/json'
+  };
   const GUIDE_TRUNCATE_NOTICE =
     '> ⚠️ 反馈内容较长，链接中已自动截断。请在弹窗中点击「复制 Markdown」后直接粘贴完整内容。';
 
   const GUIDE_FB_META = {
     bug: {
       label: 'Bug 反馈',
+      category: 'bug',
       labels: ['bug', 'triage'],
       prefix: '[Bug] ',
       titlePlaceholder: '一句话概括遇到的问题（例如：安装或配置步骤中的报错）',
@@ -1362,6 +1395,7 @@ npm run dist:desktop:win`
     },
     feature: {
       label: '功能建议',
+      category: 'feature',
       labels: ['enhancement', 'triage'],
       prefix: '[建议] ',
       titlePlaceholder: '一句话概括希望新增的功能或指引说明',
@@ -1369,6 +1403,7 @@ npm run dist:desktop:win`
     },
     ux: {
       label: '体验优化',
+      category: 'polish',
       labels: ['enhancement', 'triage'],
       prefix: '[体验] ',
       titlePlaceholder: '一句话概括觉得不够顺手或不够清晰的地方',
@@ -1379,19 +1414,397 @@ npm run dist:desktop:win`
   let guideFbKind = 'bug';
   let guideFbPreviewOpen = false;
   let guideFbCopyTimer = null;
+  let guideFbPasteTimer = null;
+  let guideFbImgCopyTimer = null;
+  let guideFbDragDepth = 0;
+  let guideFbAttSeq = 0;
+  let guideFbSubmitting = false;
+  let guideFbDragOver = false;
+  let guideFbAttachments = [];
+  let guideFbCopiedImageId = null;
+  let guideFbSubmitted = null;
 
   const guideFbModal = document.getElementById('guide-feedback-modal');
+  const guideFbDialog = guideFbModal ? guideFbModal.querySelector('.guide-fb-modal') : null;
   const guideFbClose = document.getElementById('guide-fb-close');
+  const guideFbFormView = document.getElementById('guide-fb-form-view');
+  const guideFbSuccessView = document.getElementById('guide-fb-success-view');
+  const guideFbHoneypot = document.getElementById('guide-fb-honeypot');
   const guideFbKindGroup = document.getElementById('guide-fb-kind-group');
   const guideFbPrefix = document.getElementById('guide-fb-prefix');
   const guideFbTitleInput = document.getElementById('guide-fb-title-input');
   const guideFbDescInput = document.getElementById('guide-fb-desc-input');
+  const guideFbFileInput = document.getElementById('guide-fb-file-input');
+  const guideFbDropzone = document.getElementById('guide-fb-dropzone');
+  const guideFbDropzoneTitle = document.getElementById('guide-fb-dropzone-title');
+  const guideFbAttCounter = document.getElementById('guide-fb-att-counter');
+  const guideFbPasteStatus = document.getElementById('guide-fb-paste-status');
+  const guideFbAttError = document.getElementById('guide-fb-att-error');
+  const guideFbAttList = document.getElementById('guide-fb-att-list');
   const guideFbIncludeEnv = document.getElementById('guide-fb-include-env');
   const guideFbEnvToggle = document.getElementById('guide-fb-env-toggle');
   const guideFbEnvPreview = document.getElementById('guide-fb-env-preview');
   const guideFbError = document.getElementById('guide-fb-error');
+  const guideFbFallbackHint = document.getElementById('guide-fb-fallback-hint');
+  const guideFbGatewayError = document.getElementById('guide-fb-gateway-error');
+  const guideFbGatewayErrorText = document.getElementById('guide-fb-gateway-error-text');
+  const guideFbGatewayGithub = document.getElementById('guide-fb-gateway-github');
+  const guideFbGatewayCopy = document.getElementById('guide-fb-gateway-copy');
+  const guideFbFootNote = document.getElementById('guide-fb-foot-note');
+  const guideFbManualGithub = document.getElementById('guide-fb-manual-github');
   const guideFbCopyBtn = document.getElementById('guide-fb-copy');
   const guideFbSubmitBtn = document.getElementById('guide-fb-submit');
+  const guideFbSuccessDesc = document.getElementById('guide-fb-success-desc');
+  const guideFbSuccessIssueLink = document.getElementById('guide-fb-success-issue-link');
+  const guideFbSuccessIssueNum = document.getElementById('guide-fb-success-issue-num');
+  const guideFbSuccessIssueUrl = document.getElementById('guide-fb-success-issue-url');
+  const guideFbSubmitAnother = document.getElementById('guide-fb-submit-another');
+  const guideFbSuccessClose = document.getElementById('guide-fb-success-close');
+
+  function guideGetExt(name) {
+    const lower = String(name || '').trim().toLowerCase();
+    const dot = lower.lastIndexOf('.');
+    return dot > 0 && dot < lower.length - 1 ? lower.slice(dot) : '';
+  }
+
+  function guideFormatSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    const kb = bytes / 1024;
+    if (kb < 1024) return kb >= 100 ? `${Math.round(kb)} KB` : `${kb.toFixed(1).replace(/\.0$/, '')} KB`;
+    return `${(kb / 1024).toFixed(2).replace(/\.?0+$/, '')} MB`;
+  }
+
+  function guideSanitizeLogText(raw) {
+    return String(raw || '')
+      .replace(/\/Users\/[^/\s"'`<>()[\]{}]+/g, '/Users/<redacted>')
+      .replace(/\/home\/[^/\s"'`<>()[\]{}]+/g, '/home/<redacted>')
+      .replace(/([A-Za-z]:\\Users\\)[^\\\s"'`<>()[\]{}]+/g, '$1<redacted>')
+      .replace(/([A-Za-z]:\/Users\/)[^/\s"'`<>()[\]{}]+/g, '$1<redacted>')
+      .replace(/\bgithub_pat_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
+      .replace(/\b(?:ghp|gho|ghu|ghs|ghr|npm)_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
+      .replace(/\bsk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{6,}/g, '[REDACTED_TOKEN]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi, 'Bearer [REDACTED_TOKEN]');
+  }
+
+  function guideReadFileText(file) {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => reject(reader.error || new Error('读取失败'));
+      reader.readAsText(file);
+    });
+  }
+
+  function guideCreateCanvas2D(w, h) {
+    try {
+      const c = document.createElement('canvas');
+      if (typeof c.getContext !== 'function' || typeof c.toBlob !== 'function') return null;
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      return ctx ? { canvas: c, ctx } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function guideCanvasToBlob(canvas, type, quality) {
+    return new Promise((resolve) => {
+      try {
+        canvas.toBlob((blob) => resolve(blob || null), type, quality);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function guideLoadDrawableImage(file) {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bm = await createImageBitmap(file);
+        return {
+          width: bm.width,
+          height: bm.height,
+          draw: (ctx, w, h) => ctx.drawImage(bm, 0, 0, w, h),
+          cleanup: () => { if (typeof bm.close === 'function') bm.close(); }
+        };
+      } catch {
+        // fallback to HTMLImageElement
+      }
+    }
+    if (typeof Image === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        const timer = setTimeout(() => { el.onload = null; el.onerror = null; reject(new Error('timeout')); }, 4000);
+        el.onload = () => { clearTimeout(timer); resolve(el); };
+        el.onerror = () => { clearTimeout(timer); reject(new Error('load failed')); };
+        el.src = objUrl;
+      });
+      return {
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        draw: (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h),
+        cleanup: () => { try { URL.revokeObjectURL(objUrl); } catch {} }
+      };
+    } catch {
+      try { URL.revokeObjectURL(objUrl); } catch {}
+      return null;
+    }
+  }
+
+  async function guideCompressImageIfNeeded(file) {
+    const mime = (file.type || '').toLowerCase();
+    const ext = guideGetExt(file.name);
+    if (file.size <= GUIDE_COMPRESS_THRESHOLD || mime === 'image/gif' || ext === '.gif') {
+      return { file, compressed: false };
+    }
+    if (!guideCreateCanvas2D(1, 1)) return { file, compressed: false };
+    const drawable = await guideLoadDrawableImage(file);
+    if (!drawable || drawable.width <= 0 || drawable.height <= 0) return { file, compressed: false };
+    try {
+      const scale = drawable.width > GUIDE_MAX_COMPRESS_WIDTH ? GUIDE_MAX_COMPRESS_WIDTH / drawable.width : 1;
+      const w = Math.max(1, Math.round(drawable.width * scale));
+      const h = Math.max(1, Math.round(drawable.height * scale));
+      const surface = guideCreateCanvas2D(w, h);
+      if (!surface) return { file, compressed: false };
+      drawable.draw(surface.ctx, w, h);
+
+      let blob = await guideCanvasToBlob(surface.canvas, 'image/webp', 0.84);
+      let outMime = 'image/webp';
+      let outExt = 'webp';
+      if (!blob || blob.type !== 'image/webp' || blob.size >= file.size) {
+        const jpeg = await guideCanvasToBlob(surface.canvas, 'image/jpeg', 0.84);
+        if (jpeg && (!blob || jpeg.size < blob.size)) {
+          blob = jpeg;
+          outMime = 'image/jpeg';
+          outExt = 'jpg';
+        }
+      }
+      if (!blob || blob.size <= 0 || blob.size >= file.size) return { file, compressed: false };
+      const dot = (file.name || '').lastIndexOf('.');
+      const nextName = dot > 0 ? `${file.name.slice(0, dot)}.${outExt}` : `${file.name || 'screenshot'}.${outExt}`;
+      return {
+        file: new File([blob], nextName, { type: blob.type || outMime, lastModified: file.lastModified || Date.now() }),
+        compressed: true
+      };
+    } catch {
+      return { file, compressed: false };
+    } finally {
+      drawable.cleanup();
+    }
+  }
+
+  async function guideCopyImageToClipboard(file) {
+    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
+      return { ok: false, error: '当前浏览器暂不支持复制图片，请直接将图片拖入 GitHub 编辑器。' };
+    }
+    try {
+      const mime = (file.type || 'image/png').toLowerCase();
+      if (mime === 'image/png') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]);
+        return { ok: true };
+      }
+      if (guideCreateCanvas2D(1, 1)) {
+        const drawable = await guideLoadDrawableImage(file);
+        if (drawable && drawable.width > 0 && drawable.height > 0) {
+          try {
+            const surface = guideCreateCanvas2D(drawable.width, drawable.height);
+            if (surface) {
+              drawable.draw(surface.ctx, drawable.width, drawable.height);
+              const pngBlob = await guideCanvasToBlob(surface.canvas, 'image/png');
+              if (pngBlob) {
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+                return { ok: true };
+              }
+            }
+          } finally {
+            drawable.cleanup();
+          }
+        }
+      }
+      await navigator.clipboard.write([new ClipboardItem({ [mime]: file })]);
+      return { ok: true };
+    } catch {
+      return { ok: false, error: '复制图片失败，请检查剪贴板权限或直接拖入 GitHub 编辑器。' };
+    }
+  }
+
+  function guideClassifyFile(file) {
+    const name = file.name || 'unnamed';
+    const ext = guideGetExt(name);
+    const mime = (file.type || '').toLowerCase().trim();
+    if (mime === 'image/svg+xml' || ext === '.svg') {
+      return { ok: false, error: `不支持 SVG 文件「${name}」，请上传 PNG / JPEG / WebP / GIF 图片或文本日志。` };
+    }
+    if (GUIDE_ALLOWED_IMG_MIMES.has(mime)) {
+      if (ext && !GUIDE_ALLOWED_IMG_EXTS.has(ext)) {
+        return { ok: false, error: `不支持的文件类型「${name}」，仅支持常见图片与 .txt / .log / .md / .json 日志。` };
+      }
+      return { ok: true, kind: 'image', mime };
+    }
+    if (!mime && GUIDE_ALLOWED_IMG_EXTS.has(ext)) {
+      return { ok: true, kind: 'image', mime: GUIDE_EXT_TO_MIME[ext] || 'image/png' };
+    }
+    if (GUIDE_ALLOWED_TXT_EXTS.has(ext)) {
+      if (mime && (mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/') || mime.includes('msdownload'))) {
+        return { ok: false, error: `不支持的文件类型「${name}」，请上传纯文本日志。` };
+      }
+      return { ok: true, kind: 'text', mime: mime || GUIDE_EXT_TO_MIME[ext] || 'text/plain' };
+    }
+    return { ok: false, error: `不支持的文件类型「${name}」，仅支持 PNG / JPEG / WebP / GIF 图片与 .txt / .log / .md / .json 日志。` };
+  }
+
+  function guideRevokeItem(item) {
+    if (item && item.previewUrl && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(item.previewUrl); } catch {}
+    }
+  }
+
+  function guideClearAttachments() {
+    guideFbAttachments.forEach(guideRevokeItem);
+    guideFbAttachments = [];
+    guideFbCopiedImageId = null;
+    if (guideFbAttError) guideFbAttError.hidden = true;
+    if (guideFbPasteStatus) guideFbPasteStatus.hidden = true;
+  }
+
+  function guideResetForm() {
+    guideClearAttachments();
+    if (guideFbTitleInput) guideFbTitleInput.value = '';
+    if (guideFbDescInput) guideFbDescInput.value = '';
+    if (guideFbHoneypot) guideFbHoneypot.value = '';
+    if (guideFbError) guideFbError.hidden = true;
+    if (guideFbFallbackHint) guideFbFallbackHint.hidden = true;
+    if (guideFbGatewayError) guideFbGatewayError.hidden = true;
+    guideFbSubmitted = null;
+    guideFbSubmitting = false;
+    syncGuideFeedbackUI();
+  }
+
+  function guideNextScreenshotName(mime, usedSet) {
+    const ext = GUIDE_MIME_TO_EXT[mime] || 'png';
+    let idx = 1;
+    while (
+      usedSet.has(`screenshot-${idx}.png`) ||
+      usedSet.has(`screenshot-${idx}.jpg`) ||
+      usedSet.has(`screenshot-${idx}.webp`) ||
+      usedSet.has(`screenshot-${idx}.gif`)
+    ) {
+      idx += 1;
+    }
+    const name = `screenshot-${idx}.${ext}`;
+    usedSet.add(name);
+    return name;
+  }
+
+  async function guideAddIncomingFiles(fileList, opts) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    if (guideFbAttError) guideFbAttError.hidden = true;
+    if (guideFbGatewayError) guideFbGatewayError.hidden = true;
+
+    let totalBytes = guideFbAttachments.reduce((s, a) => s + a.size, 0);
+    if (guideFbAttachments.length >= GUIDE_MAX_ATTACHMENTS) {
+      if (guideFbAttError) {
+        guideFbAttError.textContent = `最多支持 ${GUIDE_MAX_ATTACHMENTS} 个附件，请先移除已有附件后再添加。`;
+        guideFbAttError.hidden = false;
+      }
+      return;
+    }
+
+    const added = [];
+    let firstErr = '';
+    for (const rawFile of incoming) {
+      if (guideFbAttachments.length + added.length >= GUIDE_MAX_ATTACHMENTS) {
+        if (!firstErr) firstErr = `最多支持 ${GUIDE_MAX_ATTACHMENTS} 个附件，超出的文件已忽略。`;
+        break;
+      }
+      const cls = guideClassifyFile(rawFile);
+      if (!cls.ok) {
+        if (!firstErr) firstErr = cls.error;
+        continue;
+      }
+      if (cls.kind === 'text') {
+        if (rawFile.size > GUIDE_MAX_TEXT_BYTES) {
+          if (!firstErr) firstErr = `文本日志「${rawFile.name}」（${guideFormatSize(rawFile.size)}）超过 100 KB 上限。`;
+          continue;
+        }
+        let rawText = '';
+        try {
+          rawText = await guideReadFileText(rawFile);
+        } catch {
+          if (!firstErr) firstErr = `无法读取文本日志「${rawFile.name}」。`;
+          continue;
+        }
+        const sanitizedContent = guideSanitizeLogText(rawText);
+        const sanitizedFile = new File([sanitizedContent], rawFile.name, {
+          type: cls.mime,
+          lastModified: rawFile.lastModified || Date.now()
+        });
+        if (totalBytes + sanitizedFile.size > GUIDE_MAX_TOTAL_BYTES) {
+          if (!firstErr) firstErr = `加入「${rawFile.name}」后附件总大小将超过 10 MB 上限。`;
+          continue;
+        }
+        guideFbAttSeq += 1;
+        added.push({
+          id: `guide-att-${guideFbAttSeq}`,
+          kind: 'text',
+          file: sanitizedFile,
+          name: sanitizedFile.name,
+          size: sanitizedFile.size,
+          compressed: false,
+          sanitizedContent
+        });
+        totalBytes += sanitizedFile.size;
+      } else {
+        const { file: finalFile, compressed } = await guideCompressImageIfNeeded(rawFile);
+        if (finalFile.size > GUIDE_MAX_IMAGE_BYTES) {
+          if (!firstErr) firstErr = `图片「${rawFile.name}」（${guideFormatSize(finalFile.size)}）超过 4 MB 上限，请裁剪或压缩后重试。`;
+          continue;
+        }
+        if (totalBytes + finalFile.size > GUIDE_MAX_TOTAL_BYTES) {
+          if (!firstErr) firstErr = `加入「${finalFile.name}」后附件总大小将超过 10 MB 上限。`;
+          continue;
+        }
+        guideFbAttSeq += 1;
+        let previewUrl = '';
+        try {
+          if (typeof URL.createObjectURL === 'function') previewUrl = URL.createObjectURL(finalFile);
+        } catch {}
+        added.push({
+          id: `guide-att-${guideFbAttSeq}`,
+          kind: 'image',
+          file: finalFile,
+          name: finalFile.name,
+          size: finalFile.size,
+          compressed,
+          previewUrl
+        });
+        totalBytes += finalFile.size;
+      }
+    }
+
+    if (added.length) {
+      guideFbAttachments.push(...added);
+      if (opts && opts.fromPaste && guideFbPasteStatus) {
+        guideFbPasteStatus.textContent = `✓ 已从剪贴板添加截图：${added.map((a) => a.name).join('、')}`;
+        guideFbPasteStatus.hidden = false;
+        clearTimeout(guideFbPasteTimer);
+        guideFbPasteTimer = setTimeout(() => {
+          guideFbPasteStatus.hidden = true;
+        }, 2600);
+      }
+    }
+    if (firstErr && guideFbAttError) {
+      guideFbAttError.textContent = firstErr;
+      guideFbAttError.hidden = false;
+    }
+    syncGuideFeedbackUI();
+  }
 
   function detectGuidePlatformSummary() {
     const ua = (navigator.userAgent || '').toLowerCase();
@@ -1430,13 +1843,34 @@ npm run dist:desktop:win`
     return full.length > 180 ? `${full.slice(0, 179)}…` : full;
   }
 
-  function buildGuideMarkdown() {
+  function formatGuideTextAttachmentsMd() {
+    const logs = guideFbAttachments.filter((a) => a.kind === 'text' && typeof a.sanitizedContent === 'string');
+    if (!logs.length) return '';
+    const blocks = logs.map((att) => {
+      const safeName = att.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const content = att.sanitizedContent.replace(/\r\n/g, '\n').trimEnd();
+      const runs = content.match(/`+/g) || [];
+      let maxRun = 0;
+      runs.forEach((r) => { if (r.length > maxRun) maxRun = r.length; });
+      const fence = '`'.repeat(Math.max(3, maxRun + 1));
+      const lower = att.name.toLowerCase();
+      const lang = lower.endsWith('.json') ? 'json' : lower.endsWith('.md') ? 'markdown' : 'text';
+      return `<details>\n<summary>📎 ${safeName}（已自动脱敏）</summary>\n\n${fence}${lang}\n${content}\n${fence}\n\n</details>`;
+    });
+    return `## 附带脱敏日志\n\n${blocks.join('\n\n')}`;
+  }
+
+  function buildGuideMarkdown(options) {
     const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
     const desc = (guideFbDescInput.value || '').trim();
     const sections = [
       `## 反馈类型\n${meta.label}`,
       `## 问题描述\n${desc || '（请补充具体现象、对应安装形态或复现步骤）'}`
     ];
+    if (!options || options.includeLogs !== false) {
+      const logsMd = formatGuideTextAttachmentsMd();
+      if (logsMd) sections.push(logsMd);
+    }
     if (guideFbIncludeEnv.checked) {
       sections.push(`## 脱敏运行环境\n${formatGuideEnvLines()}`);
     }
@@ -1454,9 +1888,15 @@ npm run dist:desktop:win`
   function buildGuideIssueUrl() {
     const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
     const title = buildGuideTitle();
-    const body = buildGuideMarkdown();
+    const body = buildGuideMarkdown({ includeLogs: true });
     const direct = composeGuideIssueUrl(meta.labels, title, body);
     if (direct.length <= GUIDE_MAX_URL_LENGTH) return direct;
+
+    if (guideFbAttachments.some((a) => a.kind === 'text')) {
+      const withoutLogs = buildGuideMarkdown({ includeLogs: false });
+      const candidateWithoutLogs = composeGuideIssueUrl(meta.labels, title, `${withoutLogs}\n\n${GUIDE_TRUNCATE_NOTICE}`);
+      if (candidateWithoutLogs.length <= GUIDE_MAX_URL_LENGTH) return candidateWithoutLogs;
+    }
 
     const desc = (guideFbDescInput.value || '').trim();
     const prefix = `## 反馈类型\n${meta.label}\n\n## 问题描述\n`;
@@ -1488,11 +1928,156 @@ npm run dist:desktop:win`
     return best;
   }
 
+  function renderGuideAttachments() {
+    if (!guideFbAttList) return;
+    if (guideFbAttCounter) guideFbAttCounter.textContent = `${guideFbAttachments.length} / ${GUIDE_MAX_ATTACHMENTS}`;
+    if (guideFbDropzone) {
+      guideFbDropzone.classList.toggle('is-dragover', guideFbDragOver);
+      guideFbDropzone.classList.toggle('is-full', guideFbAttachments.length >= GUIDE_MAX_ATTACHMENTS);
+    }
+    if (guideFbDropzoneTitle) {
+      guideFbDropzoneTitle.textContent = guideFbDragOver
+        ? '松开鼠标即可添加附件'
+        : '点击选择、拖拽文件，或直接 ⌘+V / Ctrl+V 粘贴截图';
+    }
+    if (guideFbFileInput) {
+      guideFbFileInput.disabled = guideFbSubmitting || guideFbAttachments.length >= GUIDE_MAX_ATTACHMENTS;
+    }
+
+    guideFbAttList.innerHTML = '';
+    if (!guideFbAttachments.length) {
+      guideFbAttList.hidden = true;
+      return;
+    }
+
+    guideFbAttList.hidden = false;
+    guideFbAttachments.forEach((item, index) => {
+      const card = document.createElement('div');
+      card.className = `guide-fb-att-card ${item.kind === 'image' ? 'is-image' : 'is-text'}`;
+
+      if (item.kind === 'image') {
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'guide-fb-att-thumb-wrap';
+        if (item.previewUrl) {
+          const img = document.createElement('img');
+          img.src = item.previewUrl;
+          img.alt = item.name;
+          img.className = 'guide-fb-att-thumb';
+          thumbWrap.appendChild(img);
+        }
+        card.appendChild(thumbWrap);
+      } else {
+        const fileBox = document.createElement('div');
+        fileBox.className = 'guide-fb-att-file-box';
+        fileBox.setAttribute('aria-hidden', 'true');
+        fileBox.textContent = String(index + 1).padStart(2, '0');
+        card.appendChild(fileBox);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'guide-fb-att-meta';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'guide-fb-att-name';
+      nameEl.title = item.name;
+      nameEl.textContent = item.name;
+      meta.appendChild(nameEl);
+
+      const subEl = document.createElement('div');
+      subEl.className = 'guide-fb-att-sub';
+      const sizeSpan = document.createElement('span');
+      sizeSpan.textContent = guideFormatSize(item.size);
+      subEl.appendChild(sizeSpan);
+
+      if (item.kind === 'image' && item.compressed) {
+        const tag = document.createElement('span');
+        tag.className = 'guide-fb-att-tag is-accent';
+        tag.textContent = '已压缩';
+        subEl.appendChild(tag);
+      } else if (item.kind === 'text') {
+        const tag = document.createElement('span');
+        tag.className = 'guide-fb-att-tag is-ok';
+        tag.textContent = '已自动脱敏';
+        subEl.appendChild(tag);
+      }
+      meta.appendChild(subEl);
+
+      if (item.kind === 'image') {
+        const copyImgBtn = document.createElement('button');
+        copyImgBtn.type = 'button';
+        copyImgBtn.className = 'guide-fb-copy-img-btn';
+        copyImgBtn.disabled = guideFbSubmitting;
+        copyImgBtn.textContent = guideFbCopiedImageId === item.id ? '已复制图片' : '复制图片';
+        copyImgBtn.addEventListener('click', async () => {
+          const res = await guideCopyImageToClipboard(item.file);
+          if (!res.ok) {
+            if (guideFbFallbackHint) {
+              guideFbFallbackHint.textContent = res.error;
+              guideFbFallbackHint.hidden = false;
+            }
+            return;
+          }
+          guideFbCopiedImageId = item.id;
+          renderGuideAttachments();
+          clearTimeout(guideFbImgCopyTimer);
+          guideFbImgCopyTimer = setTimeout(() => {
+            guideFbCopiedImageId = null;
+            renderGuideAttachments();
+          }, 1800);
+        });
+        meta.appendChild(copyImgBtn);
+      }
+
+      card.appendChild(meta);
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'guide-fb-att-remove';
+      rmBtn.disabled = guideFbSubmitting;
+      rmBtn.setAttribute('aria-label', `移除附件 ${item.name}`);
+      rmBtn.textContent = '×';
+      rmBtn.addEventListener('click', () => {
+        guideRevokeItem(item);
+        guideFbAttachments = guideFbAttachments.filter((a) => a.id !== item.id);
+        if (guideFbAttError) guideFbAttError.hidden = true;
+        syncGuideFeedbackUI();
+      });
+      card.appendChild(rmBtn);
+
+      guideFbAttList.appendChild(card);
+    });
+  }
+
   function syncGuideFeedbackUI() {
     const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
+    const hasEndpoint = Boolean(getFeedbackEndpoint());
+
+    if (guideFbFormView) guideFbFormView.hidden = Boolean(guideFbSubmitted);
+    if (guideFbSuccessView) guideFbSuccessView.hidden = !guideFbSubmitted;
+
+    if (guideFbSubmitted) {
+      if (guideFbSuccessDesc) {
+        guideFbSuccessDesc.textContent = guideFbSubmitted.uploadedImagesCount > 0
+          ? `已为你创建公开 GitHub Issue，并同步上传 ${guideFbSubmitted.uploadedImagesCount} 张截图。`
+          : '已为你创建公开 GitHub Issue，可在下方直接追踪处理进度。';
+      }
+      if (guideFbSuccessIssueLink) guideFbSuccessIssueLink.href = guideFbSubmitted.issueUrl;
+      if (guideFbSuccessIssueNum) guideFbSuccessIssueNum.textContent = `ISSUE #${guideFbSubmitted.issueNumber}`;
+      if (guideFbSuccessIssueUrl) guideFbSuccessIssueUrl.textContent = guideFbSubmitted.issueUrl;
+      return;
+    }
+
     if (guideFbPrefix) guideFbPrefix.textContent = `自动加前缀 ${meta.prefix.trim()}`;
-    if (guideFbTitleInput) guideFbTitleInput.placeholder = meta.titlePlaceholder;
-    if (guideFbDescInput) guideFbDescInput.placeholder = meta.descPlaceholder;
+    if (guideFbTitleInput) {
+      guideFbTitleInput.placeholder = meta.titlePlaceholder;
+      guideFbTitleInput.disabled = guideFbSubmitting;
+    }
+    if (guideFbDescInput) {
+      guideFbDescInput.placeholder = meta.descPlaceholder;
+      guideFbDescInput.disabled = guideFbSubmitting;
+    }
+    if (guideFbIncludeEnv) guideFbIncludeEnv.disabled = guideFbSubmitting;
+    if (guideFbClose) guideFbClose.disabled = guideFbSubmitting;
     if (guideFbEnvToggle) {
       guideFbEnvToggle.setAttribute('aria-expanded', String(guideFbPreviewOpen));
       guideFbEnvToggle.textContent = guideFbPreviewOpen ? '收起附带内容 ▴' : '预览附带内容 ▾';
@@ -1501,6 +2086,26 @@ npm run dist:desktop:win`
       guideFbEnvPreview.hidden = !guideFbPreviewOpen;
       guideFbEnvPreview.textContent = formatGuideEnvLines();
     }
+    if (guideFbFootNote) {
+      guideFbFootNote.textContent = hasEndpoint
+        ? '将通过反馈网关直接创建公开 GitHub Issue'
+        : '跳转至公开 GitHub Issue 页面，提交前可继续编辑';
+    }
+    if (guideFbManualGithub) {
+      guideFbManualGithub.hidden = !hasEndpoint;
+      guideFbManualGithub.disabled = guideFbSubmitting;
+    }
+    if (guideFbCopyBtn) guideFbCopyBtn.disabled = guideFbSubmitting;
+    if (guideFbSubmitBtn) {
+      guideFbSubmitBtn.disabled = guideFbSubmitting;
+      if (guideFbSubmitting) {
+        guideFbSubmitBtn.textContent = '正在上传附件并提交…';
+      } else {
+        guideFbSubmitBtn.textContent = hasEndpoint ? '直接提交反馈 →' : '前往 GitHub 提交 Issue →';
+      }
+    }
+
+    renderGuideAttachments();
   }
 
   function openGuideFeedback() {
@@ -1512,12 +2117,139 @@ npm run dist:desktop:win`
   }
 
   function closeGuideFeedback() {
-    if (!guideFbModal || guideFbModal.hidden) return;
+    if (!guideFbModal || guideFbModal.hidden || guideFbSubmitting) return;
+    if (guideFbSubmitted) guideResetForm();
     guideFbModal.hidden = true;
+  }
+
+  function handleGuideGitHubFallback() {
+    if (!guideFbTitleInput.value.trim() && !guideFbDescInput.value.trim()) {
+      guideFbError.textContent = '请先填写标题或问题描述，方便快速定位问题。';
+      guideFbError.hidden = false;
+      guideFbTitleInput.focus();
+      return;
+    }
+    guideFbError.hidden = true;
+    window.open(buildGuideIssueUrl(), '_blank', 'noopener,noreferrer');
+
+    const imgs = guideFbAttachments.filter((a) => a.kind === 'image');
+    if (imgs.length === 1) {
+      guideCopyImageToClipboard(imgs[0].file).then((res) => {
+        if (!guideFbFallbackHint) return;
+        guideFbFallbackHint.textContent = res.ok
+          ? '已为你复制截图，进入 GitHub 页面后按 ⌘+V（或 Ctrl+V）即可直接贴图。'
+          : '已打开 GitHub 页面。当前环境暂不支持自动复制图片，请将截图拖入 GitHub 编辑器或点击卡片上的「复制图片」。';
+        guideFbFallbackHint.hidden = false;
+      });
+    } else if (imgs.length > 1) {
+      if (guideFbFallbackHint) {
+        guideFbFallbackHint.textContent = '已附带多张截图，请点击上方卡片的「复制图片」逐张粘贴到 GitHub Issue 中。';
+        guideFbFallbackHint.hidden = false;
+      }
+    } else if (guideFbFallbackHint) {
+      guideFbFallbackHint.hidden = true;
+    }
+  }
+
+  async function handleGuideDirectSubmit(endpoint) {
+    if (guideFbSubmitting) return;
+    const rawTitle = (guideFbTitleInput.value || '').replace(/\s+/g, ' ').trim();
+    const rawDesc = (guideFbDescInput.value || '').trim();
+    if (!rawTitle && !rawDesc) {
+      guideFbError.textContent = '请先填写标题或问题描述，方便快速定位问题。';
+      guideFbError.hidden = false;
+      guideFbTitleInput.focus();
+      return;
+    }
+    guideFbError.hidden = true;
+    if (guideFbGatewayError) guideFbGatewayError.hidden = true;
+    if (guideFbFallbackHint) guideFbFallbackHint.hidden = true;
+    guideFbSubmitting = true;
+    syncGuideFeedbackUI();
+
+    const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
+    let derivedTitle = rawTitle;
+    if (!derivedTitle && rawDesc) {
+      const firstLine = rawDesc.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).find(Boolean) || rawDesc;
+      derivedTitle = firstLine.slice(0, 48).trimEnd();
+    }
+    const finalTitle = derivedTitle.slice(0, 160);
+    const finalBody = (rawDesc || derivedTitle).slice(0, 6000);
+
+    const formData = new FormData();
+    formData.append('category', meta.category);
+    formData.append('title', finalTitle);
+    formData.append('body', finalBody);
+    if (guideFbIncludeEnv.checked) {
+      formData.append('environment', formatGuideEnvLines().slice(0, 1500));
+    }
+    formData.append('website', guideFbHoneypot ? guideFbHoneypot.value : '');
+    guideFbAttachments.slice(0, GUIDE_MAX_ATTACHMENTS).forEach((item) => {
+      formData.append('attachments', item.file, item.name);
+    });
+
+    try {
+      const res = await fetch(endpoint, { method: 'POST', body: formData });
+      let data = null;
+      try { data = await res.json(); } catch {}
+      if ((res.ok || res.status === 200 || res.status === 201) && data && data.ok === true && typeof data.issueNumber === 'number' && typeof data.issueUrl === 'string' && /^https:\/\//i.test(data.issueUrl)) {
+        guideFbSubmitting = false;
+        guideFbSubmitted = {
+          issueNumber: data.issueNumber,
+          issueUrl: data.issueUrl,
+          uploadedImagesCount: typeof data.uploadedImagesCount === 'number' ? data.uploadedImagesCount : 0
+        };
+        syncGuideFeedbackUI();
+        return;
+      }
+      const serverErr = data && typeof data.error === 'string' ? data.error.trim() : '';
+      guideFbSubmitting = false;
+      let msg = serverErr;
+      if (!msg) {
+        if (res.status === 429 || (data && data.code === 'RATE_LIMITED')) {
+          msg = '提交过于频繁，已触发限流保护。你的输入与附件均已保留，可稍后再试或改用 GitHub 手动提交。';
+        } else if (res.status >= 500) {
+          msg = '反馈服务暂时不可用，已保留你的输入与附件，请稍后重试或改用 GitHub 手动提交。';
+        } else {
+          msg = `提交失败（HTTP ${res.status}），已保留你的输入与附件，可改用 GitHub 手动提交。`;
+        }
+      }
+      if (guideFbGatewayError && guideFbGatewayErrorText) {
+        guideFbGatewayErrorText.textContent = msg;
+        guideFbGatewayError.hidden = false;
+      }
+      syncGuideFeedbackUI();
+    } catch {
+      guideFbSubmitting = false;
+      if (guideFbGatewayError && guideFbGatewayErrorText) {
+        guideFbGatewayErrorText.textContent = '网络连接失败，无法到达反馈网关。已保留你的输入与附件，请重试或改用 GitHub 手动提交。';
+        guideFbGatewayError.hidden = false;
+      }
+      syncGuideFeedbackUI();
+    }
+  }
+
+  function handleGuideCopyMarkdown() {
+    copyText(buildGuideMarkdown({ includeLogs: true })).then(() => {
+      guideFbCopyBtn.textContent = '已复制';
+      guideFbCopyBtn.classList.add('is-copied');
+      clearTimeout(guideFbCopyTimer);
+      guideFbCopyTimer = setTimeout(() => {
+        guideFbCopyBtn.textContent = '复制 Markdown';
+        guideFbCopyBtn.classList.remove('is-copied');
+      }, 1800);
+    }).catch(() => {
+      guideFbCopyBtn.textContent = '复制失败';
+      clearTimeout(guideFbCopyTimer);
+      guideFbCopyTimer = setTimeout(() => {
+        guideFbCopyBtn.textContent = '复制 Markdown';
+      }, 1800);
+    });
   }
 
   if (guideFbModal && guideFbKindGroup) {
     wireSegmentedGroup(guideFbKindGroup, 'fbKind', 'aria-checked', (val) => {
+      if (guideFbSubmitting) return;
       guideFbKind = val;
       syncGuideFeedbackUI();
     });
@@ -1530,9 +2262,24 @@ npm run dist:desktop:win`
     });
 
     guideFbClose.addEventListener('click', closeGuideFeedback);
+    if (guideFbSuccessClose) guideFbSuccessClose.addEventListener('click', closeGuideFeedback);
+    if (guideFbSubmitAnother) {
+      guideFbSubmitAnother.addEventListener('click', () => {
+        guideResetForm();
+        requestAnimationFrame(() => guideFbTitleInput && guideFbTitleInput.focus());
+      });
+    }
     guideFbModal.addEventListener('click', (e) => {
       if (e.target === guideFbModal) closeGuideFeedback();
     });
+    if (guideFbDialog) {
+      guideFbDialog.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+      });
+      guideFbDialog.addEventListener('drop', (e) => {
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) e.preventDefault();
+      });
+    }
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !guideFbModal.hidden) {
@@ -1545,6 +2292,88 @@ npm run dist:desktop:win`
       if (!guideFbModal.hidden) syncGuideFeedbackUI();
     }, { passive: true });
 
+    window.addEventListener('paste', (e) => {
+      if (guideFbModal.hidden || guideFbSubmitted || guideFbSubmitting) return;
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const rawImgs = [];
+      if (cd.items && cd.items.length) {
+        for (const item of Array.from(cd.items)) {
+          if (item.kind === 'file' && (item.type || '').toLowerCase().startsWith('image/')) {
+            const f = item.getAsFile();
+            if (f) rawImgs.push(f);
+          }
+        }
+      }
+      if (!rawImgs.length && cd.files && cd.files.length) {
+        for (const f of Array.from(cd.files)) {
+          if ((f.type || '').toLowerCase().startsWith('image/')) rawImgs.push(f);
+        }
+      }
+      if (!rawImgs.length) return; // 纯文本绝不拦截
+      e.preventDefault();
+      const used = new Set(guideFbAttachments.map((a) => a.name.toLowerCase()));
+      const renamed = rawImgs.map((f) => {
+        const mime = (f.type || 'image/png').toLowerCase();
+        if (mime === 'image/svg+xml') return f;
+        return new File([f], guideNextScreenshotName(mime, used), { type: mime, lastModified: f.lastModified || Date.now() });
+      });
+      void guideAddIncomingFiles(renamed, { fromPaste: true });
+    });
+
+    if (guideFbDropzone && guideFbFileInput) {
+      guideFbDropzone.addEventListener('click', () => {
+        if (!guideFbSubmitting && guideFbAttachments.length < GUIDE_MAX_ATTACHMENTS) {
+          guideFbFileInput.click();
+        }
+      });
+      guideFbDropzone.addEventListener('keydown', (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !guideFbSubmitting && guideFbAttachments.length < GUIDE_MAX_ATTACHMENTS) {
+          e.preventDefault();
+          guideFbFileInput.click();
+        }
+      });
+      guideFbDropzone.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        guideFbDragDepth += 1;
+        guideFbDragOver = true;
+        renderGuideAttachments();
+      });
+      guideFbDropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!guideFbDragOver) {
+          guideFbDragOver = true;
+          renderGuideAttachments();
+        }
+      });
+      guideFbDropzone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        guideFbDragDepth = Math.max(0, guideFbDragDepth - 1);
+        if (guideFbDragDepth === 0) {
+          guideFbDragOver = false;
+          renderGuideAttachments();
+        }
+      });
+      guideFbDropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        guideFbDragDepth = 0;
+        guideFbDragOver = false;
+        renderGuideAttachments();
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          void guideAddIncomingFiles(e.dataTransfer.files);
+        }
+      });
+      guideFbFileInput.addEventListener('change', (e) => {
+        const files = e.target.files ? Array.from(e.target.files) : [];
+        e.target.value = '';
+        if (files.length) void guideAddIncomingFiles(files);
+      });
+    }
+
     guideFbEnvToggle.addEventListener('click', () => {
       guideFbPreviewOpen = !guideFbPreviewOpen;
       syncGuideFeedbackUI();
@@ -1553,36 +2382,22 @@ npm run dist:desktop:win`
     [guideFbTitleInput, guideFbDescInput].forEach((input) => {
       input.addEventListener('input', () => {
         if (!guideFbError.hidden) guideFbError.hidden = true;
+        if (guideFbGatewayError && !guideFbGatewayError.hidden) guideFbGatewayError.hidden = true;
       });
     });
 
-    guideFbCopyBtn.addEventListener('click', () => {
-      copyText(buildGuideMarkdown()).then(() => {
-        guideFbCopyBtn.textContent = '已复制';
-        guideFbCopyBtn.classList.add('is-copied');
-        clearTimeout(guideFbCopyTimer);
-        guideFbCopyTimer = setTimeout(() => {
-          guideFbCopyBtn.textContent = '复制 Markdown';
-          guideFbCopyBtn.classList.remove('is-copied');
-        }, 1800);
-      }).catch(() => {
-        guideFbCopyBtn.textContent = '复制失败';
-        clearTimeout(guideFbCopyTimer);
-        guideFbCopyTimer = setTimeout(() => {
-          guideFbCopyBtn.textContent = '复制 Markdown';
-        }, 1800);
-      });
-    });
+    guideFbCopyBtn.addEventListener('click', handleGuideCopyMarkdown);
+    if (guideFbGatewayCopy) guideFbGatewayCopy.addEventListener('click', handleGuideCopyMarkdown);
+    if (guideFbManualGithub) guideFbManualGithub.addEventListener('click', handleGuideGitHubFallback);
+    if (guideFbGatewayGithub) guideFbGatewayGithub.addEventListener('click', handleGuideGitHubFallback);
 
     guideFbSubmitBtn.addEventListener('click', () => {
-      if (!guideFbTitleInput.value.trim() && !guideFbDescInput.value.trim()) {
-        guideFbError.textContent = '请先填写标题或问题描述，方便快速定位问题。';
-        guideFbError.hidden = false;
-        guideFbTitleInput.focus();
-        return;
+      const endpoint = getFeedbackEndpoint();
+      if (endpoint) {
+        void handleGuideDirectSubmit(endpoint);
+      } else {
+        handleGuideGitHubFallback();
       }
-      guideFbError.hidden = true;
-      window.open(buildGuideIssueUrl(), '_blank', 'noopener,noreferrer');
     });
 
     syncGuideFeedbackUI();

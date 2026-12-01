@@ -9,6 +9,17 @@
    ========================================================================== */
 
 (() => {
+  // REQ-047: 反馈直传网关单点配置（默认留空，走 GitHub Issue 优雅降级模式）
+  const FEEDBACK_ENDPOINT = '';
+  function getFeedbackEndpoint() {
+    return (
+      FEEDBACK_ENDPOINT ||
+      (typeof window !== 'undefined' && typeof window.__BRANCHLENS_FEEDBACK_ENDPOINT__ === 'string'
+        ? window.__BRANCHLENS_FEEDBACK_ENDPOINT__
+        : '')
+    ).trim();
+  }
+
   const I18N = {
     zh: {
       pageTitle: '枝镜 BranchLens · 可视化分支树与本地多分支实时评审',
@@ -188,10 +199,48 @@
       'fb.previewShow': '预览附带内容 ▾',
       'fb.previewHide': '收起附带内容 ▴',
       'fb.footerNote': '将在 GitHub 公开仓库预填 Issue，提交前可自由编辑',
+      'fb.footerNoteDirect': '将通过反馈网关直接创建公开 GitHub Issue',
+      'fb.manualGithub': '手动去 GitHub 提交',
       'fb.copyMd': '复制 Markdown',
       'fb.submitGithub': '前往 GitHub 提交 Issue →',
+      'fb.submitDirect': '直接提交反馈 →',
+      'fb.submitting': '正在上传附件并提交…',
       'fb.copiedToast': '已复制反馈 Markdown，可直接粘贴至 GitHub Issue',
       'fb.emptyHint': '请先填写标题或详细描述，方便快速定位问题。',
+      'fb.attLabel': '截图与日志附件（可选）',
+      'fb.dropTitle': '点击选择、拖拽文件，或直接 ⌘+V / Ctrl+V 粘贴截图',
+      'fb.dropTitleActive': '松开鼠标即可添加附件',
+      'fb.dropSub': 'PNG / JPG / WebP / GIF（≤ 4 MB，超 1.8 MB 自动压缩）· .txt / .log / .md / .json（≤ 100 KB）',
+      'fb.publicPrivacy': '截图与附件将公开展示在 GitHub Issue 中，提交前请确认已遮挡隐私信息。',
+      'fb.badgeCompressed': '已压缩',
+      'fb.badgeSanitized': '已自动脱敏',
+      'fb.copyImage': '复制图片',
+      'fb.copiedImage': '已复制图片',
+      'fb.removeAtt': '移除附件',
+      'fb.pasteAdded': '已从剪贴板添加截图：',
+      'fb.errMaxCount': '最多支持 4 个附件，请先移除已有附件后再添加。',
+      'fb.errMaxCountTrimmed': '最多支持 4 个附件，超出的文件已忽略。',
+      'fb.errSvg': '不支持 SVG 文件，请上传 PNG / JPEG / WebP / GIF 图片或文本日志。',
+      'fb.errUnsupported': '不支持该文件类型，仅支持 PNG / JPEG / WebP / GIF 图片与 .txt / .log / .md / .json 日志。',
+      'fb.errTextSize': '文本日志超过 100 KB 上限。',
+      'fb.errImageSize': '图片超过 4 MB 上限，请裁剪或压缩后重试。',
+      'fb.errTotalSize': '附件总大小不能超过 10 MB 上限。',
+      'fb.errReadText': '无法读取文本日志文件，请确认文件未损坏。',
+      'fb.copyImageUnsupported': '当前浏览器暂不支持复制图片，请直接将图片拖入 GitHub 编辑器。',
+      'fb.copyImageFailed': '复制图片失败，请检查剪贴板权限或直接拖入 GitHub 编辑器。',
+      'fb.fallbackSingleOk': '已为你复制截图，进入 GitHub 页面后按 ⌘+V（或 Ctrl+V）即可直接贴图。',
+      'fb.fallbackSingleFail': '已打开 GitHub 页面。当前环境暂不支持自动复制图片，请将截图拖入 GitHub 编辑器或点击卡片上的「复制图片」。',
+      'fb.fallbackMulti': '已附带多张截图，请点击上方卡片的「复制图片」逐张粘贴到 GitHub Issue 中。',
+      'fb.gwFallbackGithub': '改用 GitHub 手动提交',
+      'fb.gwNetworkErr': '网络连接失败，无法到达反馈网关。已保留你的输入与附件，请重试或改用 GitHub 手动提交。',
+      'fb.gwRateLimited': '提交过于频繁，已触发限流保护。你的内容与附件已保留，可稍后再试或改用 GitHub 手动提交。',
+      'fb.gwServerErr': '反馈服务暂时不可用，已保留你的输入与附件，请稍后重试或改用 GitHub 手动提交。',
+      'fb.gwGenericErr': '提交失败，已保留你的输入与附件，可改用 GitHub 手动提交。',
+      'fb.successTitle': '反馈已收到，感谢支持！',
+      'fb.successDescNoImg': '已为你创建公开 GitHub Issue，点击下方卡片可随时查看处理进度。',
+      'fb.successDescWithImg': '已为你创建公开 GitHub Issue，并同步上传 {n} 张截图。',
+      'fb.submitAnother': '再提一条',
+      'fb.closeBtn': '关闭',
       'fb.envSourceLabel': '来源',
       'fb.envSourceValue': '枝镜官网 (Official Site)',
       'fb.envVersionLabel': '版本',
@@ -200,6 +249,8 @@
       'fb.envViewportLabel': '视口',
       'fb.mdKindHeading': '反馈类型',
       'fb.mdDescHeading': '问题描述',
+      'fb.mdLogsHeading': '附带脱敏日志',
+      'fb.mdLogSanitizedSuffix': '（已自动脱敏）',
       'fb.mdEnvHeading': '脱敏运行环境',
       'fb.mdEmptyDesc': '（请补充具体现象、预期效果或复现步骤）',
       'fb.truncateNotice': '> ⚠️ 反馈内容较长，链接中已自动截断。请在弹窗中点击「复制 Markdown」后直接粘贴完整内容。',
@@ -383,10 +434,48 @@
       'fb.previewShow': 'Preview attached info ▾',
       'fb.previewHide': 'Hide attached info ▴',
       'fb.footerNote': 'Opens a pre-filled public GitHub Issue you can review before posting',
+      'fb.footerNoteDirect': 'Submits directly to a public GitHub Issue via the feedback gateway',
+      'fb.manualGithub': 'Submit on GitHub manually',
       'fb.copyMd': 'Copy Markdown',
-      'fb.submitGithub': 'Open GitHub Issue →',
+      'fb.submitGithub': 'Continue on GitHub →',
+      'fb.submitDirect': 'Submit Feedback →',
+      'fb.submitting': 'Uploading & submitting…',
       'fb.copiedToast': 'Feedback Markdown copied to clipboard',
       'fb.emptyHint': 'Please enter a short title or description before submitting.',
+      'fb.attLabel': 'Screenshots & Log Attachments (Optional)',
+      'fb.dropTitle': 'Click, drop files here, or paste screenshots with ⌘+V / Ctrl+V',
+      'fb.dropTitleActive': 'Release to attach files',
+      'fb.dropSub': 'PNG / JPG / WebP / GIF (≤ 4 MB, auto-compressed > 1.8 MB) · .txt / .log / .md / .json (≤ 100 KB)',
+      'fb.publicPrivacy': 'Screenshots and attachments will be publicly visible in the GitHub Issue. Please redact any sensitive info first.',
+      'fb.badgeCompressed': 'Compressed',
+      'fb.badgeSanitized': 'Sanitized',
+      'fb.copyImage': 'Copy Image',
+      'fb.copiedImage': 'Copied',
+      'fb.removeAtt': 'Remove attachment',
+      'fb.pasteAdded': 'Screenshot pasted from clipboard: ',
+      'fb.errMaxCount': 'Up to 4 attachments allowed. Please remove an existing one first.',
+      'fb.errMaxCountTrimmed': 'Up to 4 attachments allowed. Extra files were skipped.',
+      'fb.errSvg': 'SVG files are not supported. Please attach PNG, JPEG, WebP, GIF, or text logs.',
+      'fb.errUnsupported': 'Unsupported file type. Only PNG/JPEG/WebP/GIF images and .txt/.log/.md/.json logs are allowed.',
+      'fb.errTextSize': 'Text log exceeds the 100 KB limit.',
+      'fb.errImageSize': 'Image exceeds the 4 MB limit. Please crop or compress it first.',
+      'fb.errTotalSize': 'Total attachment size cannot exceed 10 MB.',
+      'fb.errReadText': 'Could not read text log file. Please check that it is valid.',
+      'fb.copyImageUnsupported': 'Image clipboard copy is not supported here — drag the image into GitHub instead.',
+      'fb.copyImageFailed': 'Failed to copy image. Check clipboard permission or drag it into GitHub.',
+      'fb.fallbackSingleOk': 'Screenshot copied! Press ⌘+V (or Ctrl+V) inside the GitHub Issue editor to paste it.',
+      'fb.fallbackSingleFail': 'Opened GitHub Issue. Auto-copy is unavailable here — drag the screenshot in or use "Copy Image".',
+      'fb.fallbackMulti': 'Multiple screenshots attached — click "Copy Image" on each card to paste them into GitHub.',
+      'fb.gwFallbackGithub': 'Submit on GitHub instead',
+      'fb.gwNetworkErr': 'Network error reaching the feedback gateway. Your draft and attachments are preserved — retry or submit on GitHub.',
+      'fb.gwRateLimited': 'Rate limit reached. Your draft and attachments are preserved — please retry shortly or submit on GitHub.',
+      'fb.gwServerErr': 'Feedback service is temporarily unavailable. Your draft and attachments are preserved — retry or submit on GitHub.',
+      'fb.gwGenericErr': 'Submission failed. Your draft and attachments are preserved — you can submit on GitHub instead.',
+      'fb.successTitle': 'Feedback received — thank you!',
+      'fb.successDescNoImg': 'A public GitHub Issue has been created. Click the card below to track updates.',
+      'fb.successDescWithImg': 'A public GitHub Issue has been created with {n} screenshot(s) attached.',
+      'fb.submitAnother': 'Submit Another',
+      'fb.closeBtn': 'Close',
       'fb.envSourceLabel': 'Source',
       'fb.envSourceValue': 'BranchLens Official Site (Official Site)',
       'fb.envVersionLabel': 'Version',
@@ -395,6 +484,8 @@
       'fb.envViewportLabel': 'Viewport',
       'fb.mdKindHeading': 'Category',
       'fb.mdDescHeading': 'Description',
+      'fb.mdLogsHeading': 'Attached Sanitized Logs',
+      'fb.mdLogSanitizedSuffix': ' (sanitized)',
       'fb.mdEnvHeading': 'Sanitized Environment',
       'fb.mdEmptyDesc': '(Please share details, expected behavior, or steps to reproduce)',
       'fb.truncateNotice': '> ⚠️ Content was truncated to fit URL limits. Use "Copy Markdown" in the modal to paste the full text.',
@@ -2069,29 +2160,431 @@
   document.getElementById('hero-copy-btn')?.addEventListener('click', (e) => copyText(e.currentTarget.dataset.copy || 'npx branch-lens'));
   document.getElementById('install-copy-btn')?.addEventListener('click', () => copyText(INSTALL_DATA[state.lang][state.installTab].cmd));
 
-  // ==================== 7. Bilingual Sanitized Feedback Modal (REQ-046) ====================
+  // ==================== 7. Bilingual Feedback Modal with Attachments & Gateway (REQ-047) ====================
   const FB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const FB_MAX_URL_LENGTH = 6000;
   const FB_VERSION = 'v0.3.6';
+  const FB_MAX_ATTACHMENTS = 4;
+  const FB_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
+  const FB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+  const FB_MAX_TEXT_BYTES = 100 * 1024;
+  const FB_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+  const FB_MAX_COMPRESS_WIDTH = 1920;
+  const FB_ALLOWED_IMG_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+  const FB_ALLOWED_IMG_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+  const FB_ALLOWED_TXT_EXTS = new Set(['.txt', '.log', '.md', '.json']);
+  const FB_MIME_TO_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+  const FB_EXT_TO_MIME = {
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif',
+    '.txt': 'text/plain', '.log': 'text/plain', '.md': 'text/markdown', '.json': 'application/json',
+  };
   const FB_KIND_CONFIG = {
-    bug: { labels: ['bug', 'triage'], prefixZh: '[Bug] ', prefixEn: '[Bug] ', labelKey: 'fb.kindBug', phTitleKey: 'fb.phTitleBug', phDescKey: 'fb.phDescBug' },
-    feature: { labels: ['enhancement', 'triage'], prefixZh: '[建议] ', prefixEn: '[Feature] ', labelKey: 'fb.kindFeature', phTitleKey: 'fb.phTitleFeature', phDescKey: 'fb.phDescFeature' },
-    ux: { labels: ['enhancement', 'triage'], prefixZh: '[体验] ', prefixEn: '[UX] ', labelKey: 'fb.kindUx', phTitleKey: 'fb.phTitleUx', phDescKey: 'fb.phDescUx' },
+    bug: { labels: ['bug', 'triage'], category: 'bug', prefixZh: '[Bug] ', prefixEn: '[Bug] ', labelKey: 'fb.kindBug', phTitleKey: 'fb.phTitleBug', phDescKey: 'fb.phDescBug' },
+    feature: { labels: ['enhancement', 'triage'], category: 'feature', prefixZh: '[建议] ', prefixEn: '[Feature] ', labelKey: 'fb.kindFeature', phTitleKey: 'fb.phTitleFeature', phDescKey: 'fb.phDescFeature' },
+    ux: { labels: ['enhancement', 'triage'], category: 'polish', prefixZh: '[体验] ', prefixEn: '[UX] ', labelKey: 'fb.kindUx', phTitleKey: 'fb.phTitleUx', phDescKey: 'fb.phDescUx' },
   };
 
-  const fbState = { open: false, kind: 'bug', previewOpen: false };
+  let fbAttSeq = 0;
+  let fbPasteTimer = null;
+  let fbImgCopyTimer = null;
+  let fbDragDepth = 0;
+  const fbState = {
+    open: false,
+    kind: 'bug',
+    previewOpen: false,
+    submitting: false,
+    dragOver: false,
+    attachments: [],
+    copiedImageId: null,
+    attErrorKey: null,
+    attErrorFile: '',
+    pasteNames: '',
+    fallbackHintKey: null,
+    gatewayErrorKey: null,
+    gatewayErrorCustom: '',
+    submitted: null,
+  };
+
   const fbModal = document.getElementById('feedback-modal');
+  const fbDialog = fbModal?.querySelector('.fb-modal');
   const fbCloseBtn = document.getElementById('fb-close-btn');
+  const fbFormView = document.getElementById('fb-form-view');
+  const fbSuccessView = document.getElementById('fb-success-view');
+  const fbHoneypotInput = document.getElementById('fb-honeypot-input');
   const fbKindBtns = [...document.querySelectorAll('[data-fb-kind]')];
   const fbPrefixHint = document.getElementById('fb-prefix-hint');
   const fbTitleInput = document.getElementById('fb-title-input');
   const fbDescInput = document.getElementById('fb-desc-input');
+  const fbFileInput = document.getElementById('fb-file-input');
+  const fbDropzone = document.getElementById('fb-dropzone');
+  const fbDropzoneTitle = document.getElementById('fb-dropzone-title');
+  const fbAttCounter = document.getElementById('fb-att-counter');
+  const fbPasteStatus = document.getElementById('fb-paste-status');
+  const fbAttError = document.getElementById('fb-att-error');
+  const fbAttList = document.getElementById('fb-att-list');
   const fbIncludeEnv = document.getElementById('fb-include-env');
   const fbEnvToggle = document.getElementById('fb-env-toggle');
   const fbEnvPreview = document.getElementById('fb-env-preview');
   const fbError = document.getElementById('fb-error');
+  const fbFallbackHint = document.getElementById('fb-fallback-hint');
+  const fbGatewayError = document.getElementById('fb-gateway-error');
+  const fbGatewayErrorText = document.getElementById('fb-gateway-error-text');
+  const fbGatewayFallbackGithub = document.getElementById('fb-gateway-fallback-github');
+  const fbGatewayFallbackCopy = document.getElementById('fb-gateway-fallback-copy');
+  const fbFooterNote = document.getElementById('fb-footer-note');
+  const fbManualGithubBtn = document.getElementById('fb-manual-github-btn');
   const fbCopyBtn = document.getElementById('fb-copy-btn');
   const fbSubmitBtn = document.getElementById('fb-submit-btn');
+  const fbSuccessDesc = document.getElementById('fb-success-desc');
+  const fbSuccessIssueLink = document.getElementById('fb-success-issue-link');
+  const fbSuccessIssueNum = document.getElementById('fb-success-issue-num');
+  const fbSuccessIssueUrl = document.getElementById('fb-success-issue-url');
+  const fbSubmitAnotherBtn = document.getElementById('fb-submit-another-btn');
+  const fbSuccessCloseBtn = document.getElementById('fb-success-close-btn');
+
+  function fbGetExt(name) {
+    const lower = String(name || '').trim().toLowerCase();
+    const dot = lower.lastIndexOf('.');
+    return dot > 0 && dot < lower.length - 1 ? lower.slice(dot) : '';
+  }
+
+  function fbFormatSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    const kb = bytes / 1024;
+    if (kb < 1024) return kb >= 100 ? `${Math.round(kb)} KB` : `${kb.toFixed(1).replace(/\.0$/, '')} KB`;
+    return `${(kb / 1024).toFixed(2).replace(/\.?0+$/, '')} MB`;
+  }
+
+  function fbSanitizeLogText(raw) {
+    return String(raw || '')
+      .replace(/\/Users\/[^/\s"'`<>()[\]{}]+/g, '/Users/<redacted>')
+      .replace(/\/home\/[^/\s"'`<>()[\]{}]+/g, '/home/<redacted>')
+      .replace(/([A-Za-z]:\\Users\\)[^\\\s"'`<>()[\]{}]+/g, '$1<redacted>')
+      .replace(/([A-Za-z]:\/Users\/)[^/\s"'`<>()[\]{}]+/g, '$1<redacted>')
+      .replace(/\bgithub_pat_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
+      .replace(/\b(?:ghp|gho|ghu|ghs|ghr|npm)_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
+      .replace(/\bsk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{6,}/g, '[REDACTED_TOKEN]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi, 'Bearer [REDACTED_TOKEN]');
+  }
+
+  function fbReadFileText(file) {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => reject(reader.error || new Error('read failed'));
+      reader.readAsText(file);
+    });
+  }
+
+  function fbCreateCanvas2D(w, h) {
+    try {
+      const c = document.createElement('canvas');
+      if (typeof c.getContext !== 'function' || typeof c.toBlob !== 'function') return null;
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext('2d');
+      return ctx ? { canvas: c, ctx } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function fbCanvasToBlob(canvas, type, quality) {
+    return new Promise((resolve) => {
+      try {
+        canvas.toBlob((b) => resolve(b || null), type, quality);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function fbLoadDrawableImage(file) {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bm = await createImageBitmap(file);
+        return {
+          width: bm.width,
+          height: bm.height,
+          draw: (ctx, w, h) => ctx.drawImage(bm, 0, 0, w, h),
+          cleanup: () => { if (typeof bm.close === 'function') bm.close(); },
+        };
+      } catch {
+        // fallback to HTMLImageElement
+      }
+    }
+    if (typeof Image === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        const timer = setTimeout(() => { el.onload = null; el.onerror = null; reject(new Error('timeout')); }, 4000);
+        el.onload = () => { clearTimeout(timer); resolve(el); };
+        el.onerror = () => { clearTimeout(timer); reject(new Error('load failed')); };
+        el.src = objUrl;
+      });
+      return {
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        draw: (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h),
+        cleanup: () => { try { URL.revokeObjectURL(objUrl); } catch {} },
+      };
+    } catch {
+      try { URL.revokeObjectURL(objUrl); } catch {}
+      return null;
+    }
+  }
+
+  async function fbCompressImageIfNeeded(file) {
+    const mime = (file.type || '').toLowerCase();
+    const ext = fbGetExt(file.name);
+    if (file.size <= FB_COMPRESS_THRESHOLD || mime === 'image/gif' || ext === '.gif') {
+      return { file, compressed: false };
+    }
+    if (!fbCreateCanvas2D(1, 1)) return { file, compressed: false };
+    const drawable = await fbLoadDrawableImage(file);
+    if (!drawable || drawable.width <= 0 || drawable.height <= 0) return { file, compressed: false };
+    try {
+      const scale = drawable.width > FB_MAX_COMPRESS_WIDTH ? FB_MAX_COMPRESS_WIDTH / drawable.width : 1;
+      const w = Math.max(1, Math.round(drawable.width * scale));
+      const h = Math.max(1, Math.round(drawable.height * scale));
+      const surface = fbCreateCanvas2D(w, h);
+      if (!surface) return { file, compressed: false };
+      drawable.draw(surface.ctx, w, h);
+
+      let blob = await fbCanvasToBlob(surface.canvas, 'image/webp', 0.84);
+      let outMime = 'image/webp';
+      let outExt = 'webp';
+      if (!blob || blob.type !== 'image/webp' || blob.size >= file.size) {
+        const jpeg = await fbCanvasToBlob(surface.canvas, 'image/jpeg', 0.84);
+        if (jpeg && (!blob || jpeg.size < blob.size)) {
+          blob = jpeg;
+          outMime = 'image/jpeg';
+          outExt = 'jpg';
+        }
+      }
+      if (!blob || blob.size <= 0 || blob.size >= file.size) return { file, compressed: false };
+      const dot = (file.name || '').lastIndexOf('.');
+      const nextName = dot > 0 ? `${file.name.slice(0, dot)}.${outExt}` : `${file.name || 'screenshot'}.${outExt}`;
+      return {
+        file: new File([blob], nextName, { type: blob.type || outMime, lastModified: file.lastModified || Date.now() }),
+        compressed: true,
+      };
+    } catch {
+      return { file, compressed: false };
+    } finally {
+      drawable.cleanup();
+    }
+  }
+
+  async function fbCopyImageToClipboard(file) {
+    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
+      return { ok: false, key: 'fb.copyImageUnsupported' };
+    }
+    try {
+      const mime = (file.type || 'image/png').toLowerCase();
+      if (mime === 'image/png') {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]);
+        return { ok: true };
+      }
+      if (fbCreateCanvas2D(1, 1)) {
+        const drawable = await fbLoadDrawableImage(file);
+        if (drawable && drawable.width > 0 && drawable.height > 0) {
+          try {
+            const surface = fbCreateCanvas2D(drawable.width, drawable.height);
+            if (surface) {
+              drawable.draw(surface.ctx, drawable.width, drawable.height);
+              const pngBlob = await fbCanvasToBlob(surface.canvas, 'image/png');
+              if (pngBlob) {
+                await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+                return { ok: true };
+              }
+            }
+          } finally {
+            drawable.cleanup();
+          }
+        }
+      }
+      await navigator.clipboard.write([new ClipboardItem({ [mime]: file })]);
+      return { ok: true };
+    } catch {
+      return { ok: false, key: 'fb.copyImageFailed' };
+    }
+  }
+
+  function fbClassifyFile(file) {
+    const name = file.name || 'unnamed';
+    const ext = fbGetExt(name);
+    const mime = (file.type || '').toLowerCase().trim();
+    if (mime === 'image/svg+xml' || ext === '.svg') return { ok: false, errorKey: 'fb.errSvg', name };
+    if (FB_ALLOWED_IMG_MIMES.has(mime)) {
+      if (ext && !FB_ALLOWED_IMG_EXTS.has(ext)) return { ok: false, errorKey: 'fb.errUnsupported', name };
+      return { ok: true, kind: 'image', mime };
+    }
+    if (!mime && FB_ALLOWED_IMG_EXTS.has(ext)) {
+      return { ok: true, kind: 'image', mime: FB_EXT_TO_MIME[ext] || 'image/png' };
+    }
+    if (FB_ALLOWED_TXT_EXTS.has(ext)) {
+      if (mime && (mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/') || mime.includes('msdownload'))) {
+        return { ok: false, errorKey: 'fb.errUnsupported', name };
+      }
+      return { ok: true, kind: 'text', mime: mime || FB_EXT_TO_MIME[ext] || 'text/plain' };
+    }
+    return { ok: false, errorKey: 'fb.errUnsupported', name };
+  }
+
+  function fbRevokeItem(item) {
+    if (item && item.previewUrl && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(item.previewUrl); } catch {}
+    }
+  }
+
+  function fbClearAttachments() {
+    fbState.attachments.forEach(fbRevokeItem);
+    fbState.attachments = [];
+    fbState.copiedImageId = null;
+    fbState.attErrorKey = null;
+    fbState.attErrorFile = '';
+    fbState.pasteNames = '';
+  }
+
+  function fbResetForm() {
+    fbClearAttachments();
+    if (fbTitleInput) fbTitleInput.value = '';
+    if (fbDescInput) fbDescInput.value = '';
+    if (fbHoneypotInput) fbHoneypotInput.value = '';
+    if (fbError) fbError.hidden = true;
+    fbState.fallbackHintKey = null;
+    fbState.gatewayErrorKey = null;
+    fbState.gatewayErrorCustom = '';
+    fbState.submitted = null;
+    fbState.submitting = false;
+    syncFeedbackModalUI();
+  }
+
+  function fbNextScreenshotName(mime, usedSet) {
+    const ext = FB_MIME_TO_EXT[mime] || 'png';
+    let idx = 1;
+    while (
+      usedSet.has(`screenshot-${idx}.png`) ||
+      usedSet.has(`screenshot-${idx}.jpg`) ||
+      usedSet.has(`screenshot-${idx}.webp`) ||
+      usedSet.has(`screenshot-${idx}.gif`)
+    ) {
+      idx += 1;
+    }
+    const name = `screenshot-${idx}.${ext}`;
+    usedSet.add(name);
+    return name;
+  }
+
+  async function fbAddIncomingFiles(fileList, opts) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    fbState.attErrorKey = null;
+    fbState.attErrorFile = '';
+    fbState.gatewayErrorKey = null;
+    fbState.gatewayErrorCustom = '';
+
+    let totalBytes = fbState.attachments.reduce((s, a) => s + a.size, 0);
+    if (fbState.attachments.length >= FB_MAX_ATTACHMENTS) {
+      fbState.attErrorKey = 'fb.errMaxCount';
+      fbState.attErrorFile = '';
+      syncFeedbackModalUI();
+      return;
+    }
+
+    const added = [];
+    let firstErr = null;
+    for (const rawFile of incoming) {
+      if (fbState.attachments.length + added.length >= FB_MAX_ATTACHMENTS) {
+        if (!firstErr) firstErr = { key: 'fb.errMaxCountTrimmed', file: '' };
+        break;
+      }
+      const cls = fbClassifyFile(rawFile);
+      if (!cls.ok) {
+        if (!firstErr) firstErr = { key: cls.errorKey, file: cls.name };
+        continue;
+      }
+      if (cls.kind === 'text') {
+        if (rawFile.size > FB_MAX_TEXT_BYTES) {
+          if (!firstErr) firstErr = { key: 'fb.errTextSize', file: rawFile.name };
+          continue;
+        }
+        let rawText = '';
+        try {
+          rawText = await fbReadFileText(rawFile);
+        } catch {
+          if (!firstErr) firstErr = { key: 'fb.errReadText', file: rawFile.name };
+          continue;
+        }
+        const sanitizedContent = fbSanitizeLogText(rawText);
+        const sanitizedFile = new File([sanitizedContent], rawFile.name, {
+          type: cls.mime,
+          lastModified: rawFile.lastModified || Date.now(),
+        });
+        if (totalBytes + sanitizedFile.size > FB_MAX_TOTAL_BYTES) {
+          if (!firstErr) firstErr = { key: 'fb.errTotalSize', file: rawFile.name };
+          continue;
+        }
+        fbAttSeq += 1;
+        added.push({
+          id: `site-att-${fbAttSeq}`,
+          kind: 'text',
+          file: sanitizedFile,
+          name: sanitizedFile.name,
+          size: sanitizedFile.size,
+          compressed: false,
+          sanitizedContent,
+        });
+        totalBytes += sanitizedFile.size;
+      } else {
+        const { file: finalFile, compressed } = await fbCompressImageIfNeeded(rawFile);
+        if (finalFile.size > FB_MAX_IMAGE_BYTES) {
+          if (!firstErr) firstErr = { key: 'fb.errImageSize', file: rawFile.name };
+          continue;
+        }
+        if (totalBytes + finalFile.size > FB_MAX_TOTAL_BYTES) {
+          if (!firstErr) firstErr = { key: 'fb.errTotalSize', file: finalFile.name };
+          continue;
+        }
+        fbAttSeq += 1;
+        let previewUrl = '';
+        try {
+          if (typeof URL.createObjectURL === 'function') previewUrl = URL.createObjectURL(finalFile);
+        } catch {}
+        added.push({
+          id: `site-att-${fbAttSeq}`,
+          kind: 'image',
+          file: finalFile,
+          name: finalFile.name,
+          size: finalFile.size,
+          compressed,
+          previewUrl,
+        });
+        totalBytes += finalFile.size;
+      }
+    }
+
+    if (added.length) {
+      fbState.attachments.push(...added);
+      if (opts && opts.fromPaste) {
+        fbState.pasteNames = added.map((a) => a.name).join(', ');
+        clearTimeout(fbPasteTimer);
+        fbPasteTimer = setTimeout(() => {
+          fbState.pasteNames = '';
+          syncFeedbackModalUI();
+        }, 2600);
+      }
+    }
+    if (firstErr) {
+      fbState.attErrorKey = firstErr.key;
+      fbState.attErrorFile = firstErr.file;
+    }
+    syncFeedbackModalUI();
+  }
 
   function detectSanitizedPlatformSummary() {
     const ua = (navigator.userAgent || '').toLowerCase();
@@ -2131,7 +2624,24 @@
     return full.length > 180 ? `${full.slice(0, 179)}…` : full;
   }
 
-  function buildSiteFeedbackMarkdown() {
+  function fbFormatTextAttachmentsMd() {
+    const logs = fbState.attachments.filter((a) => a.kind === 'text' && typeof a.sanitizedContent === 'string');
+    if (!logs.length) return '';
+    const blocks = logs.map((att) => {
+      const safeName = att.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const content = att.sanitizedContent.replace(/\r\n/g, '\n').trimEnd();
+      const runs = content.match(/`+/g) || [];
+      let maxRun = 0;
+      runs.forEach((r) => { if (r.length > maxRun) maxRun = r.length; });
+      const fence = '`'.repeat(Math.max(3, maxRun + 1));
+      const lower = att.name.toLowerCase();
+      const lang = lower.endsWith('.json') ? 'json' : lower.endsWith('.md') ? 'markdown' : 'text';
+      return `<details>\n<summary>📎 ${safeName}${t('fb.mdLogSanitizedSuffix')}</summary>\n\n${fence}${lang}\n${content}\n${fence}\n\n</details>`;
+    });
+    return `## ${t('fb.mdLogsHeading')}\n\n${blocks.join('\n\n')}`;
+  }
+
+  function buildSiteFeedbackMarkdown(options) {
     const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
     const desc = (fbDescInput?.value || '').trim();
     const includeEnv = fbIncludeEnv ? fbIncludeEnv.checked : true;
@@ -2139,6 +2649,10 @@
       `## ${t('fb.mdKindHeading')}\n${t(cfg.labelKey)}`,
       `## ${t('fb.mdDescHeading')}\n${desc || t('fb.mdEmptyDesc')}`,
     ];
+    if (!options || options.includeLogs !== false) {
+      const logsMd = fbFormatTextAttachmentsMd();
+      if (logsMd) parts.push(logsMd);
+    }
     if (includeEnv) {
       parts.push(`## ${t('fb.mdEnvHeading')}\n${formatSiteEnvLines()}`);
     }
@@ -2156,11 +2670,17 @@
   function buildSiteIssueUrl() {
     const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
     const title = buildSiteFeedbackTitle();
-    const body = buildSiteFeedbackMarkdown();
+    const body = buildSiteFeedbackMarkdown({ includeLogs: true });
     const direct = composeSiteIssueUrl(cfg.labels, title, body);
     if (direct.length <= FB_MAX_URL_LENGTH) return direct;
 
     const notice = t('fb.truncateNotice');
+    if (fbState.attachments.some((a) => a.kind === 'text')) {
+      const withoutLogs = buildSiteFeedbackMarkdown({ includeLogs: false });
+      const candidateWithoutLogs = composeSiteIssueUrl(cfg.labels, title, `${withoutLogs}\n\n${notice}`);
+      if (candidateWithoutLogs.length <= FB_MAX_URL_LENGTH) return candidateWithoutLogs;
+    }
+
     const includeEnv = fbIncludeEnv ? fbIncludeEnv.checked : true;
     const desc = (fbDescInput?.value || '').trim();
     const prefix = `## ${t('fb.mdKindHeading')}\n${t(cfg.labelKey)}\n\n## ${t('fb.mdDescHeading')}\n`;
@@ -2188,15 +2708,161 @@
     return best;
   }
 
+  function renderSiteAttachments() {
+    if (!fbAttList) return;
+    if (fbAttCounter) fbAttCounter.textContent = `${fbState.attachments.length} / ${FB_MAX_ATTACHMENTS}`;
+    if (fbDropzone) {
+      fbDropzone.classList.toggle('is-dragover', fbState.dragOver);
+      fbDropzone.classList.toggle('is-full', fbState.attachments.length >= FB_MAX_ATTACHMENTS);
+    }
+    if (fbDropzoneTitle) {
+      fbDropzoneTitle.textContent = t(fbState.dragOver ? 'fb.dropTitleActive' : 'fb.dropTitle');
+    }
+    if (fbFileInput) {
+      fbFileInput.disabled = fbState.submitting || fbState.attachments.length >= FB_MAX_ATTACHMENTS;
+    }
+
+    fbAttList.innerHTML = '';
+    if (!fbState.attachments.length) {
+      fbAttList.hidden = true;
+      return;
+    }
+
+    fbAttList.hidden = false;
+    fbState.attachments.forEach((item) => {
+      const card = document.createElement('div');
+      card.className = `fb-att-card ${item.kind === 'image' ? 'is-image' : 'is-text'}`;
+
+      if (item.kind === 'image') {
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'fb-att-thumb-wrap';
+        if (item.previewUrl) {
+          const img = document.createElement('img');
+          img.src = item.previewUrl;
+          img.alt = item.name;
+          img.className = 'fb-att-thumb';
+          thumbWrap.appendChild(img);
+        }
+        card.appendChild(thumbWrap);
+      } else {
+        const iconBox = document.createElement('div');
+        iconBox.className = 'fb-att-file-icon';
+        iconBox.setAttribute('aria-hidden', 'true');
+        iconBox.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>';
+        card.appendChild(iconBox);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'fb-att-meta';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'fb-att-name';
+      nameEl.title = item.name;
+      nameEl.textContent = item.name;
+      meta.appendChild(nameEl);
+
+      const subEl = document.createElement('div');
+      subEl.className = 'fb-att-sub';
+      const sizeSpan = document.createElement('span');
+      sizeSpan.className = 'mono';
+      sizeSpan.textContent = fbFormatSize(item.size);
+      subEl.appendChild(sizeSpan);
+
+      if (item.kind === 'image' && item.compressed) {
+        const badge = document.createElement('span');
+        badge.className = 'fb-att-badge is-accent';
+        badge.textContent = t('fb.badgeCompressed');
+        subEl.appendChild(badge);
+      } else if (item.kind === 'text') {
+        const badge = document.createElement('span');
+        badge.className = 'fb-att-badge is-ok';
+        badge.textContent = t('fb.badgeSanitized');
+        subEl.appendChild(badge);
+      }
+      meta.appendChild(subEl);
+
+      if (item.kind === 'image') {
+        const copyImgBtn = document.createElement('button');
+        copyImgBtn.type = 'button';
+        copyImgBtn.className = 'fb-copy-img-btn';
+        copyImgBtn.disabled = fbState.submitting;
+        copyImgBtn.textContent = t(fbState.copiedImageId === item.id ? 'fb.copiedImage' : 'fb.copyImage');
+        copyImgBtn.addEventListener('click', async () => {
+          const res = await fbCopyImageToClipboard(item.file);
+          if (!res.ok) {
+            fbState.fallbackHintKey = res.key || 'fb.copyImageFailed';
+            syncFeedbackModalUI();
+            return;
+          }
+          fbState.copiedImageId = item.id;
+          syncFeedbackModalUI();
+          clearTimeout(fbImgCopyTimer);
+          fbImgCopyTimer = setTimeout(() => {
+            fbState.copiedImageId = null;
+            syncFeedbackModalUI();
+          }, 1800);
+        });
+        meta.appendChild(copyImgBtn);
+      }
+
+      card.appendChild(meta);
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'fb-att-remove';
+      rmBtn.disabled = fbState.submitting;
+      rmBtn.setAttribute('aria-label', `${t('fb.removeAtt')} ${item.name}`);
+      rmBtn.textContent = '×';
+      rmBtn.addEventListener('click', () => {
+        fbRevokeItem(item);
+        fbState.attachments = fbState.attachments.filter((a) => a.id !== item.id);
+        fbState.attErrorKey = null;
+        fbState.attErrorFile = '';
+        syncFeedbackModalUI();
+      });
+      card.appendChild(rmBtn);
+
+      fbAttList.appendChild(card);
+    });
+  }
+
   function syncFeedbackModalUI() {
     const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
+    const hasEndpoint = Boolean(getFeedbackEndpoint());
+
+    if (fbFormView) fbFormView.hidden = Boolean(fbState.submitted);
+    if (fbSuccessView) fbSuccessView.hidden = !fbState.submitted;
+
+    if (fbState.submitted) {
+      if (fbSuccessDesc) {
+        fbSuccessDesc.textContent = fbState.submitted.uploadedImagesCount > 0
+          ? t('fb.successDescWithImg').replace('{n}', String(fbState.submitted.uploadedImagesCount))
+          : t('fb.successDescNoImg');
+      }
+      if (fbSuccessIssueLink) fbSuccessIssueLink.href = fbState.submitted.issueUrl;
+      if (fbSuccessIssueNum) fbSuccessIssueNum.textContent = `Issue #${fbState.submitted.issueNumber}`;
+      if (fbSuccessIssueUrl) fbSuccessIssueUrl.textContent = fbState.submitted.issueUrl;
+      return;
+    }
+
     fbKindBtns.forEach((btn) => {
       btn.setAttribute('aria-checked', String(btn.dataset.fbKind === fbState.kind));
+      btn.disabled = fbState.submitting;
     });
     if (fbPrefixHint) fbPrefixHint.textContent = (state.lang === 'en' ? cfg.prefixEn : cfg.prefixZh).trim();
-    if (fbTitleInput) fbTitleInput.placeholder = t(cfg.phTitleKey);
-    if (fbDescInput) fbDescInput.placeholder = t(cfg.phDescKey);
-    if (fbCloseBtn) fbCloseBtn.setAttribute('aria-label', t('fb.closeLabel'));
+    if (fbTitleInput) {
+      fbTitleInput.placeholder = t(cfg.phTitleKey);
+      fbTitleInput.disabled = fbState.submitting;
+    }
+    if (fbDescInput) {
+      fbDescInput.placeholder = t(cfg.phDescKey);
+      fbDescInput.disabled = fbState.submitting;
+    }
+    if (fbIncludeEnv) fbIncludeEnv.disabled = fbState.submitting;
+    if (fbCloseBtn) {
+      fbCloseBtn.setAttribute('aria-label', t('fb.closeLabel'));
+      fbCloseBtn.disabled = fbState.submitting;
+    }
     if (fbEnvToggle) {
       fbEnvToggle.setAttribute('aria-expanded', String(fbState.previewOpen));
       fbEnvToggle.textContent = t(fbState.previewOpen ? 'fb.previewHide' : 'fb.previewShow');
@@ -2208,6 +2874,58 @@
     if (fbError && !fbError.hidden) {
       fbError.textContent = t('fb.emptyHint');
     }
+    if (fbPasteStatus) {
+      if (fbState.pasteNames) {
+        fbPasteStatus.hidden = false;
+        fbPasteStatus.textContent = `✓ ${t('fb.pasteAdded')}${fbState.pasteNames}`;
+      } else {
+        fbPasteStatus.hidden = true;
+      }
+    }
+    if (fbAttError) {
+      if (fbState.attErrorKey) {
+        fbAttError.hidden = false;
+        const msg = t(fbState.attErrorKey);
+        fbAttError.textContent = fbState.attErrorFile ? `${fbState.attErrorFile}: ${msg}` : msg;
+      } else {
+        fbAttError.hidden = true;
+      }
+    }
+    if (fbFallbackHint) {
+      if (fbState.fallbackHintKey) {
+        fbFallbackHint.hidden = false;
+        fbFallbackHint.textContent = t(fbState.fallbackHintKey);
+      } else {
+        fbFallbackHint.hidden = true;
+      }
+    }
+    if (fbGatewayError && fbGatewayErrorText) {
+      if (fbState.gatewayErrorCustom || fbState.gatewayErrorKey) {
+        fbGatewayError.hidden = false;
+        fbGatewayErrorText.textContent = fbState.gatewayErrorCustom || t(fbState.gatewayErrorKey);
+      } else {
+        fbGatewayError.hidden = true;
+      }
+    }
+    if (fbFooterNote) {
+      fbFooterNote.textContent = t(hasEndpoint ? 'fb.footerNoteDirect' : 'fb.footerNote');
+    }
+    if (fbManualGithubBtn) {
+      fbManualGithubBtn.hidden = !hasEndpoint;
+      fbManualGithubBtn.disabled = fbState.submitting;
+      fbManualGithubBtn.textContent = t('fb.manualGithub');
+    }
+    if (fbCopyBtn) fbCopyBtn.disabled = fbState.submitting;
+    if (fbSubmitBtn) {
+      fbSubmitBtn.disabled = fbState.submitting;
+      if (fbState.submitting) {
+        fbSubmitBtn.textContent = t('fb.submitting');
+      } else {
+        fbSubmitBtn.textContent = t(hasEndpoint ? 'fb.submitDirect' : 'fb.submitGithub');
+      }
+    }
+
+    renderSiteAttachments();
   }
 
   function openFeedbackModal() {
@@ -2220,66 +2938,13 @@
   }
 
   function closeFeedbackModal() {
-    if (!fbModal || !fbState.open) return;
+    if (!fbModal || !fbState.open || fbState.submitting) return;
+    if (fbState.submitted) fbResetForm();
     fbState.open = false;
     fbModal.hidden = true;
   }
 
-  document.querySelectorAll('[data-feedback-trigger]').forEach((trigger) => {
-    trigger.addEventListener('click', (e) => {
-      e.preventDefault();
-      openFeedbackModal();
-    });
-  });
-
-  fbCloseBtn?.addEventListener('click', closeFeedbackModal);
-  fbModal?.addEventListener('click', (e) => {
-    if (e.target === fbModal) closeFeedbackModal();
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && fbState.open) {
-      e.preventDefault();
-      closeFeedbackModal();
-    }
-  });
-  window.addEventListener('resize', () => {
-    if (fbState.open) syncFeedbackModalUI();
-  }, { passive: true });
-
-  fbKindBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      fbState.kind = btn.dataset.fbKind || 'bug';
-      syncFeedbackModalUI();
-    });
-  });
-
-  fbEnvToggle?.addEventListener('click', () => {
-    fbState.previewOpen = !fbState.previewOpen;
-    syncFeedbackModalUI();
-  });
-
-  [fbTitleInput, fbDescInput].forEach((input) => {
-    input?.addEventListener('input', () => {
-      if (fbError && !fbError.hidden) fbError.hidden = true;
-    });
-  });
-
-  fbCopyBtn?.addEventListener('click', async () => {
-    const md = buildSiteFeedbackMarkdown();
-    try {
-      await navigator.clipboard.writeText(md);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = md;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    showToast(t('fb.copiedToast'));
-  });
-
-  fbSubmitBtn?.addEventListener('click', () => {
+  function handleSiteGitHubFallback() {
     const hasTitle = Boolean(fbTitleInput?.value.trim());
     const hasDesc = Boolean(fbDescInput?.value.trim());
     if (!hasTitle && !hasDesc) {
@@ -2293,6 +2958,262 @@
     if (fbError) fbError.hidden = true;
     const url = buildSiteIssueUrl();
     window.open(url, '_blank', 'noopener,noreferrer');
+
+    const imgs = fbState.attachments.filter((a) => a.kind === 'image');
+    if (imgs.length === 1) {
+      fbCopyImageToClipboard(imgs[0].file).then((res) => {
+        fbState.fallbackHintKey = res.ok ? 'fb.fallbackSingleOk' : 'fb.fallbackSingleFail';
+        syncFeedbackModalUI();
+      });
+    } else if (imgs.length > 1) {
+      fbState.fallbackHintKey = 'fb.fallbackMulti';
+      syncFeedbackModalUI();
+    } else {
+      fbState.fallbackHintKey = null;
+      syncFeedbackModalUI();
+    }
+  }
+
+  async function handleSiteDirectSubmit(endpoint) {
+    if (fbState.submitting) return;
+    const rawTitle = (fbTitleInput?.value || '').replace(/\s+/g, ' ').trim();
+    const rawDesc = (fbDescInput?.value || '').trim();
+    if (!rawTitle && !rawDesc) {
+      if (fbError) {
+        fbError.textContent = t('fb.emptyHint');
+        fbError.hidden = false;
+      }
+      fbTitleInput?.focus();
+      return;
+    }
+    if (fbError) fbError.hidden = true;
+    fbState.gatewayErrorKey = null;
+    fbState.gatewayErrorCustom = '';
+    fbState.fallbackHintKey = null;
+    fbState.submitting = true;
+    syncFeedbackModalUI();
+
+    const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
+    let derivedTitle = rawTitle;
+    if (!derivedTitle && rawDesc) {
+      const firstLine = rawDesc.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).find(Boolean) || rawDesc;
+      derivedTitle = firstLine.slice(0, 48).trimEnd();
+    }
+    const finalTitle = derivedTitle.slice(0, 160);
+    const finalBody = (rawDesc || derivedTitle).slice(0, 6000);
+
+    const formData = new FormData();
+    formData.append('category', cfg.category);
+    formData.append('title', finalTitle);
+    formData.append('body', finalBody);
+    if (fbIncludeEnv ? fbIncludeEnv.checked : true) {
+      formData.append('environment', formatSiteEnvLines().slice(0, 1500));
+    }
+    formData.append('website', fbHoneypotInput ? fbHoneypotInput.value : '');
+    fbState.attachments.slice(0, FB_MAX_ATTACHMENTS).forEach((item) => {
+      formData.append('attachments', item.file, item.name);
+    });
+
+    try {
+      const res = await fetch(endpoint, { method: 'POST', body: formData });
+      let data = null;
+      try { data = await res.json(); } catch {}
+      if ((res.ok || res.status === 200 || res.status === 201) && data && data.ok === true && typeof data.issueNumber === 'number' && typeof data.issueUrl === 'string' && /^https:\/\//i.test(data.issueUrl)) {
+        fbState.submitting = false;
+        fbState.submitted = {
+          issueNumber: data.issueNumber,
+          issueUrl: data.issueUrl,
+          uploadedImagesCount: typeof data.uploadedImagesCount === 'number' ? data.uploadedImagesCount : 0,
+        };
+        syncFeedbackModalUI();
+        return;
+      }
+      const serverErr = data && typeof data.error === 'string' ? data.error.trim() : '';
+      fbState.submitting = false;
+      if (serverErr) {
+        fbState.gatewayErrorCustom = serverErr;
+        fbState.gatewayErrorKey = null;
+      } else if (res.status === 429 || (data && data.code === 'RATE_LIMITED')) {
+        fbState.gatewayErrorKey = 'fb.gwRateLimited';
+      } else if (res.status >= 500) {
+        fbState.gatewayErrorKey = 'fb.gwServerErr';
+      } else {
+        fbState.gatewayErrorKey = 'fb.gwGenericErr';
+      }
+      syncFeedbackModalUI();
+    } catch {
+      fbState.submitting = false;
+      fbState.gatewayErrorKey = 'fb.gwNetworkErr';
+      fbState.gatewayErrorCustom = '';
+      syncFeedbackModalUI();
+    }
+  }
+
+  document.querySelectorAll('[data-feedback-trigger]').forEach((trigger) => {
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      openFeedbackModal();
+    });
+  });
+
+  fbCloseBtn?.addEventListener('click', closeFeedbackModal);
+  fbSuccessCloseBtn?.addEventListener('click', closeFeedbackModal);
+  fbSubmitAnotherBtn?.addEventListener('click', () => {
+    fbResetForm();
+    requestAnimationFrame(() => fbTitleInput?.focus());
+  });
+  fbModal?.addEventListener('click', (e) => {
+    if (e.target === fbModal) closeFeedbackModal();
+  });
+  fbDialog?.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+  });
+  fbDialog?.addEventListener('drop', (e) => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) e.preventDefault();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && fbState.open) {
+      e.preventDefault();
+      closeFeedbackModal();
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (fbState.open) syncFeedbackModalUI();
+  }, { passive: true });
+
+  window.addEventListener('paste', (e) => {
+    if (!fbState.open || fbState.submitted || fbState.submitting) return;
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const rawImgs = [];
+    if (cd.items && cd.items.length) {
+      for (const item of Array.from(cd.items)) {
+        if (item.kind === 'file' && (item.type || '').toLowerCase().startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) rawImgs.push(f);
+        }
+      }
+    }
+    if (!rawImgs.length && cd.files && cd.files.length) {
+      for (const f of Array.from(cd.files)) {
+        if ((f.type || '').toLowerCase().startsWith('image/')) rawImgs.push(f);
+      }
+    }
+    if (!rawImgs.length) return; // 纯文本绝不拦截
+    e.preventDefault();
+    const used = new Set(fbState.attachments.map((a) => a.name.toLowerCase()));
+    const renamed = rawImgs.map((f) => {
+      const mime = (f.type || 'image/png').toLowerCase();
+      if (mime === 'image/svg+xml') return f;
+      return new File([f], fbNextScreenshotName(mime, used), { type: mime, lastModified: f.lastModified || Date.now() });
+    });
+    void fbAddIncomingFiles(renamed, { fromPaste: true });
+  });
+
+  fbDropzone?.addEventListener('click', () => {
+    if (!fbState.submitting && fbState.attachments.length < FB_MAX_ATTACHMENTS) {
+      fbFileInput?.click();
+    }
+  });
+  fbDropzone?.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && !fbState.submitting && fbState.attachments.length < FB_MAX_ATTACHMENTS) {
+      e.preventDefault();
+      fbFileInput?.click();
+    }
+  });
+  fbDropzone?.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    fbDragDepth += 1;
+    fbState.dragOver = true;
+    syncFeedbackModalUI();
+  });
+  fbDropzone?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!fbState.dragOver) {
+      fbState.dragOver = true;
+      syncFeedbackModalUI();
+    }
+  });
+  fbDropzone?.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    fbDragDepth = Math.max(0, fbDragDepth - 1);
+    if (fbDragDepth === 0) {
+      fbState.dragOver = false;
+      syncFeedbackModalUI();
+    }
+  });
+  fbDropzone?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    fbDragDepth = 0;
+    fbState.dragOver = false;
+    syncFeedbackModalUI();
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      void fbAddIncomingFiles(e.dataTransfer.files);
+    }
+  });
+
+  fbFileInput?.addEventListener('change', (e) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length) void fbAddIncomingFiles(files);
+  });
+
+  fbKindBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (fbState.submitting) return;
+      fbState.kind = btn.dataset.fbKind || 'bug';
+      syncFeedbackModalUI();
+    });
+  });
+
+  fbEnvToggle?.addEventListener('click', () => {
+    fbState.previewOpen = !fbState.previewOpen;
+    syncFeedbackModalUI();
+  });
+
+  [fbTitleInput, fbDescInput].forEach((input) => {
+    input?.addEventListener('input', () => {
+      if (fbError && !fbError.hidden) fbError.hidden = true;
+      if (fbState.gatewayErrorKey || fbState.gatewayErrorCustom) {
+        fbState.gatewayErrorKey = null;
+        fbState.gatewayErrorCustom = '';
+        syncFeedbackModalUI();
+      }
+    });
+  });
+
+  async function copySiteMarkdown() {
+    const md = buildSiteFeedbackMarkdown({ includeLogs: true });
+    try {
+      await navigator.clipboard.writeText(md);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = md;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    showToast(t('fb.copiedToast'));
+  }
+
+  fbCopyBtn?.addEventListener('click', copySiteMarkdown);
+  fbGatewayFallbackCopy?.addEventListener('click', copySiteMarkdown);
+  fbManualGithubBtn?.addEventListener('click', handleSiteGitHubFallback);
+  fbGatewayFallbackGithub?.addEventListener('click', handleSiteGitHubFallback);
+
+  fbSubmitBtn?.addEventListener('click', () => {
+    const endpoint = getFeedbackEndpoint();
+    if (endpoint) {
+      void handleSiteDirectSubmit(endpoint);
+    } else {
+      handleSiteGitHubFallback();
+    }
   });
 
   function applyLanguage() {

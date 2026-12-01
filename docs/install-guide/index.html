@@ -6,7 +6,7 @@
   <title>枝镜 BranchLens v0.3.6 安装与上手指引</title>
   <meta name="description" content="BranchLens（枝镜）v0.3.6 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、Electron 客户端、YAML 配置生成与 MCP 接入。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261201b">
+  <link rel="stylesheet" href="./styles.css?v=20261201c">
 </head>
 <body>
   <a class="skip-link" href="#install">跳到安装指引</a>
@@ -701,7 +701,7 @@ export default defineConfig({
     </div>
   </footer>
 
-  <!-- Drawing Sheet 工程图纸风格轻量反馈弹窗 -->
+  <!-- Drawing Sheet 工程图纸风格反馈弹窗（REQ-047） -->
   <div class="guide-fb-backdrop" id="guide-feedback-modal" hidden>
     <div class="guide-fb-modal" role="dialog" aria-modal="true" aria-labelledby="guide-fb-title">
       <div class="guide-fb-head">
@@ -715,54 +715,131 @@ export default defineConfig({
         </div>
       </div>
 
-      <div class="guide-fb-body">
-        <div class="control-group">
-          <span class="control-label" id="guide-fb-kind-label">反馈类型</span>
-          <div class="segmented" role="radiogroup" aria-labelledby="guide-fb-kind-label" id="guide-fb-kind-group">
-            <button type="button" class="seg-item" role="radio" aria-checked="true" data-fb-kind="bug">Bug 反馈</button>
-            <button type="button" class="seg-item" role="radio" aria-checked="false" data-fb-kind="feature">功能建议</button>
-            <button type="button" class="seg-item" role="radio" aria-checked="false" data-fb-kind="ux">体验优化</button>
+      <div class="guide-fb-form-view" id="guide-fb-form-view">
+        <div class="guide-fb-body">
+          <input
+            type="text"
+            name="website"
+            id="guide-fb-honeypot"
+            class="guide-sr-only"
+            tabindex="-1"
+            autocomplete="off"
+            aria-hidden="true"
+          >
+
+          <div class="control-group">
+            <span class="control-label" id="guide-fb-kind-label">反馈类型</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="guide-fb-kind-label" id="guide-fb-kind-group">
+              <button type="button" class="seg-item" role="radio" aria-checked="true" data-fb-kind="bug">Bug 反馈</button>
+              <button type="button" class="seg-item" role="radio" aria-checked="false" data-fb-kind="feature">功能建议</button>
+              <button type="button" class="seg-item" role="radio" aria-checked="false" data-fb-kind="ux">体验优化</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="guide-fb-label-row">
+              <label for="guide-fb-title-input">标题</label>
+              <span class="guide-fb-prefix" id="guide-fb-prefix">自动加前缀 [Bug]</span>
+            </div>
+            <input type="text" id="guide-fb-title-input" class="text-input" maxlength="160" placeholder="一句话概括遇到的问题（例如：安装或配置步骤中的报错）" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <label for="guide-fb-desc-input">问题描述与复现步骤</label>
+            <textarea id="guide-fb-desc-input" class="text-input guide-fb-textarea" rows="4" placeholder="请描述遇到的问题、对应安装形态或复现步骤…"></textarea>
+          </div>
+
+          <!-- 三合一附件区（点击 / 拖拽 / 粘贴截图） -->
+          <div class="field guide-fb-att-section">
+            <div class="guide-fb-label-row">
+              <span class="control-label">截图与日志附件（可选）</span>
+              <span class="guide-fb-att-counter" id="guide-fb-att-counter">0 / 4</span>
+            </div>
+
+            <input
+              type="file"
+              id="guide-fb-file-input"
+              class="guide-sr-only"
+              multiple
+              accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif,.txt,.log,.md,.json"
+            >
+
+            <div class="guide-fb-dropzone" id="guide-fb-dropzone" role="button" tabindex="0">
+              <span class="guide-fb-dropzone-code" aria-hidden="true">ATT</span>
+              <div class="guide-fb-dropzone-copy">
+                <div class="guide-fb-dropzone-title" id="guide-fb-dropzone-title">点击选择、拖拽文件，或直接 ⌘+V / Ctrl+V 粘贴截图</div>
+                <div class="guide-fb-dropzone-sub">PNG / JPG / WebP / GIF（≤ 4 MB，超 1.8 MB 自动压缩）· .txt / .log / .md / .json（≤ 100 KB）</div>
+              </div>
+            </div>
+
+            <div class="guide-fb-paste-status" id="guide-fb-paste-status" role="status" hidden></div>
+            <p class="field-error guide-fb-att-error" id="guide-fb-att-error" role="alert" hidden></p>
+            <div class="guide-fb-att-list" id="guide-fb-att-list" hidden></div>
+
+            <p class="guide-fb-public-privacy" id="guide-fb-public-privacy">
+              注：截图与附件将公开展示在 GitHub Issue 中，提交前请确认已遮挡隐私信息。
+            </p>
+          </div>
+
+          <div class="guide-fb-env">
+            <label class="guide-fb-env-check" for="guide-fb-include-env">
+              <input type="checkbox" id="guide-fb-include-env" checked>
+              <span class="guide-fb-env-copy">
+                <span class="guide-fb-env-title">附带脱敏环境摘要（有助于快速定位问题）</span>
+                <span class="guide-fb-privacy">不包含个人身份、本机路径、仓库名或任何代码数据</span>
+              </span>
+            </label>
+            <button type="button" class="text-action guide-fb-env-toggle" id="guide-fb-env-toggle" aria-expanded="false">预览附带内容 ▾</button>
+            <pre class="guide-fb-env-preview" id="guide-fb-env-preview" hidden></pre>
+          </div>
+
+          <p class="field-error" id="guide-fb-error" role="alert" hidden></p>
+          <div class="guide-fb-fallback-hint" id="guide-fb-fallback-hint" role="status" hidden></div>
+          <div class="guide-fb-gateway-error" id="guide-fb-gateway-error" role="alert" hidden>
+            <div class="guide-fb-gateway-error-text" id="guide-fb-gateway-error-text"></div>
+            <div class="guide-fb-gateway-error-actions">
+              <button type="button" class="guide-fb-btn" id="guide-fb-gateway-github">改用 GitHub 手动提交</button>
+              <button type="button" class="guide-fb-btn" id="guide-fb-gateway-copy">复制 Markdown</button>
+            </div>
           </div>
         </div>
 
-        <div class="field">
-          <div class="guide-fb-label-row">
-            <label for="guide-fb-title-input">标题</label>
-            <span class="guide-fb-prefix" id="guide-fb-prefix">自动加前缀 [Bug]</span>
+        <div class="guide-fb-footer">
+          <div class="guide-fb-foot-meta">
+            <span class="guide-fb-foot-note" id="guide-fb-foot-note">跳转至公开 GitHub Issue 页面，提交前可继续编辑</span>
+            <button type="button" class="text-action guide-fb-manual-link" id="guide-fb-manual-github" hidden>手动去 GitHub 提交</button>
           </div>
-          <input type="text" id="guide-fb-title-input" class="text-input" maxlength="160" placeholder="一句话概括遇到的问题（例如：安装或配置步骤中的报错）" autocomplete="off">
+          <div class="guide-fb-actions">
+            <button type="button" class="guide-fb-btn" id="guide-fb-copy">复制 Markdown</button>
+            <button type="button" class="guide-fb-btn guide-fb-btn-primary" id="guide-fb-submit">前往 GitHub 提交 Issue →</button>
+          </div>
         </div>
-
-        <div class="field">
-          <label for="guide-fb-desc-input">问题描述与复现步骤</label>
-          <textarea id="guide-fb-desc-input" class="text-input guide-fb-textarea" rows="4" placeholder="请描述遇到的问题、对应安装形态或复现步骤…"></textarea>
-        </div>
-
-        <div class="guide-fb-env">
-          <label class="guide-fb-env-check" for="guide-fb-include-env">
-            <input type="checkbox" id="guide-fb-include-env" checked>
-            <span class="guide-fb-env-copy">
-              <span class="guide-fb-env-title">附带脱敏环境摘要（有助于快速定位问题）</span>
-              <span class="guide-fb-privacy">不包含个人身份、本机路径、仓库名或任何代码数据</span>
-            </span>
-          </label>
-          <button type="button" class="text-action guide-fb-env-toggle" id="guide-fb-env-toggle" aria-expanded="false">预览附带内容 ▾</button>
-          <pre class="guide-fb-env-preview" id="guide-fb-env-preview" hidden></pre>
-        </div>
-
-        <p class="field-error" id="guide-fb-error" role="alert" hidden></p>
       </div>
 
-      <div class="guide-fb-footer">
-        <span class="guide-fb-foot-note">跳转至公开 GitHub Issue 页面，提交前可继续编辑</span>
-        <div class="guide-fb-actions">
-          <button type="button" class="guide-fb-btn" id="guide-fb-copy">复制 Markdown</button>
-          <button type="button" class="guide-fb-btn guide-fb-btn-primary" id="guide-fb-submit">前往 GitHub 提交 Issue →</button>
+      <!-- 直传成功状态卡（工程图纸标题栏风格） -->
+      <div class="guide-fb-success-view" id="guide-fb-success-view" hidden>
+        <div class="guide-fb-success-card">
+          <div class="guide-fb-success-head">
+            <span class="guide-fb-success-stamp" aria-hidden="true">✓ OK</span>
+            <h4 class="guide-fb-success-title">反馈已收到，感谢支持！</h4>
+          </div>
+          <p class="guide-fb-success-desc" id="guide-fb-success-desc"></p>
+          <a href="#" target="_blank" rel="noopener noreferrer" class="guide-fb-issue-card" id="guide-fb-success-issue-link">
+            <div class="guide-fb-issue-meta">
+              <span class="guide-fb-issue-num" id="guide-fb-success-issue-num">ISSUE #0</span>
+              <span class="guide-fb-issue-url" id="guide-fb-success-issue-url"></span>
+            </div>
+            <span class="guide-fb-issue-ext" aria-hidden="true">↗</span>
+          </a>
+          <div class="guide-fb-success-actions">
+            <button type="button" class="guide-fb-btn" id="guide-fb-submit-another">再提一条</button>
+            <button type="button" class="guide-fb-btn guide-fb-btn-primary" id="guide-fb-success-close">关闭</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <script src="./app.js?v=20261201b"></script>
+  <script src="./app.js?v=20261201c"></script>
 </body>
 </html>

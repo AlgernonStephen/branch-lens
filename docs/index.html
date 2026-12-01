@@ -20,7 +20,7 @@
   <meta name="twitter:description" content="一棵分支树看清每个版本：AI 大白话解读、双栏实时对比、红框批注派 Codex 返工。100% 本地运行，MIT 开源免费。" />
   <meta name="twitter:image" content="https://algernonstephen.github.io/branch-lens/assets/og-card.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261201b" />
+  <link rel="stylesheet" href="./styles.css?v=20261201c" />
 </head>
 <body>
   <!-- Sticky Website Header + Persistent Sliding Soft-Blue Active Nav Pill -->
@@ -811,7 +811,7 @@
     </div>
   </section>
 
-  <!-- Bilingual Feedback Modal (Cupertino Optic Glacier Glass) -->
+  <!-- Bilingual Feedback Modal (Cupertino Optic Glacier Glass · REQ-047) -->
   <div class="fb-backdrop" id="feedback-modal" hidden>
     <div class="fb-modal" role="dialog" aria-modal="true" aria-labelledby="fb-modal-title">
       <div class="fb-head">
@@ -837,55 +837,153 @@
         </div>
       </div>
 
-      <div class="fb-body">
-        <div class="fb-group">
-          <span class="fb-label" data-i18n="fb.kindLabel">反馈类型</span>
-          <div class="fb-kinds" role="radiogroup" aria-label="Feedback category" id="fb-kind-group">
-            <button type="button" class="fb-kind-btn" role="radio" aria-checked="true" data-fb-kind="bug" data-i18n="fb.kindBug">Bug 反馈</button>
-            <button type="button" class="fb-kind-btn" role="radio" aria-checked="false" data-fb-kind="feature" data-i18n="fb.kindFeature">功能建议</button>
-            <button type="button" class="fb-kind-btn" role="radio" aria-checked="false" data-fb-kind="ux" data-i18n="fb.kindUx">体验优化</button>
+      <!-- Form View -->
+      <div class="fb-form-view" id="fb-form-view">
+        <div class="fb-body">
+          <input
+            type="text"
+            name="website"
+            id="fb-honeypot-input"
+            class="fb-sr-only"
+            tabindex="-1"
+            autocomplete="off"
+            aria-hidden="true"
+          />
+
+          <div class="fb-group">
+            <span class="fb-label" data-i18n="fb.kindLabel">反馈类型</span>
+            <div class="fb-kinds" role="radiogroup" aria-label="Feedback category" id="fb-kind-group">
+              <button type="button" class="fb-kind-btn" role="radio" aria-checked="true" data-fb-kind="bug" data-i18n="fb.kindBug">Bug 反馈</button>
+              <button type="button" class="fb-kind-btn" role="radio" aria-checked="false" data-fb-kind="feature" data-i18n="fb.kindFeature">功能建议</button>
+              <button type="button" class="fb-kind-btn" role="radio" aria-checked="false" data-fb-kind="ux" data-i18n="fb.kindUx">体验优化</button>
+            </div>
+          </div>
+
+          <div class="fb-group">
+            <div class="fb-label-row">
+              <label for="fb-title-input" class="fb-label" data-i18n="fb.titleLabel">标题</label>
+              <span class="fb-prefix-hint mono" id="fb-prefix-hint">[Bug]</span>
+            </div>
+            <input type="text" id="fb-title-input" class="fb-input" maxlength="160" autocomplete="off" />
+          </div>
+
+          <div class="fb-group">
+            <label for="fb-desc-input" class="fb-label" data-i18n="fb.descLabel">详细描述</label>
+            <textarea id="fb-desc-input" class="fb-textarea" rows="4"></textarea>
+          </div>
+
+          <!-- 3-in-1 Attachments Zone (Click / Drag & Drop / Paste) -->
+          <div class="fb-group">
+            <div class="fb-label-row">
+              <span class="fb-label" data-i18n="fb.attLabel">截图与日志附件（可选）</span>
+              <span class="fb-att-counter mono" id="fb-att-counter">0 / 4</span>
+            </div>
+
+            <input
+              type="file"
+              id="fb-file-input"
+              class="fb-sr-only"
+              multiple
+              accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif,.txt,.log,.md,.json"
+            />
+
+            <div class="fb-dropzone" id="fb-dropzone" role="button" tabindex="0">
+              <span class="fb-dropzone-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+                  <circle cx="9" cy="9" r="2" />
+                  <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+                </svg>
+              </span>
+              <div class="fb-dropzone-copy">
+                <div class="fb-dropzone-title" id="fb-dropzone-title" data-i18n="fb.dropTitle">点击选择、拖拽文件，或直接 ⌘+V / Ctrl+V 粘贴截图</div>
+                <div class="fb-dropzone-sub" data-i18n="fb.dropSub">PNG / JPG / WebP / GIF（≤ 4 MB，超 1.8 MB 自动压缩）· .txt / .log / .md / .json（≤ 100 KB）</div>
+              </div>
+            </div>
+
+            <div class="fb-paste-status" id="fb-paste-status" role="status" hidden></div>
+            <div class="fb-error fb-att-error" id="fb-att-error" role="alert" hidden></div>
+            <div class="fb-att-list" id="fb-att-list" hidden></div>
+
+            <div class="fb-public-privacy" id="fb-public-privacy">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 16v-4" />
+                <path d="M12 8h.01" />
+              </svg>
+              <span data-i18n="fb.publicPrivacy">截图与附件将公开展示在 GitHub Issue 中，提交前请确认已遮挡隐私信息。</span>
+            </div>
+          </div>
+
+          <div class="fb-env-card">
+            <label class="fb-env-check">
+              <input type="checkbox" id="fb-include-env" checked />
+              <span class="fb-env-check-copy">
+                <span class="fb-env-check-title" data-i18n="fb.includeEnv">附带脱敏运行环境信息（有助于快速定位问题）</span>
+                <span class="fb-privacy-note" data-i18n="fb.privacyNote">绝不收集个人身份、账号或任何本地代码数据</span>
+              </span>
+            </label>
+            <button type="button" class="fb-env-toggle" id="fb-env-toggle" aria-expanded="false" data-i18n="fb.previewShow">预览附带内容 ▾</button>
+            <pre class="fb-env-preview mono" id="fb-env-preview" hidden></pre>
+          </div>
+
+          <div class="fb-error" id="fb-error" role="alert" hidden></div>
+          <div class="fb-fallback-hint" id="fb-fallback-hint" role="status" hidden></div>
+          <div class="fb-gateway-error" id="fb-gateway-error" role="alert" hidden>
+            <div class="fb-gateway-error-text" id="fb-gateway-error-text"></div>
+            <div class="fb-gateway-error-actions">
+              <button type="button" class="fb-btn-secondary fb-btn-sm" id="fb-gateway-fallback-github" data-i18n="fb.gwFallbackGithub">改用 GitHub 手动提交</button>
+              <button type="button" class="fb-btn-secondary fb-btn-sm" id="fb-gateway-fallback-copy" data-i18n="fb.copyMd">复制 Markdown</button>
+            </div>
           </div>
         </div>
 
-        <div class="fb-group">
-          <div class="fb-label-row">
-            <label for="fb-title-input" class="fb-label" data-i18n="fb.titleLabel">标题</label>
-            <span class="fb-prefix-hint mono" id="fb-prefix-hint">[Bug]</span>
+        <div class="fb-footer">
+          <div class="fb-footer-meta">
+            <span class="fb-footer-note" id="fb-footer-note" data-i18n="fb.footerNote">将在 GitHub 公开仓库预填 Issue，提交前可自由编辑</span>
+            <button type="button" class="fb-manual-link" id="fb-manual-github-btn" data-i18n="fb.manualGithub" hidden>手动去 GitHub 提交</button>
           </div>
-          <input type="text" id="fb-title-input" class="fb-input" maxlength="160" autocomplete="off" />
+          <div class="fb-footer-actions">
+            <button type="button" class="fb-btn-secondary" id="fb-copy-btn" data-i18n="fb.copyMd">复制 Markdown</button>
+            <button type="button" class="fb-btn-primary" id="fb-submit-btn" data-i18n="fb.submitGithub">前往 GitHub 提交 Issue →</button>
+          </div>
         </div>
-
-        <div class="fb-group">
-          <label for="fb-desc-input" class="fb-label" data-i18n="fb.descLabel">详细描述</label>
-          <textarea id="fb-desc-input" class="fb-textarea" rows="4"></textarea>
-        </div>
-
-        <div class="fb-env-card">
-          <label class="fb-env-check">
-            <input type="checkbox" id="fb-include-env" checked />
-            <span class="fb-env-check-copy">
-              <span class="fb-env-check-title" data-i18n="fb.includeEnv">附带脱敏运行环境信息（有助于快速定位问题）</span>
-              <span class="fb-privacy-note" data-i18n="fb.privacyNote">绝不收集个人身份、账号或任何本地代码数据</span>
-            </span>
-          </label>
-          <button type="button" class="fb-env-toggle" id="fb-env-toggle" aria-expanded="false" data-i18n="fb.previewShow">预览附带内容 ▾</button>
-          <pre class="fb-env-preview mono" id="fb-env-preview" hidden></pre>
-        </div>
-
-        <div class="fb-error" id="fb-error" role="alert" hidden></div>
       </div>
 
-      <div class="fb-footer">
-        <span class="fb-footer-note" data-i18n="fb.footerNote">将在 GitHub 公开仓库预填 Issue，提交前可自由编辑</span>
-        <div class="fb-footer-actions">
-          <button type="button" class="fb-btn-secondary" id="fb-copy-btn" data-i18n="fb.copyMd">复制 Markdown</button>
-          <button type="button" class="fb-btn-primary" id="fb-submit-btn" data-i18n="fb.submitGithub">前往 GitHub 提交 Issue →</button>
+      <!-- Direct Submit Success Card -->
+      <div class="fb-success-view" id="fb-success-view" hidden>
+        <div class="fb-success-card">
+          <div class="fb-success-badge" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <path d="m9 11 3 3L22 4" />
+            </svg>
+          </div>
+          <h4 class="fb-success-title" data-i18n="fb.successTitle">反馈已收到，感谢支持！</h4>
+          <p class="fb-success-desc" id="fb-success-desc"></p>
+          <a
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="fb-issue-link-card"
+            id="fb-success-issue-link"
+          >
+            <div class="fb-issue-link-meta">
+              <span class="fb-issue-num mono" id="fb-success-issue-num">Issue #0</span>
+              <span class="fb-issue-url" id="fb-success-issue-url"></span>
+            </div>
+            <span class="fb-issue-ext" aria-hidden="true">↗</span>
+          </a>
+          <div class="fb-success-actions">
+            <button type="button" class="fb-btn-secondary" id="fb-submit-another-btn" data-i18n="fb.submitAnother">再提一条</button>
+            <button type="button" class="fb-btn-primary" id="fb-success-close-btn" data-i18n="fb.closeBtn">关闭</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
   <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=20261201b"></script>
+  <script src="./app.js?v=20261201c"></script>
 </body>
 </html>
