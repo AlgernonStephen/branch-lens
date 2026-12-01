@@ -1240,9 +1240,24 @@ export type AiStreamEvent<T = unknown> =
   | { type: 'done'; result: T; cached: boolean }
   | { type: 'error'; message: string };
 
+export type SpotlightPreloadPhase = 'idle' | 'preparing' | 'thinking' | 'streaming' | 'done';
+
+export interface SpotlightPreloadStatus {
+  total: number;
+  cached: number;
+  inFlight: boolean;
+  totalCount: number;
+  readyCount: number;
+  phase: SpotlightPreloadPhase;
+  readySpotIds: number[];
+  activeSpotId?: number;
+  aiConfigured: boolean;
+}
+
 export interface AiPreloadStatusResponse {
   diffExplain: 'cached' | 'in-flight' | 'idle';
-  spotlight: { total: number; cached: number; inFlight: boolean };
+  // 兼容旧版状态对象，服务端由 SpotlightPreloadStatus 保证返回完整进度。
+  spotlight: Pick<SpotlightPreloadStatus, 'total' | 'cached' | 'inFlight'> & Partial<SpotlightPreloadStatus>;
   aiConfigured: boolean;
   spotlightAiConfigured: boolean;
   autoPreloadAi: boolean;

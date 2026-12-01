@@ -12,7 +12,7 @@ import { explainCodeDiffWithCodex } from './codexExplain.js';
 import { testEnv } from '../test/reportFixture.js';
 import { readCodexTraffic } from '../../test/fixtures/codexTraffic.js';
 import { inspectRepo, repoHash } from '../git/tree.js';
-import type { AiConfigInput } from '../types.js';
+import type { AiConfigInput, AiStreamEvent, DiffExplanationResult } from '../types.js';
 import { deferred } from '../test/deferred.js';
 import { cancelBackgroundFlights, runFlight } from './aiStreamFlight.js';
 import type { callJsonLlmStream } from './providers.js';
@@ -287,7 +287,7 @@ test('AI 通俗总结缺失、不完整或卡片无效时只补齐通俗部分',
     assert.equal(mock.mock.callCount(), invalid.length);
 });
 
-test('服务错误与无效 JSON 返回静态讲解，切换密钥状态与模型分别生成新缓存', async t => {
+test('服务错误与无效 JSON 返回静态讲解且不落盘，下次请求重试', async t => {
     const f = await fixture(t);
     const noKey = await f.explain();
     await f.configure({ provider: 'openai', model: 'fixture', apiKey: 'fixture-secret' });
@@ -297,14 +297,66 @@ test('服务错误与无效 JSON 返回静态讲解，切换密钥状态与模�
     assert.equal(failed.aiPowered, false);
     assert.notEqual(noKey.cacheKey, failed.cacheKey);
     assert.deepEqual(failed.files, noKey.files);
-    assert.doesNotMatch(await readFile(f.cacheFile(failed.cacheKey), 'utf8'), /fixture-secret/);
+    assert.doesNotMatch(JSON.stringify(failed), /fixture-secret/);
+    await assert.rejects(access(f.cacheFile(failed.cacheKey)), { code: 'ENOENT' });
+    const retry = await f.explain();
+    assert.equal(retry.cacheKey, failed.cacheKey);
+    assert.equal(retry.cached, false);
+    assert.equal(mock.mock.callCount(), 2);
     await f.configure({ provider: 'openai', model: 'another-fixture', apiKey: 'fixture-secret' });
     mock.mock.mockImplementation(async () => Response.json({ choices: [{ message: { content: '{' } }] }));
     const badJson = await f.explain();
     assert.match(badJson.fallbackReason!, /格式无效/);
     assert.notEqual(badJson.cacheKey, failed.cacheKey);
     assert.deepEqual(badJson.contractChanges, noKey.contractChanges);
+    await assert.rejects(access(f.cacheFile(badJson.cacheKey)), { code: 'ENOENT' });
+    assert.equal(mock.mock.callCount(), 3);
+});
+
+test('历史 AI 失败缓存自动失效，成功重试后用新结果覆盖', async t => {
+    const f = await fixture(t);
+    await f.configure({ provider: 'openai', apiKey: 'fixture-key' });
+    const mock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+    const oldResult = await f.explain();
+    assert.equal(oldResult.aiPowered, false);
+    assert.ok(oldResult.fallbackReason);
+    const file = f.cacheFile(oldResult.cacheKey);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(oldResult));
+    const peek = () => peekBranchDiffExplain(f.repo, 'main', '__working__', f.store);
+    assert.equal((await peek()).status, 'idle');
+    mock.mock.mockImplementation(async () => Response.json({
+        choices: [{ message: { content: JSON.stringify({ overview: '恢复后更新成员接口。' }) } }]
+    }));
+    const result = await f.explain();
+    assert.deepEqual([result.cacheKey, result.aiPowered, result.cached], [oldResult.cacheKey, true, false]);
     assert.equal(mock.mock.callCount(), 2);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), result);
+    assert.equal((await peek()).status, 'cached');
+    const unchanged = () => explainBranchDiff(f.repo, 'main', 'main', f.store);
+    const staticResult = await unchanged();
+    assert.deepEqual([staticResult.aiPowered, staticResult.fallbackReason], [false, undefined]);
+    assert.equal((await unchanged()).cached, true);
+    assert.equal(mock.mock.callCount(), 2);
+});
+
+test('差异讲解将模型思考转成状态，再流式输出有效 JSON 正文', async t => {
+    const f = await fixture(t);
+    await f.configure({ provider: 'openai', model: 'deepseek-reasoner', apiKey: 'fixture-key' });
+    const answer = JSON.stringify({ overview: '更新成员接口。' });
+    const frames = [{ reasoning_content: '检查路由' }, { reasoning_content: '想'.repeat(120) }, { content: answer }];
+    t.mock.method(globalThis, 'fetch', async () => new Response(frames.map(delta =>
+        'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n').join(''), {
+        headers: { 'content-type': 'text/event-stream' }
+    }));
+    const events: AiStreamEvent<DiffExplanationResult>[] = [];
+    const result = await explainBranchDiff(f.repo, 'main', '__working__', f.store, false, { onEvent: event => events.push(event) });
+    assert.deepEqual(events.slice(2), [
+        { type: 'status', message: 'AI 正在思考中…' },
+        { type: 'status', message: 'AI 正在思考中（已思考 124 字）…' },
+        { type: 'delta', text: answer }, { type: 'done', result, cached: false }
+    ]);
+    assert.deepEqual([result.aiPowered, result.overview], [true, '更新成员接口。']);
 });
 
 

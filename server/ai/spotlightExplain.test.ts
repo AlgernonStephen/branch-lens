@@ -11,7 +11,7 @@ import { deferred } from '../test/deferred.js';
 import type { AiConfigInput, AiStreamEvent, SpotlightExplainRequest, SpotlightExplainResponse } from '../types.js';
 import { cancelBackgroundFlights, runFlight } from './aiStreamFlight.js';
 import type { callJsonLlmStream } from './providers.js';
-import { buildLocalSpotlightExplain, clearSpotlightExplainCache, explainSpotlightBatch, explainSpotlightDiff, peekSpotlightExplainStatus } from './spotlightExplain.js';
+import { buildLocalSpotlightExplain, clearSpotlightExplainCache, explainSpotlightBatch, explainSpotlightDiff, peekSpotlightExplainStatus, preloadSpotlightBatch } from './spotlightExplain.js';
 
 const page = 'src/Account.tsx';
 const css = 'src/共享.css';
@@ -275,22 +275,150 @@ function observeBatchSpot(repo: string, store: ConfigStore, requestJsonStream: t
 const streamedText = (events: AiStreamEvent<SpotlightExplainResponse>[]) =>
     events.map(event => event.type === 'delta' ? event.text : '').join('');
 
+test('REQ-044 部分缓存后前台接管同一批次，状态跟踪准备、思考、正文和完成', { timeout: 8000 }, async t => {
+    const { repo, store } = await fixture(t);
+    const input = { ...spotlightScope, spots: [3, 2, 1].map(batchSpot), scopeKey: 'spot-promote' };
+    const start = deferred<NonNullable<Parameters<typeof callJsonLlmStream>[2]>>();
+    const read = deferred(), finish = deferred();
+    t.after(() => { read.resolve(); finish.resolve(); });
+    const items = [1, 2, 3].map(spotId => ({ spotId, ...aiAnswer }));
+    const requestJsonStream = t.mock.fn<typeof callJsonLlmStream>(async (_ai, _prompt, options) => {
+        assert.equal(options?.timeoutMs, 90_000);
+        start.resolve(options!);
+        await finish.promise;
+        options!.signal!.throwIfAborted();
+        return { items };
+    });
+    const deps = {
+        requestJsonStream,
+        readDiff: async (...args: Parameters<typeof getBranchDiff>) => {
+            await read.promise;
+            return getBranchDiff(...args);
+        }
+    };
+    const expectStatus = async (phase: string, readySpotIds: number[], activeSpotId?: number) => {
+        const { cachedBySpotId: _cachedBySpotId, ...status } = await peekSpotlightExplainStatus(repo, input, store);
+        assert.deepEqual(status, {
+            total: 3, totalCount: 3, cached: readySpotIds.length, readyCount: readySpotIds.length, readySpotIds,
+            phase, activeSpotId, aiConfigured: true, inFlight: phase !== 'done'
+        });
+    };
+    assert.equal((await preloadSpotlightBatch(repo, input, store, deps)).status, 'started');
+    await expectStatus('preparing', []);
+    read.resolve();
+    const { onDelta, onReasoning, signal } = await start.promise;
+    onReasoning!('思考', 2);
+    await expectStatus('thinking', []);
+    const [first, second, third] = items.map(item => JSON.stringify(item));
+    onDelta!('{"items":[' + first.slice(0, -1));
+    await expectStatus('streaming', [], 1);
+    onDelta!('},' + second.slice(0, -1));
+    onReasoning!('迟到的思考', 7);
+    await expectStatus('streaming', [1], 2);
+
+    const foreground = { ...input, priority: 'foreground' as const };
+    const next = t.mock.fn(async () => {});
+    const queued = runFlight('spot-promote-next', { priority: 'background', scopeKey: input.scopeKey }, next);
+    assert.equal(next.mock.callCount(), 0);
+    assert.deepEqual(await preloadSpotlightBatch(repo, foreground, store, deps), {
+        status: 'in-flight', scopeKey: input.scopeKey, totalCount: 3, cachedCount: 1
+    });
+    await queued;
+    assert.equal(next.mock.callCount(), 1);
+    assert.equal(cancelBackgroundFlights(input.scopeKey), 0);
+    assert.equal(signal?.aborted, false);
+    const joining = explainSpotlightBatch(repo, foreground, store, deps);
+    const active = observeBatchSpot(repo, store, requestJsonStream, 2);
+    await active.delta;
+    onDelta!('},' + third + ']}');
+    assert.equal((await active.result).spotId, 2);
+    await expectStatus('done', [3, 2, 1]);
+    finish.resolve();
+    const result = await joining;
+    assert.deepEqual([result.totalCount, Object.keys(result.results).length], [3, 3]);
+    assert.equal(requestJsonStream.mock.callCount(), 1);
+});
+
+test('REQ-044 点击排队红框立即单飞，当前红框接入批量流，共享缓存按编号合并', { timeout: 8000 }, async t => {
+    const { repo, store } = await fixture(t);
+    const input = { ...spotlightScope, spots: [1, 2, 3].map(batchSpot), scopeKey: 'spot-jump' };
+    const batchStarted = deferred<AbortSignal>(), singleDelta = deferred();
+    const finishBatch = deferred(), finishSingle = deferred();
+    t.after(() => { finishBatch.resolve(); finishSingle.resolve(); });
+    const items = [1, 2, 3].map(spotId => ({ spotId, ...aiAnswer }));
+    const [first, second, third] = items.map(item => JSON.stringify(item));
+    const singleAnswer = { ...aiAnswer, summary: '单独解读保存按钮的变化。' };
+    const singleText = JSON.stringify(singleAnswer);
+    const requestJsonStream = t.mock.fn<typeof callJsonLlmStream>(async (_ai, prompt, options) => {
+        if (prompt.includes('逐一解释')) {
+            options!.onDelta!('{"items":[' + first.slice(0, -1));
+            batchStarted.resolve(options!.signal!);
+            await finishBatch.promise;
+            options!.signal!.throwIfAborted();
+            options!.onDelta!('},' + second + ',' + third + ']}');
+            return { items };
+        }
+        assert.match(prompt, /"spotId":3,/);
+        options!.onReasoning!('检查快照', 4);
+        options!.onDelta!(singleText);
+        await finishSingle.promise;
+        return singleAnswer;
+    });
+    const deps = { requestJsonStream };
+    const batch = explainSpotlightBatch(repo, input, store, deps);
+    const batchSignal = await batchStarted.promise;
+    const events: AiStreamEvent<SpotlightExplainResponse>[] = [];
+    const jumped = explainSpotlightDiff(repo, { ...request, spotId: 3 }, store, deps, {
+        onEvent(event) {
+            events.push(event);
+            if (event.type === 'delta') singleDelta.resolve();
+        }
+    });
+    await singleDelta.promise;
+    assert.equal(batchSignal.aborted, false);
+    assert.equal(requestJsonStream.mock.callCount(), 2);
+    assert.deepEqual(events[0], { type: 'status', message: '优先为你解读 #3…' });
+    assert.deepEqual(events.slice(-2), [
+        { type: 'status', message: 'AI 正在思考中…' }, { type: 'delta', text: singleText }
+    ]);
+    finishSingle.resolve();
+    const single = await jumped;
+    const midway = await peekSpotlightExplainStatus(repo, input, store);
+    assert.deepEqual([midway.phase, midway.activeSpotId, midway.readyCount, midway.readySpotIds], ['streaming', 1, 1, [3]]);
+    assert.deepEqual(await explainSpotlightDiff(repo, request, store, deps), { ...single, cached: true });
+
+    const active = observeBatchSpot(repo, store, requestJsonStream, 1);
+    await active.delta;
+    assert.equal(streamedText(active.events), first.slice(0, -1));
+    assert.equal(requestJsonStream.mock.callCount(), 2);
+    finishBatch.resolve();
+    const result = await batch;
+    assert.deepEqual(await active.result, result.results[1]);
+    assert.equal(streamedText(active.events), first);
+    assert.deepEqual([result.cachedCount, result.generatedCount, result.results[3]], [0, 3, single]);
+    const done = await peekSpotlightExplainStatus(repo, input, store);
+    assert.deepEqual([done.phase, done.readyCount, done.readySpotIds], ['done', 3, [1, 2, 3]]);
+    assert.deepEqual(done.cachedBySpotId[3], { ...single, cached: true });
+    assert.equal(requestJsonStream.mock.callCount(), 2);
+});
+
 test('批量流式逐项写缓存并提前唤醒同一红框的所有前台订阅', { timeout: 8000 }, async t => {
     const { repo, store } = await fixture(t);
-    const started = deferred(), sendFirst = deferred(), sendSecond = deferred();
+    const started = deferred(), closeFirst = deferred(), sendSecond = deferred();
     const secondPartial = deferred(), closeSecond = deferred(), sendThird = deferred();
     t.after(() => {
-        sendFirst.resolve(); sendSecond.resolve(); closeSecond.resolve(); sendThird.resolve();
+        closeFirst.resolve(); sendSecond.resolve(); closeSecond.resolve(); sendThird.resolve();
     });
     const input = { ...spotlightScope, spots: [1, 2, 3].map(batchSpot), scopeKey: 'spot-early' };
     const summary = '保存「设置」时显示 "已保存"，路径含反斜杠\\"和末尾反斜杠\\';
-    const items = [{ ...aiAnswer, spotId: 1, summary }, { spotId: 2, ...aiAnswer }, { ...aiAnswer, spotId: 3 }];
+    const items = [{ spotId: 1, ...aiAnswer, summary }, { spotId: 2, ...aiAnswer }, { ...aiAnswer, spotId: 3 }];
     const [firstText, secondText, thirdText] = items.map(item => JSON.stringify(item));
     const requestJsonStream = t.mock.fn<typeof callJsonLlmStream>(async (_ai, _prompt, options) => {
         options?.onDelta?.('{"items":[');
+        for (const char of firstText.slice(0, -1)) options?.onDelta?.(char);
         started.resolve();
-        await sendFirst.promise;
-        for (const char of firstText) options?.onDelta?.(char);
+        await closeFirst.promise;
+        options?.onDelta?.('}');
         await sendSecond.promise;
         options?.onDelta?.(',' + secondText.slice(0, -1));
         secondPartial.resolve();
@@ -303,30 +431,32 @@ test('批量流式逐项写缓存并提前唤醒同一红框的所有前台订�
     const batch = explainSpotlightBatch(repo, input, store, { requestJsonStream });
     await started.promise;
     const first = observeBatchSpot(repo, store, requestJsonStream, 1);
-    const second = observeBatchSpot(repo, store, requestJsonStream, 2);
-    await Promise.all([first.attached, second.attached]);
+    const anotherFirst = observeBatchSpot(repo, store, requestJsonStream, 1);
+    await Promise.all([first.attached, anotherFirst.attached]);
     assert.equal(cancelBackgroundFlights(input.scopeKey), 0);
 
-    sendFirst.resolve();
+    closeFirst.resolve();
     const firstResult = await first.result;
+    assert.deepEqual(await anotherFirst.result, firstResult);
+    assert.equal(streamedText(anotherFirst.events), firstText);
     assert.equal(firstResult.cached, false);
     assert.equal(firstResult.summary, summary);
     assert.deepEqual(first.events.at(-1), { type: 'done', result: firstResult, cached: false });
     assert.equal(streamedText(first.events), firstText);
     assert.ok(!first.events.some(event => event.type === 'status' && event.message.includes('第 2/3')));
-    assert.ok(second.events.some(event => event.type === 'status' && event.message.includes('已完成 1/3')));
-    assert.equal(streamedText(second.events), '');
     const cached = { ...firstResult, cached: true };
     assert.deepEqual(await peekSpotlightExplainStatus(repo, input, store), {
-        total: 3, cached: 1, inFlight: true, aiConfigured: true, cachedBySpotId: { 1: cached }
+        total: 3, cached: 1, totalCount: 3, readyCount: 1, readySpotIds: [1],
+        phase: 'streaming', inFlight: true, aiConfigured: true, activeSpotId: undefined, cachedBySpotId: { 1: cached }
     });
     assert.deepEqual(await explainSpotlightDiff(repo, { ...request, spotId: 1 }, store, { requestJsonStream }), cached);
 
     sendSecond.resolve();
     await secondPartial.promise;
-    assert.equal(streamedText(second.events), secondText.slice(0, -1));
+    const second = observeBatchSpot(repo, store, requestJsonStream, 2);
     const lateSecond = observeBatchSpot(repo, store, requestJsonStream, 2);
-    await lateSecond.delta;
+    await Promise.all([second.delta, lateSecond.delta]);
+    assert.ok(second.events.some(event => event.type === 'status' && event.message.includes('已完成 1/3')));
     assert.deepEqual(lateSecond.events.filter(event => event.type === 'delta'), [{ type: 'delta', text: secondText.slice(0, -1) }]);
     closeSecond.resolve();
     const secondResult = await second.result;
@@ -362,27 +492,31 @@ test('批量扫描识别围栏、根属性和完整编号，前台取消后批�
     });
     const batch = explainSpotlightBatch(repo, input, store, { requestJsonStream });
     const sendDelta = await started.promise;
-    const controller = new AbortController();
-    const first = observeBatchSpot(repo, store, requestJsonStream, 1, controller.signal);
-    const twelfth = observeBatchSpot(repo, store, requestJsonStream, 12);
-    await Promise.all([first.attached, twelfth.attached]);
     const prefix = '{"noise":' + JSON.stringify('"items":[{"spotId":1}]') + ',"nested":{"items":[' + JSON.stringify(one)
         + ']},"count":-1.5,"array":[{},[]],"i\\u0074ems":[null,42,true,"{[]}",' + JSON.stringify([one]) + ',';
     for (const char of prefix) sendDelta(char);
-    const twelfthText = JSON.stringify(twelve);
-    const split = twelfthText.indexOf('"spotId":12') + '"spotId":1'.length;
-    sendDelta(twelfthText.slice(0, split));
-    assert.equal(streamedText(first.events), '');
-    assert.equal(streamedText(twelfth.events), '');
-    assert.equal((await peekSpotlightExplainStatus(repo, input, store)).cached, 0);
-    sendDelta(twelfthText.slice(split, -1));
-    assert.equal(streamedText(first.events), '');
-    assert.equal(streamedText(twelfth.events), twelfthText.slice(0, -1));
-
+    const firstText = JSON.stringify(one);
+    sendDelta(firstText.slice(0, -1));
+    const controller = new AbortController();
+    const first = observeBatchSpot(repo, store, requestJsonStream, 1, controller.signal);
+    await first.delta;
+    assert.equal(streamedText(first.events), firstText.slice(0, -1));
     const cancelled = assert.rejects(first.result, { name: 'AbortError' });
     controller.abort();
     await cancelled;
     const firstEventCount = first.events.length;
+    sendDelta('},');
+
+    const twelfthText = JSON.stringify(twelve);
+    const split = twelfthText.indexOf('"spotId":12') + '"spotId":1'.length;
+    sendDelta(twelfthText.slice(0, split));
+    const status = await peekSpotlightExplainStatus(repo, input, store);
+    assert.deepEqual([status.cached, status.activeSpotId], [1, undefined]);
+    sendDelta(twelfthText.slice(split, -1));
+    const twelfth = observeBatchSpot(repo, store, requestJsonStream, 12);
+    await twelfth.delta;
+    assert.equal(streamedText(twelfth.events), twelfthText.slice(0, -1));
+
     sendDelta('},' + JSON.stringify(duplicate) + ',' + JSON.stringify(unknown) + ',' + JSON.stringify(one) + ']}\n```');
     const twelfthResult = await twelfth.result;
     assert.equal(streamedText(twelfth.events), twelfthText);
@@ -443,9 +577,10 @@ test('原批量订阅取消后，后续前台仍可复用共享任务并早醒',
     const sendDelta = await started.promise;
     controller.abort();
     await cancelled;
+    sendDelta(JSON.stringify(items[0]).slice(0, -1));
     const foreground = observeBatchSpot(repo, store, requestJsonStream, 1);
     await foreground.attached;
-    sendDelta(JSON.stringify(items[0]) + ']}');
+    sendDelta('}]}');
     assert.equal((await foreground.result).cached, false);
     assert.equal(requestJsonStream.mock.callCount(), 1);
     finish.resolve();
@@ -460,7 +595,7 @@ test('红框批量预热只请求一次且最多 20 项，前台挂接后复用�
     let sentIds: number[] = [];
     const requestJsonStream = t.mock.fn<typeof callJsonLlmStream>(async (_ai, prompt, options) => {
         sentIds = JSON.parse(prompt.split('红框信息：')[1].split('\n', 1)[0]).spots.map((spot: { spotId: number }) => spot.spotId);
-        options?.onDelta?.('{"items":[');
+        options?.onDelta?.(`{"items":[{"spotId":${request.spotId},`);
         first.resolve();
         await finish.promise;
         return { items: [
@@ -473,7 +608,10 @@ test('红框批量预热只请求一次且最多 20 项，前台挂接后复用�
     await first.promise;
     assert.deepEqual(sentIds, spots.slice(0, 20).map(spot => spot.spotId));
     const before = await peekSpotlightExplainStatus(repo, input, store);
-    assert.deepEqual(before, { total: 22, cached: 0, inFlight: true, aiConfigured: true, cachedBySpotId: {} });
+    assert.deepEqual(before, {
+        total: 22, cached: 0, totalCount: 22, readyCount: 0, readySpotIds: [], phase: 'streaming',
+        inFlight: true, aiConfigured: true, activeSpotId: request.spotId, cachedBySpotId: {}
+    });
     const events: AiStreamEvent<SpotlightExplainResponse>[] = [];
     const foreground = explainSpotlightDiff(repo, request, store, deps, { onEvent: event => {
         events.push(event);
@@ -516,7 +654,7 @@ test('批量红框的无效条目不写缓存，前台自动接续单点流式�
             options?.onDelta?.('单点正文');
             return aiAnswer;
         }
-        options?.onDelta?.('批量正文');
+        options?.onDelta?.(`{"items":[{"spotId":${request.spotId},`);
         first.resolve();
         await finish.promise;
         return { items: [{ spotId: request.spotId, title: '缺少必要字段' }] };
@@ -536,7 +674,9 @@ test('批量红框的无效条目不写缓存，前台自动接续单点流式�
     assert.equal((await batch).generatedCount, 0);
     assert.equal((await single).isFallback, false);
     assert.equal(requestJsonStream.mock.callCount(), 2);
-    assert.deepEqual(events.filter(event => event.type === 'delta'), [{ type: 'delta', text: '单点正文' }]);
+    assert.deepEqual(events.filter(event => event.type === 'delta'), [
+        { type: 'delta', text: `{"spotId":${request.spotId},` }, { type: 'delta', text: '单点正文' }
+    ]);
     assert.equal(events.at(-1)?.type, 'done');
 });
 

@@ -10,7 +10,7 @@ import { callJsonLlmStream, aiModelName, diffFileTextSchema, diffPlainHighlightS
 
 import { branchReportSchema, reportSourceSchema, resolveBranchReport } from '../store/branchReportStore.js';
 import { agentOnlyReason, externalReportSource } from './reportAnalysis.js';
-import { aiAbortError, getFlightStatus, isAiAbort, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
+import { aiAbortError, explanationStreamProgress, getFlightStatus, isAiAbort, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
 import { codexExplainOptions, explainCodeDiffWithCodex, LOCAL_CODEX_NAME } from './codexExplain.js';
 
 const cachedResult = diffNarrativeSchema.extend({
@@ -320,6 +320,7 @@ async function explainEvidence(
         signal: AbortSignal;
         onStatus: (message: string) => void;
         onDelta: (text: string) => void;
+        onReasoning: (chunk: string, totalChars: number) => void;
         deps?: ExplainBranchDiffOptions['deps'];
     }
 ) {
@@ -339,7 +340,7 @@ async function explainEvidence(
     let analysis: Awaited<ReturnType<typeof explainCodeDiff>>;
     try {
         const input = promptInput(evidence);
-        const { deps, signal, onStatus, onDelta } = options;
+        const { deps, signal, onStatus, onDelta, onReasoning } = options;
         onStatus('正在生成 AI 差异讲解…');
         if (codex) {
             analysis = await (deps?.explainWithCodexFn ?? explainCodeDiffWithCodex)(repo, targetRef, input,
@@ -348,7 +349,7 @@ async function explainEvidence(
             onDelta(analysis.overview);
         } else {
             analysis = await (deps?.explainCodeDiffFn ?? explainCodeDiff)(ai, input, undefined,
-                { signal, onDelta, requestJsonStream: deps?.callJsonStreamFn });
+                { signal, onDelta, onReasoning, requestJsonStream: deps?.callJsonStreamFn });
         }
     } catch (error) {
         options.signal.throwIfAborted();
@@ -406,10 +407,14 @@ async function prepareBranchDiff(repo: string, baseRef: string, targetRef: strin
 
 type BranchDiffContext = Awaited<ReturnType<typeof prepareBranchDiff>>;
 
+function isFailedAiExplanation(ai: AiConfigInput, result: DiffExplanationResult): boolean {
+    return diffAiConfigured(ai) && !result.aiPowered && Boolean(result.fallbackReason);
+}
+
 async function cachedBranchDiff(context: BranchDiffContext): Promise<DiffExplanationResult | undefined> {
-    const { cacheFile, cacheKey, baseSha, targetSha, baseRef, targetRef } = context;
+    const { cacheFile, cacheKey, baseSha, targetSha, baseRef, targetRef, ai } = context;
     const cached = await readCached(cacheFile);
-    if (cached?.cacheKey === cacheKey && cached.baseSha === baseSha && cached.targetSha === targetSha) {
+    if (cached?.cacheKey === cacheKey && cached.baseSha === baseSha && cached.targetSha === targetSha && !isFailedAiExplanation(ai, cached)) {
         return { ...cached, baseRef, targetRef, cached: true };
     }
 }
@@ -437,14 +442,14 @@ function runBranchDiff(context: BranchDiffContext, forceRefresh: boolean, option
         const explanation = await explainEvidence(repo, targetRef, ai, evidence, report, codex, {
             signal, deps: options.deps,
             onStatus: message => emit({ type: 'status', message }),
-            onDelta: text => emit({ type: 'delta', text })
+            ...explanationStreamProgress(emit)
         });
         const result: DiffExplanationResult = {
             cacheKey, cached: false, baseRef, baseSha, targetRef, targetSha, ...explanation, explainSourceMode: sourceMode,
             ...(report?.stale ? { reportStale: true, reportSha: report.headSha, staleReport: report } : {}),
             createdAt: new Date().toISOString()
         };
-        await writePrivateJson(cacheFile, result, signal);
+        if (!isFailedAiExplanation(ai, result)) await writePrivateJson(cacheFile, result, signal);
         return result;
     }).then(withRefs);
 }

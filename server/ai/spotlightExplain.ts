@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { classifyFile, isVisualFrontendFile } from '../git/fileClassifier.js';
 import { getBranchDiff, getFilePatch, repoHash, resolveRefToSha } from '../git/tree.js';
 import type { ConfigStore } from '../store/configStore.js';
-import type { AiConfigInput, BranchDiffResponse, SpotlightBatchItemInput, SpotlightElementSnapshot, SpotlightExplainRequest, SpotlightExplainResponse } from '../types.js';
+import type { AiConfigInput, BranchDiffResponse, SpotlightBatchItemInput, SpotlightElementSnapshot, SpotlightExplainRequest, SpotlightExplainResponse, SpotlightPreloadPhase, SpotlightPreloadStatus } from '../types.js';
 import { aiModelName, callJsonLlmStream, type callJsonLlm } from './providers.js';
-import { aiAbortError, getCoveringFlightKey, getFlightCompletion, getFlightStatus, isAiAbort, joinFlight, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
+import { aiAbortError, explanationStreamProgress, getCoveringFlightKey, getFlightCompletion, getFlightStatus, isAiAbort, joinFlight, promoteFlight, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
 
 export interface SpotlightExplainDeps {
     requestJson?: typeof callJsonLlm;
@@ -258,8 +258,7 @@ interface SpotWaiter {
 }
 
 interface BatchTracker {
-    totalCount: number;
-    completedCount: number;
+    phase: Exclude<SpotlightPreloadPhase, 'idle'>;
     ready: Map<number, SpotlightExplainResponse>;
     waiters: Map<number, Set<SpotWaiter>>;
     activeSpotId?: number;
@@ -343,13 +342,13 @@ async function checkWorkingSnapshot(context: SpotlightContext) {
     }
 }
 
-function requestSpotlightJson(ai: AiConfigInput, prompt: string, deps: SpotlightExplainDeps, signal: AbortSignal,
-    onDelta: (text: string) => void
+function requestSpotlightJson(ai: AiConfigInput, prompt: string, deps: SpotlightExplainDeps,
+    options: { signal: AbortSignal; timeoutMs: number } & ReturnType<typeof explanationStreamProgress>
 ) {
     if (deps.requestJsonStream || !deps.requestJson) {
-        return (deps.requestJsonStream ?? callJsonLlmStream)(ai, prompt, { timeoutMs: 25000, signal, onDelta });
+        return (deps.requestJsonStream ?? callJsonLlmStream)(ai, prompt, options);
     }
-    return deps.requestJson(ai, prompt, [], 25000, signal);
+    return deps.requestJson(ai, prompt, [], options.timeoutMs, options.signal);
 }
 
 function formatAiResult(ai: AiConfigInput, spotId: number, item: z.infer<typeof aiResponse>,
@@ -434,19 +433,22 @@ export async function explainSpotlightDiff(
 
     const single = joinFlight<SpotlightExplainResponse>(key, options);
     if (single) return single;
-    const batchKey = getCoveringFlightKey(key);
-    if (batchKey && options.priority !== 'background') {
-        const result = await waitForBatchSpot(batchKey, spotId, options);
+    const batchKey = options.priority !== 'background' ? getCoveringFlightKey(key) : undefined;
+    const tracker = batchKey ? activeBatches.get(batchKey) : undefined;
+    if (batchKey && tracker) {
+        const result = tracker.ready.get(spotId) ?? (tracker.activeSpotId === spotId
+            ? await waitForBatchSpot(batchKey, spotId, options) : undefined);
         if (result) {
             onEvent?.({ type: 'done', result, cached: result.cached });
             return result;
         }
     }
 
-    return runFlight(key, options, async (flightSignal, emit) => {
+    const priorityJump = batchKey && tracker && getFlightStatus(batchKey) === 'in-flight';
+    return runFlight(key, { ...options, preserveFlightKeys: priorityJump ? new Set([batchKey]) : undefined }, async (flightSignal, emit) => {
         const cached = !refresh && readCache(key);
         if (cached) return cached;
-        emit({ type: 'status', message: '正在整理红框变化…' });
+        emit({ type: 'status', message: priorityJump ? `优先为你解读 #${spotId}…` : '正在整理红框变化…' });
         const diff = await context.readDiff();
         const keywords = evidenceKeywords(request);
         const ranked = rankFiles(diff, keywords);
@@ -468,8 +470,9 @@ export async function explainSpotlightDiff(
                 '源码线索：\n' + clues.filter(Boolean).join('\n')
             ].join('\n');
             try {
-                const parsed = aiResponse.safeParse(await requestSpotlightJson(ai, prompt, deps, flightSignal,
-                    text => emit({ type: 'delta', text })));
+                const parsed = aiResponse.safeParse(await requestSpotlightJson(ai, prompt, deps, {
+                    signal: flightSignal, timeoutMs: 25_000, ...explanationStreamProgress(emit)
+                }));
                 if (parsed.success) result = formatAiResult(ai, spotId, parsed.data, new Set(diff.files.map(file => file.path)), relatedFiles);
             } catch (error) {
                 if (isAiAbort(error)) throw error;
@@ -478,21 +481,29 @@ export async function explainSpotlightDiff(
         }
         flightSignal.throwIfAborted();
         const response = result ?? buildLocalSpotlightExplain(request, relatedFiles);
-        if (result || !useAi) writeCache(key, response);
+        if (result || !useAi) {
+            writeCache(key, response);
+            const covering = getCoveringFlightKey(key);
+            const active = covering ? activeBatches.get(covering) : undefined;
+            if (active) publishBatchResult(active, response);
+        }
         return response;
     });
 }
 
 function inspectSpots(context: SpotlightContext, spots: SpotlightBatchItemInput[], forceRefresh = false) {
     const results: Record<number, SpotlightExplainResponse> = {};
+    const readySpotIds = new Set<number>();
     const missing = [];
     for (const spot of spots) {
         const key = buildSpotlightCacheKey(context, spot);
         const cached = !forceRefresh && readCache(key);
-        if (cached) results[spot.spotId] = cached;
-        else missing.push({ spot, key });
+        if (cached) {
+            results[spot.spotId] = cached;
+            readySpotIds.add(spot.spotId);
+        } else missing.push({ spot, key });
     }
-    return { results, missing, totalCount: spots.length, cachedCount: spots.length - missing.length };
+    return { results, missing, totalCount: spots.length, cachedCount: readySpotIds.size, readySpotIds: [...readySpotIds] };
 }
 
 const batchResponse = z.object({ items: z.array(z.unknown()) });
@@ -625,30 +636,50 @@ function prepareBatch(context: SpotlightContext, request: SpotlightBatchRequest)
     return { ...inspected, selected, key };
 }
 
+function coveringBatchKey({ key, selected }: ReturnType<typeof prepareBatch>) {
+    if (getFlightStatus(key) === 'in-flight') return key;
+    const coveringKey = getCoveringFlightKey(selected[0].key);
+    if (coveringKey && selected.every(item => getCoveringFlightKey(item.key) === coveringKey)) return coveringKey;
+}
+
+function batchResult(prepared: ReturnType<typeof prepareBatch>, output: SpotlightResults): SpotlightBatchResult {
+    const { selected, totalCount, results } = prepared;
+    const resolved = { ...results };
+    let cachedCount = prepared.cachedCount, generatedCount = 0;
+    for (const { spot: { spotId } } of selected) {
+        const result = output[spotId];
+        if (!result) continue;
+        resolved[spotId] = result;
+        if (result.cached) cachedCount++;
+        else generatedCount++;
+    }
+    return { skipped: false, totalCount, cachedCount, generatedCount, results: resolved };
+}
+
 function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, deps: SpotlightExplainDeps,
     prepared: ReturnType<typeof prepareBatch>
 ) {
-    const { key, selected, results, totalCount, cachedCount } = prepared;
-    const existing = getFlightStatus(key) === 'in-flight' ? activeBatches.get(key) : undefined;
-    const tracker: BatchTracker = existing ?? {
-        totalCount: selected.length, completedCount: 0, ready: new Map(), waiters: new Map(), activeItemRaw: ''
+    const { key, selected } = prepared;
+    const tracker: BatchTracker = {
+        phase: 'preparing', ready: new Map(), waiters: new Map(), activeItemRaw: ''
     };
-    if (!existing) activeBatches.set(key, tracker);
+    activeBatches.set(key, tracker);
     const coveredKeys = new Set(selected.map(item => item.key));
     const generated = runFlight<SpotlightResults>(key, {
         ...request, priority: request.priority ?? 'background', coveredKeys
     }, async (signal, emit) => {
-        const output: SpotlightResults = {};
+        const finish = () => {
+            tracker.phase = 'done';
+            return Object.fromEntries(tracker.ready);
+        };
         const pending = new Map<number, typeof selected[number]>();
         for (const item of selected) {
             const cached = !request.forceRefresh && readCache(item.key);
             if (cached) {
-                output[item.spot.spotId] = cached;
                 publishBatchResult(tracker, cached);
             } else pending.set(item.spot.spotId, item);
         }
-        tracker.totalCount = pending.size;
-        if (!pending.size) return output;
+        if (!pending.size) return finish();
 
         emit({ type: 'status', message: '正在整理红框批量差异…' });
         const spots = [...pending.values()].map(item => item.spot);
@@ -679,15 +710,12 @@ function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, dep
             if (!parsed.success) return;
             const { spotId, ...item } = parsed.data;
             const match = pending.get(spotId);
-            if (!match) return;
+            if (!match || tracker.ready.has(spotId)) return;
             const result = formatAiResult(context.ai, spotId, item, actualPaths, relatedFiles);
             writeCache(match.key, result);
-            output[spotId] = result;
-            pending.delete(spotId);
-            tracker.completedCount++;
             publishBatchResult(tracker, result);
-            if (pending.size) {
-                const { totalCount, completedCount } = tracker;
+            const totalCount = selected.length, completedCount = tracker.ready.size;
+            if (completedCount < totalCount) {
                 emit({ type: 'status', message: `正在批量解读第 ${completedCount + 1}/${totalCount} 处红框（已完成 ${completedCount}/${totalCount}）…` });
             }
         };
@@ -695,8 +723,8 @@ function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, dep
             if (signal.aborted) return;
             const previousSpotId = tracker.activeSpotId;
             tracker.activeItemRaw += text;
+            if (spotId === undefined || !pending.has(spotId) || tracker.ready.has(spotId)) return;
             tracker.activeSpotId = spotId;
-            if (spotId === undefined || !pending.has(spotId)) return;
             const delta = previousSpotId === undefined ? tracker.activeItemRaw : text;
             for (const waiter of tracker.waiters.get(spotId) ?? []) waiter.sendDelta(delta);
         }, () => {
@@ -708,34 +736,29 @@ function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, dep
             try { entry = JSON.parse(text); } catch { return; }
             completeItem(entry);
         });
-        const response = await requestSpotlightJson(context.ai, prompt, deps, signal, text => {
-            if (signal.aborted) return;
-            emit({ type: 'delta', text });
-            scan(text);
+        const progress = explanationStreamProgress(emit, phase => { tracker.phase = phase; });
+        const response = await requestSpotlightJson(context.ai, prompt, deps, {
+            signal, timeoutMs: 90_000, onReasoning: progress.onReasoning,
+            onDelta(text) {
+                if (signal.aborted) return;
+                progress.onDelta(text);
+                scan(text);
+            }
         });
         signal.throwIfAborted();
         for (const entry of batchResponse.parse(response).items) completeItem(entry);
-        return output;
+        return finish();
     });
-    if (!existing) {
-        // 调用方取消订阅时，共享批量任务仍可能继续生成或排队。
-        const completion = getFlightCompletion(key) ?? generated;
-        void completion.finally(() => {
-            if (activeBatches.get(key) !== tracker) return;
-            activeBatches.delete(key);
-            for (const waiters of tracker.waiters.values()) {
-                for (const waiter of waiters) waiter.finish();
-            }
-        }).catch(() => {});
-    }
-    return generated.then(output => {
-        const entries = Object.values(output);
-        const newlyCached = entries.filter(result => result.cached).length;
-        return {
-            skipped: false, totalCount, cachedCount: cachedCount + newlyCached,
-            generatedCount: entries.length - newlyCached, results: { ...results, ...output }
-        };
-    });
+    // 调用方取消订阅时，共享批量任务仍可能继续生成或排队。
+    const completion = getFlightCompletion(key) ?? generated;
+    const cleanup = () => {
+        if (activeBatches.get(key) === tracker) activeBatches.delete(key);
+        for (const waiters of tracker.waiters.values()) {
+            for (const waiter of waiters) waiter.finish();
+        }
+    };
+    void completion.then(cleanup, cleanup);
+    return generated;
 }
 
 export async function explainSpotlightBatch(repoPath: string, request: SpotlightBatchRequest, store: ConfigStore,
@@ -749,29 +772,53 @@ export async function explainSpotlightBatch(repoPath: string, request: Spotlight
     }
     if (request.signal?.aborted) throw aiAbortError();
     if (!selected.length) return { skipped: false, totalCount, cachedCount, generatedCount: 0, results };
-    return runBatch(context, request, deps, prepared);
+    const coveringKey = coveringBatchKey(prepared);
+    const running = coveringKey
+        ? joinFlight<SpotlightResults>(coveringKey, { ...request, priority: request.priority ?? 'background' })!
+        : runBatch(context, request, deps, prepared);
+    return batchResult(prepared, await running);
 }
 
-export async function preloadSpotlightBatch(repoPath: string, request: SpotlightBatchRequest, store: ConfigStore) {
+export async function preloadSpotlightBatch(repoPath: string, request: SpotlightBatchRequest, store: ConfigStore,
+    deps: SpotlightExplainDeps = {}
+) {
     const ai = await store.effectiveAi();
     if (!spotlightAiConfigured(ai)) return { status: 'skipped', reason: 'ai-not-configured' } as const;
-    const context = await prepareSpotlight(repoPath, request, store, {}, Promise.resolve(ai));
+    const context = await prepareSpotlight(repoPath, request, store, deps, Promise.resolve(ai));
     const prepared = prepareBatch(context, request);
-    const { totalCount, cachedCount, key, selected } = prepared;
+    const { totalCount, cachedCount, selected } = prepared;
+    if (request.signal?.aborted) throw aiAbortError();
     if (!selected.length) return { status: 'cached', totalCount, cachedCount } as const;
-    const status = getFlightStatus(key) === 'in-flight' ? 'in-flight' : 'started';
-    if (status === 'started') void runBatch(context, request, {}, prepared).catch(() => {});
-    return { status, scopeKey: request.scopeKey, totalCount, cachedCount } as const;
+    const coveringKey = coveringBatchKey(prepared);
+    const info = { scopeKey: request.scopeKey, totalCount, cachedCount };
+    if (coveringKey) {
+        if (request.priority === 'foreground') promoteFlight(coveringKey);
+        return { status: 'in-flight', ...info } as const;
+    }
+    // 预热没有响应流。失败的红框留待下一次请求重试。
+    void runBatch(context, request, deps, prepared).catch(() => undefined);
+    return { status: 'started', ...info } as const;
 }
 
 export async function peekSpotlightExplainStatus(repoPath: string, input: SpotlightScope & { spots: SpotlightBatchItemInput[] },
     store: ConfigStore
-) {
+): Promise<SpotlightPreloadStatus & { cachedBySpotId: SpotlightResults }> {
     const context = await prepareSpotlight(repoPath, input, store, {});
-    const { totalCount, cachedCount, results, missing } = inspectSpots(context, input.spots);
+    const { totalCount, cachedCount, readySpotIds, results, missing } = inspectSpots(context, input.spots);
+    let inFlight = false;
+    let tracker: BatchTracker | undefined;
+    for (const { key } of missing) {
+        const coveringKey = getCoveringFlightKey(key);
+        if (coveringKey) {
+            inFlight = true;
+            tracker = activeBatches.get(coveringKey);
+            if (tracker) break;
+        } else if (getFlightStatus(key) === 'in-flight') inFlight = true;
+    }
+    const phase = !totalCount ? 'idle' : cachedCount >= totalCount ? 'done'
+        : inFlight ? tracker?.phase ?? 'preparing' : 'idle';
     return {
-        total: totalCount, cached: cachedCount,
-        inFlight: missing.some(({ key }) => getFlightStatus(key) === 'in-flight' || getCoveringFlightKey(key) !== undefined),
-        aiConfigured: spotlightAiConfigured(context.ai), cachedBySpotId: results
+        total: totalCount, cached: cachedCount, totalCount, readyCount: cachedCount, inFlight, phase, readySpotIds,
+        activeSpotId: tracker?.activeSpotId, aiConfigured: spotlightAiConfigured(context.ai), cachedBySpotId: results
     };
 }

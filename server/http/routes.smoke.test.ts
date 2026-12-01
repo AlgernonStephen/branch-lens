@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
+import { explainSpotlightBatch } from '../ai/spotlightExplain.js';
 import { deferred } from '../test/deferred.js';
 import { git, repoHash } from '../git/tree.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
@@ -1045,19 +1046,61 @@ test('REQ-042 配置读写、预加载跳过和取消、严格校验及只读状
     }
     assert.deepEqual(await (await preload({ kind: 'cancel', scopeKey: 'fixture' })).json(), { ok: true, status: 'cancelled', cancelled: 0 });
     for (const body of [
-        { kind: 'diff-explain', ...refs, forceRefresh: true }, { kind: 'cancel', scopeKey: '' },
+        { kind: 'diff-explain', ...refs, forceRefresh: true }, { kind: 'cancel', scopeKey: '' }, { kind: 'cancel', includeForeground: 'true' },
         { kind: 'spotlight-batch', ...refs, spots: [spot, spot] }, { kind: 'spotlight-batch', ...refs, spots: [{ ...spot, sideClicked: 'a' }] },
+        { kind: 'spotlight-batch', ...refs, spots: [spot], priority: 'urgent' },
         { kind: 'diff-explain', baseRef: 'main' }, { kind: 'diff-explain', ...refs, baseRef: '-x' }
     ]) assert.equal((await preload(body)).status, 400);
 
     const status = await write('/api/ai/preload/status', { ...refs, spots: [spot] });
     assert.equal(status.status, 200);
     assert.deepEqual(await status.json(), {
-        diffExplain: 'idle', spotlight: { total: 1, cached: 0, inFlight: false },
+        diffExplain: 'idle', spotlight: {
+            total: 1, cached: 0, inFlight: false, totalCount: 1, readyCount: 0, phase: 'idle', readySpotIds: [], aiConfigured: false
+        },
         aiConfigured: false, spotlightAiConfigured: false, autoPreloadAi: true
     });
     assert.equal((await write('/api/ai/preload/status', { ...refs, extra: true })).status, 400);
     assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('REQ-044 关闭自动预热时可主动启动前台批量，仅显式指定作用域才取消', { timeout: 10000 }, async t => {
+    const { repo } = await reportFixture(t);
+    const { app, store } = createApp({ serverPort: 4950 });
+    await store.select(repo);
+    await store.update({ ai: { provider: 'openai', apiKey: 'fixture-key', autoPreloadAi: false } });
+    const post = (route: string, body: unknown) =>
+        app.request(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const preload = (body: unknown) => post('/api/ai/preload', body);
+    const started = deferred<AbortSignal>(), aborted = deferred();
+    const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, { signal }: RequestInit) => {
+        started.resolve(signal!);
+        return new Promise<Response>((_resolve, reject) => {
+            signal!.addEventListener('abort', () => {
+                aborted.resolve();
+                reject(signal!.reason);
+            }, { once: true });
+        });
+    });
+    const scope = { baseRef: 'main', targetRef: 'main', spots: [{ spotId: 3, kind: 'style', label: '按钮' }] };
+    assert.deepEqual(await (await preload({
+        ...scope, kind: 'spotlight-batch', priority: 'foreground', scopeKey: 'foreground-test'
+    })).json(), { ok: true, status: 'started', scopeKey: 'foreground-test', totalCount: 1, cachedCount: 0 });
+    const signal = await started.promise;
+    const status = async () => (await post('/api/ai/preload/status', scope)).json();
+    const running = await status();
+    assert.equal(running.autoPreloadAi, false);
+    assert.deepEqual(running.spotlight, {
+        total: 1, cached: 0, inFlight: true, totalCount: 1, readyCount: 0, phase: 'preparing', readySpotIds: [], aiConfigured: true
+    });
+    for (const body of [{ scopeKey: 'foreground-test' }, { includeForeground: true }, { scopeKey: 'other', includeForeground: true }]) {
+        assert.equal((await (await preload({ kind: 'cancel', ...body })).json()).cancelled, 0);
+    }
+    assert.equal(signal.aborted, false);
+    assert.equal((await (await preload({ kind: 'cancel', scopeKey: 'foreground-test', includeForeground: true })).json()).cancelled, 1);
+    await aborted.promise;
+    assert.equal((await status()).spotlight.phase, 'idle');
+    assert.equal(fetch.mock.callCount(), 1);
 });
 
 function openAiSse(value: unknown) {
@@ -1135,6 +1178,7 @@ test('REQ-042 预加载立即返回并共用差异 SSE，批量红框写给单�
     assert.deepEqual(await (await post('/api/ai/preload', preloadSpot)).json(), {
         ok: true, status: 'started', scopeKey: 'spot-fixture', totalCount: 1, cachedCount: 0
     });
+    await explainSpotlightBatch(f.repo, { ...refs, route: '/', spots: [{ ...spot, kind: 'changed' }] }, store);
     const batchSpot = await readAiSse(await post(spotPath, spotRequest));
     assert.equal(batchSpot.at(-1)?.data.result.summary, spotAnswer.summary);
     assert.equal(fetch.mock.callCount(), 2);
@@ -1147,7 +1191,9 @@ test('REQ-042 预加载立即返回并共用差异 SSE，批量红框写给单�
     assert.deepEqual(refreshed.map(frame => frame.event), ['status', 'status', 'delta', 'done']);
     assert.deepEqual(refreshed[2].data, { text: JSON.stringify(spotAnswer) });
     assert.deepEqual(await status(), {
-        diffExplain: 'cached', spotlight: { total: 1, cached: 1, inFlight: false },
+        diffExplain: 'cached', spotlight: {
+            total: 1, cached: 1, inFlight: false, totalCount: 1, readyCount: 1, phase: 'done', readySpotIds: [2], aiConfigured: true
+        },
         aiConfigured: true, spotlightAiConfigured: true, autoPreloadAi: true
     });
     assert.equal(fetch.mock.callCount(), 3);
@@ -1191,6 +1237,8 @@ test('REQ-042 断开 SSE 订阅停止纯前台请求，取消端点按作用域�
     assert.deepEqual(await (await preload({ kind: 'cancel', scopeKey: 'fixture' })).json(), { ok: true, status: 'cancelled', cancelled: 1 });
     await aborts[1].promise;
     const peek = await (await post('/api/ai/preload/status', { ...refs, spots: batch.spots })).json();
-    assert.deepEqual([peek.diffExplain, peek.spotlight], ['idle', { total: 1, cached: 0, inFlight: false }]);
+    assert.deepEqual([peek.diffExplain, peek.spotlight], ['idle', {
+        total: 1, cached: 0, inFlight: false, totalCount: 1, readyCount: 0, phase: 'idle', readySpotIds: [], aiConfigured: true
+    }]);
     assert.equal(fetch.mock.callCount(), 2);
 });

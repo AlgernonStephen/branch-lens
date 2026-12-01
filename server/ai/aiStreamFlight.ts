@@ -12,6 +12,28 @@ export interface AiFlightOptions<T> {
 type Progress = Extract<AiStreamEvent, { type: 'status' | 'delta' }>;
 type Executor<T> = (signal: AbortSignal, emit: (event: Progress) => void) => Promise<T>;
 
+export function explanationStreamProgress(emit: (event: Progress) => void, onPhase?: (phase: 'thinking' | 'streaming') => void) {
+    let phase: 'thinking' | 'streaming' | undefined;
+    return {
+        onReasoning(_chunk: string, totalChars: number) {
+            if (phase === 'streaming') return;
+            const first = phase === undefined;
+            if (first) {
+                phase = 'thinking';
+                onPhase?.(phase);
+            }
+            emit({ type: 'status', message: first ? 'AI 正在思考中…' : `AI 正在思考中（已思考 ${totalChars} 字）…` });
+        },
+        onDelta(text: string) {
+            if (phase !== 'streaming') {
+                phase = 'streaming';
+                onPhase?.(phase);
+            }
+            emit({ type: 'delta', text });
+        }
+    };
+}
+
 interface Flight<T> {
     key: string;
     priority: 'foreground' | 'background';
@@ -80,10 +102,10 @@ function abortFlight<T>(flight: Flight<T>) {
     flight.chunks.length = 0;
 }
 
-function cancelBackgroundMatching(matches: (flight: Flight<unknown>) => boolean) {
+function cancelMatching(matches: (flight: Flight<unknown>) => boolean) {
     let cancelled = 0;
     for (const flight of inFlight.values()) {
-        if (flight.priority === 'background' && matches(flight)) {
+        if (matches(flight)) {
             abortFlight(flight);
             cancelled++;
         }
@@ -92,7 +114,11 @@ function cancelBackgroundMatching(matches: (flight: Flight<unknown>) => boolean)
 }
 
 export function cancelBackgroundFlights(scopeKey?: string): number {
-    return cancelBackgroundMatching(flight => scopeKey === undefined || flight.scopeKey === scopeKey);
+    return cancelMatching(flight => flight.priority === 'background' && (scopeKey === undefined || flight.scopeKey === scopeKey));
+}
+
+export function cancelScopedFlights(scopeKey: string): number {
+    return cancelMatching(flight => flight.scopeKey === scopeKey);
 }
 
 export function resetAiFlightsForTest(): void {
@@ -132,29 +158,34 @@ function subscribe<T>(flight: Flight<T>, options: AiFlightOptions<T>): Promise<T
     });
 }
 
+export function promoteFlight(key: string): boolean {
+    const flight = inFlight.get(key);
+    if (flight?.priority !== 'background') return false;
+    flight.priority = 'foreground';
+    if (activeBackground === flight) activeBackground = undefined;
+    flight.start();
+    drainBackground();
+    return true;
+}
+
 export function joinFlight<T>(key: string, options: AiFlightOptions<T> = {}): Promise<T> | undefined {
     const flight = inFlight.get(key) as Flight<T> | undefined;
     if (!flight) return;
     if (options.signal?.aborted) return Promise.reject(aiAbortError());
-    const promote = options.priority !== 'background' && flight.priority === 'background';
-    if (promote) flight.priority = 'foreground';
-    const result = subscribe(flight, options);
-    if (promote) {
-        if (activeBackground === flight) activeBackground = undefined;
-        flight.start();
-        drainBackground();
-    }
-    return result;
+    if (options.priority !== 'background') promoteFlight(key);
+    return subscribe(flight, options);
 }
 
 export function runFlight<T>(
-    key: string, options: AiFlightOptions<T> & { coveredKeys?: ReadonlySet<string> }, executor: Executor<T>
+    key: string, options: AiFlightOptions<T> & { coveredKeys?: ReadonlySet<string>; preserveFlightKeys?: ReadonlySet<string> },
+    executor: Executor<T>
 ): Promise<T> {
     if (options.signal?.aborted) return Promise.reject(aiAbortError());
     const existing = joinFlight<T>(key, options);
     if (existing) return existing;
     const priority = options.priority ?? 'foreground';
-    cancelBackgroundMatching(flight => priority === 'foreground' || flight.scopeKey !== options.scopeKey);
+    cancelMatching(flight => flight.priority === 'background' && !options.preserveFlightKeys?.has(flight.key)
+        && (priority === 'foreground' || flight.scopeKey !== options.scopeKey));
 
     let resolve!: (result: T) => void;
     let reject!: (error: unknown) => void;

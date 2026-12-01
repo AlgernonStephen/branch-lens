@@ -80,6 +80,66 @@ for (const provider of ['openai', 'gemini', 'anthropic'] as const) {
     });
 }
 
+test('OpenAI 兼容流仅按时间或新增字数报告思考进度，正文独立解析', { timeout: 5000 }, async t => {
+    const first = deferred(), second = deferred();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: controller => { source = controller; } });
+    t.mock.method(globalThis, 'fetch', async () => new Response(body, {
+        headers: { 'content-type': 'text/event-stream' }
+    }));
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const encoder = new TextEncoder();
+    const send = (delta: object) => source.enqueue(encoder.encode('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n'));
+    const reasoning: [string, number][] = [], deltas: string[] = [];
+    const result = callJsonLlmStream({ provider: 'openai', apiKey: 'test', model: 'deepseek-reasoner' }, 'JSON', {
+        onReasoning(chunk, total) {
+            reasoning.push([chunk, total]);
+            if (reasoning.length === 1) first.resolve();
+            if (reasoning.length === 2) second.resolve();
+        },
+        onDelta: text => deltas.push(text)
+    });
+    send({ reasoning_content: '先想', reasoning: '忽略兼容别名' });
+    await first.promise;
+    assert.deepEqual(reasoning, [['先想', 2]]);
+    assert.deepEqual(deltas, []);
+    send({ reasoning_content: '略'.repeat(119) });
+    send({ reasoning_content: null, reasoning: '续', content: '{"ok":' });
+    await second.promise;
+    assert.deepEqual(reasoning, [['先想', 2], ['续', 122]]);
+    now += 350;
+    send({ reasoning: '完', content: 'true}' });
+    source.enqueue(encoder.encode('data: [DONE]\n\n'));
+    assert.deepEqual(await result, { ok: true });
+    assert.deepEqual(reasoning, [['先想', 2], ['续', 122], ['完', 123]]);
+    assert.deepEqual(deltas, ['{"ok":', 'true}']);
+});
+
+for (const [provider, frames] of [
+    ['anthropic', [
+        { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking: '思考', text: '丢弃' } },
+        { type: 'content_block_delta', delta: { type: 'text_delta', text: '{"ok":true}' } }
+    ]],
+    ['gemini', [{ candidates: [{ content: { parts: [
+        { thought: true, text: '思考' }, { text: '{"ok":' }, { thought: false, text: 'true}' }
+    ] } }] }]]
+] as const) {
+    test(`${provider} 分开推送思考与正文`, async t => {
+        t.mock.method(globalThis, 'fetch', async () => new Response(
+            frames.map(data => 'data: ' + JSON.stringify(data) + '\n\n').join(''),
+            { headers: { 'content-type': 'text/event-stream' } }
+        ));
+        const reasoning: [string, number][] = [], deltas: string[] = [];
+        assert.deepEqual(await callJsonLlmStream({ provider, apiKey: 'test' }, 'JSON', {
+            onReasoning: (chunk, total) => reasoning.push([chunk, total]),
+            onDelta: text => deltas.push(text)
+        }), { ok: true });
+        assert.deepEqual(reasoning, [['思考', 2]]);
+        assert.deepEqual(deltas, provider === 'gemini' ? ['{"ok":', 'true}'] : ['{"ok":true}']);
+    });
+}
+
 test('OpenAI 流式 400 重试去掉 response_format，兼容非 SSE 的 JSON 响应', async t => {
     const bodies: Record<string, unknown>[] = [];
     t.mock.method(globalThis, 'fetch', async (_input: string, init: RequestInit) => {

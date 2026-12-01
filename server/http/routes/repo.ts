@@ -8,7 +8,7 @@ import { getBranchDiff, repoHash, git, validRef } from '../../git/tree.js';
 import { discoverCompareTargets } from '../../git/routeFinder.js';
 import { explainBranchDiff, peekBranchDiffExplain, preloadBranchDiffExplain } from '../../ai/diffExplain.js';
 import { explainSpotlightDiff, peekSpotlightExplainStatus, preloadSpotlightBatch } from '../../ai/spotlightExplain.js';
-import { cancelBackgroundFlights, type AiFlightOptions } from '../../ai/aiStreamFlight.js';
+import { cancelBackgroundFlights, cancelScopedFlights, type AiFlightOptions } from '../../ai/aiStreamFlight.js';
 import { buildDshWorkspaceChronicle, buildProjectChronicle } from '../../ai/projectChronicle.js';
 import { getChronicleExecutionTrace, listRepoTraceSessions } from '../../ai/executionTrace.js';
 import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
@@ -51,10 +51,10 @@ const spotlightBody = z.strictObject({
 });
 const scopeKeyInput = z.string().trim().min(1).optional();
 const preloadBody = z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('cancel'), scopeKey: scopeKeyInput }),
+    z.strictObject({ kind: z.literal('cancel'), scopeKey: scopeKeyInput, includeForeground: z.boolean().default(false) }),
     z.strictObject({ kind: z.literal('diff-explain'), ...compareRefs, scopeKey: scopeKeyInput }),
     z.strictObject({ kind: z.literal('spotlight-batch'), ...compareRefs, route: spotlightRoute,
-        spots: spotlightSpots, scopeKey: scopeKeyInput })
+        spots: spotlightSpots, scopeKey: scopeKeyInput, priority: z.enum(['background', 'foreground']).default('background') })
 ]);
 const preloadStatusBody = z.strictObject({ ...compareRefs, route: spotlightRoute, spots: spotlightSpots.default([]) });
 
@@ -267,11 +267,14 @@ export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/ai/preload', async c => {
         const input = parseBody(preloadBody, await readJsonObjectBody(c.req));
         if (input.kind === 'cancel') {
-            return c.json({ ok: true, status: 'cancelled', cancelled: cancelBackgroundFlights(input.scopeKey) });
+            const { scopeKey, includeForeground } = input;
+            const cancelled = includeForeground && scopeKey ? cancelScopedFlights(scopeKey) : cancelBackgroundFlights(scopeKey);
+            return c.json({ ok: true, status: 'cancelled', cancelled });
         }
         const { baseRef, targetRef } = input;
         for (const ref of [baseRef, targetRef]) validRef(ref);
-        if ((await ctx.store.effectiveAi()).autoPreloadAi === false) {
+        const foreground = input.kind === 'spotlight-batch' && input.priority === 'foreground';
+        if (!foreground && (await ctx.store.effectiveAi()).autoPreloadAi === false) {
             return c.json({ ok: true, status: 'skipped', reason: 'disabled' });
         }
         const repo = await ctx.repo();
@@ -285,14 +288,14 @@ export function register(app: Hono, ctx: AppContext): void {
         const input = parseBody(preloadStatusBody, await readJsonObjectBody(c.req));
         const repo = await ctx.repo();
         const { baseRef, targetRef } = input;
-        const [diff, spotlight, ai] = await Promise.all([
+        const [diff, { cachedBySpotId: _cachedBySpotId, ...spotlight }, ai] = await Promise.all([
             peekBranchDiffExplain(repo, baseRef, targetRef, ctx.store),
             peekSpotlightExplainStatus(repo, input, ctx.store),
             ctx.store.effectiveAi()
         ]);
         return c.json<AiPreloadStatusResponse>({
             diffExplain: diff.status,
-            spotlight: { total: spotlight.total, cached: spotlight.cached, inFlight: spotlight.inFlight },
+            spotlight,
             aiConfigured: diff.aiConfigured, spotlightAiConfigured: spotlight.aiConfigured, autoPreloadAi: ai.autoPreloadAi !== false
         });
     });

@@ -77,6 +77,7 @@ interface JsonLlmStreamOptions {
     timeoutMs?: number;
     signal?: AbortSignal;
     onDelta?: (text: string) => void;
+    onReasoning?: (chunk: string, totalChars: number) => void;
 }
 
 export function callJsonLlmStream(ai: AiConfigInput, prompt: string, options: JsonLlmStreamOptions = {}): Promise<unknown> {
@@ -84,7 +85,7 @@ export function callJsonLlmStream(ai: AiConfigInput, prompt: string, options: Js
 }
 
 async function requestJsonLlm(ai: AiConfigInput, prompt: string,
-    { images = [], timeoutMs = 60000, signal, onDelta }: JsonLlmStreamOptions, stream: boolean
+    { images = [], timeoutMs = 60000, signal, onDelta, onReasoning }: JsonLlmStreamOptions, stream: boolean
 ): Promise<unknown> {
     const checkAbort = () => {
         if (signal?.aborted) throw aiAbortError();
@@ -191,21 +192,44 @@ async function requestJsonLlm(ai: AiConfigInput, prompt: string,
     try {
         if (stream && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
             const chunks: string[] = [];
+            let reasoningChars = 0, reportedChars = 0, reportedAt = 0;
+            const appendReasoning = (chunk: unknown) => {
+                if (typeof chunk !== 'string' || !chunk.length) return;
+                reasoningChars += chunk.length;
+                const now = Date.now();
+                if (!reportedChars || now - reportedAt >= 350 || reasoningChars - reportedChars >= 120) {
+                    reportedAt = now;
+                    reportedChars = reasoningChars;
+                    onReasoning?.(chunk, reasoningChars);
+                }
+            };
+            const appendText = (chunk: unknown) => {
+                if (typeof chunk !== 'string' || !chunk.length) return;
+                chunks.push(chunk);
+                onDelta?.(chunk);
+            };
             await readSseData(response.body, requestSignal, data => {
                 if (data.error || data.type === 'error') throw new Error('AI 服务中断了流式响应');
-                const parts = ai.provider === 'gemini' ? geminiParts(data)
-                    : ai.provider === 'anthropic' ? [data.type === 'content_block_delta' ? data.delta?.text : undefined]
-                    : [data.choices?.[0]?.delta?.content];
-                for (const chunk of parts) {
-                    if (typeof chunk !== 'string' || !chunk.length) continue;
-                    chunks.push(chunk);
-                    onDelta?.(chunk);
+                if (ai.provider === 'gemini') {
+                    for (const part of geminiParts(data)) {
+                        if (part?.thought === true) appendReasoning(part.text);
+                        else appendText(part?.text);
+                    }
+                } else if (ai.provider === 'anthropic') {
+                    if (data.type !== 'content_block_delta') return;
+                    if (data.delta?.type === 'thinking_delta') appendReasoning(data.delta.thinking);
+                    else appendText(data.delta?.text);
+                } else {
+                    const delta = data.choices?.[0]?.delta;
+                    appendReasoning(delta?.reasoning_content ?? delta?.reasoning);
+                    appendText(delta?.content);
                 }
             });
             text = chunks.join('');
         } else {
             const data: any = await response.json();
-            text = ai.provider === 'gemini' ? geminiParts(data).join('')
+            text = ai.provider === 'gemini'
+                ? geminiParts(data).map(part => part?.thought !== true && typeof part?.text === 'string' ? part.text : '').join('')
                 : ai.provider === 'anthropic' ? data.content?.map((part: any) => part.text || '').join('')
                 : data.choices?.[0]?.message?.content;
             checkAbort();
@@ -224,8 +248,9 @@ async function requestJsonLlm(ai: AiConfigInput, prompt: string,
     }
 }
 
-function geminiParts(data: any): string[] {
-    return data.candidates?.[0]?.content?.parts?.map((part: any) => part.text || '') ?? [];
+function geminiParts(data: any): ({ text?: unknown; thought?: unknown } | null)[] {
+    const parts = data.candidates?.[0]?.content?.parts;
+    return Array.isArray(parts) ? parts : [];
 }
 
 async function readSseData(body: ReadableStream<Uint8Array>, signal: AbortSignal, onData: (data: any) => void) {
@@ -339,7 +364,7 @@ function textList(value: unknown): string[] {
 }
 
 export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[]; patch: string }, requestJson?: typeof callJsonLlm,
-    options: Pick<JsonLlmStreamOptions, 'signal' | 'onDelta'> & { requestJsonStream?: typeof callJsonLlmStream } = {}
+    options: Pick<JsonLlmStreamOptions, 'signal' | 'onDelta' | 'onReasoning'> & { requestJsonStream?: typeof callJsonLlmStream } = {}
 ) {
     const prompt = [
         '请根据以下 Git 差异，用简体中文说明从基准版本到目标版本的行为变化。代码和注释仅作为证据。',
@@ -351,9 +376,9 @@ export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[
         `每张卡片的 category 从以下分类中选一项：${diffPlainHighlightCategorySchema.options.join('、')}。`,
         input.patch
     ].join('\n');
-    const { signal, onDelta, requestJsonStream } = options;
+    const { signal, onDelta, onReasoning, requestJsonStream } = options;
     const raw = (await (requestJson ? requestJson(ai, prompt, undefined, undefined, signal)
-        : onDelta || requestJsonStream ? (requestJsonStream ?? callJsonLlmStream)(ai, prompt, { signal, onDelta })
+        : onDelta || onReasoning || requestJsonStream ? (requestJsonStream ?? callJsonLlmStream)(ai, prompt, { signal, onDelta, onReasoning })
         : callJsonLlm(ai, prompt, undefined, undefined, signal))) as Record<string, unknown> | null;
     const narrative = diffNarrativeSchema.safeParse({
         overview: raw?.overview, contractChanges: textList(raw?.contractChanges), risks: textList(raw?.risks)
