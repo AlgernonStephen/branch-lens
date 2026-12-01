@@ -7,6 +7,8 @@ import type {
   AnnotationResult,
   AppConfigResponse,
   BranchAnalysis,
+  DepsCacheClearResponse,
+  DepsPrewarmStatus,
   DshActiveContext,
   PreviewInstance,
   RepoConfigUpdate,
@@ -90,6 +92,8 @@ export interface RepoState {
   booting: boolean;
   instances: Record<string, PreviewInstance>;
   instanceLogsByRef: Record<string, string[]>;
+  depsPrewarmStatus: DepsPrewarmStatus | null;
+  clearingDepsCache: boolean;
   refreshing: boolean;
   cleaning: boolean;
   dshContext: DshActiveContext | null;
@@ -98,6 +102,7 @@ export interface RepoState {
   setConfig: (config: AppConfigResponse | null) => void;
   setDshContext: (context: DshActiveContext | null) => void;
   setDshLayoutMode: (mode: DshLayoutMode | null) => void;
+  setDepsPrewarmStatus: (status: DepsPrewarmStatus | null) => void;
   applyRepoTreeSnapshot: (tree: RepoTreeResponse) => void;
   upsertInstance: (inst: PreviewInstance) => void;
   appendInstanceLog: (ref: string, line: string) => void;
@@ -108,7 +113,9 @@ export interface RepoState {
 
   loadRepoTree: (forceRefresh?: boolean) => Promise<void>;
   loadInitial: () => Promise<void>;
-  selectRepo: (repoPath: string) => Promise<void>;
+  selectRepo: (repoPath: string, options?: { prewarmAllBranches?: boolean }) => Promise<void>;
+  refreshDepsPrewarmStatus: () => Promise<void>;
+  clearDepsCache: () => Promise<DepsCacheClearResponse>;
   ensureStart: (ref: string, shaOverride?: string, labelOverride?: string) => Promise<void>;
   stopBranch: (ref: string) => Promise<void>;
   stopAll: () => Promise<void>;
@@ -127,12 +134,26 @@ export const useRepoStore = create<RepoState>((set, get) => ({
   booting: true,
   instances: {},
   instanceLogsByRef: {},
+  depsPrewarmStatus: null,
+  clearingDepsCache: false,
   refreshing: false,
   cleaning: false,
   dshContext: null,
   dshLayoutMode: null,
 
   setConfig: (config) => set({ config }),
+
+  setDepsPrewarmStatus: (status) => {
+    if (status === null) {
+      set({ depsPrewarmStatus: null });
+      return;
+    }
+    const activeHash = get().repo?.repoHash;
+    if (status.repoHash && activeHash && status.repoHash !== activeHash) {
+      return;
+    }
+    set({ depsPrewarmStatus: status });
+  },
 
   setDshContext: (context) =>
     set((state) => ({
@@ -161,6 +182,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     set((state) => ({
       repo: tree,
       instances: nextInstances,
+      ...(repoChanged ? { depsPrewarmStatus: null, clearingDepsCache: false } : {}),
       instanceLogsByRef: repoChanged
         ? extractInstanceLogs(nextInstances)
         : Object.fromEntries(
@@ -170,6 +192,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
             ]),
           ),
     }));
+    if (repoChanged) {
+      void get().refreshDepsPrewarmStatus();
+    }
   },
 
   upsertInstance: (inst) =>
@@ -294,6 +319,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       set((state) => ({
         repo: tree,
         instances: nextInstances,
+        ...(repoChanged ? { depsPrewarmStatus: null, clearingDepsCache: false } : {}),
         instanceLogsByRef: repoChanged
           ? extractInstanceLogs(nextInstances)
           : Object.fromEntries(
@@ -310,6 +336,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
         storeBridge.resetCompareSelection?.(tree.baseBranch);
         storeBridge.clearAnnotation?.();
         storeBridge.resetTaskState?.();
+        void get().refreshDepsPrewarmStatus();
       } else {
         // 默认把主干预选为 A 原版，用户再点任意 1 个分支即可成对开启对比（也可点掉重选任意两分支）
         storeBridge.syncCompareWithTree?.(tree);
@@ -347,6 +374,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       if (cfg.activeRepoPath) {
         void storeBridge.loadTasks?.();
         await get().loadRepoTree();
+        if (mySwitchSeq === repoSwitchSeq && get().repo) {
+          void get().refreshDepsPrewarmStatus();
+        }
       }
     } catch (err) {
       if (mySwitchSeq !== repoSwitchSeq) return;
@@ -356,10 +386,13 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     }
   },
 
-  selectRepo: async (repoPath) => {
+  selectRepo: async (repoPath, options) => {
     const mySelectSeq = ++selectRepoSeq;
     useUiStore.getState().setGlobalError(null);
-    const tree = await api.selectRepo(repoPath);
+    const tree =
+      options?.prewarmAllBranches !== undefined
+        ? await api.selectRepo(repoPath, { prewarmAllBranches: options.prewarmAllBranches })
+        : await api.selectRepo(repoPath);
     if (mySelectSeq !== selectRepoSeq) return;
 
     // 切仓成功后再推进序号使旧仓在途请求失效并重置各域状态（BL-QA-03 & BL-QA-18）
@@ -375,6 +408,8 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       repo: tree,
       instances: nextInstances,
       instanceLogsByRef: extractInstanceLogs(nextInstances),
+      depsPrewarmStatus: null,
+      clearingDepsCache: false,
       refreshing: false,
     });
     storeBridge.resetChronicleState?.();
@@ -384,15 +419,43 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     if (useUiStore.getState().mode !== 'chronicle') {
       useUiStore.getState().setMode('tree');
     }
-    // 任务列表与 Agent 状态与 getConfig 并行拉取，避免串行排队
+    // 任务列表、Agent 状态与依赖预热状态与 getConfig 并行拉取，避免串行排队
     void storeBridge.loadTasks?.();
     void storeBridge.refreshAgentStatus?.();
+    void get().refreshDepsPrewarmStatus();
     const cfg = await api.getConfig();
     if (mySelectSeq !== selectRepoSeq) return;
     set({ config: cfg });
     storeBridge.syncMockAuthEnabled?.(!!cfg.repoConfig?.auth?.mockAuthEnabled);
     if (cfg.repoConfig?.defaultRoute) {
       storeBridge.setDefaultRoute?.(cfg.repoConfig.defaultRoute);
+    }
+  },
+
+  refreshDepsPrewarmStatus: async () => {
+    const mySwitchSeq = repoSwitchSeq;
+    try {
+      const status = await api.getDepsPrewarmStatus();
+      if (mySwitchSeq !== repoSwitchSeq) return;
+      get().setDepsPrewarmStatus(status);
+    } catch {
+      // 静默兜底，不阻塞主流程
+    }
+  },
+
+  clearDepsCache: async () => {
+    const mySwitchSeq = repoSwitchSeq;
+    set({ clearingDepsCache: true });
+    try {
+      const res = await api.clearDepsCache();
+      if (mySwitchSeq === repoSwitchSeq && res?.status) {
+        get().setDepsPrewarmStatus(res.status);
+      }
+      return res;
+    } finally {
+      if (mySwitchSeq === repoSwitchSeq) {
+        set({ clearingDepsCache: false });
+      }
     }
   },
 
@@ -534,6 +597,9 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     }
     if (payload.agent !== undefined || payload.ai !== undefined) {
       void storeBridge.refreshAgentStatus?.();
+    }
+    if (hasRepo && payload.repoConfig !== undefined) {
+      void get().refreshDepsPrewarmStatus();
     }
     if (hasRepo && baseBranchChanged) {
       await get().loadRepoTree(true);

@@ -1,5 +1,41 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
-import type { AppConfigResponse, RepoAuthConfig, RepoOverrideConfig } from '../../types';
+import { useRepoStore } from '../../stores';
+import type {
+  AppConfigResponse,
+  DepsPrewarmStatus,
+  RepoAuthConfig,
+  RepoOverrideConfig,
+} from '../../types';
+
+export function formatDepsCacheBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1024;
+  let unitIdx = 0;
+  while (value >= 1024 && unitIdx < units.length - 1) {
+    value /= 1024;
+    unitIdx += 1;
+  }
+  const formatted = value >= 100 ? String(Math.round(value)) : Number(value.toFixed(1)).toString();
+  return `${formatted} ${units[unitIdx]}`;
+}
+
+function formatDepsCacheStatusText(status: DepsPrewarmStatus | null): string {
+  if (status?.running) {
+    if (status.currentPhase === 'scanning') {
+      return '正在扫描全仓分支锁文件…';
+    }
+    if (status.currentPhase === 'paused') {
+      return `已为前台对比让路暂停（已就绪 ${status.readyLocks}/${status.totalLocks} 个依赖版本）`;
+    }
+    return `预热中 ${status.readyLocks}/${status.totalLocks} 个依赖版本${status.currentBranch ? ` · 当前：${status.currentBranch}` : ''}…`;
+  }
+  if (status && status.cacheEntries > 0) {
+    return `已就绪 · 已缓存 ${status.cacheEntries} 个依赖快照（约 ${formatDepsCacheBytes(status.cacheBytes)}）`;
+  }
+  return '暂未缓存依赖快照（对比任意分支时会自动沉淀复用）';
+}
 
 export interface RepoSettingsTabHandle {
   getPayload: () => RepoOverrideConfig;
@@ -57,6 +93,15 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
     const [baseBranch, setBaseBranch] = useState('');
     const [copyFilesText, setCopyFilesText] = useState('');
     const [maxConcurrent, setMaxConcurrent] = useState(4);
+    const [prewarmAllBranches, setPrewarmAllBranches] = useState(false);
+    const [prewarmTouched, setPrewarmTouched] = useState(false);
+    const [clearNotice, setClearNotice] = useState<string | null>(null);
+    const [clearError, setClearError] = useState<string | null>(null);
+
+    const depsPrewarmStatus = useRepoStore((s) => s.depsPrewarmStatus);
+    const clearingDepsCache = useRepoStore((s) => s.clearingDepsCache);
+    const refreshDepsPrewarmStatus = useRepoStore((s) => s.refreshDepsPrewarmStatus);
+    const clearDepsCache = useRepoStore((s) => s.clearDepsCache);
 
     // 免登录（双保险）与参数化路由配置
     const [presetLocalStorageText, setPresetLocalStorageText] = useState('');
@@ -78,6 +123,8 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
       setBaseBranch(rc.baseBranch || '');
       setCopyFilesText((rc.copyFiles || []).join(', '));
       setMaxConcurrent(rc.maxConcurrentInstances ?? 4);
+      setPrewarmAllBranches(Boolean(rc.prewarmAllBranches));
+      setPrewarmTouched(false);
 
       setPresetLocalStorageText(formatKeyValueMap(auth?.presetLocalStorage));
       setAutoLoginUrl(auth?.autoLogin?.url || '');
@@ -89,6 +136,13 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
       setMockUserJson(auth?.mockUserJson || '');
       setRouteParamsText(formatKeyValueMap(rc.routeParams));
     }, [config, open]);
+
+    useEffect(() => {
+      if (!open || hidden) return;
+      setClearNotice(null);
+      setClearError(null);
+      void refreshDepsPrewarmStatus();
+    }, [open, hidden, refreshDepsPrewarmStatus]);
 
     useImperativeHandle(
       ref,
@@ -120,6 +174,7 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
           const hadInstallCommand = config?.repoConfig?.installCommand !== undefined;
           const hadBaseBranch = config?.repoConfig?.baseBranch !== undefined;
           const hadCopyFiles = config?.repoConfig?.copyFiles !== undefined;
+          const hadPrewarmAllBranches = config?.repoConfig?.prewarmAllBranches !== undefined;
 
           let auth: RepoAuthConfig | undefined;
           if (
@@ -164,6 +219,9 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
               : {}),
             ...(trimmedBaseBranch || hadBaseBranch ? { baseBranch: trimmedBaseBranch } : {}),
             ...(copyFiles.length > 0 || hadCopyFiles ? { copyFiles } : {}),
+            ...(prewarmTouched || prewarmAllBranches || hadPrewarmAllBranches
+              ? { prewarmAllBranches }
+              : {}),
             maxConcurrentInstances: Math.max(1, Math.min(8, Number(maxConcurrent) || 4)),
             ...(hasRouteParams || hadRouteParams ? { routeParams } : {}),
             ...(auth ? { auth } : {}),
@@ -177,6 +235,8 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
         baseBranch,
         copyFilesText,
         maxConcurrent,
+        prewarmAllBranches,
+        prewarmTouched,
         presetLocalStorageText,
         autoLoginUrl,
         autoLoginBodyJson,
@@ -188,6 +248,27 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
         routeParamsText,
       ],
     );
+
+    const handleClearDepsCache = async () => {
+      if (clearingDepsCache) return;
+      setClearNotice(null);
+      setClearError(null);
+      try {
+        const res = await clearDepsCache();
+        setClearNotice(
+          res.removedEntries > 0
+            ? `已清理 ${res.removedEntries} 个依赖快照，释放约 ${formatDepsCacheBytes(res.freedBytes)}`
+            : '当前依赖快照池已清空',
+        );
+      } catch (err) {
+        setClearError(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    const canClearDepsCache =
+      !clearingDepsCache &&
+      Boolean(depsPrewarmStatus?.running || (depsPrewarmStatus?.cacheEntries ?? 0) > 0);
+    const depsCacheStatusText = formatDepsCacheStatusText(depsPrewarmStatus);
 
     return (
       <div
@@ -250,6 +331,86 @@ export const RepoSettingsTab = forwardRef<RepoSettingsTabHandle, RepoSettingsTab
             placeholder=".env, .env.local"
             className="sheet-input w-full h-8 text-xs mono"
           />
+        </div>
+
+        {/* 依赖加速与缓存（REQ-045） */}
+        <div
+          className="pt-4 space-y-2.5"
+          style={{ borderTop: '1px solid var(--hair)' }}
+        >
+          <div className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
+            依赖加速与缓存
+          </div>
+
+          <div
+            className="bl-deps-cache-card p-3 rounded-lg space-y-3"
+            style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 space-y-0.5 flex-1">
+                <label
+                  htmlFor="bl-repo-prewarm-toggle"
+                  className="block text-xs font-medium cursor-pointer"
+                  style={{ color: 'var(--ink)' }}
+                >
+                  后台预加载所有分支依赖
+                </label>
+                <p className="text-[11px] leading-relaxed m-0" style={{ color: 'var(--muted)' }}>
+                  按锁文件去重后台落盘依赖快照，不常驻额外服务；开启保存立即预热，关闭保存立即中止。
+                </p>
+              </div>
+              <input
+                id="bl-repo-prewarm-toggle"
+                type="checkbox"
+                role="switch"
+                aria-label="后台预加载所有分支依赖"
+                data-testid="repo-prewarm-toggle"
+                checked={prewarmAllBranches}
+                onChange={(e) => {
+                  setPrewarmAllBranches(e.target.checked);
+                  setPrewarmTouched(true);
+                }}
+                className="bl-switch-input shrink-0 mt-0.5"
+              />
+            </div>
+
+            <div
+              className="pt-2.5 flex items-center justify-between gap-3 flex-wrap"
+              style={{ borderTop: '1px solid var(--hair)' }}
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="caps">依赖快照池</div>
+                <div
+                  data-testid="repo-deps-cache-status"
+                  className="text-[11.5px] leading-relaxed break-words"
+                  style={{ color: depsPrewarmStatus?.running ? 'var(--accent)' : 'var(--muted)' }}
+                >
+                  {depsCacheStatusText}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="repo-clear-deps-cache-btn"
+                disabled={!canClearDepsCache}
+                onClick={() => void handleClearDepsCache()}
+                className="sheet-btn shrink-0"
+                style={{ height: 30, padding: '0 12px', fontSize: 12 }}
+              >
+                {clearingDepsCache ? '清理中…' : '清理依赖缓存'}
+              </button>
+            </div>
+
+            {(clearNotice || clearError) && (
+              <div
+                role={clearError ? 'alert' : 'status'}
+                data-testid="repo-clear-deps-cache-notice"
+                className="text-[11.5px] leading-relaxed"
+                style={{ color: clearError ? 'var(--redline, #dc2626)' : 'var(--accent)' }}
+              >
+                {clearError ? `清理失败：${clearError}` : clearNotice}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 免登录与路由参数（双保险） */}

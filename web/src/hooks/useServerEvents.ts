@@ -16,6 +16,7 @@ import type {
   AgentTask,
   BranchAnalysis,
   ChronicleGranularity,
+  DepsPrewarmStatus,
   PreviewInstance,
   RepoTreeResponse,
   SseEventPayload,
@@ -111,6 +112,11 @@ export function dispatchServerEvent(ev: SseEventPayload): void {
       useCompareStore.getState().setHasSavedSession(hasSession);
     }
     useCompareStore.getState().bumpSessionSyncVersion();
+  } else if (ev.type === 'deps-prewarm:update' && ev.data && typeof ev.data === 'object') {
+    const payload = ev.data as DepsPrewarmStatus;
+    const activeHash = useRepoStore.getState().repo?.repoHash;
+    if (payload.repoHash && activeHash && payload.repoHash !== activeHash) return;
+    useRepoStore.getState().setDepsPrewarmStatus(payload);
   } else if (ev.type === 'task:update' && ev.data && typeof ev.data === 'object') {
     useTaskStore.getState().upsertTask(ev.data as AgentTask);
   } else if (ev.type === 'task:log' && ev.data && typeof ev.data === 'object') {

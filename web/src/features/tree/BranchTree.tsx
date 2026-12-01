@@ -88,6 +88,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
   const [keyword, setKeyword] = useState('');
   const [expandedAnalysis, setExpandedAnalysis] = useState<Record<string, boolean>>({});
   const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
+  const depsPrewarmStatus = useRepoStore((s) => s.depsPrewarmStatus);
   const showThumbs = useSnapshotStore((s) => s.showThumbs);
   const setShowThumbs = useSnapshotStore((s) => s.setShowThumbs);
   const thumbnailVersions = useSnapshotStore((s) => s.thumbnailVersions);
@@ -153,6 +154,10 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
     setStaleBranchesOpen(true);
   }, [setStaleBranchesOpen]);
 
+  const handleOpenPrewarmSettings = useCallback(() => {
+    useUiStore.getState().setSettingsOpen(true, 'repo');
+  }, []);
+
   const isGlass = visualStyle === 'glass';
   const kw = keyword.trim().toLowerCase();
   const treeIndex = useMemo(() => buildTreeIndex(branches, baseBranch), [branches, baseBranch]);
@@ -195,6 +200,8 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
             onCleanWorktrees={onCleanWorktrees}
             cleaning={cleaning}
             onOpenStaleBranches={handleOpenStaleBranches}
+            depsPrewarmStatus={depsPrewarmStatus}
+            onOpenPrewarmSettings={handleOpenPrewarmSettings}
           />
 
           {chromeMissing && <ChromeMissingBanner context="tree" className="mb-6" />}

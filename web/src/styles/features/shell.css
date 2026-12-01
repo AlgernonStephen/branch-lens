@@ -1734,3 +1734,88 @@
 [data-style="glass"] .bl-export-item-badge {
   border-radius: 999px;
 }
+
+/* ==========================================================================
+   REQ-045：导入/切仓可选依赖预加载勾选条（glass / sheet × light / dark）
+   ========================================================================== */
+.bl-prewarm-optin {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.bl-prewarm-optin[data-compact="true"] {
+  padding: 8.5px 10.5px;
+  gap: 8.5px;
+}
+
+.bl-prewarm-optin:hover {
+  border-color: var(--rule);
+}
+
+.bl-prewarm-optin[data-checked="true"] {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--hair-strong));
+  background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-prewarm-optin {
+  border-radius: 13px;
+  border-color: var(--hair);
+  background: rgba(255, 255, 255, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-prewarm-optin {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-style="glass"] .bl-prewarm-optin:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--hair-strong));
+}
+
+[data-style="glass"] .bl-prewarm-optin[data-checked="true"] {
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, rgba(255, 255, 255, 0.56));
+}
+
+[data-style="glass"][data-theme="dark"] .bl-prewarm-optin[data-checked="true"] {
+  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, rgba(28, 34, 48, 0.56));
+}
+
+.bl-prewarm-optin-check {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.bl-prewarm-optin-title {
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.4;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.bl-prewarm-optin[data-compact="true"] .bl-prewarm-optin-title {
+  font-size: 12px;
+}
+
+.bl-prewarm-optin-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  word-break: break-word;
+}

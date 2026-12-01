@@ -18,6 +18,7 @@ export function subscribeEvents(onEvent: (event: SseEventPayload) => void): () =
       'repo:update',
       'chronicle:update',
       'session:update',
+      'deps-prewarm:update',
       'task:update',
       'task:log',
     ];

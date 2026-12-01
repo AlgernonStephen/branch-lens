@@ -1209,4 +1209,136 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       }),
     );
   });
+
+  it('REQ-045 项目启动参数页: 支持后台预加载开关保存透传、快照池实时状态展示与清理缓存按钮不触发表单提交', async () => {
+    const prewarmingStatus = {
+      repoHash: 'hash-demo',
+      enabled: true,
+      running: true,
+      totalLocks: 3,
+      readyLocks: 1,
+      currentBranch: 'feat/checkout',
+      currentPhase: 'installing' as const,
+      cacheEntries: 1,
+      cacheBytes: 120 * 1024 * 1024,
+    };
+    const cachedReadyStatus = {
+      repoHash: 'hash-demo',
+      enabled: false,
+      running: false,
+      totalLocks: 2,
+      readyLocks: 2,
+      currentBranch: null,
+      currentPhase: 'done' as const,
+      cacheEntries: 2,
+      cacheBytes: 480 * 1024 * 1024,
+    };
+    const emptyStatus = {
+      repoHash: 'hash-demo',
+      enabled: false,
+      running: false,
+      totalLocks: 0,
+      readyLocks: 0,
+      currentBranch: null,
+      currentPhase: 'idle' as const,
+      cacheEntries: 0,
+      cacheBytes: 0,
+    };
+
+    const getStatusSpy = vi
+      .spyOn(api, 'getDepsPrewarmStatus')
+      .mockResolvedValue(prewarmingStatus);
+    const clearCacheSpy = vi.spyOn(api, 'clearDepsCache').mockResolvedValue({
+      ok: true,
+      removedEntries: 2,
+      freedBytes: 480 * 1024 * 1024,
+      status: emptyStatus,
+    });
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockImplementation(async (body) => ({
+      ...makeConfig(),
+      repoConfig: {
+        ...makeConfig().repoConfig,
+        prewarmAllBranches: body.repoConfig?.prewarmAllBranches,
+      },
+    }));
+
+    useRepoStore.setState({
+      config: makeConfig(),
+      depsPrewarmStatus: null,
+      clearingDepsCache: false,
+    });
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'repo' });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+      await Promise.resolve();
+    });
+
+    // 1. 进入项目启动参数 Tab 时自动拉取依赖预热状态并展示运行中进度
+    expect(getStatusSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelectorAll('select')).toHaveLength(0);
+    const statusEl = container.querySelector('[data-testid="repo-deps-cache-status"]')!;
+    expect(statusEl.textContent).toContain('预热中 1/3 个依赖版本 · 当前：feat/checkout…');
+
+    // 2. 切换至已缓存非运行态，核验体积格式化展示
+    await act(async () => {
+      useRepoStore.getState().setDepsPrewarmStatus(cachedReadyStatus);
+    });
+    expect(statusEl.textContent).toContain('已就绪 · 已缓存 2 个依赖快照（约 480 MB）');
+
+    // 3. 点击「清理依赖缓存」按钮：调用 clearDepsCache、更新状态与轻反馈，且绝不触发表单提交
+    const clearBtn = container.querySelector(
+      '[data-testid="repo-clear-deps-cache-btn"]',
+    ) as HTMLButtonElement;
+    expect(clearBtn.type).toBe('button');
+    expect(clearBtn.disabled).toBe(false);
+    await act(async () => {
+      clearBtn.click();
+      await Promise.resolve();
+    });
+    expect(clearCacheSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(statusEl.textContent).toContain('暂未缓存依赖快照');
+    expect(
+      container.querySelector('[data-testid="repo-clear-deps-cache-notice"]')?.textContent,
+    ).toContain('已清理 2 个依赖快照，释放约 480 MB');
+    expect(clearBtn.disabled).toBe(true);
+
+    // 4. 开启开关保存 → repoConfig.prewarmAllBranches: true；关闭保存 → false
+    const prewarmToggle = container.querySelector(
+      '[data-testid="repo-prewarm-toggle"]',
+    ) as HTMLInputElement;
+    expect(prewarmToggle.checked).toBe(false);
+    await act(async () => {
+      prewarmToggle.click();
+    });
+    expect(prewarmToggle.checked).toBe(true);
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        repoConfig: expect.objectContaining({ prewarmAllBranches: true }),
+      }),
+    );
+
+    await act(async () => {
+      prewarmToggle.click();
+    });
+    expect(prewarmToggle.checked).toBe(false);
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        repoConfig: expect.objectContaining({ prewarmAllBranches: false }),
+      }),
+    );
+  });
 });

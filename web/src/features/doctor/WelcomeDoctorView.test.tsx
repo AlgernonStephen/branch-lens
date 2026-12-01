@@ -999,4 +999,95 @@ describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引�
     });
     expect(container.querySelector('[data-testid="chrome-missing-hint"]')).toBeNull();
   });
+
+  it('REQ-045: 开箱引导与快速打开默认不勾选预加载（保持单参 selectRepo），勾选后透传 { prewarmAllBranches: true }', async () => {
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(
+      makeDoctorReport({
+        cwdIsGitRepo: true,
+        cwdRepoPath: '/tmp/sample-app',
+        cwdHasGitCommits: true,
+      }),
+    );
+    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
+
+    // 1. 向导 Step 2：默认未勾选，打开仓库严格只传 1 个参数
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+    });
+
+    const wizardCheckbox = container.querySelector(
+      '[data-testid="onboarding-prewarm-checkbox"]',
+    ) as HTMLInputElement;
+    expect(wizardCheckbox).not.toBeNull();
+    expect(wizardCheckbox.checked).toBe(false);
+    expect(container.textContent).toContain('后台预加载该项目所有分支依赖（对比任意分支基本秒开）');
+
+    const cwdBtn = container.querySelector('[data-testid="open-cwd-repo-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      cwdBtn.click();
+      await Promise.resolve();
+    });
+    expect(selectRepoSpy).toHaveBeenCalledTimes(1);
+    expect(selectRepoSpy.mock.calls[0]).toEqual(['/tmp/sample-app']);
+
+    // 2. 回到 Step 2 并勾选复选框，再打开手动输入路径 → 透传 { prewarmAllBranches: true }
+    const step2Nav = container.querySelector('[data-wizard-step="2"]') as HTMLButtonElement;
+    await act(async () => {
+      step2Nav.click();
+    });
+    const checkbox2 = container.querySelector(
+      '[data-testid="onboarding-prewarm-checkbox"]',
+    ) as HTMLInputElement;
+    await act(async () => {
+      checkbox2.click();
+    });
+    expect(checkbox2.checked).toBe(true);
+
+    const pathInput = container.querySelector('#bl-welcome-repo-input') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(pathInput, '/tmp/prewarm-target');
+    });
+    const form = pathInput.closest('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(selectRepoSpy).toHaveBeenCalledTimes(2);
+    expect(selectRepoSpy.mock.calls[1]).toEqual(['/tmp/prewarm-target', { prewarmAllBranches: true }]);
+
+    // 3. 回访快速打开视图：默认不勾选传单参，勾选后点击最近打开传 { prewarmAllBranches: true }
+    window.localStorage.setItem(ONBOARDING_COMPLETED_STORAGE_KEY, '1');
+    useUiStore.setState({ onboardingOpen: false });
+    await act(async () => {
+      root.unmount();
+    });
+    root = createRoot(container);
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+    const quickCheckbox = container.querySelector(
+      '[data-testid="onboarding-prewarm-checkbox"]',
+    ) as HTMLInputElement;
+    expect(quickCheckbox).not.toBeNull();
+    expect(quickCheckbox.checked).toBe(false);
+
+    await act(async () => {
+      quickCheckbox.click();
+    });
+    expect(quickCheckbox.checked).toBe(true);
+    const recentBtn = Array.from(container.querySelectorAll('.bl-onboard-recent-row')).find((b) =>
+      b.textContent?.includes('repo-one'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      recentBtn.click();
+      await Promise.resolve();
+    });
+    expect(selectRepoSpy).toHaveBeenCalledTimes(3);
+    expect(selectRepoSpy.mock.calls[2]).toEqual(['/repo/1', { prewarmAllBranches: true }]);
+  });
 });

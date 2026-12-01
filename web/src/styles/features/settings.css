@@ -481,3 +481,71 @@
   line-height: 1.45;
   color: var(--muted);
 }
+
+/* ==========================================================================
+   REQ-045：设置页依赖预热开关与依赖快照池卡片（glass / sheet × light / dark）
+   ========================================================================== */
+[data-style="glass"] .bl-deps-cache-card {
+  border-radius: 14px;
+}
+
+.bl-switch-input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.2s var(--spring), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.bl-switch-input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: var(--muted);
+  transition: transform 0.22s var(--spring), background-color 0.2s ease;
+}
+
+.bl-switch-input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.bl-switch-input:checked::before {
+  transform: translateX(14px);
+  background: #ffffff;
+}
+
+.bl-switch-input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+[data-style="glass"] .bl-switch-input {
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.12);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-switch-input {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+[data-style="glass"] .bl-switch-input::before {
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.22);
+}
+
+[data-style="glass"] .bl-switch-input:checked {
+  background: var(--accent);
+  border-color: transparent;
+}

@@ -5,12 +5,13 @@ import type { AppConfigResponse, RepoTreeResponse } from '../../types';
 interface RepoSwitcherProps {
   repo: RepoTreeResponse | null;
   config: AppConfigResponse | null;
-  onSelectRepo: (repoPath: string) => Promise<void>;
+  onSelectRepo: (repoPath: string, options?: { prewarmAllBranches?: boolean }) => Promise<void>;
 }
 
 export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSelectRepo }) => {
   const [repoMenuOpen, setRepoMenuOpen] = useState(false);
   const [customRepoPath, setCustomRepoPath] = useState('');
+  const [prewarmAllBranches, setPrewarmAllBranches] = useState(false);
   const [switchingRepo, setSwitchingRepo] = useState(false);
   const [switchingPath, setSwitchingPath] = useState<string | null>(null);
   const [repoSwitchError, setRepoSwitchError] = useState<string | null>(null);
@@ -42,8 +43,13 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
     setSwitchingPath(trimmed);
     setRepoSwitchError(null);
     try {
-      await onSelectRepo(trimmed);
+      if (prewarmAllBranches) {
+        await onSelectRepo(trimmed, { prewarmAllBranches: true });
+      } else {
+        await onSelectRepo(trimmed);
+      }
       setCustomRepoPath('');
+      setPrewarmAllBranches(false);
       setRepoMenuOpen(false);
     } catch (err) {
       setRepoSwitchError(err instanceof Error ? err.message : String(err));
@@ -109,14 +115,14 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
               e.preventDefault();
               void handleSwitchRepo(customRepoPath);
             }}
-            className="flex items-center gap-2 mb-4"
+            className="flex items-center gap-2 mb-3"
           >
             <input
               type="text"
               value={customRepoPath}
               onChange={(e) => setCustomRepoPath(e.target.value)}
               placeholder="/Users/.../my-vite-app"
-              className="sheet-input flex-1 h-9 text-xs mono"
+              className="sheet-input flex-1 h-9 text-xs mono min-w-0"
             />
             <button
               type="submit"
@@ -126,6 +132,29 @@ export const RepoSwitcher: React.FC<RepoSwitcherProps> = ({ repo, config, onSele
               打开 →
             </button>
           </form>
+
+          <label
+            className="bl-prewarm-optin mb-3.5"
+            data-compact="true"
+            data-checked={prewarmAllBranches ? 'true' : undefined}
+          >
+            <input
+              type="checkbox"
+              checked={prewarmAllBranches}
+              disabled={switchingRepo}
+              onChange={(e) => setPrewarmAllBranches(e.target.checked)}
+              data-testid="repo-switcher-prewarm-checkbox"
+              className="bl-prewarm-optin-check"
+            />
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="bl-prewarm-optin-title block">
+                后台预加载该项目所有分支依赖（对比任意分支基本秒开）
+              </span>
+              <span className="bl-prewarm-optin-desc block">
+                按锁文件自动去重缓存，不常驻后台服务，可在设置随时开关
+              </span>
+            </span>
+          </label>
 
           {repoSwitchError && (
             <div

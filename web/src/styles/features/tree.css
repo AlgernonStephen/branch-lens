@@ -646,3 +646,83 @@
     font-size: 12px;
   }
 }
+
+/* ==========================================================================
+   REQ-045：分支树后台依赖预热轻感知胶囊（glass / sheet × light / dark）
+   ========================================================================== */
+@keyframes bl-prewarm-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.8);
+  }
+}
+
+.bl-prewarm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.bl-prewarm-pill:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+[data-style="glass"] .bl-prewarm-pill {
+  border-radius: 999px;
+  padding: 3.5px 10.5px;
+  border-color: var(--glass-border);
+  background: rgba(255, 255, 255, 0.56);
+  box-shadow:
+    0 1px 4px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-prewarm-pill {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+[data-style="glass"] .bl-prewarm-pill:hover {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+  background: var(--accent-soft);
+}
+
+.bl-prewarm-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: bl-prewarm-pulse 1.5s ease-in-out infinite;
+}
+
+.bl-prewarm-dot[data-paused="true"] {
+  background: var(--muted);
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bl-prewarm-dot {
+    animation: none;
+  }
+}

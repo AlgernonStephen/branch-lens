@@ -591,4 +591,82 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     expect(container.textContent).toContain('live-stream-line-1');
     expect(container.textContent).toContain('live-stream-line-2');
   });
+
+  it('REQ-045 RepoSwitcher: 默认不勾选保持单参 selectRepo，勾选后透传 { prewarmAllBranches: true } 并在切仓成功后复位未勾选', async () => {
+    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
+    useRepoStore.setState({
+      config: {
+        ...useRepoStore.getState().config!,
+        recentRepos: [
+          { path: '/tmp/repo-alpha', name: 'repo-alpha', lastOpenedAt: '2026-12-01T00:00:00Z' },
+          { path: '/tmp/repo-beta', name: 'repo-beta', lastOpenedAt: '2026-12-01T00:00:00Z' },
+        ],
+      },
+    });
+
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const openSwitcher = async () => {
+      const switcherBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('demo'),
+      ) as HTMLButtonElement;
+      await act(async () => {
+        switcherBtn.click();
+      });
+    };
+
+    // 1. 默认未勾选：点击最近仓库严格只传 1 个参数
+    await openSwitcher();
+    const checkbox1 = container.querySelector(
+      '[data-testid="repo-switcher-prewarm-checkbox"]',
+    ) as HTMLInputElement;
+    expect(checkbox1).not.toBeNull();
+    expect(checkbox1.checked).toBe(false);
+    expect(container.textContent).toContain('后台预加载该项目所有分支依赖（对比任意分支基本秒开）');
+
+    const alphaBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('repo-alpha'),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      alphaBtn.click();
+      await Promise.resolve();
+    });
+    expect(selectRepoSpy).toHaveBeenCalledTimes(1);
+    expect(selectRepoSpy.mock.calls[0]).toEqual(['/tmp/repo-alpha']);
+
+    // 2. 重新打开弹窗并勾选复选框，提交手动路径 → 传 { prewarmAllBranches: true }
+    await openSwitcher();
+    const checkbox2 = container.querySelector(
+      '[data-testid="repo-switcher-prewarm-checkbox"]',
+    ) as HTMLInputElement;
+    await act(async () => {
+      checkbox2.click();
+    });
+    expect(checkbox2.checked).toBe(true);
+
+    const pathInput = container.querySelector(
+      'input[placeholder="/Users/.../my-vite-app"]',
+    ) as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(pathInput, '/tmp/repo-gamma');
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const form = pathInput.closest('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(selectRepoSpy).toHaveBeenCalledTimes(2);
+    expect(selectRepoSpy.mock.calls[1]).toEqual(['/tmp/repo-gamma', { prewarmAllBranches: true }]);
+
+    // 3. 再次打开弹窗，复选框已复位为未勾选（避免误勾下一个大仓）
+    await openSwitcher();
+    const checkbox3 = container.querySelector(
+      '[data-testid="repo-switcher-prewarm-checkbox"]',
+    ) as HTMLInputElement;
+    expect(checkbox3.checked).toBe(false);
+  });
 });

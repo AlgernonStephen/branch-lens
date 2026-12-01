@@ -1,5 +1,5 @@
 import React, { type RefObject } from 'react';
-import type { ViewportPreset } from '../../../stores';
+import { useRepoStore, type ViewportPreset } from '../../../stores';
 import type { BranchNode, PreviewInstance } from '../../../types';
 import type { CompareViewMode } from '../CompareToolbar';
 import { BlendView } from './BlendView';
@@ -83,6 +83,13 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 }) => {
   const resolvedBaseFrameSrc = baseFrameSrc !== undefined ? baseFrameSrc : baseUrl;
   const resolvedTargetFrameSrc = targetFrameSrc !== undefined ? targetFrameSrc : targetUrl;
+  // 仅在对应槽位未就绪（渲染 FramePlaceholder）时订阅实时日志，双侧 iframe 就绪后零重渲染开销
+  const baseLiveLogs = useRepoStore((s) =>
+    !resolvedBaseFrameSrc && baseRef ? s.instanceLogsByRef[baseRef] : undefined,
+  );
+  const targetLiveLogs = useRepoStore((s) =>
+    !resolvedTargetFrameSrc && targetRef ? s.instanceLogsByRef[targetRef] : undefined,
+  );
   const layout = computeStageLayout({
     viewMode,
     holdingOriginal,
@@ -156,6 +163,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                     role="原版分支 A"
                     branchRef={baseRef}
                     inst={baseInst}
+                    liveLogs={baseLiveLogs}
                     branches={branches}
                     baseRef={baseRef}
                     targetRef={targetRef}
@@ -216,6 +224,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                     role="对比分支 B"
                     branchRef={targetRef}
                     inst={targetInst}
+                    liveLogs={targetLiveLogs}
                     isTargetSlot
                     branches={branches}
                     baseRef={baseRef}

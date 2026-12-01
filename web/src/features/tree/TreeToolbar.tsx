@@ -1,4 +1,26 @@
 import React from 'react';
+import type { DepsPrewarmStatus } from '../../types';
+
+function formatPrewarmPillText(status: DepsPrewarmStatus): string {
+  if (status.currentPhase === 'scanning') {
+    return '扫描分支依赖…';
+  }
+  if (status.currentPhase === 'paused') {
+    return `预热已暂停 ${status.readyLocks}/${status.totalLocks}`;
+  }
+  return `预热分支依赖 ${status.readyLocks}/${status.totalLocks}…`;
+}
+
+function formatPrewarmPillTitle(status: DepsPrewarmStatus): string {
+  if (status.currentPhase === 'scanning') {
+    return '正在扫描全仓分支锁文件 · 点击前往设置查看或关闭';
+  }
+  if (status.currentPhase === 'paused') {
+    return `已为前台对比让路暂停（已就绪 ${status.readyLocks}/${status.totalLocks} 个依赖版本）· 点击前往设置查看或关闭`;
+  }
+  const branchHint = status.currentBranch ? `（当前分支：${status.currentBranch}）` : '';
+  return `后台正在按锁文件去重预热分支依赖 ${status.readyLocks}/${status.totalLocks}${branchHint} · 点击前往设置查看或关闭`;
+}
 
 interface TreeToolbarProps {
   repoName: string;
@@ -20,6 +42,8 @@ interface TreeToolbarProps {
   onCleanWorktrees: () => void;
   cleaning: boolean;
   onOpenStaleBranches?: () => void;
+  depsPrewarmStatus?: DepsPrewarmStatus | null;
+  onOpenPrewarmSettings?: () => void;
 }
 
 export const TreeToolbar: React.FC<TreeToolbarProps> = ({
@@ -42,16 +66,40 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
   onCleanWorktrees,
   cleaning,
   onOpenStaleBranches,
-}) => (
+  depsPrewarmStatus,
+  onOpenPrewarmSettings,
+}) => {
+  const showPrewarmPill = Boolean(depsPrewarmStatus?.enabled && depsPrewarmStatus.running);
+
+  return (
   <div className="bl-tree-header pb-5 mb-10 flex items-end justify-between gap-6 flex-wrap">
-    <div>
+    <div className="min-w-0">
       <div className="caps mb-1.5">
         {repoName} ·{' '}
         {isGlass
           ? `共 ${branchCount} 个版本`
           : `SPATIAL BRANCH GRAPH · ${String(branchCount).padStart(2, '0')}`}
       </div>
-      <h1 className="bl-tree-title leading-tight">分支拓扑视图</h1>
+      <div className="flex items-center gap-3 flex-wrap">
+        <h1 className="bl-tree-title leading-tight">分支拓扑视图</h1>
+        {showPrewarmPill && depsPrewarmStatus && (
+          <button
+            type="button"
+            data-testid="deps-prewarm-pill"
+            data-phase={depsPrewarmStatus.currentPhase}
+            onClick={onOpenPrewarmSettings}
+            title={formatPrewarmPillTitle(depsPrewarmStatus)}
+            className="bl-prewarm-pill"
+          >
+            <span
+              className="bl-prewarm-dot"
+              data-paused={depsPrewarmStatus.currentPhase === 'paused' ? 'true' : undefined}
+              aria-hidden="true"
+            />
+            <span className="truncate">{formatPrewarmPillText(depsPrewarmStatus)}</span>
+          </button>
+        )}
+      </div>
       <p className="bl-tree-subtitle mt-1.5">
         点选任意两个分支开启全屏对比，或直接点击节点右下角快速对比原版。
       </p>
@@ -127,4 +175,5 @@ export const TreeToolbar: React.FC<TreeToolbarProps> = ({
       </button>
     </div>
   </div>
-);
+  );
+};

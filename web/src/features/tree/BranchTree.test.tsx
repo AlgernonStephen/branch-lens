@@ -888,4 +888,136 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
     expect(onAnalyzeAll).toHaveBeenCalledTimes(1);
     expect(useUiStore.getState().toasts.some((t) => t.actionLabel === '去配置 AI →')).toBe(true);
   });
+
+  it('REQ-045: TreeToolbar 在后台预热运行中展示轻感知胶囊（支持 scanning/installing/paused 及跳转设置），running 结束后自动隐藏', async () => {
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    useUiStore.setState({ settingsOpen: false, settingsTab: 'ai' });
+    useRepoStore.setState({ depsPrewarmStatus: null });
+
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={vi.fn()}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={vi.fn()}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef={null}
+          batchSnapshotting={false}
+          snapshotProgress=""
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+        />,
+      );
+    });
+
+    // 初始无状态不渲染胶囊
+    expect(container.querySelector('[data-testid="deps-prewarm-pill"]')).toBeNull();
+
+    // 1. scanning 阶段
+    await act(async () => {
+      useRepoStore.setState({
+        depsPrewarmStatus: {
+          repoHash: 'hash-1',
+          enabled: true,
+          running: true,
+          totalLocks: 0,
+          readyLocks: 0,
+          currentBranch: null,
+          currentPhase: 'scanning',
+          cacheEntries: 0,
+          cacheBytes: 0,
+        },
+      });
+    });
+    expect(container.querySelector('[data-testid="deps-prewarm-pill"]')?.textContent).toContain(
+      '扫描分支依赖…',
+    );
+
+    // 2. installing 阶段：显示进度 1/2 且点击直达设置页项目启动参数 Tab
+    await act(async () => {
+      useRepoStore.setState({
+        depsPrewarmStatus: {
+          repoHash: 'hash-1',
+          enabled: true,
+          running: true,
+          totalLocks: 2,
+          readyLocks: 1,
+          currentBranch: 'feat/checkout',
+          currentPhase: 'installing',
+          cacheEntries: 1,
+          cacheBytes: 2048,
+        },
+      });
+    });
+    const pill = container.querySelector('[data-testid="deps-prewarm-pill"]') as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+    expect(pill.textContent).toContain('预热分支依赖 1/2…');
+    expect(pill.title).toContain('feat/checkout');
+
+    await act(async () => {
+      pill.click();
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('repo');
+
+    // 3. paused 阶段
+    await act(async () => {
+      useRepoStore.setState({
+        depsPrewarmStatus: {
+          repoHash: 'hash-1',
+          enabled: true,
+          running: true,
+          totalLocks: 2,
+          readyLocks: 1,
+          currentBranch: 'feat/checkout',
+          currentPhase: 'paused',
+          cacheEntries: 1,
+          cacheBytes: 2048,
+        },
+      });
+    });
+    expect(container.querySelector('[data-testid="deps-prewarm-pill"]')?.textContent).toContain(
+      '预热已暂停 1/2',
+    );
+
+    // 4. running 变为 false 后自动隐藏
+    await act(async () => {
+      useRepoStore.setState({
+        depsPrewarmStatus: {
+          repoHash: 'hash-1',
+          enabled: true,
+          running: false,
+          totalLocks: 2,
+          readyLocks: 2,
+          currentBranch: null,
+          currentPhase: 'done',
+          cacheEntries: 2,
+          cacheBytes: 4096,
+        },
+      });
+    });
+    expect(container.querySelector('[data-testid="deps-prewarm-pill"]')).toBeNull();
+  });
 });

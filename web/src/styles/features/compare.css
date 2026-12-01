@@ -1748,3 +1748,37 @@
     transition: none;
   }
 }
+
+/* ==========================================================================
+   REQ-045：对比等待态细粒度进度标签与清洗日志卡片（glass / sheet × light / dark）
+   ========================================================================== */
+.bl-frame-stage-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  font-weight: 550;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--hair));
+}
+
+[data-style="glass"] .bl-frame-stage-tag {
+  border-radius: 999px;
+}
+
+.bl-frame-progress-logs {
+  background: var(--surface);
+  border: 1px solid var(--hair);
+}
+
+[data-style="glass"] .bl-frame-progress-logs {
+  border-radius: 12px;
+  border-color: var(--glass-border);
+  background: var(--glass-bg);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-frame-progress-logs {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.10);
+}

@@ -509,4 +509,49 @@ describe('subscribeEvents & useServerEvents SSE 链路', () => {
       unsubTask();
     }
   });
+
+  it('REQ-045: SSE deps-prewarm:update 实时更新当前仓库 depsPrewarmStatus，并严格丢弃不匹配 repoHash 的旧仓事件', () => {
+    useRepoStore.setState({ depsPrewarmStatus: null });
+    useServerEvents();
+    const es = MockEventSource.instances[0];
+
+    // 1. 当前仓库 repoHash 匹配（abc123）→ 实时写入 store
+    es.emitNamed('deps-prewarm:update', {
+      repoHash: 'abc123',
+      enabled: true,
+      running: true,
+      totalLocks: 2,
+      readyLocks: 1,
+      currentBranch: 'feat-1',
+      currentPhase: 'installing',
+      cacheEntries: 1,
+      cacheBytes: 1024 * 1024,
+    });
+    expect(useRepoStore.getState().depsPrewarmStatus).toEqual({
+      repoHash: 'abc123',
+      enabled: true,
+      running: true,
+      totalLocks: 2,
+      readyLocks: 1,
+      currentBranch: 'feat-1',
+      currentPhase: 'installing',
+      cacheEntries: 1,
+      cacheBytes: 1024 * 1024,
+    });
+
+    // 2. 不匹配当前仓库 repoHash 的旧仓事件 → 静默忽略防串台
+    es.emitNamed('deps-prewarm:update', {
+      repoHash: 'stale-other-repo',
+      enabled: true,
+      running: true,
+      totalLocks: 9,
+      readyLocks: 0,
+      currentBranch: 'other-branch',
+      currentPhase: 'scanning',
+      cacheEntries: 0,
+      cacheBytes: 0,
+    });
+    expect(useRepoStore.getState().depsPrewarmStatus?.repoHash).toBe('abc123');
+    expect(useRepoStore.getState().depsPrewarmStatus?.readyLocks).toBe(1);
+  });
 });

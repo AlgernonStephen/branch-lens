@@ -57,6 +57,7 @@ export const WelcomeDoctorView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [openingPath, setOpeningPath] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
+  const [prewarmAllBranches, setPrewarmAllBranches] = useState(false);
 
   const mountedRef = useRef(true);
   const lastRunSeqRef = useRef(onboardingRunSeq);
@@ -108,6 +109,7 @@ export const WelcomeDoctorView: React.FC = () => {
     setStep(1);
     setMaxVisitedStep(1);
     setOpenError(null);
+    setPrewarmAllBranches(false);
     void loadDoctor();
   }, [onboardingRunSeq, loadDoctor]);
 
@@ -135,7 +137,11 @@ export const WelcomeDoctorView: React.FC = () => {
       const prevOnboardingOpen = useUiStore.getState().onboardingOpen;
       useUiStore.getState().setOnboardingOpen(true);
       try {
-        await selectRepo(trimmed);
+        if (prewarmAllBranches) {
+          await selectRepo(trimmed, { prewarmAllBranches: true });
+        } else {
+          await selectRepo(trimmed);
+        }
         if (!mountedRef.current) return;
         setWizardSelectedRepoPath(trimmed);
         goToStep(3);
@@ -152,7 +158,7 @@ export const WelcomeDoctorView: React.FC = () => {
         }
       }
     },
-    [goToStep, openingPath, selectRepo],
+    [goToStep, openingPath, prewarmAllBranches, selectRepo],
   );
 
   // 回访快速选仓视图：选完直接进入工作台
@@ -163,7 +169,11 @@ export const WelcomeDoctorView: React.FC = () => {
       setOpeningPath(trimmed);
       setOpenError(null);
       try {
-        await selectRepo(trimmed);
+        if (prewarmAllBranches) {
+          await selectRepo(trimmed, { prewarmAllBranches: true });
+        } else {
+          await selectRepo(trimmed);
+        }
       } catch (err) {
         if (mountedRef.current) {
           setOpenError(err instanceof Error ? err.message : String(err));
@@ -174,7 +184,7 @@ export const WelcomeDoctorView: React.FC = () => {
         }
       }
     },
-    [openingPath, selectRepo],
+    [openingPath, prewarmAllBranches, selectRepo],
   );
 
   const handlePickFolder = useCallback(
@@ -273,6 +283,8 @@ export const WelcomeDoctorView: React.FC = () => {
               recentRepos={recentRepos}
               cwdPrimaryLabel="打开当前目录仓库"
               cwdOpeningLabel="正在打开仓库…"
+              prewarmAllBranches={prewarmAllBranches}
+              onPrewarmAllBranchesChange={setPrewarmAllBranches}
             />
 
             <footer
@@ -453,6 +465,8 @@ export const WelcomeDoctorView: React.FC = () => {
                   recentRepos={recentRepos}
                   cwdPrimaryLabel="选用当前目录并继续"
                   cwdOpeningLabel="正在加载项目…"
+                  prewarmAllBranches={prewarmAllBranches}
+                  onPrewarmAllBranchesChange={setPrewarmAllBranches}
                 />
 
                 <footer className="bl-onboard-footer">

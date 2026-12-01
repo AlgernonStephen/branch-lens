@@ -30,6 +30,8 @@ export interface RepoSelectorSectionProps {
   recentRepos: RecentRepoItem[];
   cwdPrimaryLabel: string;
   cwdOpeningLabel?: string;
+  prewarmAllBranches?: boolean;
+  onPrewarmAllBranchesChange?: (checked: boolean) => void;
 }
 
 export const RepoSelectorSection: React.FC<RepoSelectorSectionProps> = ({
@@ -46,6 +48,8 @@ export const RepoSelectorSection: React.FC<RepoSelectorSectionProps> = ({
   recentRepos,
   cwdPrimaryLabel,
   cwdOpeningLabel = '正在加载项目…',
+  prewarmAllBranches = false,
+  onPrewarmAllBranchesChange,
 }) => {
   const [copiedTarget, setCopiedTarget] = useState<'empty-cwd' | 'error-hint' | null>(null);
   const [recheckingEmpty, setRecheckingEmpty] = useState(false);
@@ -317,6 +321,31 @@ export const RepoSelectorSection: React.FC<RepoSelectorSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* 可选：后台预加载所有分支依赖（默认不勾选，充分尊重用户选择权） */}
+      {onPrewarmAllBranchesChange && (
+        <label
+          className="bl-prewarm-optin"
+          data-checked={prewarmAllBranches ? 'true' : undefined}
+        >
+          <input
+            type="checkbox"
+            checked={prewarmAllBranches}
+            disabled={Boolean(openingPath)}
+            onChange={(e) => onPrewarmAllBranchesChange(e.target.checked)}
+            data-testid="onboarding-prewarm-checkbox"
+            className="bl-prewarm-optin-check"
+          />
+          <span className="min-w-0 flex-1 space-y-0.5">
+            <span className="bl-prewarm-optin-title block">
+              后台预加载该项目所有分支依赖（对比任意分支基本秒开）
+            </span>
+            <span className="bl-prewarm-optin-desc block">
+              按锁文件自动去重缓存，不常驻后台服务，可在设置随时开关
+            </span>
+          </span>
+        </label>
+      )}
 
       {/* 最近打开列表（最多 5 项，有记录时展示） */}
       {cappedRecent.length > 0 && (

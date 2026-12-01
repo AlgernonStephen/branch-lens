@@ -3,6 +3,8 @@ import type {
   BranchChangeReport,
   BranchDiffResponse,
   CompareTargetsResponse,
+  DepsCacheClearResponse,
+  DepsPrewarmStatus,
   DiffExplanationResult,
   PickedElement,
   RepoSessionData,
@@ -38,10 +40,26 @@ export interface AiPreloadResponse {
 }
 
 export const repoApi = {
-  selectRepo: (repoPath: string) =>
+  selectRepo: (repoPath: string, options?: { prewarmAllBranches?: boolean }) =>
     request<RepoTreeResponse>('/api/repo/select', {
       method: 'POST',
-      body: JSON.stringify({ repoPath }),
+      body: JSON.stringify(
+        options?.prewarmAllBranches !== undefined
+          ? { repoPath, prewarmAllBranches: options.prewarmAllBranches }
+          : { repoPath },
+      ),
+    }),
+
+  getDepsPrewarmStatus: (signal?: AbortSignal) =>
+    request<DepsPrewarmStatus>(
+      '/api/repo/deps-prewarm/status',
+      signal ? { signal } : undefined,
+    ),
+
+  clearDepsCache: () =>
+    request<DepsCacheClearResponse>('/api/repo/deps-cache/clear', {
+      method: 'POST',
+      body: '{}',
     }),
 
   getRepoTree: (refresh = false, signal?: AbortSignal) =>
