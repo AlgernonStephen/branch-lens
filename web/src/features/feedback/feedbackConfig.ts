@@ -1,12 +1,22 @@
 /// <reference types="vite/client" />
 
 /**
- * REQ-047 反馈直传网关配置（默认留空，走 GitHub Issue 优雅降级模式）。
- * 后端 Cloudflare Worker 部署后只需在此单点填入完整 POST 地址（如 https://branchlens-feedback.<subdomain>.workers.dev/api/feedback）。
+ * REQ-047 反馈直传网关单点配置（默认启用免登录匿名 Cloudflare Worker 网关）。
+ * 优先级：window.__BRANCHLENS_FEEDBACK_ENDPOINT__（含 '' 显式降级）> VITE_FEEDBACK_ENDPOINT > DEFAULT_FEEDBACK_ENDPOINT。
  */
-export const DEFAULT_FEEDBACK_ENDPOINT = '';
+export const DEFAULT_FEEDBACK_ENDPOINT =
+  'https://branchlens-feedback-worker.branchlens-relay.workers.dev/api/feedback';
 
 export function getFeedbackEndpoint(): string {
+  if (typeof window !== 'undefined') {
+    const windowEndpoint = (
+      window as unknown as { __BRANCHLENS_FEEDBACK_ENDPOINT__?: unknown }
+    ).__BRANCHLENS_FEEDBACK_ENDPOINT__;
+    if (typeof windowEndpoint === 'string') {
+      return windowEndpoint.trim();
+    }
+  }
+
   const fromEnv =
     typeof import.meta !== 'undefined' &&
     import.meta.env &&
@@ -15,19 +25,6 @@ export function getFeedbackEndpoint(): string {
       : '';
   if (fromEnv) {
     return fromEnv;
-  }
-
-  const fromWindow =
-    typeof window !== 'undefined' &&
-    typeof (window as unknown as { __BRANCHLENS_FEEDBACK_ENDPOINT__?: string })
-      .__BRANCHLENS_FEEDBACK_ENDPOINT__ === 'string'
-      ? (
-          (window as unknown as { __BRANCHLENS_FEEDBACK_ENDPOINT__?: string })
-            .__BRANCHLENS_FEEDBACK_ENDPOINT__ ?? ''
-        ).trim()
-      : '';
-  if (fromWindow) {
-    return fromWindow;
   }
 
   return DEFAULT_FEEDBACK_ENDPOINT.trim();

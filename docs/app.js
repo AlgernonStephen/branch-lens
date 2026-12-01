@@ -9,15 +9,14 @@
    ========================================================================== */
 
 (() => {
-  // REQ-047: 反馈直传网关单点配置（默认留空，走 GitHub Issue 优雅降级模式）
-  const FEEDBACK_ENDPOINT = '';
+  // REQ-047: 反馈直传网关单点配置（默认启用正式匿名 Worker，支持 window.__BRANCHLENS_FEEDBACK_ENDPOINT__ 覆写）
+  const FEEDBACK_ENDPOINT =
+    'https://branchlens-feedback-worker.branchlens-relay.workers.dev/api/feedback';
   function getFeedbackEndpoint() {
-    return (
-      FEEDBACK_ENDPOINT ||
-      (typeof window !== 'undefined' && typeof window.__BRANCHLENS_FEEDBACK_ENDPOINT__ === 'string'
-        ? window.__BRANCHLENS_FEEDBACK_ENDPOINT__
-        : '')
-    ).trim();
+    if (typeof window !== 'undefined' && typeof window.__BRANCHLENS_FEEDBACK_ENDPOINT__ === 'string') {
+      return window.__BRANCHLENS_FEEDBACK_ENDPOINT__.trim();
+    }
+    return FEEDBACK_ENDPOINT.trim();
   }
 
   const I18N = {

@@ -10,6 +10,7 @@ import {
   collectSanitizedEnvSummary,
 } from './feedbackBuilder';
 import { FeedbackModal } from './FeedbackModal';
+import { DEFAULT_FEEDBACK_ENDPOINT, getFeedbackEndpoint } from './feedbackConfig';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -31,6 +32,8 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    delete (window as unknown as { __BRANCHLENS_FEEDBACK_ENDPOINT__?: string })
+      .__BRANCHLENS_FEEDBACK_ENDPOINT__;
     originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, 'platform');
     originalUserAgent = Object.getOwnPropertyDescriptor(window.navigator, 'userAgent');
     originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
@@ -780,7 +783,70 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
     );
   });
 
+  it('REQ-047 默认启用正式匿名 Worker 网关：无覆写时主按钮直接显示「直接提交反馈 →」与次级「手动去 GitHub 提交」', async () => {
+    const expectedEndpoint =
+      'https://branchlens-feedback-worker.branchlens-relay.workers.dev/api/feedback';
+    expect(DEFAULT_FEEDBACK_ENDPOINT).toBe(expectedEndpoint);
+    expect(getFeedbackEndpoint()).toBe(expectedEndpoint);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          issueNumber: 88,
+          issueUrl: 'https://github.com/AlgernonStephen/branch-lens/issues/88',
+          uploadedImagesCount: 0,
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await act(async () => {
+      root.render(<FeedbackModal />);
+    });
+
+    const primarySubmitBtn = container.querySelector(
+      '[data-testid="feedback-submit-btn"]',
+    ) as HTMLButtonElement;
+    const manualGithubBtn = container.querySelector(
+      '[data-testid="feedback-submit-github-btn"]',
+    ) as HTMLButtonElement;
+
+    expect(primarySubmitBtn).not.toBeNull();
+    expect(primarySubmitBtn.textContent?.trim()).toBe('直接提交反馈 →');
+    expect(manualGithubBtn).not.toBeNull();
+    expect(manualGithubBtn.textContent?.trim()).toBe('手动去 GitHub 提交');
+
+    const titleInput = container.querySelector(
+      '[data-testid="feedback-title-input"]',
+    ) as HTMLInputElement;
+    const descInput = container.querySelector(
+      '[data-testid="feedback-desc-input"]',
+    ) as HTMLTextAreaElement;
+    await act(async () => {
+      setFieldValue(titleInput, '默认直传模式冒烟测试');
+      setFieldValue(descInput, '不配置任何 window 覆写时应默认请求正式匿名 Worker。');
+    });
+
+    await act(async () => {
+      primarySubmitBtn.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toBe(expectedEndpoint);
+    expect(fetchSpy.mock.calls[0][1]?.method).toBe('POST');
+    expect(container.querySelector('[data-testid="feedback-success-card"]')?.textContent).toContain(
+      'Issue #88',
+    );
+  });
+
   it('REQ-047 降级模式（FEEDBACK_ENDPOINT 为空）：单图提交自动复制剪贴板 + 展示 ⌘+V 提示 + 打开 GitHub URL', async () => {
+    (
+      window as unknown as { __BRANCHLENS_FEEDBACK_ENDPOINT__?: string }
+    ).__BRANCHLENS_FEEDBACK_ENDPOINT__ = '';
+    expect(getFeedbackEndpoint()).toBe('');
+
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
       value: vi.fn(() => 'blob:mock-fallback'),
@@ -808,6 +874,8 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
         root.render(<FeedbackModal />);
       });
 
+      expect(container.querySelector('[data-testid="feedback-submit-btn"]')).toBeNull();
+
       const titleInput = container.querySelector(
         '[data-testid="feedback-title-input"]',
       ) as HTMLInputElement;
@@ -833,6 +901,7 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
       const submitGithubBtn = container.querySelector(
         '[data-testid="feedback-submit-github-btn"]',
       ) as HTMLButtonElement;
+      expect(submitGithubBtn.textContent).toContain('前往 GitHub 提交 Issue');
 
       await act(async () => {
         submitGithubBtn.click();
