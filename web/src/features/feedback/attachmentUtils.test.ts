@@ -89,7 +89,7 @@ describe('REQ-047 attachmentUtils 附件校验、脱敏与网关封装', () => {
   });
 
   it('动态反引号围栏保护：日志内容含 ``` 时外层自动升级为 ```` 围栏', () => {
-    const env = collectSanitizedEnvSummary({ version: '0.3.7', host: 'browser', os: 'macOS' });
+    const env = collectSanitizedEnvSummary({ version: '0.3.8', host: 'browser', os: 'macOS' });
     const md = buildFeedbackMarkdown({
       kind: 'bug',
       title: '代码块日志测试',
@@ -172,7 +172,7 @@ describe('REQ-047 attachmentUtils 附件校验、脱敏与网关封装', () => {
       title: '按钮间距微调',
       description: '窄屏下略紧凑',
       includeEnv: true,
-      envText: '- 版本: v0.3.7',
+      envText: '- 版本: v0.3.8',
       website: '',
       attachments: processed.added,
       fetchImpl: fetchMock as unknown as typeof fetch,
@@ -193,7 +193,7 @@ describe('REQ-047 attachmentUtils 附件校验、脱敏与网关封装', () => {
     expect(fd.get('category')).toBe('polish');
     expect(fd.get('title')).toBe('按钮间距微调');
     expect(fd.get('body')).toBe('窄屏下略紧凑');
-    expect(fd.get('environment')).toBe('- 版本: v0.3.7');
+    expect(fd.get('environment')).toBe('- 版本: v0.3.8');
     expect(fd.get('website')).toBe('');
     expect(fd.getAll('attachments')).toHaveLength(1);
   });

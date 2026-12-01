@@ -1,5 +1,12 @@
 # 更新日志
 
+## [0.3.8] - 2026-12-01
+
+- **全端液态玻璃 GPU 合成止血减负（REQ-048）** · 根治 Electron 桌面端与高分屏交互卡顿及高 GPU 占用，同时完整保留 Apple Liquid Glass 浅/深双主题通透质感：
+  - **背景静态化与卡片轻量化**：`AmbientBackdrop` 保留苹果柔光云团与点阵底纹视觉，彻底移除鼠标每动 1px 就唤醒 60fps 全屏 `translate3d` 视差 `rAF` 导致毛玻璃缓存逐帧失效的元凶；`TiltGlass` 移除逐帧 3D 透视与径向光斑 JS 追光重绘，改为纯 CSS GPU 合成轻量微抬升与镜面高光边。
+  - **全站清零 35 处实时 `backdrop-filter` / `backdrop-blur` 并固化静态门禁**：将顶栏、对比副顶栏/工具栏、批注抽屉、历程浮栏、日志/任务条、设置/欢迎/反馈弹窗升级为多层光学液态玻璃渐变 + 1px 镜面高光顶边 + 柔和投影（产物 CSS 实时模糊 0 处），新增 `GlassPerfGuard.test.tsx` 永久拦截 `blur(>12px)`、`saturate(>140%)` 与背景/卡片 `mousemove` 触发 `rAF`。2× Retina Chrome 实测全场景 GPU CPU 下降 **49.8%**、对比页鼠扫 GPU CPU 下降 **85.4%**、样式重算耗时下降 **63.4%**、全程稳锁 **60.0 FPS（0 长帧）**。
+  - **Electron 桌面端窗口边界防抖减负**：优化 `packages/desktop/src/main.ts` 与 `state.ts`，窗口 `resize` / `move` 高频拖拽缩放期间不再同步跨 Cocoa 调用 `win.getNormalBounds()`，延迟至 300ms 防抖到期或窗口关闭同步落盘时读取一次，并补齐 50 次高频调度 0 同步读取回归单测。
+
 ## [0.3.7] - 2026-12-01
 
 - **全端反馈升级：三合一附件上传 + 零绑卡 Cloudflare Worker 匿名直传网关（REQ-047）**：

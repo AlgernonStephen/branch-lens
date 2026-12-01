@@ -167,7 +167,7 @@
       'install.tabCli': '命令行 CLI',
       'install.tabMac': 'macOS 桌面端',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': '前往 GitHub Releases 下载 v0.3.7',
+      'closing.cta': '前往 GitHub Releases 下载 v0.3.8',
 
       'footer.tagline': '写给拿 AI 写前端的开发者：在合并代码之前，亲眼看清每一处视觉变化。',
       'footer.colProduct': '功能',
@@ -402,7 +402,7 @@
       'install.tabCli': 'Browser CLI',
       'install.tabMac': 'macOS App',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': 'Download v0.3.7 on GitHub Releases',
+      'closing.cta': 'Download v0.3.8 on GitHub Releases',
 
       'footer.tagline': 'Built for developers shipping UI with coding agents: inspect every visual change before merging.',
       'footer.colProduct': 'Product',
@@ -747,7 +747,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '下载验签版 BranchLens-0.3.7-arm64.dmg（Apple Silicon），双击拖入应用程序即可。',
+        note: '下载验签版 BranchLens-0.3.8-arm64.dmg（Apple Silicon），双击拖入应用程序即可。',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -761,7 +761,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: 'Download verified BranchLens-0.3.7-arm64.dmg for Apple Silicon and drag to Applications.',
+        note: 'Download verified BranchLens-0.3.8-arm64.dmg for Apple Silicon and drag to Applications.',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -2162,7 +2162,7 @@
   // ==================== 7. Bilingual Feedback Modal with Attachments & Gateway (REQ-047) ====================
   const FB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const FB_MAX_URL_LENGTH = 6000;
-  const FB_VERSION = 'v0.3.7';
+  const FB_VERSION = 'v0.3.8';
   const FB_MAX_ATTACHMENTS = 4;
   const FB_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
   const FB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
