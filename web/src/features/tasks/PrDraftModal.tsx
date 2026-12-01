@@ -25,6 +25,7 @@ import type {
 import { Modal } from '../../ui/Modal';
 import { copyText } from '../../ui/clipboard';
 import { parsePartialDiffExplain } from '../compare/lib/partialJsonExplain';
+import { classifyStreamStatus } from '../compare/lib/streamStatus';
 import { SafeMarkdown } from './SafeMarkdown';
 
 export interface PrDraftModalProps {
@@ -390,6 +391,13 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
   };
 
   const hasContent = !loading && !!result;
+  const rawEnrichKind = classifyStreamStatus(aiEnrichStatus);
+  const enrichStreamKind =
+    aiPreviewSnippet && rawEnrichKind === 'thinking' ? 'streaming' : rawEnrichKind;
+  const displayEnrichStatus =
+    aiPreviewSnippet && rawEnrichKind === 'thinking'
+      ? '基础 PR 描述已就绪，正在实时生成 AI 摘要…'
+      : aiEnrichStatus || '基础 PR 描述已就绪，正在后台补充 AI 摘要…';
 
   const footer = (
     <div className="w-full flex items-center justify-between gap-3 flex-wrap">
@@ -489,6 +497,7 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
                 data-ai-state={
                   aiEnriching ? 'enriching' : pendingEnhancedDraft ? 'ready-manual' : 'completed'
                 }
+                data-stream-kind={aiEnriching ? enrichStreamKind : undefined}
                 className="p-2.5 rounded-lg flex items-start justify-between gap-3 flex-wrap text-[11.5px]"
                 style={
                   aiEnrichCompleted && !aiEnriching && !pendingEnhancedDraft
@@ -507,7 +516,11 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
                 <div className="space-y-1 min-w-0 flex-1">
                   <div className="flex items-center gap-2 font-medium">
                     {aiEnriching ? (
-                      <span className="bl-stream-dot" aria-hidden="true" />
+                      <span
+                        className="bl-stream-dot"
+                        data-stream-kind={enrichStreamKind}
+                        aria-hidden="true"
+                      />
                     ) : aiEnrichCompleted && !pendingEnhancedDraft ? (
                       <Check size={13} className="shrink-0" />
                     ) : (
@@ -515,7 +528,7 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
                     )}
                     <span>
                       {aiEnriching
-                        ? aiEnrichStatus || '基础 PR 描述已就绪，正在后台补充 AI 摘要…'
+                        ? displayEnrichStatus
                         : pendingEnhancedDraft
                           ? 'AI 摘要已就绪（因您已编辑草稿，未自动覆盖）'
                           : '已自动补充完整 AI 摘要与契约变化'}

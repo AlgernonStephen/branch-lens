@@ -455,6 +455,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     aiExplainMode,
     interactive: spotlightInteractive,
     activeExplain,
+    batchProgress,
     toggleAiExplainMode,
     disableAiExplainMode,
     closeExplain,
@@ -1008,6 +1009,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
             targetUrl={targetUrl}
             spotlightEnabled={spotlightEnabled}
             aiExplainMode={aiExplainMode}
+            batchProgress={batchProgress}
             syncEnabled={syncEnabled}
             hasSavedSession={hasSavedSession}
             isOnLoginScreen={isOnLoginScreen}
@@ -1117,7 +1119,21 @@ export const CompareStage: React.FC<CompareStageProps> = ({
                 className="bl-spotlight-guide-pill"
               >
                 <span className="bl-picker-dot" aria-hidden="true" />
-                <span>悬停并点击任意红框查看 AI 对比讲解</span>
+                <span>
+                  {batchProgress?.aiConfigured &&
+                  batchProgress.inFlight &&
+                  batchProgress.totalCount > 0 ? (
+                    <>
+                      批量 AI 解读中 (
+                      <span className="bl-ai-explain-count">
+                        {batchProgress.readyCount}/{batchProgress.totalCount}
+                      </span>
+                      ) · 点击任意红框可优先查看
+                    </>
+                  ) : (
+                    '悬停并点击任意红框查看 AI 对比讲解'
+                  )}
+                </span>
                 <button
                   type="button"
                   onClick={disableAiExplainMode}

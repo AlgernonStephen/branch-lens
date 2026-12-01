@@ -799,7 +799,19 @@
 /* ==========================================================================
    REQ-035：实时对比红框「AI 讲解」交互开关与悬浮解读浮窗（glass / sheet × light / dark）
    ========================================================================== */
+@keyframes bl-ai-explain-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
 .bl-ai-explain-toggle {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -816,6 +828,98 @@
   transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
+.bl-ai-explain-content {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bl-ai-explain-count {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.bl-ai-explain-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bl-ai-explain-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--accent) 22%, transparent);
+  transition: width 0.36s var(--spring-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.bl-ai-explain-progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.bl-ai-explain-progress-bar {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 0.36s var(--spring-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.bl-ai-explain-progress[data-indeterminate="true"] .bl-ai-explain-progress-fill {
+  width: 100%;
+  box-shadow: none;
+  background: linear-gradient(
+    105deg,
+    transparent 14%,
+    color-mix(in srgb, var(--accent) 18%, transparent) 46%,
+    color-mix(in srgb, #ffffff 34%, var(--accent-soft)) 52%,
+    color-mix(in srgb, var(--accent) 14%, transparent) 58%,
+    transparent 86%
+  );
+  background-size: 240% 100%;
+  animation: bl-ai-explain-shimmer 2.1s ease-in-out infinite;
+}
+
+.bl-ai-explain-progress[data-indeterminate="true"] .bl-ai-explain-progress-bar {
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 44%, transparent) 28%,
+    var(--accent) 52%,
+    color-mix(in srgb, var(--accent) 44%, transparent) 76%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  animation: bl-ai-explain-shimmer 1.85s ease-in-out infinite;
+}
+
+.bl-ai-explain-progress[data-phase="done"] .bl-ai-explain-progress-fill {
+  width: 100%;
+  box-shadow: none;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.2));
+}
+
+.bl-ai-explain-progress[data-phase="done"] .bl-ai-explain-progress-track {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.bl-ai-explain-progress[data-phase="done"] .bl-ai-explain-progress-bar {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.9);
+}
+
 .bl-ai-explain-toggle:hover {
   border-color: var(--accent);
   color: var(--accent);
@@ -827,6 +931,52 @@
   border-color: var(--accent);
   color: #ffffff;
   box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.bl-ai-explain-toggle[data-active="true"]:hover {
+  background: color-mix(in srgb, var(--accent) 92%, #000000);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.bl-ai-explain-toggle[data-active="true"][data-batch-phase="preparing"],
+.bl-ai-explain-toggle[data-active="true"][data-batch-phase="thinking"],
+.bl-ai-explain-toggle[data-active="true"][data-batch-phase="streaming"] {
+  background: color-mix(in srgb, var(--accent-soft) 90%, var(--bg));
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.bl-ai-explain-toggle[data-active="true"][data-batch-phase="preparing"]:hover,
+.bl-ai-explain-toggle[data-active="true"][data-batch-phase="thinking"]:hover,
+.bl-ai-explain-toggle[data-active="true"][data-batch-phase="streaming"]:hover {
+  background: color-mix(in srgb, var(--accent-soft) 100%, var(--bg));
+  color: var(--accent);
+}
+
+.bl-ai-explain-toggle[data-active="true"][data-batch-phase="done"]:not([data-batch-settled="true"]) {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--diff-add-ink) 28%, transparent),
+    0 3px 12px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+[data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="preparing"],
+[data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="thinking"],
+[data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="streaming"] {
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 76%, transparent);
+  color: var(--ink);
+}
+
+[data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="preparing"] svg,
+[data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="thinking"] svg,
+[data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="streaming"] svg {
+  color: var(--accent);
+}
+
+[data-theme="dark"] .bl-ai-explain-progress-fill {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
 [data-style="glass"] .bl-ai-explain-toggle {
@@ -849,6 +999,26 @@
   box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 36%, transparent);
 }
 
+[data-style="glass"] .bl-ai-explain-toggle[data-active="true"]:hover {
+  background: color-mix(in srgb, var(--accent) 92%, #000000);
+  color: #ffffff;
+}
+
+[data-style="glass"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="preparing"],
+[data-style="glass"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="thinking"],
+[data-style="glass"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="streaming"] {
+  background: color-mix(in srgb, var(--accent) 9%, rgba(255, 255, 255, 0.86));
+  border-color: color-mix(in srgb, var(--accent) 66%, transparent);
+  color: var(--accent);
+  box-shadow:
+    0 2px 10px color-mix(in srgb, var(--accent) 18%, transparent),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.92);
+}
+
+[data-style="glass"] .bl-ai-explain-progress-bar {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+
 [data-style="glass"][data-theme="dark"] .bl-ai-explain-toggle {
   background: rgba(30, 34, 46, 0.78);
   border-color: rgba(255, 255, 255, 0.14);
@@ -858,6 +1028,22 @@
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="preparing"],
+[data-style="glass"][data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="thinking"],
+[data-style="glass"][data-theme="dark"] .bl-ai-explain-toggle[data-active="true"][data-batch-phase="streaming"] {
+  background: color-mix(in srgb, var(--accent) 16%, rgba(24, 29, 42, 0.88));
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  color: var(--ink);
+  box-shadow:
+    0 2px 12px color-mix(in srgb, var(--accent) 24%, transparent),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.16);
+}
+
+[data-host="harness-panel"] .bl-ai-explain-toggle {
+  padding: 2px 8px;
+  font-size: 11px;
 }
 
 @keyframes bl-spotlight-pop-in {
@@ -1410,6 +1596,89 @@
   animation: bl-stream-dot-pulse 1.25s ease-in-out infinite;
 }
 
+.bl-stream-dot[data-stream-kind="thinking"] {
+  background: color-mix(in srgb, var(--accent) 56%, #6366f1);
+  animation-duration: 1.75s;
+}
+
+[data-theme="dark"] .bl-stream-dot[data-stream-kind="thinking"] {
+  background: color-mix(in srgb, var(--accent) 52%, #a5b4fc);
+}
+
+.bl-stream-dot[data-stream-kind="priority"] {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
+  animation-duration: 1.05s;
+}
+
+.bl-stream-sparkle {
+  animation: bl-stream-dot-pulse 1.6s ease-in-out infinite;
+}
+
+.bl-spotlight-stream-status {
+  color: var(--accent);
+}
+
+.bl-spotlight-stream-status[data-stream-kind="thinking"] {
+  color: color-mix(in srgb, var(--accent) 56%, #4f46e5);
+}
+
+[data-theme="dark"] .bl-spotlight-stream-status[data-stream-kind="thinking"] {
+  color: color-mix(in srgb, var(--accent) 48%, #a5b4fc);
+}
+
+.bl-spotlight-stream-status[data-stream-kind="priority"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.bl-spotlight-stage-banner {
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 56%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--hair));
+}
+
+[data-style="glass"] .bl-spotlight-stage-banner {
+  border-radius: 10px;
+}
+
+.bl-spotlight-stage-banner[data-stream-kind="thinking"] {
+  color: color-mix(in srgb, var(--accent) 52%, #4f46e5);
+  background: color-mix(in srgb, #6366f1 8%, var(--surface));
+  border-color: color-mix(in srgb, #6366f1 28%, var(--hair));
+}
+
+[data-theme="dark"] .bl-spotlight-stage-banner[data-stream-kind="thinking"] {
+  color: color-mix(in srgb, var(--accent) 44%, #c7d2fe);
+  background: color-mix(in srgb, #6366f1 14%, var(--surface));
+  border-color: color-mix(in srgb, #818cf8 34%, var(--hair));
+}
+
+.bl-spotlight-stage-banner[data-stream-kind="priority"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 84%, var(--bg));
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--hair));
+}
+
+[data-style="glass"][data-theme="dark"] .bl-spotlight-stage-banner[data-stream-kind="priority"] {
+  background: color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.04));
+  border-color: color-mix(in srgb, var(--accent) 46%, rgba(255, 255, 255, 0.12));
+}
+
+.bl-stream-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+
 .bl-stream-status-pill {
   display: inline-flex;
   align-items: center;
@@ -1424,10 +1693,27 @@
   border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--hair));
 }
 
+.bl-stream-status-pill[data-stream-kind="thinking"] {
+  color: color-mix(in srgb, var(--accent) 52%, #4f46e5);
+  background: color-mix(in srgb, #6366f1 10%, var(--bg));
+  border-color: color-mix(in srgb, #6366f1 28%, var(--hair));
+}
+
+[data-theme="dark"] .bl-stream-status-pill[data-stream-kind="thinking"] {
+  color: color-mix(in srgb, var(--accent) 44%, #c7d2fe);
+  background: color-mix(in srgb, #6366f1 16%, var(--surface));
+  border-color: color-mix(in srgb, #818cf8 34%, var(--hair));
+}
+
 [data-style="glass"] .bl-stream-status-pill {
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent-soft) 68%, var(--glass-bg-strong));
   border-color: color-mix(in srgb, var(--accent) 32%, var(--glass-border));
+}
+
+[data-style="glass"] .bl-stream-status-pill[data-stream-kind="thinking"] {
+  background: color-mix(in srgb, #6366f1 10%, var(--glass-bg-strong));
+  border-color: color-mix(in srgb, #6366f1 30%, var(--glass-border));
 }
 
 [data-style="glass"][data-theme="dark"] .bl-stream-status-pill {
@@ -1435,9 +1721,30 @@
   border-color: color-mix(in srgb, var(--accent) 38%, rgba(255, 255, 255, 0.1));
 }
 
+[data-style="glass"][data-theme="dark"] .bl-stream-status-pill[data-stream-kind="thinking"] {
+  background: color-mix(in srgb, #6366f1 20%, rgba(255, 255, 255, 0.04));
+  border-color: color-mix(in srgb, #818cf8 38%, rgba(255, 255, 255, 0.12));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bl-stream-cursor,
-  .bl-stream-dot {
+  .bl-stream-dot,
+  .bl-stream-sparkle,
+  .bl-ai-explain-progress[data-indeterminate="true"] .bl-ai-explain-progress-fill,
+  .bl-ai-explain-progress[data-indeterminate="true"] .bl-ai-explain-progress-bar {
     animation: none;
+  }
+
+  .bl-ai-explain-progress[data-indeterminate="true"] .bl-ai-explain-progress-fill {
+    background: color-mix(in srgb, var(--accent) 11%, transparent);
+  }
+
+  .bl-ai-explain-progress[data-indeterminate="true"] .bl-ai-explain-progress-bar {
+    background: color-mix(in srgb, var(--accent) 62%, transparent);
+  }
+
+  .bl-ai-explain-progress-fill,
+  .bl-ai-explain-progress-bar {
+    transition: none;
   }
 }

@@ -36,6 +36,7 @@ import {
   parsePartialDiffExplain,
   type PartialDiffExplain,
 } from './lib/partialJsonExplain';
+import { classifyStreamStatus } from './lib/streamStatus';
 import {
   buildStageCacheKey,
   codeDiffStageCache,
@@ -567,6 +568,14 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
     () => (explanation ? resolveExplainOriginBadge(explanation, '本地静态总结') : null),
     [explanation],
   );
+  const hasPartialExplain = Boolean(
+    explainLoading && partialExplain && hasPartialDiffExplainContent(partialExplain),
+  );
+  const rawStreamKind = classifyStreamStatus(streamStatus);
+  const effectiveStreamKind =
+    hasPartialExplain && rawStreamKind === 'thinking' ? 'streaming' : rawStreamKind;
+  const effectiveStreamStatus =
+    hasPartialExplain && rawStreamKind === 'thinking' ? '正在实时生成代码讲解…' : streamStatus;
 
   // 将所有 hunk 行扁平化以支持大文件窗口虚拟滚动（> 120 行启用，常驻 DOM <= 500 节点）
   const virtualRowsData = useMemo(() => {
@@ -746,10 +755,18 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
-          {explainLoading && streamStatus && (
-            <span data-testid="codediff-stream-status" className="bl-stream-status-pill">
-              <span className="bl-stream-dot" aria-hidden="true" />
-              <span>{streamStatus}</span>
+          {explainLoading && effectiveStreamStatus && (
+            <span
+              data-testid="codediff-stream-status"
+              data-stream-kind={effectiveStreamKind}
+              className="bl-stream-status-pill"
+            >
+              <span
+                className="bl-stream-dot"
+                data-stream-kind={effectiveStreamKind}
+                aria-hidden="true"
+              />
+              <span>{effectiveStreamStatus}</span>
             </span>
           )}
           {explanation?.cached && (
@@ -1404,11 +1421,18 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3.5 text-xs">
-          {explainLoading && partialExplain && hasPartialDiffExplainContent(partialExplain) ? (
+          {hasPartialExplain && partialExplain ? (
             <div data-testid="codediff-explain-streaming" className="space-y-3">
-              <div className="bl-stream-status-pill">
-                <span className="bl-stream-dot" aria-hidden="true" />
-                <span>{streamStatus || '正在流式生成代码讲解…'}</span>
+              <div
+                data-stream-kind={effectiveStreamKind}
+                className="bl-stream-status-pill"
+              >
+                <span
+                  className="bl-stream-dot"
+                  data-stream-kind={effectiveStreamKind}
+                  aria-hidden="true"
+                />
+                <span>{effectiveStreamStatus || '正在流式生成代码讲解…'}</span>
               </div>
 
               {partialExplain.headline && (
@@ -1546,9 +1570,26 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
               )}
             </div>
           ) : explainLoading && !explanation ? (
-            <div className="py-10 flex flex-col items-center justify-center gap-2 text-center" style={{ color: 'var(--muted)' }}>
+            <div
+              data-testid="codediff-explain-loading"
+              data-stream-kind={rawStreamKind}
+              className="py-10 flex flex-col items-center justify-center gap-2 text-center"
+              style={{ color: 'var(--muted)' }}
+            >
               <div className="bl-spinner" />
-              <span>{streamStatus || '正在生成代码改动与影响面讲解…'}</span>
+              <span
+                className={
+                  rawStreamKind === 'thinking'
+                    ? 'inline-flex items-center gap-1.5 font-medium'
+                    : undefined
+                }
+                style={rawStreamKind === 'thinking' ? { color: 'var(--ink)' } : undefined}
+              >
+                {rawStreamKind === 'thinking' && (
+                  <span className="bl-stream-dot" data-stream-kind="thinking" aria-hidden="true" />
+                )}
+                <span>{streamStatus || '正在生成代码改动与影响面讲解…'}</span>
+              </span>
             </div>
           ) : explainError && !explanation ? (
             <div className="p-3 rounded-lg" style={{ background: 'var(--diff-del-bg)', color: 'var(--diff-del-ink)' }}>

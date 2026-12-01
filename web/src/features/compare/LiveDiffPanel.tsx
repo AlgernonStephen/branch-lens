@@ -3,6 +3,7 @@ import { KeyRound, ShieldCheck, Sparkles } from 'lucide-react';
 import type { CompareTarget, DiscoveredPageRoute } from '../../types';
 import { RouteBar } from '../shell/RouteBar';
 import { RouteCatalogPopover } from './RouteCatalogPopover';
+import type { SpotlightBatchProgress } from './hooks/useSpotlightExplain';
 import type { LiveDiffSpot } from './lib/computeLiveDiffs';
 
 interface LiveDiffPanelProps {
@@ -24,6 +25,7 @@ interface LiveDiffPanelProps {
   targetUrl: string | null;
   spotlightEnabled: boolean;
   aiExplainMode?: boolean;
+  batchProgress?: SpotlightBatchProgress | null;
   syncEnabled: boolean;
   hasSavedSession: boolean;
   isOnLoginScreen: boolean;
@@ -54,6 +56,7 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
   targetUrl,
   spotlightEnabled,
   aiExplainMode = false,
+  batchProgress = null,
   syncEnabled,
   hasSavedSession,
   isOnLoginScreen,
@@ -64,6 +67,35 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
   onToggleSync,
   onClearSession,
 }) => {
+  const showBatchProgress = Boolean(
+    aiExplainMode &&
+      batchProgress &&
+      batchProgress.aiConfigured &&
+      batchProgress.totalCount > 0 &&
+      batchProgress.phase !== 'idle',
+  );
+  const progressTotal = showBatchProgress ? batchProgress!.totalCount : 0;
+  const progressReady = showBatchProgress
+    ? Math.min(progressTotal, Math.max(0, batchProgress!.readyCount))
+    : 0;
+  const progressPct =
+    progressTotal > 0 ? Math.min(100, Math.max(0, Math.round((progressReady / progressTotal) * 100))) : 0;
+  const isIndeterminate = Boolean(
+    showBatchProgress &&
+      (batchProgress!.phase === 'preparing' || batchProgress!.phase === 'thinking') &&
+      progressReady === 0,
+  );
+
+  const aiButtonTitle = !aiExplainMode
+    ? '开启红框 AI 讲解模式：直接点击页面上的差异红框查看详细解读'
+    : showBatchProgress
+      ? batchProgress!.phase === 'done'
+        ? `全部 ${progressTotal} 处红框 AI 解读已就绪，点击任意红框秒看（再次点击退出）`
+        : batchProgress!.phase === 'thinking' && progressReady === 0
+          ? `AI 正在思考并批量解读 ${progressTotal} 处红框，点击任意红框可优先查看（再次点击退出）`
+          : `正在批量 AI 解读红框（已完成 ${progressReady}/${progressTotal}），点击任意红框可优先查看（再次点击退出）`
+      : 'AI 讲解已开启：点击预览页中的任意红框查看差异解读（再次点击退出）';
+
   return (
     <div className="bl-live-diff-bar px-4 py-1.5 shrink-0 flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap text-xs z-20">
       {/* 左：手动路由输入 + 自动检测的改动页面直达胶囊 + 全仓页面目录 */}
@@ -166,15 +198,75 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
                     data-testid="live-diff-ai-explain-btn"
                     aria-pressed={aiExplainMode}
                     data-active={aiExplainMode ? 'true' : undefined}
-                    className="bl-ai-explain-toggle"
-                    title={
-                      aiExplainMode
-                        ? 'AI 讲解已开启：点击预览页中的任意红框查看差异解读（再次点击退出）'
-                        : '开启红框 AI 讲解模式：直接点击页面上的差异红框查看详细解读'
+                    data-batch-phase={showBatchProgress ? batchProgress!.phase : undefined}
+                    data-batch-settled={
+                      showBatchProgress && batchProgress!.settled ? 'true' : undefined
                     }
+                    className="bl-ai-explain-toggle"
+                    title={aiButtonTitle}
                   >
-                    <Sparkles size={11.5} className="shrink-0" />
-                    <span>{aiExplainMode ? 'AI 讲解 · 点红框' : 'AI 讲解'}</span>
+                    {showBatchProgress && !batchProgress!.settled && (
+                      <span
+                        data-testid="live-diff-ai-progress"
+                        data-phase={batchProgress!.phase}
+                        data-indeterminate={isIndeterminate ? 'true' : undefined}
+                        data-progress-pct={progressPct}
+                        role="progressbar"
+                        aria-label="红框批量 AI 讲解进度"
+                        aria-valuemin={0}
+                        aria-valuenow={progressReady}
+                        aria-valuemax={progressTotal}
+                        aria-valuetext={
+                          batchProgress!.phase === 'thinking' && progressReady === 0
+                            ? 'AI 思考中'
+                            : batchProgress!.phase === 'done'
+                              ? `已就绪 ${progressReady}/${progressTotal}`
+                              : `已完成 ${progressReady}/${progressTotal}`
+                        }
+                        className="bl-ai-explain-progress"
+                      >
+                        <span
+                          className="bl-ai-explain-progress-fill"
+                          style={isIndeterminate ? undefined : { width: `${progressPct}%` }}
+                          aria-hidden="true"
+                        />
+                        <span className="bl-ai-explain-progress-track" aria-hidden="true">
+                          <span
+                            data-testid="live-diff-ai-progress-bar"
+                            className="bl-ai-explain-progress-bar"
+                            style={isIndeterminate ? undefined : { width: `${progressPct}%` }}
+                          />
+                        </span>
+                      </span>
+                    )}
+                    <span className="bl-ai-explain-content">
+                      <Sparkles size={11.5} className="shrink-0" />
+                      {!aiExplainMode ? (
+                        <span>AI 讲解</span>
+                      ) : !showBatchProgress ? (
+                        <span>AI 讲解 · 点红框</span>
+                      ) : batchProgress!.phase === 'done' ? (
+                        batchProgress!.settled ? (
+                          <span>AI 讲解 · 点红框 ✓</span>
+                        ) : (
+                          <span>
+                            AI 讲解 · 已就绪{' '}
+                            <span className="bl-ai-explain-count">
+                              {progressReady}/{progressTotal}
+                            </span>
+                          </span>
+                        )
+                      ) : batchProgress!.phase === 'thinking' && progressReady === 0 ? (
+                        <span>AI 思考中…</span>
+                      ) : (
+                        <span>
+                          AI 讲解 ·{' '}
+                          <span className="bl-ai-explain-count">
+                            {progressReady}/{progressTotal}
+                          </span>
+                        </span>
+                      )}
+                    </span>
                   </button>
                 )}
                 <button

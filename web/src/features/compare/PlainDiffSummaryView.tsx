@@ -27,6 +27,7 @@ import {
   hasPartialDiffExplainContent,
   type PartialDiffExplain,
 } from './lib/partialJsonExplain';
+import { classifyStreamStatus } from './lib/streamStatus';
 
 export interface PlainDiffSummaryViewProps {
   baseLabel: string;
@@ -188,6 +189,11 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
   const hasStreamingPartial = Boolean(
     explainLoading && hasPartialDiffExplainContent(partialExplain),
   );
+  const rawStreamKind = classifyStreamStatus(streamStatus);
+  const effectiveStreamKind =
+    hasStreamingPartial && rawStreamKind === 'thinking' ? 'streaming' : rawStreamKind;
+  const effectiveStreamStatus =
+    hasStreamingPartial && rawStreamKind === 'thinking' ? '正在实时生成通俗总结…' : streamStatus;
   const activeStreamField = hasStreamingPartial ? resolvePlainStreamField(partialExplain) : null;
   const renderCursor = (field: PlainStreamField) =>
     activeStreamField === field ? (
@@ -217,10 +223,15 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
                   </span>
                   <span
                     data-testid="plain-stream-status"
+                    data-stream-kind={effectiveStreamKind}
                     className="bl-stream-status-pill"
                   >
-                    <span className="bl-stream-dot" aria-hidden="true" />
-                    <span>{streamStatus || '正在实时生成通俗总结…'}</span>
+                    <span
+                      className="bl-stream-dot"
+                      data-stream-kind={effectiveStreamKind}
+                      aria-hidden="true"
+                    />
+                    <span>{effectiveStreamStatus || '正在实时生成通俗总结…'}</span>
                   </span>
                 </div>
                 <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
@@ -371,13 +382,25 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
               )}
           </div>
         ) : explainLoading && !explanation ? (
-          <div className="bl-plain-card py-12 flex flex-col items-center justify-center gap-2.5">
+          <div
+            data-testid="plain-summary-loading"
+            data-stream-kind={rawStreamKind}
+            className="bl-plain-card py-12 flex flex-col items-center justify-center gap-2.5"
+          >
             <div className="bl-spinner" />
-            <div className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
-              {streamStatus || '正在生成 AI 通俗总结…'}
+            <div
+              className="text-sm font-medium inline-flex items-center gap-2"
+              style={{ color: 'var(--ink)' }}
+            >
+              {rawStreamKind === 'thinking' && (
+                <span className="bl-stream-dot" data-stream-kind="thinking" aria-hidden="true" />
+              )}
+              <span>{streamStatus || '正在生成 AI 通俗总结…'}</span>
             </div>
             <div className="text-xs" style={{ color: 'var(--muted)' }}>
-              将本次代码改动翻译为易懂的业务变化与验收建议
+              {rawStreamKind === 'thinking'
+                ? '思考模型正在推理本次代码改动的业务脉络与影响范围'
+                : '将本次代码改动翻译为易懂的业务变化与验收建议'}
             </div>
           </div>
         ) : explainError && !explanation ? (

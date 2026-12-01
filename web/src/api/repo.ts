@@ -15,7 +15,7 @@ import { streamSsePost, type StreamSseHandlers } from './aiStream';
 import { request } from './client';
 
 export type AiPreloadRequest =
-  | { kind: 'cancel'; scopeKey?: string }
+  | { kind: 'cancel'; scopeKey?: string; includeForeground?: boolean }
   | { kind: 'diff-explain'; baseRef: string; targetRef: string; scopeKey?: string }
   | {
       kind: 'spotlight-batch';
@@ -24,6 +24,7 @@ export type AiPreloadRequest =
       route: string;
       spots: SpotlightBatchItemInput[];
       scopeKey?: string;
+      priority?: 'background' | 'foreground';
     };
 
 export interface AiPreloadResponse {

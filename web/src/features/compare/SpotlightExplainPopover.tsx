@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Code2, RefreshCw, Sparkles, X } from 'lucide
 import type { ActiveSpotlightExplain, SpotlightAnchorRect } from './hooks/useSpotlightExplain';
 import type { DomItem } from './lib/computeLiveDiffs';
 import { hasPartialSpotlightContent, type PartialSpotlightExplain } from './lib/partialJsonExplain';
+import { classifyStreamStatus } from './lib/streamStatus';
 
 export interface SpotlightExplainPopoverProps {
   activeExplain: ActiveSpotlightExplain | null;
@@ -357,6 +358,13 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
 
   const { spot, loading, streamStatus, partial, error, data } = activeExplain;
   const isStreamingPartial = Boolean(loading && hasPartialSpotlightContent(partial));
+  const rawStreamKind = classifyStreamStatus(streamStatus);
+  const streamKind =
+    isStreamingPartial && rawStreamKind === 'thinking' ? 'streaming' : rawStreamKind;
+  const effectiveStreamStatus =
+    isStreamingPartial && rawStreamKind === 'thinking'
+      ? '实时生成中…'
+      : streamStatus || (isStreamingPartial ? '实时生成中…' : '分析中…');
   const activeStreamField = isStreamingPartial ? resolveActiveStreamField(partial) : null;
   const displayTitle = data?.title || partial?.title || spot.label;
   const kindMeta = KIND_META[spot.kind];
@@ -428,15 +436,16 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0 mono text-[10px]">
+        <div className="flex items-center gap-1 shrink-0 max-w-[66%] mono text-[10px]">
           {loading ? (
             <span
               data-testid="spotlight-stream-status"
-              className="inline-flex items-center gap-1.5"
-              style={{ color: 'var(--accent)' }}
+              data-stream-kind={streamKind}
+              className="bl-spotlight-stream-status inline-flex items-center gap-1.5 min-w-0"
+              title={effectiveStreamStatus}
             >
-              <span className="bl-stream-dot" aria-hidden="true" />
-              <span>{streamStatus || (isStreamingPartial ? '实时生成中…' : '分析中…')}</span>
+              <span className="bl-stream-dot" data-stream-kind={streamKind} aria-hidden="true" />
+              <span className="truncate">{effectiveStreamStatus}</span>
             </span>
           ) : data ? (
             <>
@@ -457,10 +466,26 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
       {/* 3. 主体可滚动内容区 */}
       <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3 text-xs">
         {loading && !isStreamingPartial ? (
-          <div data-testid="spotlight-explain-loading" className="space-y-3 py-1">
-            <div className="flex items-center gap-2 text-[12px] font-medium" style={{ color: 'var(--accent)' }}>
-              <Sparkles size={13} className="animate-pulse shrink-0" />
-              <span>{streamStatus || 'AI 正在分析这处差异…'}</span>
+          <div
+            data-testid="spotlight-explain-loading"
+            data-stream-kind={streamKind}
+            className="space-y-3 py-1"
+          >
+            <div
+              className="bl-spotlight-stage-banner flex items-center gap-2 text-[12px] font-medium"
+              data-stream-kind={streamKind}
+            >
+              <span className="bl-stream-dot" data-stream-kind={streamKind} aria-hidden="true" />
+              <Sparkles size={13} className="shrink-0 bl-stream-sparkle" />
+              <span className="min-w-0 flex-1 break-words">
+                {streamStatus || 'AI 正在分析这处差异…'}
+              </span>
+              {streamKind === 'priority' && (
+                <span className="bl-stream-kind-tag shrink-0">优先解读</span>
+              )}
+              {streamKind === 'thinking' && (
+                <span className="bl-stream-kind-tag shrink-0">思考中</span>
+              )}
             </div>
             <div className="space-y-2">
               <div className="bl-spotlight-skeleton h-9 w-full" />

@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { api } from '../../../api';
 import { isMockedApiFn } from '../../../api/aiStream';
 import { isAbortError } from '../../../api/client';
+import type { AiPreloadResponse } from '../../../api/repo';
 import { useRepoStore, type CompareSurface } from '../../../stores';
 import type {
+  AiPreloadStatusResponse,
   SpotlightBatchItemInput,
   SpotlightExplainRequest,
   SpotlightExplainResponse,
+  SpotlightPreloadPhase,
 } from '../../../types';
 import { toSpotlightElementSnapshot, type LiveDiffSpot } from '../lib/computeLiveDiffs';
 import {
@@ -21,6 +24,18 @@ import {
   type FrameSlot,
 } from '../lib/verifyFrameMessage';
 import type { HiddenSlots } from './useFrameBridge';
+
+export interface SpotlightBatchProgress {
+  phase: SpotlightPreloadPhase;
+  totalCount: number;
+  readyCount: number;
+  inFlight: boolean;
+  aiConfigured: boolean;
+  readySpotIds: number[];
+  activeSpotId?: number;
+  /** 全部就绪后约 2.8s 收敛为简洁「AI 讲解 · 点红框 ✓」 */
+  settled: boolean;
+}
 
 export interface SpotlightAnchorRect {
   left: number;
@@ -65,6 +80,57 @@ interface UseSpotlightExplainOptions {
 }
 
 const MAX_CACHE_SIZE = 64;
+const BATCH_POLL_INTERVAL_MS = 650;
+const BATCH_SETTLE_DELAY_MS = 2800;
+
+function normalizeBatchProgress(
+  res: AiPreloadStatusResponse,
+  fallbackTotal: number,
+  knownReadyIds: ReadonlySet<number>,
+  preloadHint?: AiPreloadResponse | null,
+): SpotlightBatchProgress {
+  const sp = res.spotlight;
+  const aiConfigured = res.spotlightAiConfigured !== false && sp?.aiConfigured !== false;
+  const totalCount = Math.max(0, sp?.totalCount ?? sp?.total ?? fallbackTotal);
+  const mergedIdSet = new Set<number>(knownReadyIds);
+  if (Array.isArray(sp?.readySpotIds)) {
+    for (const id of sp.readySpotIds) {
+      if (typeof id === 'number' && Number.isFinite(id)) {
+        mergedIdSet.add(id);
+      }
+    }
+  }
+  const readySpotIds = Array.from(mergedIdSet);
+  const rawReady = sp?.readyCount ?? sp?.cached ?? readySpotIds.length;
+  const readyCount = Math.min(totalCount, Math.max(0, rawReady, readySpotIds.length));
+  const backendInFlight = Boolean(sp?.inFlight);
+  const isAllReady = aiConfigured && totalCount > 0 && readyCount >= totalCount && !backendInFlight;
+  const hintInFlight =
+    !isAllReady &&
+    aiConfigured &&
+    (preloadHint?.status === 'started' || preloadHint?.status === 'in-flight');
+  const inFlight = aiConfigured && !isAllReady && (backendInFlight || hintInFlight);
+
+  let phase: SpotlightPreloadPhase = sp?.phase ?? 'idle';
+  if (!aiConfigured || totalCount <= 0) {
+    phase = 'idle';
+  } else if (isAllReady || phase === 'done') {
+    phase = 'done';
+  } else if (inFlight && phase === 'idle') {
+    phase = readyCount > 0 ? 'streaming' : 'preparing';
+  }
+
+  return {
+    phase,
+    totalCount,
+    readyCount,
+    inFlight: phase === 'done' ? false : inFlight,
+    aiConfigured,
+    readySpotIds,
+    ...(sp?.activeSpotId !== undefined ? { activeSpotId: sp.activeSpotId } : {}),
+    settled: false,
+  };
+}
 
 export interface SpotlightExplainCacheContext {
   repoPath?: string | null;
@@ -125,6 +191,7 @@ export function useSpotlightExplain({
 }: UseSpotlightExplainOptions) {
   const [aiExplainMode, setAiExplainMode] = useState(false);
   const [activeExplain, setActiveExplain] = useState<ActiveSpotlightExplain | null>(null);
+  const [batchProgress, setBatchProgress] = useState<SpotlightBatchProgress | null>(null);
   const hoveredSpotIdRef = useRef<number | null>(null);
 
   const repoPath = useRepoStore((s) => s.repo?.repoPath ?? null);
@@ -142,6 +209,16 @@ export function useSpotlightExplain({
   const mountedRef = useRef(true);
   const activePreloadScopeRef = useRef<string | null>(null);
   const lastPreloadedKeyRef = useRef<string | null>(null);
+  const foregroundScopeRef = useRef<string | null>(null);
+  const aiExplainModeRef = useRef(aiExplainMode);
+  aiExplainModeRef.current = aiExplainMode;
+  const batchProgressRef = useRef<SpotlightBatchProgress | null>(batchProgress);
+  batchProgressRef.current = batchProgress;
+  const batchPollTimerRef = useRef<number | null>(null);
+  const batchPollAbortRef = useRef<AbortController | null>(null);
+  const batchPollInFlightRef = useRef(false);
+  const batchTriggerSyncRef = useRef<(() => void) | null>(null);
+  const batchSessionReadyIdsRef = useRef<Set<number>>(new Set());
 
   const setHoveredSpot = useCallback(
     (nextId: number | null) => {
@@ -260,26 +337,81 @@ export function useSpotlightExplain({
   const preloadSpotsRef = useRef<SpotlightBatchItemInput[]>(preloadSpots);
   preloadSpotsRef.current = preloadSpots;
 
+  const spotlightScopeKey =
+    baseRef && targetRef
+      ? `spotlight::${repoHash || repoPath || 'repo'}::${baseRef}::${targetRef}::${normalizedRoute}`
+      : null;
+  const stageVisualActive = active && compareSurface === 'visual';
+  const spotlightScopeKeyRef = useRef<string | null>(spotlightScopeKey);
+  spotlightScopeKeyRef.current = spotlightScopeKey;
+  const stageVisualActiveRef = useRef(stageVisualActive);
+  stageVisualActiveRef.current = stageVisualActive;
+
+  const stopBatchPolling = useCallback(() => {
+    if (batchPollTimerRef.current !== null) {
+      window.clearTimeout(batchPollTimerRef.current);
+      batchPollTimerRef.current = null;
+    }
+    if (batchPollAbortRef.current) {
+      batchPollAbortRef.current.abort();
+      batchPollAbortRef.current = null;
+    }
+    batchPollInFlightRef.current = false;
+    batchTriggerSyncRef.current = null;
+  }, []);
+
+  // 切分支 / 切路由 / 切仓 / 刷新 / AI 配置变化 / 离开对比或视觉舞台 / 卸载时：重置进度并干净释放前台批量任务
+  useEffect(() => {
+    if (!stageVisualActive || !spotlightScopeKey) {
+      stopBatchPolling();
+      batchSessionReadyIdsRef.current.clear();
+      setBatchProgress((prev) => (prev === null ? prev : null));
+      const scopeToCancel = foregroundScopeRef.current;
+      if (scopeToCancel) {
+        foregroundScopeRef.current = null;
+        void api
+          .preloadAi({ kind: 'cancel', scopeKey: scopeToCancel, includeForeground: true })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    return () => {
+      stopBatchPolling();
+      batchSessionReadyIdsRef.current.clear();
+      setBatchProgress((prev) => (prev === null ? prev : null));
+      const scopeToCancel = foregroundScopeRef.current;
+      if (scopeToCancel) {
+        foregroundScopeRef.current = null;
+        void api
+          .preloadAi({ kind: 'cancel', scopeKey: scopeToCancel, includeForeground: true })
+          .catch(() => {});
+      }
+    };
+  }, [stageVisualActive, spotlightScopeKey, reloadNonce, aiFingerprint, stopBatchPolling]);
+
   useEffect(() => {
     const canPreload =
       effectiveAutoPreloadAi &&
       active &&
       compareSurface === 'visual' &&
       !spotlightPaused &&
-      Boolean(baseRef && targetRef) &&
+      Boolean(baseRef && targetRef && spotlightScopeKey) &&
       preloadSpotsSignature.length > 0;
 
-    if (!canPreload || !baseRef || !targetRef) {
+    if (!canPreload || !baseRef || !targetRef || !spotlightScopeKey) {
       const prevScope = activePreloadScopeRef.current;
       if (prevScope) {
         activePreloadScopeRef.current = null;
         lastPreloadedKeyRef.current = null;
-        void api.preloadAi({ kind: 'cancel', scopeKey: prevScope }).catch(() => {});
+        if (foregroundScopeRef.current !== prevScope) {
+          void api.preloadAi({ kind: 'cancel', scopeKey: prevScope }).catch(() => {});
+        }
       }
       return;
     }
 
-    const scopeKey = `spotlight::${repoHash || repoPath || 'repo'}::${baseRef}::${targetRef}::${normalizedRoute}`;
+    const scopeKey = spotlightScopeKey;
     const dedupeKey = `${scopeKey}::${aiFingerprint}::${reloadNonce}::${preloadSpotsSignature}`;
 
     let cancelled = false;
@@ -308,7 +440,9 @@ export function useSpotlightExplain({
       if (activePreloadScopeRef.current === scopeKey) {
         activePreloadScopeRef.current = null;
         lastPreloadedKeyRef.current = null;
-        void api.preloadAi({ kind: 'cancel', scopeKey }).catch(() => {});
+        if (foregroundScopeRef.current !== scopeKey) {
+          void api.preloadAi({ kind: 'cancel', scopeKey }).catch(() => {});
+        }
       }
     };
   }, [
@@ -319,12 +453,213 @@ export function useSpotlightExplain({
     baseRef,
     targetRef,
     normalizedRoute,
-    repoHash,
-    repoPath,
+    spotlightScopeKey,
     aiFingerprint,
     reloadNonce,
     preloadSpotsSignature,
   ]);
+
+  // REQ-044：开启「AI 讲解」模式时立刻前台启动/提权批量讲解（不受 autoPreloadAi 限制），并仅在 inFlight 期间 650ms 轮询进度
+  useEffect(() => {
+    const canSyncBatch =
+      aiExplainMode &&
+      stageVisualActive &&
+      !spotlightPaused &&
+      Boolean(baseRef && targetRef && spotlightScopeKey) &&
+      preloadSpotsSignature.length > 0;
+
+    if (!canSyncBatch || !baseRef || !targetRef || !spotlightScopeKey) {
+      stopBatchPolling();
+      batchSessionReadyIdsRef.current.clear();
+      setBatchProgress((prev) => (prev === null ? prev : null));
+      return;
+    }
+
+    const scopeKey = spotlightScopeKey;
+    const spots = preloadSpotsRef.current;
+    if (spots.length === 0) return;
+
+    let disposed = false;
+    let hasReceivedStatus = false;
+    let consecutiveErrors = 0;
+    batchSessionReadyIdsRef.current = new Set();
+
+    const pollOnce = async (preloadHint?: AiPreloadResponse | null) => {
+      if (disposed || !mountedRef.current || batchPollInFlightRef.current) return;
+      batchPollInFlightRef.current = true;
+      const controller = new AbortController();
+      batchPollAbortRef.current = controller;
+
+      try {
+        const statusRes = await api.getAiPreloadStatus(
+          {
+            baseRef,
+            targetRef,
+            route: normalizedRoute,
+            spots,
+          },
+          controller.signal,
+        );
+        if (disposed || !mountedRef.current || controller.signal.aborted) return;
+
+        hasReceivedStatus = true;
+        consecutiveErrors = 0;
+
+        const next = normalizeBatchProgress(
+          statusRes,
+          spots.length,
+          batchSessionReadyIdsRef.current,
+          preloadHint,
+        );
+        for (const id of next.readySpotIds) {
+          batchSessionReadyIdsRef.current.add(id);
+        }
+
+        if (!next.aiConfigured) {
+          if (foregroundScopeRef.current === scopeKey) {
+            foregroundScopeRef.current = null;
+          }
+          setBatchProgress(next);
+          return;
+        }
+
+        if (next.phase === 'done') {
+          if (foregroundScopeRef.current === scopeKey) {
+            foregroundScopeRef.current = null;
+          }
+          setBatchProgress((prev) =>
+            prev && prev.phase === 'done' && prev.settled ? { ...next, settled: true } : next,
+          );
+          return;
+        }
+
+        setBatchProgress(next);
+        if (next.inFlight) {
+          batchPollTimerRef.current = window.setTimeout(() => {
+            batchPollTimerRef.current = null;
+            void pollOnce();
+          }, BATCH_POLL_INTERVAL_MS);
+        }
+      } catch (err) {
+        if (disposed || !mountedRef.current || controller.signal.aborted || isAbortError(err)) {
+          return;
+        }
+        // 兼容既有单测或离线环境：首次探测失败安静降级，不弹错也不空转轮询
+        if (!hasReceivedStatus) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors < 2) {
+          batchPollTimerRef.current = window.setTimeout(() => {
+            batchPollTimerRef.current = null;
+            void pollOnce();
+          }, BATCH_POLL_INTERVAL_MS);
+        } else {
+          setBatchProgress((prev) => (prev ? { ...prev, inFlight: false } : prev));
+        }
+      } finally {
+        if (batchPollAbortRef.current === controller) {
+          batchPollAbortRef.current = null;
+        }
+        batchPollInFlightRef.current = false;
+      }
+    };
+
+    batchTriggerSyncRef.current = () => {
+      if (disposed || !mountedRef.current) return;
+      if (batchPollInFlightRef.current || batchPollTimerRef.current !== null) return;
+      void pollOnce();
+    };
+
+    void (async () => {
+      let preloadRes: AiPreloadResponse | null = null;
+      try {
+        preloadRes = await api.preloadAi({
+          kind: 'spotlight-batch',
+          baseRef,
+          targetRef,
+          route: normalizedRoute,
+          spots,
+          scopeKey,
+          priority: 'foreground',
+        });
+      } catch {
+        preloadRes = null;
+      }
+
+      if (disposed || !mountedRef.current) {
+        if (
+          (preloadRes?.status === 'started' || preloadRes?.status === 'in-flight') &&
+          (!mountedRef.current ||
+            !stageVisualActiveRef.current ||
+            spotlightScopeKeyRef.current !== scopeKey)
+        ) {
+          void api
+            .preloadAi({ kind: 'cancel', scopeKey, includeForeground: true })
+            .catch(() => {});
+        }
+        return;
+      }
+
+      if (preloadRes?.status === 'skipped' && preloadRes.reason === 'ai-not-configured') {
+        if (foregroundScopeRef.current === scopeKey) {
+          foregroundScopeRef.current = null;
+        }
+        setBatchProgress({
+          phase: 'idle',
+          totalCount: spots.length,
+          readyCount: 0,
+          inFlight: false,
+          aiConfigured: false,
+          readySpotIds: [],
+          settled: false,
+        });
+        return;
+      }
+
+      if (preloadRes?.status === 'started' || preloadRes?.status === 'in-flight') {
+        foregroundScopeRef.current = scopeKey;
+        lastPreloadedKeyRef.current = `${scopeKey}::${aiFingerprint}::${reloadNonce}::${preloadSpotsSignature}`;
+      }
+
+      await pollOnce(preloadRes);
+    })();
+
+    return () => {
+      disposed = true;
+      stopBatchPolling();
+      batchSessionReadyIdsRef.current.clear();
+      setBatchProgress((prev) => (prev === null ? prev : null));
+    };
+  }, [
+    aiExplainMode,
+    stageVisualActive,
+    spotlightPaused,
+    baseRef,
+    targetRef,
+    normalizedRoute,
+    spotlightScopeKey,
+    reloadNonce,
+    aiFingerprint,
+    preloadSpotsSignature,
+    stopBatchPolling,
+  ]);
+
+  // 全部就绪后停留约 2.8s 展示「已就绪 X/N」，随后柔和收敛为「AI 讲解 · 点红框 ✓」
+  const isBatchDoneUnsettled = Boolean(
+    aiExplainMode &&
+      batchProgress &&
+      batchProgress.aiConfigured &&
+      batchProgress.phase === 'done' &&
+      !batchProgress.settled,
+  );
+  useEffect(() => {
+    if (!isBatchDoneUnsettled) return;
+    const timer = window.setTimeout(() => {
+      setBatchProgress((prev) =>
+        prev && prev.phase === 'done' && !prev.settled ? { ...prev, settled: true } : prev,
+      );
+    }, BATCH_SETTLE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [isBatchDoneUnsettled]);
 
   const explainSpot = useCallback(
     (
@@ -411,6 +746,43 @@ export function useSpotlightExplain({
               }
             : prev,
         );
+
+        // 插队红框 AI 解读成功后即时同步推进批量进度，不中断后台批量流
+        if (!finalRes.isFallback && aiExplainModeRef.current) {
+          const belongsToBatch = preloadSpotsRef.current.some((s) => s.spotId === spot.id);
+          if (belongsToBatch) {
+            batchSessionReadyIdsRef.current.add(spot.id);
+            const cur = batchProgressRef.current;
+            if (cur && cur.aiConfigured && cur.totalCount > 0 && cur.phase !== 'done') {
+              const mergedIds = cur.readySpotIds.includes(spot.id)
+                ? cur.readySpotIds
+                : [...cur.readySpotIds, spot.id];
+              const nextReady = Math.min(
+                cur.totalCount,
+                Math.max(cur.readyCount, mergedIds.length),
+              );
+              const allReady = nextReady >= cur.totalCount;
+              const nextProgress: SpotlightBatchProgress = {
+                ...cur,
+                readySpotIds: mergedIds,
+                readyCount: nextReady,
+                phase: allReady ? 'done' : cur.phase === 'idle' ? 'streaming' : cur.phase,
+                inFlight: allReady ? false : cur.inFlight,
+                settled: false,
+              };
+              batchProgressRef.current = nextProgress;
+              setBatchProgress(nextProgress);
+              if (allReady) {
+                stopBatchPolling();
+                if (foregroundScopeRef.current === spotlightScopeKeyRef.current) {
+                  foregroundScopeRef.current = null;
+                }
+              } else {
+                batchTriggerSyncRef.current?.();
+              }
+            }
+          }
+        }
       };
 
       const commitError = (err: unknown) => {
@@ -476,7 +848,7 @@ export function useSpotlightExplain({
         })
         .catch(commitError);
     },
-    [abortInFlight, aiFingerprint, baseRef, reloadNonce, repoPath, route, targetRef],
+    [abortInFlight, aiFingerprint, baseRef, reloadNonce, repoPath, route, stopBatchPolling, targetRef],
   );
 
   const retryExplain = useCallback(
@@ -581,6 +953,7 @@ export function useSpotlightExplain({
     aiExplainMode,
     interactive,
     activeExplain,
+    batchProgress,
     toggleAiExplainMode,
     disableAiExplainMode,
     closeExplain,
