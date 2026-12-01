@@ -1,0 +1,258 @@
+/* ==========================================================================
+   REQ-046：轻量「提交反馈」弹窗（懒加载样式，完整适配 4 套主题与 800px 窄屏）
+   ========================================================================== */
+
+.bl-feedback-modal {
+  max-width: 560px;
+}
+
+.bl-feedback-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.bl-feedback-kind-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--hair-strong);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.2s var(--spring),
+    transform 0.14s var(--spring);
+}
+
+.bl-feedback-kind-btn:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+.bl-feedback-kind-btn:active {
+  transform: scale(0.98);
+}
+
+.bl-feedback-kind-btn[data-active="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+[data-style="glass"] .bl-feedback-kind-btn {
+  min-height: 38px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid var(--glass-border);
+  color: var(--muted);
+  box-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-feedback-kind-btn {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+[data-style="glass"] .bl-feedback-kind-btn:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(0, 113, 227, 0.28);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-feedback-kind-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(41, 151, 255, 0.36);
+}
+
+[data-style="glass"] .bl-feedback-kind-btn[data-active="true"] {
+  background: linear-gradient(180deg, #2997ff 0%, #0071e3 100%);
+  border-color: rgba(0, 92, 188, 0.45);
+  color: #ffffff;
+  box-shadow:
+    0 4px 14px rgba(0, 113, 227, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.bl-feedback-field-input,
+.bl-feedback-field-textarea {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--hair-strong);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 8px 11px;
+  outline: none;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.2s ease,
+    background-color 0.18s ease;
+}
+
+.bl-feedback-field-textarea {
+  min-height: 104px;
+  resize: vertical;
+}
+
+.bl-feedback-field-input::placeholder,
+.bl-feedback-field-textarea::placeholder {
+  color: var(--faint);
+}
+
+.bl-feedback-field-input:focus,
+.bl-feedback-field-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+[data-style="glass"] .bl-feedback-field-input,
+[data-style="glass"] .bl-feedback-field-textarea {
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 23, 42, 0.12);
+  padding: 9px 13px;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-feedback-field-input,
+[data-style="glass"][data-theme="dark"] .bl-feedback-field-textarea {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.36);
+}
+
+[data-style="glass"] .bl-feedback-field-input:focus,
+[data-style="glass"] .bl-feedback-field-textarea:focus {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3.5px var(--accent-soft);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-feedback-field-input:focus,
+[data-style="glass"][data-theme="dark"] .bl-feedback-field-textarea:focus {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+/* 脱敏运行环境卡 */
+.bl-feedback-env-card {
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+[data-style="glass"] .bl-feedback-env-card {
+  border-radius: 15px;
+  border-color: var(--hair);
+  background: rgba(255, 255, 255, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.76);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-feedback-env-card {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+}
+
+.bl-feedback-privacy-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--diff-add-ink);
+  font-weight: 500;
+}
+
+.bl-feedback-env-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: opacity 0.16s ease;
+}
+
+.bl-feedback-env-toggle:hover {
+  opacity: 0.82;
+}
+
+.bl-feedback-env-preview {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--hair);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+[data-style="glass"] .bl-feedback-env-preview {
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-feedback-env-preview {
+  background: rgba(0, 0, 0, 0.28);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.bl-feedback-footer {
+  border-top: 1px solid var(--hair);
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bl-feedback-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+@media (max-width: 520px) {
+  .bl-feedback-kinds {
+    grid-template-columns: 1fr;
+  }
+
+  .bl-feedback-footer {
+    padding: 12px 14px;
+  }
+
+  .bl-feedback-footer-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

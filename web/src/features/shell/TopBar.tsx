@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MoreHorizontal, Terminal } from 'lucide-react';
+import { MessageSquarePlus, MoreHorizontal, Terminal } from 'lucide-react';
 import { useHost } from '../../hooks/useHost';
 import { BrandMark } from '../../ui/BrandMark';
 import {
@@ -27,14 +27,18 @@ export { VIEWPORT_PRESETS, type ViewportPreset, type VisualStyle, type Workspace
 
 interface CompactMoreMenuProps {
   logOpen: boolean;
+  feedbackOpen: boolean;
   runningCount: number;
   onToggleLogs: () => void;
+  onOpenFeedback: () => void;
 }
 
 const CompactMoreMenu: React.FC<CompactMoreMenuProps> = ({
   logOpen,
+  feedbackOpen,
   runningCount,
   onToggleLogs,
+  onOpenFeedback,
 }) => {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -67,7 +71,7 @@ const CompactMoreMenu: React.FC<CompactMoreMenuProps> = ({
         aria-expanded={open}
         aria-haspopup="menu"
         data-testid="compact-more-trigger"
-        title="更多工具（日志与外观）"
+        title="更多工具（日志、反馈与外观）"
       >
         <MoreHorizontal size={15} />
         {(runningCount > 0 || logOpen) && (
@@ -85,31 +89,56 @@ const CompactMoreMenu: React.FC<CompactMoreMenuProps> = ({
           role="menu"
           aria-label="更多工具与外观设置"
         >
-          <button
-            type="button"
-            onClick={() => {
-              onToggleLogs();
-              setOpen(false);
-            }}
-            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors text-left"
-            style={{
-              background: logOpen ? 'var(--accent-soft)' : 'var(--surface)',
-              color: logOpen ? 'var(--accent)' : 'var(--ink)',
-              border: `1px solid ${logOpen ? 'var(--accent)' : 'var(--hair)'}`,
-            }}
-          >
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Terminal size={13} />
-              <span>运行日志</span>
-            </span>
-            {runningCount > 0 ? (
-              <span className="bl-count-badge bl-count-badge-accent">{runningCount}</span>
-            ) : (
-              <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
-                {logOpen ? '已展开' : '查看'}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => {
+                onToggleLogs();
+                setOpen(false);
+              }}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors text-left"
+              style={{
+                background: logOpen ? 'var(--accent-soft)' : 'var(--surface)',
+                color: logOpen ? 'var(--accent)' : 'var(--ink)',
+                border: `1px solid ${logOpen ? 'var(--accent)' : 'var(--hair)'}`,
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Terminal size={13} />
+                <span>运行日志</span>
               </span>
-            )}
-          </button>
+              {runningCount > 0 ? (
+                <span className="bl-count-badge bl-count-badge-accent">{runningCount}</span>
+              ) : (
+                <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+                  {logOpen ? '已展开' : '查看'}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onOpenFeedback();
+                setOpen(false);
+              }}
+              data-testid="compact-more-feedback-btn"
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg transition-colors text-left"
+              style={{
+                background: feedbackOpen ? 'var(--accent-soft)' : 'var(--surface)',
+                color: feedbackOpen ? 'var(--accent)' : 'var(--ink)',
+                border: `1px solid ${feedbackOpen ? 'var(--accent)' : 'var(--hair)'}`,
+              }}
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <MessageSquarePlus size={13} aria-hidden="true" />
+                <span>反馈</span>
+              </span>
+              <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+                提交建议
+              </span>
+            </button>
+          </div>
 
           <div style={{ borderTop: '1px solid var(--hair)' }} className="pt-3">
             <AppearanceControls />
@@ -147,6 +176,8 @@ export const TopBar: React.FC = () => {
   const taskPanelOpen = useUiStore((s) => s.taskPanelOpen);
   const toggleTaskPanel = useUiStore((s) => s.toggleTaskPanel);
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+  const feedbackOpen = useUiStore((s) => s.feedbackOpen);
+  const openFeedback = useUiStore((s) => s.openFeedback);
   const visualStyle = useUiStore((s) => s.visualStyle);
 
   const changeMode = useCompareStore((s) => s.changeMode);
@@ -308,11 +339,27 @@ export const TopBar: React.FC = () => {
           )}
         </button>
 
+        {!collapseSecondaryTools && (
+          <button
+            type="button"
+            onClick={openFeedback}
+            data-active={feedbackOpen ? 'true' : undefined}
+            data-testid="topbar-feedback-btn"
+            title="提交问题反馈或功能建议"
+            className="bl-pill-action inline-flex items-center gap-1 text-[13px] font-medium whitespace-nowrap"
+          >
+            <MessageSquarePlus size={13} aria-hidden="true" />
+            <span>反馈</span>
+          </button>
+        )}
+
         {collapseSecondaryTools ? (
           <CompactMoreMenu
             logOpen={logOpen}
+            feedbackOpen={feedbackOpen}
             runningCount={runningCount}
             onToggleLogs={toggleLogs}
+            onOpenFeedback={openFeedback}
           />
         ) : (
           <AppearanceMenu />

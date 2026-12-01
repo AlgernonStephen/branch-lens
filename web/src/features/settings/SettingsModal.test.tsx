@@ -1341,4 +1341,36 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       }),
     );
   });
+
+  it('REQ-046 关于 Tab 渲染「提交反馈」入口，点击后关闭设置弹窗并打开反馈弹窗且不触发表单提交', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'ai', feedbackOpen: false });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const aboutTabBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '关于',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      aboutTabBtn.click();
+      await Promise.resolve();
+    });
+
+    const feedbackBtn = container.querySelector(
+      '[data-testid="about-feedback-btn"]',
+    ) as HTMLButtonElement;
+    expect(feedbackBtn).not.toBeNull();
+    expect(feedbackBtn.type).toBe('button');
+    expect(feedbackBtn.textContent).toContain('提交反馈');
+
+    await act(async () => {
+      feedbackBtn.click();
+    });
+
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(useUiStore.getState().settingsOpen).toBe(false);
+    expect(useUiStore.getState().feedbackOpen).toBe(true);
+  });
 });

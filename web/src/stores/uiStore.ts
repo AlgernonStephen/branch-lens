@@ -44,6 +44,7 @@ export interface UiState {
   deleteBranchQueue: { refs: string[]; index: number } | null;
   settingsOpen: boolean;
   settingsTab: SettingsTabId;
+  feedbackOpen: boolean;
   onboardingOpen: boolean;
   onboardingRunSeq: number;
   globalError: string | null;
@@ -66,6 +67,8 @@ export interface UiState {
   closeDeleteBranchModal: () => void;
   setSettingsOpen: (open: boolean, tab?: SettingsTabId) => void;
   setSettingsTab: (tab: SettingsTabId) => void;
+  setFeedbackOpen: (open: boolean) => void;
+  openFeedback: () => void;
   setOnboardingOpen: (open: boolean) => void;
   openOnboarding: () => void;
   setGlobalError: (error: string | null) => void;
@@ -89,6 +92,7 @@ export const useUiStore = create<UiState>((set) => ({
   deleteBranchQueue: null,
   settingsOpen: false,
   settingsTab: 'ai',
+  feedbackOpen: false,
   onboardingOpen: false,
   onboardingRunSeq: 0,
   globalError: null,
@@ -156,8 +160,11 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => ({
       settingsOpen,
       settingsTab: tab ?? state.settingsTab,
+      ...(settingsOpen ? { feedbackOpen: false } : {}),
     })),
   setSettingsTab: (settingsTab) => set({ settingsTab }),
+  setFeedbackOpen: (feedbackOpen) => set({ feedbackOpen }),
+  openFeedback: () => set({ settingsOpen: false, feedbackOpen: true }),
   setOnboardingOpen: (onboardingOpen) => set({ onboardingOpen }),
   openOnboarding: () =>
     set((state) => ({

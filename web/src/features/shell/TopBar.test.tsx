@@ -669,4 +669,61 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     ) as HTMLInputElement;
     expect(checkbox3.checked).toBe(false);
   });
+
+  it('REQ-046 反馈入口：宽屏渲染顶栏反馈胶囊，800px 窄屏与 harness-panel 收敛进更多菜单且点击可打开反馈弹窗', async () => {
+    const originalInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    try {
+      // 1. 宽屏（1440px）：顶栏直接展示「反馈」按钮
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+      window.history.replaceState({}, '', '/?host=browser');
+      useUiStore.setState({ feedbackOpen: false, settingsOpen: true });
+
+      await act(async () => {
+        root.render(<TopBar />);
+      });
+
+      const topbarFeedbackBtn = container.querySelector(
+        '[data-testid="topbar-feedback-btn"]',
+      ) as HTMLButtonElement;
+      expect(topbarFeedbackBtn).not.toBeNull();
+      expect(topbarFeedbackBtn.textContent).toContain('反馈');
+
+      await act(async () => {
+        topbarFeedbackBtn.click();
+      });
+      expect(useUiStore.getState().feedbackOpen).toBe(true);
+      expect(useUiStore.getState().settingsOpen).toBe(false);
+
+      // 2. 800px 窄屏（DSH 分屏态）：顶栏隐藏裸露反馈按钮，收进 CompactMoreMenu
+      useUiStore.setState({ feedbackOpen: false });
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(container.querySelector('[data-testid="topbar-feedback-btn"]')).toBeNull();
+      const moreTrigger = container.querySelector(
+        '[data-testid="compact-more-trigger"]',
+      ) as HTMLButtonElement;
+      expect(moreTrigger).not.toBeNull();
+
+      await act(async () => {
+        moreTrigger.click();
+      });
+
+      const compactFeedbackBtn = container.querySelector(
+        '[data-testid="compact-more-feedback-btn"]',
+      ) as HTMLButtonElement;
+      expect(compactFeedbackBtn).not.toBeNull();
+      await act(async () => {
+        compactFeedbackBtn.click();
+      });
+      expect(useUiStore.getState().feedbackOpen).toBe(true);
+      expect(container.querySelector('[role="menu"]')).toBeNull();
+    } finally {
+      if (originalInnerWidth) {
+        Object.defineProperty(window, 'innerWidth', originalInnerWidth);
+      }
+    }
+  });
 });

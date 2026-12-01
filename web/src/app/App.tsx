@@ -66,6 +66,12 @@ const LazyVisualDiffReportModalHost = React.lazy(() =>
     import('../features/tasks/VisualDiffReportModal'),
   ]).then(([, m]) => ({ default: m.VisualDiffReportModalHost })),
 );
+const LazyFeedbackModal = React.lazy(() =>
+  Promise.all([
+    import('../styles/features/feedback.css'),
+    import('../features/feedback/FeedbackModal'),
+  ]).then(([, m]) => ({ default: m.FeedbackModal })),
+);
 
 export default function App() {
   useBootstrap();
@@ -78,6 +84,7 @@ export default function App() {
   const logOpen = useUiStore((s) => s.logOpen);
   const taskPanelOpen = useUiStore((s) => s.taskPanelOpen);
   const settingsOpen = useUiStore((s) => s.settingsOpen);
+  const feedbackOpen = useUiStore((s) => s.feedbackOpen);
   const onboardingOpen = useUiStore((s) => s.onboardingOpen);
   const composerDraft = useTaskStore((s) => s.composerDraft);
   const verificationTaskId = useTaskStore((s) => s.verificationTaskId);
@@ -196,6 +203,11 @@ export default function App() {
       {settingsOpen && (
         <Suspense fallback={null}>
           <LazySettingsModal />
+        </Suspense>
+      )}
+      {feedbackOpen && (
+        <Suspense fallback={null}>
+          <LazyFeedbackModal />
         </Suspense>
       )}
       <StaleBranchesModal

@@ -6,6 +6,7 @@ import {
   Copy,
   FolderOpen,
   Info,
+  MessageSquarePlus,
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
@@ -65,6 +66,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
   const { host, isDesktop, isDesktopBridgeAvailable, desktopBridge } = useHost();
   const desktopUpdateCheckSeq = useUiStore((s) => s.desktopUpdateCheckSeq);
   const openOnboarding = useUiStore((s) => s.openOnboarding);
+  const openFeedback = useUiStore((s) => s.openFeedback);
   const useDesktopApi = isDesktop && isDesktopBridgeAvailable && Boolean(desktopBridge);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -303,19 +305,31 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleCheckUpdate()}
-          disabled={updateState.kind === 'checking'}
-          data-testid="about-check-update-btn"
-          className="sheet-btn shrink-0"
-        >
-          <RefreshCw
-            size={12}
-            className={updateState.kind === 'checking' ? 'animate-spin' : undefined}
-          />
-          <span>{updateState.kind === 'checking' ? '检查中…' : '检查更新'}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={openFeedback}
+            data-testid="about-feedback-btn"
+            className="sheet-btn shrink-0"
+          >
+            <MessageSquarePlus size={12} aria-hidden="true" />
+            <span>提交反馈</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCheckUpdate()}
+            disabled={updateState.kind === 'checking'}
+            data-testid="about-check-update-btn"
+            className="sheet-btn shrink-0"
+          >
+            <RefreshCw
+              size={12}
+              className={updateState.kind === 'checking' ? 'animate-spin' : undefined}
+            />
+            <span>{updateState.kind === 'checking' ? '检查中…' : '检查更新'}</span>
+          </button>
+        </div>
       </div>
 
       {/* 检查更新结果区 */}
