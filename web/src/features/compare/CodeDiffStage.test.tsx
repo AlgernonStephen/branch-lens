@@ -949,4 +949,69 @@ describe('REQ-002 & REQ-004 CodeDiffStage 双模式工作台与无视觉差异�
     expect(diffSpy).toHaveBeenCalledTimes(2);
     expect(explainSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('REQ-042 CodeDiffStage 真流式渲染：通俗总结与三栏代码讲解边吐字边增量呈现，done 后锁定最终结果', async () => {
+    mockDiffApi();
+    let streamHandlers: Parameters<typeof api.streamBranchDiffExplain>[1] | undefined;
+    let resolveStream!: (res: DiffExplanationResult) => void;
+    const streamSpy = vi
+      .spyOn(api, 'streamBranchDiffExplain')
+      .mockImplementation((_payload, handlers) => {
+        streamHandlers = handlers;
+        return new Promise<DiffExplanationResult>((resolve) => {
+          resolveStream = resolve;
+        });
+      });
+
+    await act(async () => {
+      root.render(<CodeDiffStage baseRef="main" targetRef="feat/orders" />);
+      await Promise.resolve();
+    });
+
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+
+    // 1. 收到 status 阶段消息
+    await act(async () => {
+      streamHandlers?.onStatus?.('正在生成 AI 差异讲解…');
+    });
+    expect(container.querySelector('[data-testid="codediff-stream-status"]')?.textContent).toContain(
+      '正在生成 AI 差异讲解…',
+    );
+
+    // 2. 收到增量 delta：在通俗总结视图立刻呈现流式核心变化 + 风险 + 光标
+    await act(async () => {
+      streamHandlers?.onDelta?.(
+        '{"overview":"引入分页查询保护数据库","risks":["旧导出脚本需传 limit"],"files":[{"path":"server/routes/orders.ts","summary":"改用分页查询"}],',
+      );
+    });
+    expect(container.querySelector('[data-testid="plain-summary-streaming"]')).not.toBeNull();
+    expect(container.textContent).toContain('引入分页查询保护数据库');
+    expect(container.textContent).toContain('旧导出脚本需传 limit');
+    expect(container.querySelector('[data-testid="plain-stream-cursor"]')).not.toBeNull();
+
+    // 3. 续接 plainSummary.headline 与 highlights
+    await act(async () => {
+      streamHandlers?.onDelta?.(
+        '"plainSummary":{"headline":"订单列表改为每次加载 50 条","highlights":[{"title":"订单分页加载","category":"性能与稳定性","whatChanged":"不再一次查全表","userImpact":"列表打开更快"}]}}',
+      );
+    });
+    expect(container.textContent).toContain('订单列表改为每次加载 50 条');
+    expect(container.textContent).toContain('不再一次查全表');
+
+    // 4. 切到三栏「代码差异」视图，右侧 AI 讲解面板同样实时展示流式增量内容
+    const codeTab = container.querySelector<HTMLButtonElement>('[data-diff-display="code"]')!;
+    await act(async () => {
+      codeTab.click();
+    });
+    expect(container.querySelector('[data-testid="codediff-explain-streaming"]')).not.toBeNull();
+    expect(container.textContent).toContain('改用分页查询');
+
+    // 5. 流完成 -> 锁定完整结果并移除流式态
+    await act(async () => {
+      resolveStream(SAMPLE_EXPLAIN);
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="codediff-explain-streaming"]')).toBeNull();
+    expect(container.textContent).toContain('为订单列表接口引入分页查询并同步更新前端卡片标题');
+  });
 });

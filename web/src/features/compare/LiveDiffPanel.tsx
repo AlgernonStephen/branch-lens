@@ -65,15 +65,12 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
   onClearSession,
 }) => {
   return (
-    <div
-      className="bl-live-diff-bar px-4 py-1.5 shrink-0 flex items-center justify-between gap-2.5 flex-wrap text-xs z-20"
-      style={{
-        borderBottom: '1px solid var(--hair)',
-        background: 'var(--surface)',
-      }}
-    >
+    <div className="bl-live-diff-bar px-4 py-1.5 shrink-0 flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap text-xs z-20">
       {/* 左：手动路由输入 + 自动检测的改动页面直达胶囊 + 全仓页面目录 */}
-      <div className="flex items-center gap-2.5 flex-wrap min-w-0 max-w-full">
+      <div
+        data-testid="live-diff-routes-group"
+        className="bl-live-diff-routes flex items-center gap-2.5 flex-wrap min-w-0 max-w-full"
+      >
         <RouteBar route={route} onRouteApply={onRouteChange} />
 
         {(compareTargets.length > 0 || allRoutes.length > 0) && (
@@ -123,14 +120,20 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
         />
       </div>
 
-      {/* 右：实时页面差异跳转器 + 同步操作 + Mock 免登 + 登录态 */}
-      <div className="flex items-center gap-3 min-w-0 max-w-full flex-wrap">
+      {/* 右（单行居右 / 折行铺满整行：左差异与 AI 讲解，右同步与免登状态） */}
+      <div
+        data-testid="live-diff-controls-group"
+        className="bl-live-diff-controls flex items-center justify-between gap-x-3 gap-y-1.5 min-w-0 max-w-full flex-wrap"
+      >
         {baseUrl && targetUrl && (
-          <div className="flex items-center gap-1.5">
+          <div
+            data-testid="live-diff-nav-group"
+            className="bl-live-diff-nav-group flex items-center gap-1.5 flex-wrap min-w-0"
+          >
             {liveDiffs.length > 0 ? (
               <>
                 <span
-                  className="mono font-semibold text-[11.5px] px-2 py-0.5 rounded-full"
+                  className="mono font-semibold text-[11.5px] px-2 py-0.5 rounded-full whitespace-nowrap"
                   style={{
                     background: 'var(--redline-soft, var(--accent-soft))',
                     color: 'var(--redline, var(--accent))',
@@ -150,7 +153,7 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onFocusDiffSpot(activeDiffIdx + 1)}
-                  className="bl-card-action font-medium"
+                  className="bl-card-action font-medium whitespace-nowrap"
                   style={{ color: 'var(--redline, var(--accent))' }}
                   title={liveDiffs[activeDiffIdx]?.label || '定位到下一处差异'}
                 >
@@ -177,7 +180,7 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
                 <button
                   type="button"
                   onClick={onToggleSpotlight}
-                  className="hover:underline underline-offset-4"
+                  className="hover:underline underline-offset-4 whitespace-nowrap"
                   style={{ color: 'var(--muted)' }}
                 >
                   {spotlightEnabled ? '高亮:开' : '高亮:关'}
@@ -187,7 +190,7 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
               <button
                 type="button"
                 onClick={onTriggerRescan}
-                className="hover:underline underline-offset-4"
+                className="hover:underline underline-offset-4 whitespace-nowrap"
                 style={{ color: 'var(--muted)' }}
                 title="重新扫描当前双端页面找出差异元素"
               >
@@ -197,70 +200,77 @@ export const LiveDiffPanel: React.FC<LiveDiffPanelProps> = ({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={onToggleSync}
-          className="hover:underline underline-offset-4"
-          style={{
-            color: syncEnabled ? 'var(--accent)' : 'var(--muted)',
-            fontWeight: syncEnabled ? 600 : 450,
-          }}
-          title="开启后，在一侧滚动或切换页面将自动同步到另一侧"
+        <div
+          data-testid="live-diff-status-group"
+          className="bl-live-diff-status-group flex items-center gap-2.5 flex-wrap ml-auto"
         >
-          同步联动：{syncEnabled ? '开' : '关'}
-        </button>
-
-        {(onToggleMockAuth || mockAuthEnabled) && (
           <button
             type="button"
-            onClick={onToggleMockAuth}
-            disabled={mockAuthBusy || !onToggleMockAuth}
-            aria-pressed={mockAuthEnabled}
-            data-active={mockAuthEnabled ? 'true' : undefined}
-            className="bl-mock-auth-btn disabled:opacity-50"
-            title={
-              mockAuthEnabled
-                ? 'Mock 免登模式已开启（点击关闭并立即刷新预览）'
-                : '开启 Mock 免登模式（无需重启预览实例）'
-            }
+            onClick={onToggleSync}
+            className="hover:underline underline-offset-4 whitespace-nowrap"
+            style={{
+              color: syncEnabled ? 'var(--accent)' : 'var(--muted)',
+              fontWeight: syncEnabled ? 600 : 450,
+            }}
+            title="开启后，在一侧滚动或切换页面将自动同步到另一侧"
           >
-            <ShieldCheck size={12} />
-            <span>{mockAuthEnabled ? 'Mock 免登模式' : 'Mock 免登'}</span>
+            同步联动：{syncEnabled ? '开' : '关'}
           </button>
-        )}
 
-        {hasSavedSession ? (
-          <span className="inline-flex items-center gap-1.5" style={{ color: '#15803d' }}>
-            <span>✓ 已同步登录态</span>
+          {(onToggleMockAuth || mockAuthEnabled) && (
             <button
               type="button"
-              onClick={onClearSession}
-              className="hover:underline underline-offset-4"
-              style={{ color: 'var(--faint)' }}
+              onClick={onToggleMockAuth}
+              disabled={mockAuthBusy || !onToggleMockAuth}
+              aria-pressed={mockAuthEnabled}
+              data-active={mockAuthEnabled ? 'true' : undefined}
+              className="bl-mock-auth-btn disabled:opacity-50 whitespace-nowrap"
+              title={
+                mockAuthEnabled
+                  ? 'Mock 免登模式已开启（点击关闭并立即刷新预览）'
+                  : '开启 Mock 免登模式（无需重启预览实例）'
+              }
             >
-              清除
+              <ShieldCheck size={12} />
+              <span>{mockAuthEnabled ? 'Mock 免登模式' : 'Mock 免登'}</span>
             </button>
-          </span>
-        ) : (
-          <>
-            {canAutoLogin && onAutoLogin && (
+          )}
+
+          {hasSavedSession ? (
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap" style={{ color: '#15803d' }}>
+              <span>✓ 已同步登录态</span>
               <button
                 type="button"
-                onClick={onAutoLogin}
-                disabled={autoLoginBusy}
-                className="bl-card-action inline-flex items-center gap-1 font-medium disabled:opacity-50"
-                style={{ color: 'var(--accent)' }}
-                title="调用项目配置的测试账号接口自动登录并同步会话"
+                onClick={onClearSession}
+                className="hover:underline underline-offset-4"
+                style={{ color: 'var(--faint)' }}
               >
-                <KeyRound size={11} />
-                <span>{autoLoginBusy ? '登录中…' : '一键测试登录'}</span>
+                清除
               </button>
-            )}
-            {isOnLoginScreen && (
-              <span style={{ color: 'var(--muted)' }}>一侧登录后另一侧自动同步免登</span>
-            )}
-          </>
-        )}
+            </span>
+          ) : (
+            <>
+              {canAutoLogin && onAutoLogin && (
+                <button
+                  type="button"
+                  onClick={onAutoLogin}
+                  disabled={autoLoginBusy}
+                  className="bl-card-action inline-flex items-center gap-1 font-medium disabled:opacity-50 whitespace-nowrap"
+                  style={{ color: 'var(--accent)' }}
+                  title="调用项目配置的测试账号接口自动登录并同步会话"
+                >
+                  <KeyRound size={11} />
+                  <span>{autoLoginBusy ? '登录中…' : '一键测试登录'}</span>
+                </button>
+              )}
+              {isOnLoginScreen && (
+                <span className="whitespace-nowrap" style={{ color: 'var(--muted)' }}>
+                  一侧登录后另一侧自动同步免登
+                </span>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

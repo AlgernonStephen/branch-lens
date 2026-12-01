@@ -1156,4 +1156,57 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(useUiStore.getState().settingsOpen).toBe(false);
     expect(useUiStore.getState().onboardingOpen).toBe(true);
   });
+
+  it('REQ-042: AI 设置页露出「进入对比页后台静默预加载 AI 讲解」开关并正确读写保存 autoPreloadAi', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockImplementation(async (body) => ({
+      ...makeConfig(),
+      ai: {
+        ...makeConfig().ai,
+        autoPreloadAi: body.ai?.autoPreloadAi !== false,
+      },
+    }));
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const preloadCheckbox = container.querySelector(
+      '[data-testid="ai-auto-preload-checkbox"]',
+    ) as HTMLInputElement;
+    expect(preloadCheckbox).not.toBeNull();
+    expect(preloadCheckbox.checked).toBe(true);
+
+    // 取消勾选并提交保存 -> ai.autoPreloadAi === false，且回显保持未勾选
+    await act(async () => {
+      preloadCheckbox.click();
+    });
+    expect(preloadCheckbox.checked).toBe(false);
+
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        ai: expect.objectContaining({ autoPreloadAi: false }),
+      }),
+    );
+    expect(preloadCheckbox.checked).toBe(false);
+
+    // 重新勾选并提交保存 -> ai.autoPreloadAi === true
+    await act(async () => {
+      preloadCheckbox.click();
+    });
+    expect(preloadCheckbox.checked).toBe(true);
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(updateSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        ai: expect.objectContaining({ autoPreloadAi: true }),
+      }),
+    );
+  });
 });

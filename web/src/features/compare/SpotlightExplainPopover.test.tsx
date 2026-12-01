@@ -785,4 +785,110 @@ describe('REQ-035 CompareStage 实时对比红框「AI 讲解」交互闭环', (
       });
     }
   });
+
+  it('REQ-042 红框 AI 讲解真流式逐字渲染（status -> 增量 delta 部分字段 + 光标 -> done 锁定）与后台 spotlight-batch 静默预热', async () => {
+    vi.useFakeTimers();
+    try {
+      const preloadSpy = vi.spyOn(api, 'preloadAi').mockResolvedValue({ ok: true, status: 'started' });
+
+      let streamHandlers: Parameters<typeof api.streamSpotlightExplain>[1] | undefined;
+      let resolveStream!: (res: SpotlightExplainResponse) => void;
+      const streamSpy = vi
+        .spyOn(api, 'streamSpotlightExplain')
+        .mockImplementation((_payload, handlers) => {
+          streamHandlers = handlers;
+          return new Promise<SpotlightExplainResponse>((resolve) => {
+            resolveStream = resolve;
+          });
+        });
+
+      const { winB } = await mountWithTwoDiffs();
+
+      // 1. 扫出 2 处红框后 500ms 防抖触发 spotlight-batch 后台预加载
+      await act(async () => {
+        vi.advanceTimersByTime(520);
+      });
+      expect(preloadSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'spotlight-batch',
+          baseRef: 'main',
+          targetRef: 'feat/forest',
+          route: '/',
+          spots: expect.arrayContaining([
+            expect.objectContaining({ spotId: 1, kind: 'style' }),
+            expect.objectContaining({ spotId: 2, kind: 'changed' }),
+          ]),
+        }),
+      );
+
+      // 2. 开启 AI 讲解并点击红框 #1 -> 走 streamSpotlightExplain
+      const aiBtn = container.querySelector<HTMLButtonElement>('[data-testid="live-diff-ai-explain-btn"]')!;
+      await act(async () => {
+        aiBtn.click();
+      });
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: winB,
+            origin: originB,
+            data: {
+              __bl: true,
+              slot: 'b',
+              type: 'bl:spotlight-click',
+              id: 1,
+              rect: { left: 40, top: 60, width: 260, height: 56 },
+              clientX: 120,
+              clientY: 88,
+            },
+          }),
+        );
+      });
+
+      expect(streamSpy).toHaveBeenCalledTimes(1);
+      expect(document.body.querySelector('[data-testid="spotlight-explain-loading"]')).not.toBeNull();
+
+      // 3. 收到首条 status -> 展示真实阶段文案
+      await act(async () => {
+        streamHandlers?.onStatus?.('正在生成 AI 红框讲解…');
+      });
+      expect(document.body.querySelector('[data-testid="spotlight-stream-status"]')?.textContent).toContain(
+        '正在生成 AI 红框讲解…',
+      );
+
+      // 4. 收到首个部分 JSON delta -> 立刻退出干转圈并逐字呈现正文 + 光标
+      await act(async () => {
+        streamHandlers?.onDelta?.('{"title":"主标题森系升级","summary":"主标题切换为暖白配深林绿');
+      });
+      const streamingEl = document.body.querySelector('[data-testid="spotlight-explain-streaming"]');
+      expect(streamingEl).not.toBeNull();
+      expect(document.body.querySelector('[data-testid="spotlight-explain-popover"]')?.textContent).toContain(
+        '主标题森系升级',
+      );
+      expect(streamingEl?.textContent).toContain('主标题切换为暖白配深林绿');
+      expect(document.body.querySelector('[data-testid="spotlight-stream-cursor"]')).not.toBeNull();
+
+      // 5. 续接差异要点与影响
+      await act(async () => {
+        streamHandlers?.onDelta?.(
+          '","beforeSummary":"原版深灰无衬线","afterSummary":"对比版衬线深林绿","differences":["字号放大至 44px"]}',
+        );
+      });
+      expect(streamingEl?.textContent).toContain('原版深灰无衬线');
+      expect(streamingEl?.textContent).toContain('字号放大至 44px');
+
+      // 6. 收到 done -> 锁定最终结果，移除流式态并缓存
+      const finalResp = makeExplainResponse({ title: '主标题森系升级（最终版）' });
+      await act(async () => {
+        streamHandlers?.onDone?.(finalResp, false);
+        resolveStream(finalResp);
+        await Promise.resolve();
+      });
+      expect(document.body.querySelector('[data-testid="spotlight-explain-streaming"]')).toBeNull();
+      expect(document.body.querySelector('[data-testid="spotlight-explain-popover"]')?.textContent).toContain(
+        '主标题森系升级（最终版）',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

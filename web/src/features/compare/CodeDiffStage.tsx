@@ -11,6 +11,8 @@ import {
   WrapText,
 } from 'lucide-react';
 import { api } from '../../api';
+import { isMockedApiFn } from '../../api/aiStream';
+import { isAbortError } from '../../api/client';
 import { useHost } from '../../hooks/useHost';
 import {
   readStoredCodeDiffMode,
@@ -29,6 +31,11 @@ import type {
 import { resolveExplainOriginBadge } from '../../ui/explainSource';
 import { PlainDiffSummaryView } from './PlainDiffSummaryView';
 import { parseUnifiedDiff, type DiffLine, type SplitDiffRow } from './lib/parseUnifiedDiff';
+import {
+  hasPartialDiffExplainContent,
+  parsePartialDiffExplain,
+  type PartialDiffExplain,
+} from './lib/partialJsonExplain';
 import {
   buildStageCacheKey,
   codeDiffStageCache,
@@ -174,6 +181,18 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   const [explanation, setExplanation] = useState<DiffExplanationResult | null>(null);
   const [explainLoading, setExplainLoading] = useState(false);
   const [explainError, setExplainError] = useState<string | null>(null);
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
+  const [partialExplain, setPartialExplain] = useState<PartialDiffExplain | null>(null);
+  const explainAbortRef = useRef<AbortController | null>(null);
+
+  const abortExplain = useCallback(() => {
+    if (explainAbortRef.current) {
+      explainAbortRef.current.abort();
+      explainAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => abortExplain(), [abortExplain]);
 
   const repoHash = useRepoStore((s) => s.repo?.repoHash ?? null);
   const baseSha = useRepoStore(
@@ -272,31 +291,70 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
       if (!baseRef || !targetRef) return;
       const seq = pairSeqRef.current;
       const keyAtCall = stageCacheKeyRef.current;
+      abortExplain();
+      const controller = new AbortController();
+      explainAbortRef.current = controller;
+
+      const payload = {
+        baseRef,
+        targetRef,
+        ...(forceRefresh ? { forceRefresh: true } : {}),
+      };
+
       setExplainLoading(true);
       setExplainError(null);
+      setStreamStatus('正在连接 AI 讲解…');
+      setPartialExplain(null);
+
+      const useLegacySpy =
+        isMockedApiFn(api.explainBranchDiff) && !isMockedApiFn(api.streamBranchDiffExplain);
+
       try {
-        const res = await api.explainBranchDiff({
-          baseRef,
-          targetRef,
-          ...(forceRefresh ? { forceRefresh: true } : {}),
-        });
-        if (seq !== pairSeqRef.current) return;
+        let res: DiffExplanationResult;
+        if (useLegacySpy) {
+          res = await api.explainBranchDiff(payload);
+        } else {
+          let rawBuffer = '';
+          res = await api.streamBranchDiffExplain(
+            payload,
+            {
+              onStatus: (message) => {
+                if (seq !== pairSeqRef.current || controller.signal.aborted) return;
+                setStreamStatus(message);
+              },
+              onDelta: (chunk) => {
+                if (seq !== pairSeqRef.current || controller.signal.aborted) return;
+                rawBuffer += chunk;
+                const parsed = parsePartialDiffExplain(rawBuffer);
+                if (hasPartialDiffExplainContent(parsed)) {
+                  setPartialExplain(parsed);
+                }
+              },
+            },
+            controller.signal,
+          );
+        }
+        if (seq !== pairSeqRef.current || controller.signal.aborted) return;
         setExplanation(res);
+        setPartialExplain(null);
+        setStreamStatus(null);
         if (keyAtCall) {
           const entry = ensureStageCacheEntry(keyAtCall);
           entry.explanation = res;
           entry.aiFingerprint = aiFingerprintRef.current;
         }
       } catch (err) {
-        if (seq !== pairSeqRef.current) return;
+        if (seq !== pairSeqRef.current || controller.signal.aborted || isAbortError(err)) return;
         setExplainError(err instanceof Error ? err.message : String(err));
+        setPartialExplain(null);
+        setStreamStatus(null);
       } finally {
-        if (seq === pairSeqRef.current) {
+        if (seq === pairSeqRef.current && !controller.signal.aborted) {
           setExplainLoading(false);
         }
       }
     },
-    [baseRef, targetRef, ensureStageCacheEntry],
+    [abortExplain, baseRef, targetRef, ensureStageCacheEntry],
   );
 
   // 分支对变化时：优先命中模块级有界 LRU 缓存；未命中则加载文件清单、首文件完整 diff 与 AI 讲解
@@ -304,9 +362,12 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
     const pairSeq = ++pairSeqRef.current;
     fileSeqRef.current += 1;
     userPickedFileRef.current = null;
+    abortExplain();
     setFilesError(null);
     setPatchError(null);
     setExplainError(null);
+    setStreamStatus(null);
+    setPartialExplain(null);
     setFilter('all');
 
     if (!baseRef || !targetRef) {
@@ -421,7 +482,15 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
       setExplanation(null);
       void loadExplanation(false);
     }
-  }, [baseRef, targetRef, stageCacheKey, loadFilePatch, loadExplanation, ensureStageCacheEntry]);
+  }, [
+    baseRef,
+    targetRef,
+    stageCacheKey,
+    abortExplain,
+    loadFilePatch,
+    loadExplanation,
+    ensureStageCacheEntry,
+  ]);
 
   const handleSelectFile = useCallback(
     (filePath: string) => {
@@ -677,6 +746,12 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
+          {explainLoading && streamStatus && (
+            <span data-testid="codediff-stream-status" className="bl-stream-status-pill">
+              <span className="bl-stream-dot" aria-hidden="true" />
+              <span>{streamStatus}</span>
+            </span>
+          )}
           {explanation?.cached && (
             <span
               className="mono text-[10.5px] px-2 py-0.5 rounded-full"
@@ -744,6 +819,8 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
           explanation={explanation}
           explainLoading={explainLoading}
           explainError={explainError}
+          streamStatus={streamStatus}
+          partialExplain={partialExplain}
           onRefreshExplanation={() => void loadExplanation(true)}
           onJumpToFileCode={handleJumpToFileCode}
           onSwitchToCode={() => handleDisplayModeChange('code')}
@@ -1327,9 +1404,151 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3.5 text-xs">
-          {explainLoading && !explanation ? (
-            <div className="py-10 text-center" style={{ color: 'var(--muted)' }}>
-              正在生成代码改动与影响面讲解…
+          {explainLoading && partialExplain && hasPartialDiffExplainContent(partialExplain) ? (
+            <div data-testid="codediff-explain-streaming" className="space-y-3">
+              <div className="bl-stream-status-pill">
+                <span className="bl-stream-dot" aria-hidden="true" />
+                <span>{streamStatus || '正在流式生成代码讲解…'}</span>
+              </div>
+
+              {partialExplain.headline && (
+                <section className="bl-explain-card space-y-1.5" data-active="true">
+                  <div className="caps" style={{ color: 'var(--accent)' }}>
+                    一句话总结
+                  </div>
+                  <p className="font-medium leading-relaxed break-words" style={{ color: 'var(--ink)' }}>
+                    {partialExplain.headline}
+                    {!partialExplain.highlights?.length &&
+                    !partialExplain.files?.length &&
+                    !partialExplain.risks?.length ? (
+                      <span className="bl-stream-cursor" aria-hidden="true" />
+                    ) : null}
+                  </p>
+                </section>
+              )}
+
+              {partialExplain.overview && (
+                <section className="bl-explain-card space-y-1.5">
+                  <div className="caps">全局改动概述</div>
+                  <p className="leading-relaxed break-words" style={{ color: 'var(--ink)' }}>
+                    {partialExplain.overview}
+                    {!partialExplain.contractChanges?.length &&
+                    !partialExplain.risks?.length &&
+                    !partialExplain.files?.length &&
+                    !partialExplain.headline ? (
+                      <span className="bl-stream-cursor" aria-hidden="true" />
+                    ) : null}
+                  </p>
+                </section>
+              )}
+
+              {partialExplain.contractChanges && partialExplain.contractChanges.length > 0 && (
+                <section className="bl-explain-card space-y-1.5">
+                  <div className="caps">接口与契约变化</div>
+                  <ul
+                    className="space-y-1 pl-4 list-disc text-[11.5px] leading-relaxed"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    {partialExplain.contractChanges.map((item, idx) => (
+                      <li key={idx}>
+                        {item}
+                        {idx === partialExplain.contractChanges!.length - 1 &&
+                        !partialExplain.risks?.length &&
+                        !partialExplain.files?.length ? (
+                          <span className="bl-stream-cursor" aria-hidden="true" />
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {partialExplain.risks && partialExplain.risks.length > 0 && (
+                <section className="bl-explain-card space-y-1.5">
+                  <div className="caps" style={{ color: 'var(--redline, var(--accent))' }}>
+                    潜在风险
+                  </div>
+                  <ul
+                    className="space-y-1 pl-4 list-disc text-[11.5px] leading-relaxed"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    {partialExplain.risks.map((risk, idx) => (
+                      <li key={idx}>
+                        {risk}
+                        {idx === partialExplain.risks!.length - 1 && !partialExplain.files?.length ? (
+                          <span className="bl-stream-cursor" aria-hidden="true" />
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {partialExplain.highlights && partialExplain.highlights.length > 0 && (
+                <section className="bl-explain-card space-y-2">
+                  <div className="caps">核心业务变化 ({partialExplain.highlights.length})</div>
+                  <div className="space-y-2">
+                    {partialExplain.highlights.map((hl, idx) => (
+                      <div key={idx} className="space-y-0.5 text-[11.5px] leading-relaxed">
+                        {hl.title && (
+                          <div className="font-semibold" style={{ color: 'var(--ink)' }}>
+                            {hl.title}
+                          </div>
+                        )}
+                        {hl.whatChanged && (
+                          <div style={{ color: 'var(--muted)' }}>{hl.whatChanged}</div>
+                        )}
+                        {hl.userImpact && (
+                          <div style={{ color: 'var(--accent)' }}>{hl.userImpact}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {partialExplain.files && partialExplain.files.length > 0 && (
+                <section className="space-y-1.5">
+                  <div className="caps px-0.5">
+                    逐文件讲解索引 ({partialExplain.files.length})
+                  </div>
+                  <div className="space-y-1.5">
+                    {partialExplain.files.map((fe, idx) => {
+                      const isSelected = Boolean(fe.path && fe.path === selectedFile);
+                      const isLast = idx === partialExplain.files!.length - 1;
+                      return (
+                        <div
+                          key={`${fe.path || 'file'}-${idx}`}
+                          data-active={isSelected ? 'true' : undefined}
+                          className="bl-explain-card space-y-1"
+                        >
+                          {fe.path && (
+                            <div
+                              className="mono text-[11px] font-medium truncate"
+                              style={{ color: isSelected ? 'var(--accent)' : 'var(--ink)' }}
+                            >
+                              {fe.path}
+                            </div>
+                          )}
+                          {(fe.summary || fe.why || fe.afterLogic) && (
+                            <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                              {fe.summary || fe.why || fe.afterLogic}
+                              {isLast && !partialExplain.headline ? (
+                                <span className="bl-stream-cursor" aria-hidden="true" />
+                              ) : null}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </div>
+          ) : explainLoading && !explanation ? (
+            <div className="py-10 flex flex-col items-center justify-center gap-2 text-center" style={{ color: 'var(--muted)' }}>
+              <div className="bl-spinner" />
+              <span>{streamStatus || '正在生成代码改动与影响面讲解…'}</span>
             </div>
           ) : explainError && !explanation ? (
             <div className="p-3 rounded-lg" style={{ background: 'var(--diff-del-bg)', color: 'var(--diff-del-ink)' }}>

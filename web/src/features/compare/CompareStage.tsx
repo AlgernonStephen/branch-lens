@@ -1,6 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import '../../styles/features/compare.css';
+import { api } from '../../api';
 import { useHost } from '../../hooks/useHost';
 import {
   VIEWPORT_PRESETS,
@@ -50,6 +51,8 @@ export type { CompareViewMode };
 interface CompareStageProps {
   /** 跨 ModeTab 保活态门控：仅在 Compare 视图处于前台时为 true（默认 true 兼容独立渲染） */
   active?: boolean;
+  /** 可选显式覆盖后台静默 AI 预加载开关；默认读取 config.ai.autoPreloadAi !== false */
+  autoPreloadAi?: boolean;
   branches: BranchNode[];
   instances: Record<string, PreviewInstance>;
   baseRef: string | null;
@@ -88,6 +91,7 @@ interface CompareStageProps {
 
 export const CompareStage: React.FC<CompareStageProps> = ({
   active = true,
+  autoPreloadAi,
   branches,
   instances,
   baseRef,
@@ -386,6 +390,61 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     }
   }, [stageActive, picking, stopPicking]);
 
+  const storeAutoPreloadAi = useRepoStore((s) => s.config?.ai?.autoPreloadAi);
+  const repoHash = useRepoStore((s) => s.repo?.repoHash ?? '');
+  const repoPath = useRepoStore((s) => s.repo?.repoPath ?? '');
+  const effectiveAutoPreloadAi = autoPreloadAi ?? storeAutoPreloadAi !== false;
+  const activeDiffPreloadScopeRef = useRef<string | null>(null);
+  const lastDiffPreloadKeyRef = useRef<string | null>(null);
+
+  const baseSha = branches.find((b) => b.ref === baseRef)?.sha ?? '';
+  const targetSha = branches.find((b) => b.ref === targetRef)?.sha ?? '';
+
+  // REQ-042：进入对比页且分支对就绪时，防抖 350ms 后台静默预加载 diff-explain；切分支/切仓/离开自动取消
+  useEffect(() => {
+    const scopeKey =
+      baseRef && targetRef
+        ? `diff::${repoHash || repoPath || 'repo'}::${baseRef}::${targetRef}`
+        : null;
+    const dedupeKey = scopeKey ? `${scopeKey}::${baseSha}::${targetSha}` : null;
+
+    if (!effectiveAutoPreloadAi || !active || !baseRef || !targetRef || !scopeKey || !dedupeKey) {
+      const prevScope = activeDiffPreloadScopeRef.current;
+      if (prevScope) {
+        activeDiffPreloadScopeRef.current = null;
+        lastDiffPreloadKeyRef.current = null;
+        void api.preloadAi({ kind: 'cancel', scopeKey: prevScope }).catch(() => {});
+      }
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      if (lastDiffPreloadKeyRef.current === dedupeKey) return;
+      lastDiffPreloadKeyRef.current = dedupeKey;
+      activeDiffPreloadScopeRef.current = scopeKey;
+      void api
+        .preloadAi({
+          kind: 'diff-explain',
+          baseRef,
+          targetRef,
+          scopeKey,
+        })
+        .catch(() => {});
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (activeDiffPreloadScopeRef.current === scopeKey) {
+        activeDiffPreloadScopeRef.current = null;
+        lastDiffPreloadKeyRef.current = null;
+        void api.preloadAi({ kind: 'cancel', scopeKey }).catch(() => {});
+      }
+    };
+  }, [effectiveAutoPreloadAi, active, baseRef, targetRef, baseSha, targetSha, repoHash, repoPath]);
+
   const {
     aiExplainMode,
     interactive: spotlightInteractive,
@@ -396,6 +455,8 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     retryExplain,
     explainSpotAt,
   } = useSpotlightExplain({
+    active,
+    autoPreloadAi: effectiveAutoPreloadAi,
     baseRef,
     targetRef,
     route,

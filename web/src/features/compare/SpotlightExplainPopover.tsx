@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Code2, RefreshCw, Sparkles, X } from 'lucide-react';
 import type { ActiveSpotlightExplain, SpotlightAnchorRect } from './hooks/useSpotlightExplain';
 import type { DomItem } from './lib/computeLiveDiffs';
+import { hasPartialSpotlightContent, type PartialSpotlightExplain } from './lib/partialJsonExplain';
 
 export interface SpotlightExplainPopoverProps {
   activeExplain: ActiveSpotlightExplain | null;
@@ -233,6 +234,28 @@ export function computeExplainPopoverPosition(
   };
 }
 
+type ActiveStreamField =
+  | 'title'
+  | 'summary'
+  | 'beforeSummary'
+  | 'afterSummary'
+  | 'differences'
+  | 'impact'
+  | 'relatedFiles'
+  | null;
+
+function resolveActiveStreamField(partial: PartialSpotlightExplain | null | undefined): ActiveStreamField {
+  if (!partial) return null;
+  if (partial.relatedFiles && partial.relatedFiles.length > 0) return 'relatedFiles';
+  if (partial.impact) return 'impact';
+  if (partial.differences && partial.differences.length > 0) return 'differences';
+  if (partial.afterSummary) return 'afterSummary';
+  if (partial.beforeSummary) return 'beforeSummary';
+  if (partial.summary) return 'summary';
+  if (partial.title) return 'title';
+  return null;
+}
+
 export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = ({
   activeExplain,
   baseLabel,
@@ -288,7 +311,14 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
       window.removeEventListener('resize', recomputePosition);
       observer?.disconnect();
     };
-  }, [activeExplain, activeExplain?.loading, activeExplain?.data, recomputePosition]);
+  }, [
+    activeExplain,
+    activeExplain?.loading,
+    activeExplain?.data,
+    activeExplain?.partial,
+    activeExplain?.streamStatus,
+    recomputePosition,
+  ]);
 
   // Esc 与点击浮窗外部区域关闭（iframe 内部点击另起 bl:spotlight-click 直接切换内容）
   useEffect(() => {
@@ -325,7 +355,10 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
 
   if (!activeExplain || typeof document === 'undefined') return null;
 
-  const { spot, loading, error, data } = activeExplain;
+  const { spot, loading, streamStatus, partial, error, data } = activeExplain;
+  const isStreamingPartial = Boolean(loading && hasPartialSpotlightContent(partial));
+  const activeStreamField = isStreamingPartial ? resolveActiveStreamField(partial) : null;
+  const displayTitle = data?.title || partial?.title || spot.label;
   const kindMeta = KIND_META[spot.kind];
   const fallbackPos = computeExplainPopoverPosition(
     activeExplain.anchorRect,
@@ -335,6 +368,11 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
     window.innerHeight || 800,
   );
   const pos = position ?? fallbackPos;
+
+  const renderCursor = (field: ActiveStreamField) =>
+    activeStreamField === field ? (
+      <span className="bl-stream-cursor" data-testid="spotlight-stream-cursor" aria-hidden="true" />
+    ) : null;
 
   return createPortal(
     <div
@@ -361,8 +399,9 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
           <span className="bl-spotlight-kind-pill shrink-0" data-tone={kindMeta.tone}>
             {kindMeta.label}
           </span>
-          <h3 className="text-[13px] font-semibold leading-snug truncate" title={data?.title || spot.label}>
-            {data?.title || spot.label}
+          <h3 className="text-[13px] font-semibold leading-snug truncate" title={displayTitle}>
+            {displayTitle}
+            {renderCursor('title')}
           </h3>
         </div>
         <button
@@ -377,7 +416,7 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
         </button>
       </div>
 
-      {/* 2. 副信息行：分支对照 + AI 来源 / 缓存态 */}
+      {/* 2. 副信息行：分支对照 + AI 来源 / 流式阶段 / 缓存态 */}
       <div className="bl-spotlight-popover-meta shrink-0">
         <div className="flex items-center gap-1.5 min-w-0 mono text-[10.5px]">
           <span className="truncate" style={{ color: 'var(--muted)' }} title={baseLabel}>
@@ -391,7 +430,14 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
 
         <div className="flex items-center gap-1 shrink-0 mono text-[10px]">
           {loading ? (
-            <span style={{ color: 'var(--accent)' }}>分析中…</span>
+            <span
+              data-testid="spotlight-stream-status"
+              className="inline-flex items-center gap-1.5"
+              style={{ color: 'var(--accent)' }}
+            >
+              <span className="bl-stream-dot" aria-hidden="true" />
+              <span>{streamStatus || (isStreamingPartial ? '实时生成中…' : '分析中…')}</span>
+            </span>
           ) : data ? (
             <>
               <span
@@ -410,11 +456,11 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
 
       {/* 3. 主体可滚动内容区 */}
       <div ref={bodyRef} className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3 text-xs">
-        {loading ? (
+        {loading && !isStreamingPartial ? (
           <div data-testid="spotlight-explain-loading" className="space-y-3 py-1">
             <div className="flex items-center gap-2 text-[12px] font-medium" style={{ color: 'var(--accent)' }}>
               <Sparkles size={13} className="animate-pulse shrink-0" />
-              <span>AI 正在分析这处差异…</span>
+              <span>{streamStatus || 'AI 正在分析这处差异…'}</span>
             </div>
             <div className="space-y-2">
               <div className="bl-spotlight-skeleton h-9 w-full" />
@@ -425,6 +471,176 @@ export const SpotlightExplainPopover: React.FC<SpotlightExplainPopoverProps> = (
               <div className="bl-spotlight-skeleton h-4 w-4/5" />
               <div className="bl-spotlight-skeleton h-4 w-3/5" />
             </div>
+          </div>
+        ) : isStreamingPartial && partial ? (
+          <div data-testid="spotlight-explain-streaming" className="space-y-3">
+            {/* 一句话核心总结（实时流式生长） */}
+            {partial.summary ? (
+              <div
+                data-testid="spotlight-explain-summary"
+                className="bl-spotlight-summary-box text-[12.5px] leading-relaxed font-medium"
+              >
+                {partial.summary}
+                {renderCursor('summary')}
+              </div>
+            ) : (
+              <div className="bl-spotlight-skeleton h-9 w-full" />
+            )}
+
+            {/* 原版 A vs 对比版 B 双卡（只要任一侧或色块令牌已就绪立即展示） */}
+            {(partial.beforeSummary ||
+              partial.afterSummary ||
+              visualTokens.swatchesA.length > 0 ||
+              visualTokens.swatchesB.length > 0 ||
+              visualTokens.badgesA.length > 0 ||
+              visualTokens.badgesB.length > 0) && (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="bl-spotlight-ab-card" data-side="a">
+                  <div className="caps text-[10px] mb-1">原版 A</div>
+                  <p className="text-[11.5px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+                    {partial.beforeSummary ? (
+                      <>
+                        {partial.beforeSummary}
+                        {renderCursor('beforeSummary')}
+                      </>
+                    ) : (
+                      <span className="opacity-55">正在整理原版表现…</span>
+                    )}
+                  </p>
+                  {(visualTokens.swatchesA.length > 0 || visualTokens.badgesA.length > 0) && (
+                    <div className="mt-2 pt-1.5 flex flex-wrap gap-1.5" style={{ borderTop: '1px dashed var(--hair)' }}>
+                      {visualTokens.swatchesA.map((sw) => (
+                        <span
+                          key={sw.key}
+                          data-testid={`spotlight-swatch-a-${sw.key}`}
+                          className="bl-spotlight-swatch-chip mono"
+                          title={`${sw.label}: ${sw.value}`}
+                        >
+                          <span
+                            className="bl-spotlight-swatch-dot"
+                            style={{ backgroundColor: sw.value }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate max-w-[96px]">{sw.label}</span>
+                        </span>
+                      ))}
+                      {visualTokens.badgesA.map((b) => (
+                        <span key={b.key} className="bl-spotlight-token-chip mono" title={`${b.label}: ${b.value}`}>
+                          {b.label} {b.value}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bl-spotlight-ab-card" data-side="b">
+                  <div className="caps text-[10px] mb-1" style={{ color: 'var(--accent)' }}>
+                    对比版 B
+                  </div>
+                  <p className="text-[11.5px] leading-relaxed break-words" style={{ color: 'var(--ink)' }}>
+                    {partial.afterSummary ? (
+                      <>
+                        {partial.afterSummary}
+                        {renderCursor('afterSummary')}
+                      </>
+                    ) : (
+                      <span className="opacity-55">正在整理对比版表现…</span>
+                    )}
+                  </p>
+                  {(visualTokens.swatchesB.length > 0 || visualTokens.badgesB.length > 0) && (
+                    <div className="mt-2 pt-1.5 flex flex-wrap gap-1.5" style={{ borderTop: '1px dashed var(--hair)' }}>
+                      {visualTokens.swatchesB.map((sw) => (
+                        <span
+                          key={sw.key}
+                          data-testid={`spotlight-swatch-b-${sw.key}`}
+                          className="bl-spotlight-swatch-chip mono"
+                          title={`${sw.label}: ${sw.value}`}
+                        >
+                          <span
+                            className="bl-spotlight-swatch-dot"
+                            style={{ backgroundColor: sw.value }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate max-w-[96px]">{sw.label}</span>
+                        </span>
+                      ))}
+                      {visualTokens.badgesB.map((b) => (
+                        <span key={b.key} className="bl-spotlight-token-chip mono" title={`${b.label}: ${b.value}`}>
+                          {b.label} {b.value}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 具体差异要点（逐条流式显现） */}
+            {partial.differences && partial.differences.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="caps text-[10px]">具体差异要点</div>
+                <ul className="space-y-1">
+                  {partial.differences.map((point, idx) => (
+                    <li
+                      key={idx}
+                      className="flex items-start gap-2 text-[11.5px] leading-relaxed"
+                      style={{ color: 'var(--ink)' }}
+                    >
+                      <span
+                        className="inline-block w-1.5 h-1.5 rounded-full mt-1.5 shrink-0"
+                        style={{ background: 'var(--accent)' }}
+                        aria-hidden="true"
+                      />
+                      <span className="break-words">
+                        {point}
+                        {idx === partial.differences!.length - 1 ? renderCursor('differences') : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* 视觉 / 体验影响 */}
+            {partial.impact && (
+              <div
+                className="px-2.5 py-2 rounded-lg text-[11.5px] leading-relaxed"
+                style={{
+                  background: 'var(--surface)',
+                  border: '1px solid var(--hair)',
+                  color: 'var(--muted)',
+                }}
+              >
+                <span className="caps text-[10px] mr-1.5" style={{ color: 'var(--ink)' }}>
+                  体验影响
+                </span>
+                <span>
+                  {partial.impact}
+                  {renderCursor('impact')}
+                </span>
+              </div>
+            )}
+
+            {/* 关联源码 */}
+            {partial.relatedFiles && partial.relatedFiles.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="caps text-[10px]">关联源码</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {partial.relatedFiles.map((file) => (
+                    <button
+                      key={file}
+                      type="button"
+                      onClick={() => onOpenCodeDiff?.(file)}
+                      className="bl-spotlight-file-chip mono"
+                      title={`点击在代码差异视图中查看 ${file}`}
+                    >
+                      {file}
+                    </button>
+                  ))}
+                  {renderCursor('relatedFiles')}
+                </div>
+              </div>
+            )}
           </div>
         ) : error ? (
           <div data-testid="spotlight-explain-error" className="py-3 space-y-2.5">

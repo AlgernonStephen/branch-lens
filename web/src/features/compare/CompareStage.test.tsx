@@ -1465,4 +1465,97 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
       vi.useRealTimers();
     }
   });
+
+  it('v0.3.2 LiveDiffPanel 拆分为路由组 + 铺满控制栏（左差异与 AI 讲解、右同步与免登状态组 ml-auto）', async () => {
+    const instances: Record<string, PreviewInstance> = {
+      main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+      'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+    };
+    await act(async () => {
+      root.render(
+        <CompareStage
+          {...baseProps}
+          autoPreloadAi={false}
+          instances={instances}
+          mockAuthEnabled
+          onToggleMockAuth={vi.fn()}
+          hasSavedSession
+        />,
+      );
+    });
+
+    const routesGroup = container.querySelector('[data-testid="live-diff-routes-group"]');
+    const controlsGroup = container.querySelector('[data-testid="live-diff-controls-group"]');
+    const navGroup = container.querySelector('[data-testid="live-diff-nav-group"]');
+    const statusGroup = container.querySelector('[data-testid="live-diff-status-group"]');
+
+    expect(routesGroup).not.toBeNull();
+    expect(controlsGroup).not.toBeNull();
+    expect(navGroup).not.toBeNull();
+    expect(statusGroup).not.toBeNull();
+    expect(routesGroup?.className).toContain('bl-live-diff-routes');
+    expect(controlsGroup?.className).toContain('bl-live-diff-controls');
+    expect(controlsGroup?.className).toContain('justify-between');
+    expect(statusGroup?.className).toContain('ml-auto');
+    expect(statusGroup?.textContent).toContain('同步联动：开');
+    expect(statusGroup?.textContent).toContain('Mock 免登模式');
+    expect(statusGroup?.textContent).toContain('已同步登录态');
+  });
+
+  it('REQ-042 CompareStage 后台静默预加载 diff-explain（350ms 防抖、切分支/离场自动 cancel、autoPreloadAi=false 禁用、报错静默）', async () => {
+    vi.useFakeTimers();
+    try {
+      const preloadSpy = vi
+        .spyOn(api, 'preloadAi')
+        .mockRejectedValueOnce(new Error('后端离线'))
+        .mockResolvedValue({ ok: true, status: 'started' });
+
+      const instances: Record<string, PreviewInstance> = {
+        main: makeInstance('main', 'ready', 'http://127.0.0.1:4411'),
+        'feat-a': makeInstance('feat-a', 'ready', 'http://127.0.0.1:4412'),
+      };
+
+      // 1. autoPreloadAi={false} 时绝不触发预加载
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} autoPreloadAi={false} instances={instances} />);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(preloadSpy).not.toHaveBeenCalled();
+
+      // 2. 开启预加载：350ms 后发起 diff-explain，即使接口报错也静默吞掉不弹 Toast
+      await act(async () => {
+        root.render(<CompareStage {...baseProps} autoPreloadAi={true} instances={instances} />);
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(preloadSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(80);
+      });
+      expect(preloadSpy).toHaveBeenCalledTimes(1);
+      expect(preloadSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          kind: 'diff-explain',
+          baseRef: 'main',
+          targetRef: 'feat-a',
+        }),
+      );
+      expect(useUiStore.getState().toasts).toHaveLength(0);
+
+      // 3. 离开对比页（active=false）自动调用 cancel 取消同 scopeKey 的后台预热
+      const firstScopeKey = (preloadSpy.mock.calls[0][0] as { scopeKey?: string }).scopeKey;
+      await act(async () => {
+        root.render(
+          <CompareStage {...baseProps} active={false} autoPreloadAi={true} instances={instances} />,
+        );
+      });
+      expect(preloadSpy).toHaveBeenCalledWith({ kind: 'cancel', scopeKey: firstScopeKey });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

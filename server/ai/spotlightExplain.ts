@@ -5,7 +5,7 @@ import { getBranchDiff, getFilePatch, repoHash, resolveRefToSha } from '../git/t
 import type { ConfigStore } from '../store/configStore.js';
 import type { AiConfigInput, BranchDiffResponse, SpotlightBatchItemInput, SpotlightElementSnapshot, SpotlightExplainRequest, SpotlightExplainResponse } from '../types.js';
 import { aiModelName, callJsonLlmStream, type callJsonLlm } from './providers.js';
-import { aiAbortError, getCoveringFlightKey, getFlightStatus, isAiAbort, joinFlight, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
+import { aiAbortError, getCoveringFlightKey, getFlightCompletion, getFlightStatus, isAiAbort, joinFlight, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
 
 export interface SpotlightExplainDeps {
     requestJson?: typeof callJsonLlm;
@@ -252,6 +252,22 @@ export interface SpotlightBatchRequest extends SpotlightScope, Omit<AiFlightOpti
 
 type SpotlightResults = Record<number, SpotlightExplainResponse>;
 
+interface SpotWaiter {
+    finish: (result?: SpotlightExplainResponse) => void;
+    sendDelta: (text: string) => void;
+}
+
+interface BatchTracker {
+    totalCount: number;
+    completedCount: number;
+    ready: Map<number, SpotlightExplainResponse>;
+    waiters: Map<number, Set<SpotWaiter>>;
+    activeSpotId?: number;
+    activeItemRaw: string;
+}
+
+const activeBatches = new Map<string, BatchTracker>();
+
 interface SpotlightBatchResult {
     skipped: boolean;
     reason?: 'ai-not-configured';
@@ -347,6 +363,59 @@ function formatAiResult(ai: AiConfigInput, spotId: number, item: z.infer<typeof 
     };
 }
 
+function waitForBatchSpot(batchKey: string, spotId: number, { priority, signal, onEvent }: AiFlightOptions<SpotlightExplainResponse>) {
+    const tracker = activeBatches.get(batchKey);
+    const joinAbort = new AbortController();
+    return new Promise<SpotlightExplainResponse | undefined>((resolve, reject) => {
+        let settled = false;
+        let sentProgress = false;
+        const finish = (result?: SpotlightExplainResponse) => {
+            if (settled) return;
+            settled = true;
+            const waiters = tracker?.waiters.get(spotId);
+            if (waiters?.delete(waiter) && !waiters.size) tracker?.waiters.delete(spotId);
+            signal?.removeEventListener('abort', onAbort);
+            joinAbort.abort();
+            if (signal?.aborted) reject(aiAbortError());
+            else resolve(result);
+        };
+        const onAbort = () => finish();
+        const waiter: SpotWaiter = {
+            finish,
+            sendDelta(text) {
+                try {
+                    onEvent?.({ type: 'delta', text });
+                } catch {
+                    // 与 flight 的事件分发一致，订阅端回调失败不影响生成。
+                }
+            }
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        const batch = joinFlight<SpotlightResults>(batchKey, {
+            priority, signal: joinAbort.signal, onEvent: event => {
+                if (settled) return;
+                if (event.type === 'status') onEvent?.(event);
+                if (event.type === 'delta' && !sentProgress) {
+                    sentProgress = true;
+                    onEvent?.({ type: 'status', message: '正在接收红框批量讲解…' });
+                }
+            }
+        });
+        void batch?.then(
+            output => finish(output[spotId] ?? tracker?.ready.get(spotId)),
+            () => finish(tracker?.ready.get(spotId))
+        );
+        const ready = tracker?.ready.get(spotId);
+        if (ready || !batch) finish(ready);
+        if (settled || !tracker) return;
+
+        const waiters = tracker.waiters.get(spotId) ?? new Set<SpotWaiter>();
+        waiters.add(waiter);
+        tracker.waiters.set(spotId, waiters);
+        if (tracker.activeSpotId === spotId) waiter.sendDelta(tracker.activeItemRaw);
+    });
+}
+
 export async function explainSpotlightDiff(
     repoPath: string, request: SpotlightExplainRequest, store: ConfigStore,
     deps: SpotlightExplainDeps & AiFlightOptions<SpotlightExplainResponse> = {}, options: AiFlightOptions<SpotlightExplainResponse> = deps
@@ -367,20 +436,7 @@ export async function explainSpotlightDiff(
     if (single) return single;
     const batchKey = getCoveringFlightKey(key);
     if (batchKey && options.priority !== 'background') {
-        let sentProgress = false;
-        const batch = await joinFlight<SpotlightResults>(batchKey, {
-            ...options, onEvent: event => {
-                if (event.type === 'status') onEvent?.(event);
-                if (event.type === 'delta' && !sentProgress) {
-                    sentProgress = true;
-                    onEvent?.({ type: 'status', message: '正在接收红框批量讲解…' });
-                }
-            }
-        })?.catch(() => {
-            if (signal?.aborted) throw aiAbortError();
-            // 批量请求失败或未返回这个红框时，前台继续生成单点讲解。
-        });
-        const result = batch?.[spotId];
+        const result = await waitForBatchSpot(batchKey, spotId, options);
         if (result) {
             onEvent?.({ type: 'done', result, cached: result.cached });
             return result;
@@ -443,6 +499,125 @@ const batchResponse = z.object({ items: z.array(z.unknown()) });
 const batchItem = aiResponse.extend({ spotId: z.number().int().positive() });
 const maxBatchSpots = 20;
 
+interface BatchJsonFrame {
+    close: '}' | ']';
+    next: 'first' | 'key' | 'colon' | 'value' | 'separator';
+    role?: 'root' | 'items' | 'item';
+    key?: string;
+}
+
+function createBatchItemsScanner(onSlice: (text: string, spotId?: number) => void, onItem: () => void) {
+    const stack: BatchJsonFrame[] = [];
+    const whitespace = /[\t\n\r ]/;
+    let prefix = '';
+    let stopped = false;
+    let itemOpen = false;
+    let spotId: number | undefined;
+    let inString = false;
+    let escaped = false;
+    let keyText: string | undefined;
+    let inPrimitive = false;
+    let spotNumber: string | undefined;
+    const stop = () => { stopped = true; };
+
+    return (chunk: string) => {
+        if (stopped) return;
+        let sliceStart = itemOpen ? 0 : -1;
+        for (let i = 0; i < chunk.length; i++) {
+            const char = chunk[i];
+            const frame = stack.at(-1);
+            if (!frame) {
+                if (whitespace.test(char)) continue;
+                if (char === '{' && (prefix === '' || prefix === '```' || prefix === '```json')) {
+                    stack.push({ close: '}', next: 'first', role: 'root' });
+                } else {
+                    prefix += char.toLowerCase();
+                    if (!'```json'.startsWith(prefix)) return stop();
+                }
+                continue;
+            }
+            if (inString) {
+                if (keyText !== undefined) keyText += char;
+                if (escaped) escaped = false;
+                else if (char === '\\') escaped = true;
+                else if (char === '"') {
+                    inString = false;
+                    if (keyText !== undefined) {
+                        try { frame.key = JSON.parse(keyText); } catch { return stop(); }
+                        keyText = undefined;
+                    }
+                }
+                continue;
+            }
+            if (inPrimitive) {
+                if (!whitespace.test(char) && char !== ',' && char !== '}' && char !== ']') {
+                    if (spotNumber !== undefined) spotNumber += char;
+                    continue;
+                }
+                if (spotNumber !== undefined && /^[1-9]\d*$/.test(spotNumber) && Number.isSafeInteger(Number(spotNumber))) {
+                    spotId = Number(spotNumber);
+                }
+                spotNumber = undefined;
+                inPrimitive = false;
+            }
+            if (whitespace.test(char)) continue;
+            if (char === frame.close && (frame.next === 'first' || frame.next === 'separator')) {
+                stack.pop();
+                if (frame.role === 'item') {
+                    onSlice(chunk.slice(sliceStart, i + 1), spotId);
+                    onItem();
+                    sliceStart = -1;
+                    itemOpen = false;
+                    spotId = undefined;
+                }
+                if (frame.role === 'root') return stop();
+                continue;
+            }
+            if (frame.next === 'separator') {
+                if (char !== ',') return stop();
+                frame.next = frame.close === '}' ? 'key' : 'value';
+                continue;
+            }
+            if (frame.next === 'colon') {
+                if (char !== ':') return stop();
+                frame.next = 'value';
+                continue;
+            }
+            if (frame.next === 'key' || (frame.next === 'first' && frame.close === '}')) {
+                if (char !== '"') return stop();
+                frame.next = 'colon';
+                inString = true;
+                if (frame.role === 'root' || frame.role === 'item') keyText = '"';
+                continue;
+            }
+            frame.next = 'separator';
+            if (char === '{' || char === '[') {
+                const child: BatchJsonFrame = { close: char === '{' ? '}' : ']', next: 'first' };
+                if (frame.role === 'root' && frame.key === 'items' && char === '[') child.role = 'items';
+                if (frame.role === 'items' && char === '{') {
+                    child.role = 'item';
+                    itemOpen = true;
+                    sliceStart = i;
+                }
+                stack.push(child);
+            } else if (char === '"') {
+                inString = true;
+            } else if (/[-0-9ntf]/.test(char)) {
+                inPrimitive = true;
+                if (frame.role === 'item' && frame.key === 'spotId' && spotId === undefined) spotNumber = char;
+            } else {
+                return stop();
+            }
+        }
+        if (itemOpen && sliceStart < chunk.length) onSlice(chunk.slice(sliceStart), spotId);
+    };
+}
+
+function publishBatchResult(tracker: BatchTracker, result: SpotlightExplainResponse) {
+    tracker.ready.set(result.spotId, result);
+    for (const waiter of tracker.waiters.get(result.spotId) ?? []) waiter.finish(result);
+}
+
 function prepareBatch(context: SpotlightContext, request: SpotlightBatchRequest) {
     const inspected = inspectSpots(context, request.spots, request.forceRefresh);
     const selected = inspected.missing.slice(0, maxBatchSpots);
@@ -454,6 +629,11 @@ function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, dep
     prepared: ReturnType<typeof prepareBatch>
 ) {
     const { key, selected, results, totalCount, cachedCount } = prepared;
+    const existing = getFlightStatus(key) === 'in-flight' ? activeBatches.get(key) : undefined;
+    const tracker: BatchTracker = existing ?? {
+        totalCount: selected.length, completedCount: 0, ready: new Map(), waiters: new Map(), activeItemRaw: ''
+    };
+    if (!existing) activeBatches.set(key, tracker);
     const coveredKeys = new Set(selected.map(item => item.key));
     const generated = runFlight<SpotlightResults>(key, {
         ...request, priority: request.priority ?? 'background', coveredKeys
@@ -462,9 +642,12 @@ function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, dep
         const pending = new Map<number, typeof selected[number]>();
         for (const item of selected) {
             const cached = !request.forceRefresh && readCache(item.key);
-            if (cached) output[item.spot.spotId] = cached;
-            else pending.set(item.spot.spotId, item);
+            if (cached) {
+                output[item.spot.spotId] = cached;
+                publishBatchResult(tracker, cached);
+            } else pending.set(item.spot.spotId, item);
         }
+        tracker.totalCount = pending.size;
         if (!pending.size) return output;
 
         emit({ type: 'status', message: '正在整理红框批量差异…' });
@@ -489,23 +672,62 @@ function runBatch(context: SpotlightContext, request: SpotlightBatchRequest, dep
             '匹配到的改动文件：' + JSON.stringify(relatedFiles),
             '源码线索：\n' + clues.filter(Boolean).join('\n')
         ].join('\n');
-        const raw = batchResponse.parse(await requestSpotlightJson(context.ai, prompt, deps, signal,
-            text => emit({ type: 'delta', text })));
-        signal.throwIfAborted();
         const actualPaths = new Set(diff.files.map(file => file.path));
-        for (const entry of raw.items) {
+        const completeItem = (entry: unknown) => {
+            if (signal.aborted) return;
             const parsed = batchItem.safeParse(entry);
-            if (!parsed.success) continue;
+            if (!parsed.success) return;
             const { spotId, ...item } = parsed.data;
             const match = pending.get(spotId);
-            if (!match) continue;
+            if (!match) return;
             const result = formatAiResult(context.ai, spotId, item, actualPaths, relatedFiles);
             writeCache(match.key, result);
             output[spotId] = result;
             pending.delete(spotId);
-        }
+            tracker.completedCount++;
+            publishBatchResult(tracker, result);
+            if (pending.size) {
+                const { totalCount, completedCount } = tracker;
+                emit({ type: 'status', message: `正在批量解读第 ${completedCount + 1}/${totalCount} 处红框（已完成 ${completedCount}/${totalCount}）…` });
+            }
+        };
+        const scan = createBatchItemsScanner((text, spotId) => {
+            if (signal.aborted) return;
+            const previousSpotId = tracker.activeSpotId;
+            tracker.activeItemRaw += text;
+            tracker.activeSpotId = spotId;
+            if (spotId === undefined || !pending.has(spotId)) return;
+            const delta = previousSpotId === undefined ? tracker.activeItemRaw : text;
+            for (const waiter of tracker.waiters.get(spotId) ?? []) waiter.sendDelta(delta);
+        }, () => {
+            const text = tracker.activeItemRaw;
+            tracker.activeItemRaw = '';
+            tracker.activeSpotId = undefined;
+            if (signal.aborted) return;
+            let entry: unknown;
+            try { entry = JSON.parse(text); } catch { return; }
+            completeItem(entry);
+        });
+        const response = await requestSpotlightJson(context.ai, prompt, deps, signal, text => {
+            if (signal.aborted) return;
+            emit({ type: 'delta', text });
+            scan(text);
+        });
+        signal.throwIfAborted();
+        for (const entry of batchResponse.parse(response).items) completeItem(entry);
         return output;
     });
+    if (!existing) {
+        // 调用方取消订阅时，共享批量任务仍可能继续生成或排队。
+        const completion = getFlightCompletion(key) ?? generated;
+        void completion.finally(() => {
+            if (activeBatches.get(key) !== tracker) return;
+            activeBatches.delete(key);
+            for (const waiters of tracker.waiters.values()) {
+                for (const waiter of waiters) waiter.finish();
+            }
+        }).catch(() => {});
+    }
     return generated.then(output => {
         const entries = Object.values(output);
         const newlyCached = entries.filter(result => result.cached).length;

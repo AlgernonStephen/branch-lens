@@ -42,6 +42,10 @@ export function getFlightStatus(key: string): 'in-flight' | 'idle' {
     return inFlight.has(key) ? 'in-flight' : 'idle';
 }
 
+export function getFlightCompletion(key: string): Promise<unknown> | undefined {
+    return inFlight.get(key)?.promise;
+}
+
 export function getCoveringFlightKey(key: string): string | undefined {
     for (const flight of inFlight.values()) {
         if (flight.coveredKeys?.has(key)) return flight.key;

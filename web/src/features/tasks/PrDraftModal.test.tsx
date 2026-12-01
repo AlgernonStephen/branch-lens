@@ -471,4 +471,101 @@ describe('M4-3 PR 产物预览/编辑/导出弹窗与双入口', () => {
       saveArtifact: false,
     });
   });
+
+  it('REQ-042 非阻塞 PR 草稿：aiPending=true 时立即可见基础草稿与操作按钮，后台流式补齐 AI 摘要后自动刷新', async () => {
+    const baseDraft = makeDraftResult({
+      taskId: undefined,
+      baseRef: 'main',
+      targetRef: 'feat/stream-pr',
+      title: 'feat/stream-pr → main',
+      markdown: '# feat/stream-pr → main\n\n## 变更摘要\n\n共改动 2 个文件。',
+      aiExplainStatus: 'pending',
+      aiPending: true,
+    });
+    const enrichedDraft = makeDraftResult({
+      taskId: undefined,
+      baseRef: 'main',
+      targetRef: 'feat/stream-pr',
+      title: '支持实时流式 AI 讲解与后台预热',
+      markdown:
+        '# 支持实时流式 AI 讲解与后台预热\n\n## 变更摘要\n\n接入 SSE 流式消费并在后台低优先级预热讲解缓存。',
+      aiExplainStatus: 'ready',
+      aiPending: false,
+    });
+
+    const draftSpy = vi
+      .spyOn(api, 'generatePrDraft')
+      .mockResolvedValueOnce(baseDraft)
+      .mockResolvedValueOnce(enrichedDraft);
+
+    let streamHandlers: Parameters<typeof api.streamBranchDiffExplain>[1] | undefined;
+    let resolveStream!: (res: import('../../types').DiffExplanationResult) => void;
+    const streamSpy = vi
+      .spyOn(api, 'streamBranchDiffExplain')
+      .mockImplementation((_payload, handlers) => {
+        streamHandlers = handlers;
+        return new Promise((resolve) => {
+          resolveStream = resolve;
+        });
+      });
+
+    useTaskStore.getState().openPrDraft({ baseRef: 'main', targetRef: 'feat/stream-pr' });
+
+    await act(async () => {
+      root.render(<PrDraftModalHost />);
+      await Promise.resolve();
+    });
+
+    // 1. 立即展示基础 PR 草稿与可用复制按钮，同时顶部显示非阻塞补齐提示条
+    const titleInput = container.querySelector('input[aria-label="PR 标题"]') as HTMLInputElement;
+    const mdTextarea = container.querySelector(
+      'textarea[aria-label="PR Markdown 内容"]',
+    ) as HTMLTextAreaElement;
+    const copyBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('复制 Markdown'),
+    ) as HTMLButtonElement;
+    expect(titleInput.value).toBe('feat/stream-pr → main');
+    expect(mdTextarea.value).toContain('共改动 2 个文件');
+    expect(copyBtn.disabled).toBe(false);
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+
+    const banner = container.querySelector('[data-testid="pr-draft-ai-pending-banner"]');
+    expect(banner?.getAttribute('data-ai-state')).toBe('enriching');
+    expect(banner?.textContent).toContain('基础 PR 描述已就绪');
+
+    // 2. 流式接收 delta 预览片段
+    await act(async () => {
+      streamHandlers?.onDelta?.('{"overview":"接入 SSE 流式消费与后台预热"}');
+    });
+    expect(container.querySelector('[data-testid="pr-draft-ai-stream-preview"]')?.textContent).toContain(
+      '接入 SSE 流式消费与后台预热',
+    );
+
+    // 3. 流完成 -> 自动刷新并替换为完整 AI 摘要草稿
+    await act(async () => {
+      resolveStream({
+        cacheKey: 'k-stream',
+        cached: false,
+        aiPowered: true,
+        baseRef: 'main',
+        baseSha: 'a1',
+        targetRef: 'feat/stream-pr',
+        targetSha: 'b2',
+        overview: '接入 SSE 流式消费并在后台低优先级预热讲解缓存。',
+        contractChanges: [],
+        risks: [],
+        files: [],
+        createdAt: '2026-12-01T00:00:00Z',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(draftSpy).toHaveBeenCalledTimes(2);
+    expect(titleInput.value).toBe('支持实时流式 AI 讲解与后台预热');
+    expect(mdTextarea.value).toContain('接入 SSE 流式消费并在后台低优先级预热讲解缓存');
+    expect(
+      container.querySelector('[data-testid="pr-draft-ai-pending-banner"]')?.getAttribute('data-ai-state'),
+    ).toBe('completed');
+  });
 });

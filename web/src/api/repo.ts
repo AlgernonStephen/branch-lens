@@ -1,4 +1,5 @@
 import type {
+  AiPreloadStatusResponse,
   BranchChangeReport,
   BranchDiffResponse,
   CompareTargetsResponse,
@@ -6,10 +7,34 @@ import type {
   PickedElement,
   RepoSessionData,
   RepoTreeResponse,
+  SpotlightBatchItemInput,
   SpotlightExplainRequest,
   SpotlightExplainResponse,
 } from '../types';
+import { streamSsePost, type StreamSseHandlers } from './aiStream';
 import { request } from './client';
+
+export type AiPreloadRequest =
+  | { kind: 'cancel'; scopeKey?: string }
+  | { kind: 'diff-explain'; baseRef: string; targetRef: string; scopeKey?: string }
+  | {
+      kind: 'spotlight-batch';
+      baseRef: string;
+      targetRef: string;
+      route: string;
+      spots: SpotlightBatchItemInput[];
+      scopeKey?: string;
+    };
+
+export interface AiPreloadResponse {
+  ok: boolean;
+  status: 'started' | 'in-flight' | 'cached' | 'skipped' | 'cancelled';
+  reason?: string;
+  scopeKey?: string;
+  totalCount?: number;
+  cachedCount?: number;
+  cancelled?: number;
+}
 
 export const repoApi = {
   selectRepo: (repoPath: string) =>
@@ -47,8 +72,58 @@ export const repoApi = {
       ...(signal ? { signal } : {}),
     }),
 
+  streamBranchDiffExplain: (
+    payload: {
+      baseRef: string;
+      targetRef: string;
+      forceRefresh?: boolean;
+    },
+    handlers?: StreamSseHandlers<DiffExplanationResult>,
+    signal?: AbortSignal,
+  ) =>
+    streamSsePost<DiffExplanationResult>(
+      '/api/repo/diff-explain/stream',
+      payload,
+      handlers,
+      signal,
+    ),
+
   explainSpotlightDiff: (payload: SpotlightExplainRequest, signal?: AbortSignal) =>
     request<SpotlightExplainResponse>('/api/repo/spotlight-explain', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      ...(signal ? { signal } : {}),
+    }),
+
+  streamSpotlightExplain: (
+    payload: SpotlightExplainRequest,
+    handlers?: StreamSseHandlers<SpotlightExplainResponse>,
+    signal?: AbortSignal,
+  ) =>
+    streamSsePost<SpotlightExplainResponse>(
+      '/api/repo/spotlight-explain/stream',
+      payload,
+      handlers,
+      signal,
+    ),
+
+  preloadAi: (payload: AiPreloadRequest, signal?: AbortSignal) =>
+    request<AiPreloadResponse>('/api/ai/preload', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      ...(signal ? { signal } : {}),
+    }),
+
+  getAiPreloadStatus: (
+    payload: {
+      baseRef: string;
+      targetRef: string;
+      route?: string;
+      spots?: SpotlightBatchItemInput[];
+    },
+    signal?: AbortSignal,
+  ) =>
+    request<AiPreloadStatusResponse>('/api/ai/preload/status', {
       method: 'POST',
       body: JSON.stringify(payload),
       ...(signal ? { signal } : {}),

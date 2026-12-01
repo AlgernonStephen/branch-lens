@@ -39,6 +39,7 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
     const [apiKey, setApiKey] = useState('');
     const [clearKey, setClearKey] = useState(false);
     const [autoAnalyzeNewBranches, setAutoAnalyzeNewBranches] = useState(true);
+    const [autoPreloadAi, setAutoPreloadAi] = useState(true);
     const [testingAi, setTestingAi] = useState(false);
     const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
     const [baseUrlError, setBaseUrlError] = useState<string | null>(null);
@@ -54,6 +55,7 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
       setApiKey('');
       setClearKey(false);
       setAutoAnalyzeNewBranches(config.ai.autoAnalyzeNewBranches !== false);
+      setAutoPreloadAi(config.ai.autoPreloadAi !== false);
       setTestResult(null);
       setBaseUrlError(null);
     }, [config, open]);
@@ -81,6 +83,7 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
                   ...(clearKey ? { apiKey: '' } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
                 }),
             autoAnalyzeNewBranches,
+            autoPreloadAi,
           };
         },
         resetAfterSave: () => {
@@ -88,7 +91,16 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
           setClearKey(false);
         },
       }),
-      [provider, explainSourceMode, baseUrl, model, autoAnalyzeNewBranches, clearKey, apiKey],
+      [
+        provider,
+        explainSourceMode,
+        baseUrl,
+        model,
+        autoAnalyzeNewBranches,
+        autoPreloadAi,
+        clearKey,
+        apiKey,
+      ],
     );
 
     const handleProviderChange = (next: AiProviderType) => {
@@ -391,21 +403,40 @@ export const AiSettingsTab = forwardRef<AiSettingsTabHandle, AiSettingsTabProps>
         </div>
 
         {provider !== 'none' && (
-          <div className="space-y-1 pt-1">
-            <label className="flex items-center gap-2.5 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoAnalyzeNewBranches}
-                onChange={(e) => setAutoAnalyzeNewBranches(e.target.checked)}
-                style={{ accentColor: 'var(--accent)' }}
-              />
-              <span>新分支进来时，自动调用 AI 分析它与前置版本的差别（结果按分支 SHA 本地缓存）</span>
-            </label>
-            {explainSourceMode === 'agent-only' && (
-              <p className="text-[11px] pl-6" style={{ color: 'var(--muted)' }}>
-                当前策略为「仅外部 Agent」，自动分析将仅读取外部 Agent 报告与本地摘要，跳过外部 API 调用。
+          <div className="space-y-3 pt-1">
+            <div className="space-y-1">
+              <label className="flex items-center gap-2.5 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoAnalyzeNewBranches}
+                  onChange={(e) => setAutoAnalyzeNewBranches(e.target.checked)}
+                  style={{ accentColor: 'var(--accent)' }}
+                />
+                <span>新分支进来时，自动调用 AI 分析它与前置版本的差别（结果按分支 SHA 本地缓存）</span>
+              </label>
+              {explainSourceMode === 'agent-only' && (
+                <p className="text-[11px] pl-6" style={{ color: 'var(--muted)' }}>
+                  当前策略为「仅外部 Agent」，自动分析将仅读取外部 Agent 报告与本地摘要，跳过外部 API 调用。
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label className="flex items-center gap-2.5 text-xs cursor-pointer">
+                <input
+                  type="checkbox"
+                  aria-label="进入对比页后台静默预加载 AI 讲解"
+                  data-testid="ai-auto-preload-checkbox"
+                  checked={autoPreloadAi}
+                  onChange={(e) => setAutoPreloadAi(e.target.checked)}
+                  style={{ accentColor: 'var(--accent)' }}
+                />
+                <span>进入对比页后后台静默预加载 AI 讲解（推荐）</span>
+              </label>
+              <p className="text-[11px] pl-6 leading-relaxed" style={{ color: 'var(--muted)' }}>
+                后台低优先级预热代码差异讲解与红框批量讲解，不阻塞页面交互；切换分支或离开对比页时自动取消。
               </p>
-            )}
+            </div>
           </div>
         )}
 

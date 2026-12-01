@@ -10,10 +10,13 @@ import {
   FileText,
   HardDrive,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { api, resolveApiUrl } from '../../api';
+import { isAbortError } from '../../api/client';
 import { useTaskStore, useUiStore } from '../../stores';
 import type {
+  DiffExplanationResult,
   FileCategory,
   PrDraftAsset,
   PrDraftRequest,
@@ -21,6 +24,7 @@ import type {
 } from '../../types';
 import { Modal } from '../../ui/Modal';
 import { copyText } from '../../ui/clipboard';
+import { parsePartialDiffExplain } from '../compare/lib/partialJsonExplain';
 import { SafeMarkdown } from './SafeMarkdown';
 
 export interface PrDraftModalProps {
@@ -76,6 +80,43 @@ function buildDownloadFilename(result: PrDraftResult | null): string {
   return `pr-draft-${slug}.md`;
 }
 
+function isDraftAiPending(res: PrDraftResult | null): boolean {
+  if (!res) return false;
+  return (
+    res.aiPending === true ||
+    res.aiExplainStatus === 'pending' ||
+    res.aiExplainStatus === 'in-flight'
+  );
+}
+
+function mergeDiffExplainIntoDraft(
+  base: PrDraftResult,
+  diffExplain: DiffExplanationResult,
+): PrDraftResult {
+  const overview = diffExplain.plainSummary?.headline?.trim() || diffExplain.overview?.trim() || '';
+  if (!overview) {
+    return { ...base, aiPending: false, aiExplainStatus: 'ready', diffExplain };
+  }
+  const extraLines: string[] = ['', '### AI 变更摘要', '', overview];
+  if (diffExplain.contractChanges.length > 0 || diffExplain.risks.length > 0) {
+    extraLines.push('', '## 关键代码与契约变化', '');
+    for (const c of diffExplain.contractChanges) extraLines.push(`- 契约变化：${c}`);
+    for (const r of diffExplain.risks) extraLines.push(`- 风险：${r}`);
+  }
+  const insertAnchor = base.markdown.indexOf('\n## 改动文件清单');
+  const nextMarkdown =
+    insertAnchor >= 0
+      ? `${base.markdown.slice(0, insertAnchor)}${extraLines.join('\n')}${base.markdown.slice(insertAnchor)}`
+      : `${base.markdown}\n${extraLines.join('\n')}`;
+  return {
+    ...base,
+    markdown: nextMarkdown,
+    aiPending: false,
+    aiExplainStatus: 'ready',
+    diffExplain,
+  };
+}
+
 export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClose }) => {
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -88,10 +129,26 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
   const [markdown, setMarkdown] = useState('');
   const [savedPath, setSavedPath] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [aiEnriching, setAiEnriching] = useState(false);
+  const [aiEnrichStatus, setAiEnrichStatus] = useState<string | null>(null);
+  const [aiPreviewSnippet, setAiPreviewSnippet] = useState<string | null>(null);
+  const [aiEnrichCompleted, setAiEnrichCompleted] = useState(false);
+  const [pendingEnhancedDraft, setPendingEnhancedDraft] = useState<PrDraftResult | null>(null);
 
   const reqSeqRef = useRef(0);
   const requestRef = useRef<PrDraftRequest | null>(request);
   requestRef.current = request;
+  const userEditedRef = useRef(false);
+  const aiEnrichAbortRef = useRef<AbortController | null>(null);
+
+  const abortAiEnrich = useCallback(() => {
+    if (aiEnrichAbortRef.current) {
+      aiEnrichAbortRef.current.abort();
+      aiEnrichAbortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => abortAiEnrich(), [abortAiEnrich]);
 
   const requestKey = request
     ? JSON.stringify([
@@ -103,14 +160,101 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
       ])
     : '';
 
+  const startBackgroundAiEnrich = useCallback(
+    async (baseDraft: PrDraftResult, activeReq: PrDraftRequest, seq: number) => {
+      if (!baseDraft.baseRef || !baseDraft.targetRef) return;
+      abortAiEnrich();
+      const controller = new AbortController();
+      aiEnrichAbortRef.current = controller;
+
+      setAiEnriching(true);
+      setAiEnrichCompleted(false);
+      setPendingEnhancedDraft(null);
+      setAiPreviewSnippet(null);
+      setAiEnrichStatus('基础 PR 描述已就绪，正在后台补充 AI 摘要…');
+
+      let rawBuffer = '';
+      try {
+        const diffExplain = await api.streamBranchDiffExplain(
+          {
+            baseRef: baseDraft.baseRef,
+            targetRef: baseDraft.targetRef,
+          },
+          {
+            onStatus: (message) => {
+              if (seq !== reqSeqRef.current || controller.signal.aborted) return;
+              setAiEnrichStatus(`基础 PR 描述已就绪，${message}`);
+            },
+            onDelta: (chunk) => {
+              if (seq !== reqSeqRef.current || controller.signal.aborted) return;
+              rawBuffer += chunk;
+              const partial = parsePartialDiffExplain(rawBuffer);
+              const snippet = partial.headline || partial.overview;
+              if (snippet) {
+                setAiPreviewSnippet(snippet);
+              }
+            },
+          },
+          controller.signal,
+        );
+        if (seq !== reqSeqRef.current || controller.signal.aborted) return;
+
+        let enhanced: PrDraftResult | null = null;
+        try {
+          const refreshed = await api.generatePrDraft({
+            ...activeReq,
+            includeDiffExplain: activeReq.includeDiffExplain ?? true,
+            saveArtifact: false,
+          });
+          if (refreshed && !isDraftAiPending(refreshed)) {
+            enhanced = refreshed;
+          }
+        } catch {
+          // 若二次拉取失败，回退将已流式完成的 AI 讲解合并进本地草稿
+        }
+
+        if (seq !== reqSeqRef.current || controller.signal.aborted) return;
+        const nextDraft = enhanced ?? mergeDiffExplainIntoDraft(baseDraft, diffExplain);
+
+        if (userEditedRef.current) {
+          setPendingEnhancedDraft(nextDraft);
+          setAiEnrichStatus('AI 摘要已生成，点击应用即可合并到草稿');
+        } else {
+          setResult(nextDraft);
+          setTitle(nextDraft.title);
+          setMarkdown(nextDraft.markdown);
+          setAiEnrichCompleted(true);
+          setAiEnrichStatus(null);
+        }
+        setAiPreviewSnippet(null);
+      } catch (err) {
+        if (seq !== reqSeqRef.current || controller.signal.aborted || isAbortError(err)) return;
+        setAiEnrichStatus(null);
+        setAiPreviewSnippet(null);
+      } finally {
+        if (seq === reqSeqRef.current && !controller.signal.aborted) {
+          setAiEnriching(false);
+        }
+      }
+    },
+    [abortAiEnrich],
+  );
+
   const fetchDraft = useCallback(async () => {
     const activeReq = requestRef.current;
     if (!activeReq) return;
     const seq = ++reqSeqRef.current;
+    abortAiEnrich();
+    userEditedRef.current = false;
     setLoading(true);
     setError(null);
     setSavedPath(null);
     setCopied(false);
+    setAiEnriching(false);
+    setAiEnrichStatus(null);
+    setAiPreviewSnippet(null);
+    setAiEnrichCompleted(false);
+    setPendingEnhancedDraft(null);
     try {
       const res = await api.generatePrDraft({
         ...activeReq,
@@ -122,21 +266,28 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
       setTitle(res.title);
       setMarkdown(res.markdown);
       setSavedPath(res.savedPath ?? null);
+      setLoading(false);
+      if (isDraftAiPending(res)) {
+        void startBackgroundAiEnrich(res, activeReq, seq);
+      }
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (seq === reqSeqRef.current) {
-        setLoading(false);
-      }
+      setLoading(false);
     }
-  }, []);
+  }, [abortAiEnrich, startBackgroundAiEnrich]);
 
   useEffect(() => {
     if (!open || !requestKey) {
       reqSeqRef.current += 1;
+      abortAiEnrich();
       setLoading(false);
       setSaving(false);
+      setAiEnriching(false);
+      setAiEnrichStatus(null);
+      setAiPreviewSnippet(null);
+      setAiEnrichCompleted(false);
+      setPendingEnhancedDraft(null);
       return;
     }
     setTab('edit');
@@ -144,11 +295,23 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
     setTitle('');
     setMarkdown('');
     void fetchDraft();
-  }, [open, requestKey, fetchDraft]);
+  }, [open, requestKey, fetchDraft, abortAiEnrich]);
 
   const handleTitleChange = (nextTitle: string) => {
+    userEditedRef.current = true;
     setTitle(nextTitle);
     setMarkdown((prev) => syncHeadingWithTitle(prev, nextTitle));
+  };
+
+  const handleApplyEnhancedDraft = () => {
+    if (!pendingEnhancedDraft) return;
+    setResult(pendingEnhancedDraft);
+    setTitle(pendingEnhancedDraft.title);
+    setMarkdown(pendingEnhancedDraft.markdown);
+    setPendingEnhancedDraft(null);
+    setAiEnrichStatus(null);
+    setAiEnrichCompleted(true);
+    userEditedRef.current = false;
   };
 
   const handleCopyMarkdown = async () => {
@@ -318,6 +481,72 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
 
         {result && !loading && (
           <>
+            {/* REQ-042：非阻塞 AI 摘要后台补齐提示条 */}
+            {(aiEnriching || pendingEnhancedDraft || aiEnrichCompleted) && (
+              <div
+                role="status"
+                data-testid="pr-draft-ai-pending-banner"
+                data-ai-state={
+                  aiEnriching ? 'enriching' : pendingEnhancedDraft ? 'ready-manual' : 'completed'
+                }
+                className="p-2.5 rounded-lg flex items-start justify-between gap-3 flex-wrap text-[11.5px]"
+                style={
+                  aiEnrichCompleted && !aiEnriching && !pendingEnhancedDraft
+                    ? {
+                        background: 'var(--diff-add-bg)',
+                        color: 'var(--diff-add-ink)',
+                        border: '1px solid var(--hair)',
+                      }
+                    : {
+                        background: 'color-mix(in srgb, var(--accent-soft) 72%, var(--surface))',
+                        color: 'var(--ink)',
+                        border: '1px solid color-mix(in srgb, var(--accent) 30%, var(--hair))',
+                      }
+                }
+              >
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 font-medium">
+                    {aiEnriching ? (
+                      <span className="bl-stream-dot" aria-hidden="true" />
+                    ) : aiEnrichCompleted && !pendingEnhancedDraft ? (
+                      <Check size={13} className="shrink-0" />
+                    ) : (
+                      <Sparkles size={13} style={{ color: 'var(--accent)' }} className="shrink-0" />
+                    )}
+                    <span>
+                      {aiEnriching
+                        ? aiEnrichStatus || '基础 PR 描述已就绪，正在后台补充 AI 摘要…'
+                        : pendingEnhancedDraft
+                          ? 'AI 摘要已就绪（因您已编辑草稿，未自动覆盖）'
+                          : '已自动补充完整 AI 摘要与契约变化'}
+                    </span>
+                  </div>
+                  {aiEnriching && aiPreviewSnippet && (
+                    <div
+                      data-testid="pr-draft-ai-stream-preview"
+                      className="text-[11px] leading-relaxed pl-3.5 break-words"
+                      style={{ color: 'var(--muted)' }}
+                    >
+                      {aiPreviewSnippet}
+                      <span className="bl-stream-cursor" aria-hidden="true" />
+                    </div>
+                  )}
+                </div>
+
+                {pendingEnhancedDraft && (
+                  <button
+                    type="button"
+                    data-testid="pr-draft-apply-enhanced"
+                    onClick={handleApplyEnhancedDraft}
+                    className="sheet-btn sheet-btn-primary text-[11px] shrink-0"
+                    style={{ height: 26, padding: '0 10px' }}
+                  >
+                    应用 AI 完整草稿
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* 顶部信息栏：分支方向、改动文件计数与可选验收摘要 */}
             <div
               className="p-3 rounded-lg space-y-2"
@@ -424,7 +653,10 @@ export const PrDraftModal: React.FC<PrDraftModalProps> = ({ open, request, onClo
                 <textarea
                   aria-label="PR Markdown 内容"
                   value={markdown}
-                  onChange={(e) => setMarkdown(e.target.value)}
+                  onChange={(e) => {
+                    userEditedRef.current = true;
+                    setMarkdown(e.target.value);
+                  }}
                   rows={14}
                   className="w-full p-3 mono text-[11.5px] leading-relaxed rounded-lg outline-none resize-y"
                   style={{

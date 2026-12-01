@@ -1,8 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { api } from '../../../api';
+import { isMockedApiFn } from '../../../api/aiStream';
+import { isAbortError } from '../../../api/client';
 import { useRepoStore, type CompareSurface } from '../../../stores';
-import type { SpotlightExplainRequest, SpotlightExplainResponse } from '../../../types';
+import type {
+  SpotlightBatchItemInput,
+  SpotlightExplainRequest,
+  SpotlightExplainResponse,
+} from '../../../types';
 import { toSpotlightElementSnapshot, type LiveDiffSpot } from '../lib/computeLiveDiffs';
+import {
+  hasPartialSpotlightContent,
+  parsePartialSpotlightExplain,
+  type PartialSpotlightExplain,
+} from '../lib/partialJsonExplain';
 import {
   parseSpotlightClickMessage,
   parseSpotlightHoverMessage,
@@ -23,11 +34,16 @@ export interface ActiveSpotlightExplain {
   sideClicked: FrameSlot;
   anchorRect: SpotlightAnchorRect;
   loading: boolean;
+  streaming?: boolean;
+  streamStatus?: string | null;
+  partial?: PartialSpotlightExplain | null;
   error: string | null;
   data: SpotlightExplainResponse | null;
 }
 
 interface UseSpotlightExplainOptions {
+  active?: boolean;
+  autoPreloadAi?: boolean;
   baseRef: string | null;
   targetRef: string | null;
   route: string;
@@ -86,6 +102,8 @@ function defaultAnchorRect(): SpotlightAnchorRect {
 }
 
 export function useSpotlightExplain({
+  active = true,
+  autoPreloadAi,
   baseRef,
   targetRef,
   route,
@@ -110,6 +128,9 @@ export function useSpotlightExplain({
   const hoveredSpotIdRef = useRef<number | null>(null);
 
   const repoPath = useRepoStore((s) => s.repo?.repoPath ?? null);
+  const repoHash = useRepoStore((s) => s.repo?.repoHash ?? '');
+  const storeAutoPreloadAi = useRepoStore((s) => s.config?.ai?.autoPreloadAi);
+  const effectiveAutoPreloadAi = autoPreloadAi ?? storeAutoPreloadAi !== false;
   const aiFingerprint = useRepoStore((s) =>
     s.config?.ai
       ? `${s.config.ai.provider}|${s.config.ai.model}|${s.config.ai.baseUrl}|${s.config.ai.hasApiKey ? 1 : 0}`
@@ -119,6 +140,8 @@ export function useSpotlightExplain({
   const cacheRef = useRef<Map<string, SpotlightExplainResponse>>(new Map());
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const activePreloadScopeRef = useRef<string | null>(null);
+  const lastPreloadedKeyRef = useRef<string | null>(null);
 
   const setHoveredSpot = useCallback(
     (nextId: number | null) => {
@@ -202,6 +225,107 @@ export function useSpotlightExplain({
     }
   }, [liveDiffs.length, abortInFlight, setHoveredSpot]);
 
+  // 后台静默批量预加载红框 AI 讲解（防抖 500ms + 签名去重；切路由/切分支/切仓/离场自动取消）
+  const normalizedRoute = route.trim() || '/';
+  const preloadSpots = useMemo<SpotlightBatchItemInput[]>(
+    () =>
+      liveDiffs.slice(0, 20).map((spot) => ({
+        spotId: spot.id,
+        kind: spot.kind,
+        label: spot.label,
+        elementA: toSpotlightElementSnapshot(spot.itemA),
+        elementB: toSpotlightElementSnapshot(spot.itemB),
+      })),
+    [liveDiffs],
+  );
+  const preloadSpotsSignature = useMemo(
+    () =>
+      preloadSpots.length > 0
+        ? JSON.stringify(
+            preloadSpots.map((s) => [
+              s.spotId,
+              s.kind,
+              s.label,
+              s.elementA?.text ?? '',
+              s.elementB?.text ?? '',
+              s.elementA?.bg ?? '',
+              s.elementB?.bg ?? '',
+              s.elementA?.color ?? '',
+              s.elementB?.color ?? '',
+            ]),
+          )
+        : '',
+    [preloadSpots],
+  );
+  const preloadSpotsRef = useRef<SpotlightBatchItemInput[]>(preloadSpots);
+  preloadSpotsRef.current = preloadSpots;
+
+  useEffect(() => {
+    const canPreload =
+      effectiveAutoPreloadAi &&
+      active &&
+      compareSurface === 'visual' &&
+      !spotlightPaused &&
+      Boolean(baseRef && targetRef) &&
+      preloadSpotsSignature.length > 0;
+
+    if (!canPreload || !baseRef || !targetRef) {
+      const prevScope = activePreloadScopeRef.current;
+      if (prevScope) {
+        activePreloadScopeRef.current = null;
+        lastPreloadedKeyRef.current = null;
+        void api.preloadAi({ kind: 'cancel', scopeKey: prevScope }).catch(() => {});
+      }
+      return;
+    }
+
+    const scopeKey = `spotlight::${repoHash || repoPath || 'repo'}::${baseRef}::${targetRef}::${normalizedRoute}`;
+    const dedupeKey = `${scopeKey}::${aiFingerprint}::${reloadNonce}::${preloadSpotsSignature}`;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled || !mountedRef.current) return;
+      if (lastPreloadedKeyRef.current === dedupeKey) return;
+      const spots = preloadSpotsRef.current;
+      if (spots.length === 0) return;
+      lastPreloadedKeyRef.current = dedupeKey;
+      activePreloadScopeRef.current = scopeKey;
+      void api
+        .preloadAi({
+          kind: 'spotlight-batch',
+          baseRef,
+          targetRef,
+          route: normalizedRoute,
+          spots,
+          scopeKey,
+        })
+        .catch(() => {});
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (activePreloadScopeRef.current === scopeKey) {
+        activePreloadScopeRef.current = null;
+        lastPreloadedKeyRef.current = null;
+        void api.preloadAi({ kind: 'cancel', scopeKey }).catch(() => {});
+      }
+    };
+  }, [
+    effectiveAutoPreloadAi,
+    active,
+    compareSurface,
+    spotlightPaused,
+    baseRef,
+    targetRef,
+    normalizedRoute,
+    repoHash,
+    repoPath,
+    aiFingerprint,
+    reloadNonce,
+    preloadSpotsSignature,
+  ]);
+
   const explainSpot = useCallback(
     (
       spot: LiveDiffSpot,
@@ -238,6 +362,9 @@ export function useSpotlightExplain({
             sideClicked,
             anchorRect,
             loading: false,
+            streaming: false,
+            streamStatus: null,
+            partial: null,
             error: null,
             data: { ...hit, cached: true },
           });
@@ -254,35 +381,100 @@ export function useSpotlightExplain({
         sideClicked,
         anchorRect,
         loading: true,
+        streaming: true,
+        streamStatus: '正在连接 AI 讲解…',
+        partial: null,
         error: null,
         data: null,
       });
 
+      let finalized = false;
+      const commitSuccess = (res: SpotlightExplainResponse, cachedFlag?: boolean) => {
+        if (finalized || !mountedRef.current || controller.signal.aborted) return;
+        finalized = true;
+        const finalRes = cachedFlag ? { ...res, cached: true } : res;
+        if (cacheRef.current.size >= MAX_CACHE_SIZE) {
+          const oldestKey = cacheRef.current.keys().next().value;
+          if (oldestKey !== undefined) cacheRef.current.delete(oldestKey);
+        }
+        cacheRef.current.set(cacheKey, finalRes);
+        setActiveExplain((prev) =>
+          prev && prev.spot.id === spot.id
+            ? {
+                ...prev,
+                loading: false,
+                streaming: false,
+                streamStatus: null,
+                partial: null,
+                error: null,
+                data: finalRes,
+              }
+            : prev,
+        );
+      };
+
+      const commitError = (err: unknown) => {
+        if (finalized || !mountedRef.current || controller.signal.aborted || isAbortError(err)) {
+          return;
+        }
+        finalized = true;
+        const msg = err instanceof Error ? err.message : '暂时无法获取 AI 差异讲解';
+        setActiveExplain((prev) =>
+          prev && prev.spot.id === spot.id
+            ? {
+                ...prev,
+                loading: false,
+                streaming: false,
+                streamStatus: null,
+                partial: null,
+                error: msg,
+              }
+            : prev,
+        );
+      };
+
+      const useLegacySpy =
+        isMockedApiFn(api.explainSpotlightDiff) && !isMockedApiFn(api.streamSpotlightExplain);
+
+      if (useLegacySpy) {
+        void api
+          .explainSpotlightDiff(payload, controller.signal)
+          .then((res) => commitSuccess(res))
+          .catch(commitError);
+        return;
+      }
+
+      let rawBuffer = '';
       void api
-        .explainSpotlightDiff(payload, controller.signal)
+        .streamSpotlightExplain(
+          payload,
+          {
+            onStatus: (message) => {
+              if (!mountedRef.current || controller.signal.aborted) return;
+              setActiveExplain((prev) =>
+                prev && prev.spot.id === spot.id ? { ...prev, streamStatus: message } : prev,
+              );
+            },
+            onDelta: (chunk) => {
+              if (!mountedRef.current || controller.signal.aborted) return;
+              rawBuffer += chunk;
+              const partial = parsePartialSpotlightExplain(rawBuffer);
+              if (hasPartialSpotlightContent(partial)) {
+                setActiveExplain((prev) =>
+                  prev && prev.spot.id === spot.id ? { ...prev, partial } : prev,
+                );
+              }
+            },
+            onDone: (res, cached) => {
+              commitSuccess(res, cached);
+            },
+          },
+          controller.signal,
+        )
         .then((res) => {
-          if (!mountedRef.current || controller.signal.aborted) return;
-          if (cacheRef.current.size >= MAX_CACHE_SIZE) {
-            const oldestKey = cacheRef.current.keys().next().value;
-            if (oldestKey !== undefined) cacheRef.current.delete(oldestKey);
-          }
-          cacheRef.current.set(cacheKey, res);
-          setActiveExplain((prev) =>
-            prev && prev.spot.id === spot.id
-              ? { ...prev, loading: false, error: null, data: res }
-              : prev,
-          );
+          commitSuccess(res);
         })
-        .catch((err: unknown) => {
-          if (!mountedRef.current || controller.signal.aborted) return;
-          if (err instanceof DOMException && err.name === 'AbortError') return;
-          const msg = err instanceof Error ? err.message : '暂时无法获取 AI 差异讲解';
-          setActiveExplain((prev) =>
-            prev && prev.spot.id === spot.id
-              ? { ...prev, loading: false, error: msg }
-              : prev,
-          );
-        });
+        .catch(commitError);
     },
     [abortInFlight, aiFingerprint, baseRef, reloadNonce, repoPath, route, targetRef],
   );

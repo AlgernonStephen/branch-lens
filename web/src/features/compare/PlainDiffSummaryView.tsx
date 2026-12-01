@@ -17,13 +17,16 @@ import { useUiStore } from '../../stores';
 import type {
   ChangedFileStat,
   DiffExplanationResult,
-  DiffPlainHighlightCategory,
   FileCategory,
 } from '../../types';
 import { copyText } from '../../ui/clipboard';
 import { resolveExplainOriginBadge } from '../../ui/explainSource';
 import { AGENT_INTEGRATION_GUIDE_MARKDOWN } from '../settings/presets';
 import { SafeMarkdown } from '../tasks/SafeMarkdown';
+import {
+  hasPartialDiffExplainContent,
+  type PartialDiffExplain,
+} from './lib/partialJsonExplain';
 
 export interface PlainDiffSummaryViewProps {
   baseLabel: string;
@@ -34,12 +37,27 @@ export interface PlainDiffSummaryViewProps {
   explanation: DiffExplanationResult | null;
   explainLoading: boolean;
   explainError: string | null;
+  streamStatus?: string | null;
+  partialExplain?: PartialDiffExplain | null;
   onRefreshExplanation: () => void;
   onJumpToFileCode: (filePath: string) => void;
   onSwitchToCode: () => void;
 }
 
-function highlightCategoryStyle(category: DiffPlainHighlightCategory): React.CSSProperties {
+type PlainStreamField = 'headline' | 'highlights' | 'attentionPoints' | 'risks' | 'contractChanges' | null;
+
+function resolvePlainStreamField(partial: PartialDiffExplain | null | undefined): PlainStreamField {
+  if (!partial) return null;
+  if (partial.attentionPoints && partial.attentionPoints.length > 0) return 'attentionPoints';
+  if (partial.highlights && partial.highlights.length > 0) return 'highlights';
+  if (partial.headline) return 'headline';
+  if (partial.risks && partial.risks.length > 0) return 'risks';
+  if (partial.contractChanges && partial.contractChanges.length > 0) return 'contractChanges';
+  if (partial.overview) return 'headline';
+  return null;
+}
+
+function highlightCategoryStyle(category?: string): React.CSSProperties {
   switch (category) {
     case '功能新增':
       return { background: 'var(--diff-add-bg)', color: 'var(--diff-add-ink)' };
@@ -96,6 +114,8 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
   explanation,
   explainLoading,
   explainError,
+  streamStatus,
+  partialExplain,
   onRefreshExplanation,
   onJumpToFileCode,
   onSwitchToCode,
@@ -165,6 +185,14 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
   const showFreshReportMarkdown = Boolean(
     explanation?.reportMarkdown && !explanation.reportStale,
   );
+  const hasStreamingPartial = Boolean(
+    explainLoading && hasPartialDiffExplainContent(partialExplain),
+  );
+  const activeStreamField = hasStreamingPartial ? resolvePlainStreamField(partialExplain) : null;
+  const renderCursor = (field: PlainStreamField) =>
+    activeStreamField === field ? (
+      <span className="bl-stream-cursor" data-testid="plain-stream-cursor" aria-hidden="true" />
+    ) : null;
 
   return (
     <div
@@ -173,11 +201,180 @@ export const PlainDiffSummaryView: React.FC<PlainDiffSummaryViewProps> = ({
       style={{ background: 'var(--bg)' }}
     >
       <div className="bl-plain-summary-inner max-w-3xl mx-auto px-6 py-6 space-y-5 text-xs">
-        {explainLoading && !explanation ? (
+        {hasStreamingPartial && partialExplain ? (
+          <div data-testid="plain-summary-streaming" className="space-y-5">
+            {/* 1. 流式核心结论横幅 */}
+            <section
+              className="bl-plain-card p-5 space-y-3"
+              data-plain-headline="true"
+              aria-label="本次改动通俗结论（实时生成中）"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="caps inline-flex items-center gap-1.5" style={{ color: 'var(--accent)' }}>
+                    <Sparkles size={13} />
+                    <span>核心变化一句话总结</span>
+                  </span>
+                  <span
+                    data-testid="plain-stream-status"
+                    className="bl-stream-status-pill"
+                  >
+                    <span className="bl-stream-dot" aria-hidden="true" />
+                    <span>{streamStatus || '正在实时生成通俗总结…'}</span>
+                  </span>
+                </div>
+                <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+                  {baseLabel} → {targetLabel}
+                </span>
+              </div>
+
+              <h2 className="text-[17px] font-semibold leading-snug break-words" style={{ color: 'var(--ink)' }}>
+                {partialExplain.headline || partialExplain.overview || '正在提炼本次改动的核心结论…'}
+                {renderCursor('headline')}
+              </h2>
+
+              {partialExplain.headline && partialExplain.overview && partialExplain.overview !== partialExplain.headline && (
+                <p className="text-[12.5px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+                  {partialExplain.overview}
+                </p>
+              )}
+            </section>
+
+            {/* 2. 流式业务变化卡片 */}
+            {partialExplain.highlights && partialExplain.highlights.length > 0 && (
+              <section className="space-y-2.5" aria-label="主要业务变化">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="caps">主要业务变化（{partialExplain.highlights.length}）</span>
+                </div>
+                <div className="space-y-3">
+                  {partialExplain.highlights.map((item, idx) => {
+                    const isLast = idx === partialExplain.highlights!.length - 1;
+                    const cursorOnImpact = isLast && Boolean(item.userImpact);
+                    const cursorOnChanged = isLast && !item.userImpact && Boolean(item.whatChanged);
+                    const cursorOnTitle = isLast && !item.userImpact && !item.whatChanged;
+                    return (
+                      <article
+                        key={`${item.title || 'stream'}-${idx}`}
+                        data-plain-highlight={idx}
+                        className="bl-plain-card p-4 space-y-2.5"
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                          {item.category && (
+                            <span
+                              className="text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                              style={highlightCategoryStyle(item.category)}
+                            >
+                              {item.category}
+                            </span>
+                          )}
+                          <h3 className="text-[14px] font-semibold break-words" style={{ color: 'var(--ink)' }}>
+                            {item.title || '正在整理变化主题…'}
+                            {cursorOnTitle ? renderCursor('highlights') : null}
+                          </h3>
+                        </div>
+
+                        {(item.whatChanged || item.userImpact) && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            <div
+                              className="p-2.5 rounded-lg space-y-1"
+                              style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+                            >
+                              <div className="caps text-[10px]">原来 vs 现在</div>
+                              <p className="text-[12.5px] leading-relaxed break-words" style={{ color: 'var(--ink)' }}>
+                                {item.whatChanged || '正在梳理改动前后对比…'}
+                                {cursorOnChanged ? renderCursor('highlights') : null}
+                              </p>
+                            </div>
+                            <div
+                              className="p-2.5 rounded-lg space-y-1"
+                              style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+                            >
+                              <div className="caps text-[10px]" style={{ color: 'var(--accent)' }}>
+                                对用户 / 业务的影响
+                              </div>
+                              <p className="text-[12.5px] leading-relaxed break-words" style={{ color: 'var(--ink)' }}>
+                                {item.userImpact || '正在评估业务影响…'}
+                                {cursorOnImpact ? renderCursor('highlights') : null}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 3. 流式验收与注意事项 */}
+            {partialExplain.attentionPoints && partialExplain.attentionPoints.length > 0 && (
+              <section
+                className="bl-plain-card p-4 space-y-2.5"
+                data-plain-attention="true"
+                aria-label="验收与注意事项"
+              >
+                <div className="flex items-center gap-1.5">
+                  <CheckCircle2 size={14} style={{ color: 'var(--accent)' }} />
+                  <span className="caps">验收与注意事项</span>
+                </div>
+                <ol className="space-y-2">
+                  {partialExplain.attentionPoints.map((pt, idx) => (
+                    <li
+                      key={idx}
+                      className="flex items-start gap-2.5 text-[12.5px] leading-relaxed"
+                      style={{ color: 'var(--ink)' }}
+                    >
+                      <span
+                        className="mono text-[10.5px] font-semibold px-1.5 py-0.5 rounded shrink-0 mt-0.5"
+                        style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      >
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <span className="break-words">
+                        {pt}
+                        {idx === partialExplain.attentionPoints!.length - 1
+                          ? renderCursor('attentionPoints')
+                          : null}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+
+            {/* 4. 尚未吐出 highlights 前先柔和预览已抵达的契约/风险要点 */}
+            {!(partialExplain.highlights && partialExplain.highlights.length > 0) &&
+              ((partialExplain.contractChanges && partialExplain.contractChanges.length > 0) ||
+                (partialExplain.risks && partialExplain.risks.length > 0)) && (
+                <section className="bl-plain-card p-4 space-y-2.5">
+                  <div className="caps">已识别的关键变动与风险</div>
+                  <ul
+                    className="space-y-1.5 pl-4 list-disc text-[12.5px] leading-relaxed"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    {(partialExplain.contractChanges ?? []).map((item, idx) => (
+                      <li key={`c-${idx}`}>
+                        {item}
+                        {idx === (partialExplain.contractChanges?.length ?? 0) - 1
+                          ? renderCursor('contractChanges')
+                          : null}
+                      </li>
+                    ))}
+                    {(partialExplain.risks ?? []).map((risk, idx) => (
+                      <li key={`r-${idx}`}>
+                        {risk}
+                        {idx === (partialExplain.risks?.length ?? 0) - 1 ? renderCursor('risks') : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+          </div>
+        ) : explainLoading && !explanation ? (
           <div className="bl-plain-card py-12 flex flex-col items-center justify-center gap-2.5">
             <div className="bl-spinner" />
             <div className="text-sm font-medium" style={{ color: 'var(--ink)' }}>
-              正在生成 AI 通俗总结…
+              {streamStatus || '正在生成 AI 通俗总结…'}
             </div>
             <div className="text-xs" style={{ color: 'var(--muted)' }}>
               将本次代码改动翻译为易懂的业务变化与验收建议
