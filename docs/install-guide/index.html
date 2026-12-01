@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>枝镜 BranchLens v0.3.2 安装与上手指引</title>
-  <meta name="description" content="BranchLens（枝镜）v0.3.2 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、Electron 客户端、YAML 配置生成与 MCP 接入。">
+  <title>枝镜 BranchLens v0.3.3 安装与上手指引</title>
+  <meta name="description" content="BranchLens（枝镜）v0.3.3 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、Electron 客户端、YAML 配置生成与 MCP 接入。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -35,7 +35,7 @@
       <div class="container">
         <div class="opening-grid">
           <div class="opening-main">
-            <h1 id="page-title">安装并配置枝镜 v0.3.2</h1>
+            <h1 id="page-title">安装并配置枝镜 v0.3.3</h1>
             <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>，三端形态共用同一本机单实例。</p>
           </div>
           <dl class="prereq-strip" aria-label="基础运行前提">
@@ -70,7 +70,7 @@
               <span class="control-label" id="source-label">获取来源</span>
               <div class="segmented" role="tablist" aria-labelledby="source-label" id="source-tabs">
                 <button type="button" class="seg-item" role="tab" aria-selected="true" data-source="source">GitHub 源码构建（本地 tgz）</button>
-                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.3.2）</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.3.3）</button>
               </div>
             </div>
 
@@ -527,7 +527,7 @@
               <span class="control-label" id="mcp-mode-label">执行方式</span>
               <div class="segmented" role="radiogroup" aria-labelledby="mcp-mode-label" id="mcp-mode-toggle">
                 <button type="button" class="seg-item" role="radio" aria-checked="true" data-mcp-mode="local">本地源码构建路径</button>
-                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.3.2）</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.3.3）</button>
               </div>
             </div>
           </div>
@@ -625,10 +625,10 @@ export default defineConfig({
 
         <div class="faq-list">
           <details class="faq-item" open>
-            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.3.2</code> 或需要离线本地安装怎么办？</span></summary>
+            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.3.3</code> 或需要离线本地安装怎么办？</span></summary>
             <div class="faq-body">
-              <p class="prose"><code>v0.3.2</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.3.2</code> 导致 404。</p>
-              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.3.2）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.3.2.tgz</code> 和 <code>branch-lens-dsh-0.3.2.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
+              <p class="prose"><code>v0.3.3</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.3.3</code> 导致 404。</p>
+              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.3.3）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.3.3.tgz</code> 和 <code>branch-lens-dsh-0.3.3.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
             </div>
           </details>
 
@@ -683,7 +683,7 @@ export default defineConfig({
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>枝镜 BranchLens v0.3.2 · MIT License · 本指引严格对齐仓库源码与文档</p>
+      <p>枝镜 BranchLens v0.3.3 · MIT License · 本指引严格对齐仓库源码与文档</p>
       <p class="footer-links">
         <a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <span aria-hidden="true">·</span>
