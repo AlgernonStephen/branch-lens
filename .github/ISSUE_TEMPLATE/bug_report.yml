@@ -1,0 +1,58 @@
+name: "Bug 反馈 / Bug Report"
+description: "反馈页面异常、功能报错、样式错位或性能卡顿问题（自动进入每日巡检分诊）"
+title: "[Bug] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交反馈！请先确认内容中**不包含**任何本地仓库绝对路径、API Key、Token 或私有源码片段。
+  - type: textarea
+    id: summary
+    attributes:
+      label: "问题描述 / What happened?"
+      description: "请简述遇到的问题、实际表现与期望结果"
+      placeholder: "例如：在对比两个分支时，点击某红框后没有定位到对应元素…"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "复现步骤 / Steps to reproduce"
+      description: "请尽量给出稳定复现的最简步骤"
+      placeholder: |
+        1. 打开页面/进入模块：
+        2. 执行操作：
+        3. 观察到异常：
+    validations:
+      required: false
+  - type: dropdown
+    id: host
+    attributes:
+      label: "使用形态 / Host environment"
+      options:
+        - "浏览器工作台 (browser)"
+        - "Electron 桌面端 (desktop)"
+        - "DeepSeek Harness 插件 (dsh)"
+        - "官网 / 安装指南 (docs)"
+        - "CLI / MCP"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "BranchLens 版本 / Version"
+      placeholder: "例如 v0.3.6"
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: "脱敏运行环境 / Sanitized Environment"
+      description: "仅需操作系统、视口尺寸、当前模块等脱敏摘要（请勿填写本地路径、仓库名或密钥）"
+      placeholder: |
+        - OS: macOS / Windows / Linux
+        - Viewport: 1440x900
+        - Module: tree / compare / annotate / chronicle
+    validations:
+      required: false

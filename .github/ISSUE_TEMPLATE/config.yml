@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "枝镜官网与功能总览 / Official Site"
+    url: "https://algernonstephen.github.io/branch-lens/"
+    about: "查看 BranchLens 最新功能演示、快捷键与下载入口"
+  - name: "完整安装与上手指引 / Install Guide"
+    url: "https://algernonstephen.github.io/branch-lens/install-guide/"
+    about: "查看 DSH 桌面/网页插件、CLI、Electron 与 MCP 安装与排查 FAQ"

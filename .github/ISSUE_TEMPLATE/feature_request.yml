@@ -1,0 +1,43 @@
+name: "功能建议 / 体验优化 (Feature & UX)"
+description: "提出新能力想法、交互顺手度改进或文档补充建议"
+title: "[建议] "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出任何能让枝镜（BranchLens）更好用的想法！请勿在描述中附带私有路径、密钥或敏感源码。
+  - type: dropdown
+    id: category
+    attributes:
+      label: "建议类型 / Category"
+      options:
+        - "功能建议 (Feature Request)"
+        - "体验优化 (UX / Visual Polish)"
+        - "性能与稳定性 (Performance)"
+        - "文档与安装指引 (Docs)"
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: "使用场景与痛点 / Problem & Use Case"
+      description: "你在什么工作流下遇到了不便或希望提升效率？"
+      placeholder: "例如：同时评审多个前端分支时，希望能更快地…"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "期望方案 / Proposed Solution"
+      description: "如果有偏好的交互方式或参考，也欢迎写在这里"
+      placeholder: "例如：在工具栏增加一键切换…"
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: "脱敏环境与补充信息 / Context (Optional)"
+      description: "可选：BranchLens 版本、使用形态（browser / desktop / dsh）、操作系统等脱敏信息"
+    validations:
+      required: false
