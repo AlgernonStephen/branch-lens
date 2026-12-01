@@ -164,4 +164,72 @@ describe('REQ-009 useHost 宿主解析、桌面桥接检测与 useBootstrap data
     expect(document.documentElement.dataset.host).toBe('harness-panel');
     expect(document.documentElement.dataset.desktopPlatform).toBeUndefined();
   });
+
+  it('REQ-049 原生 Swift Chrome 轻壳（?host=desktop 无 Electron preload）自动具备 /api/desktop/* 桥接能力且 isMacDesktop 为 false（绝不误留红绿灯死白）', async () => {
+    const pickSpy = vi
+      .spyOn(api, 'pickDesktopFolder')
+      .mockResolvedValue({ ok: true, path: '/Users/dev/light-shell-repo' });
+    const openDirSpy = vi
+      .spyOn(api, 'openDesktopDataDir')
+      .mockResolvedValue({ ok: true, path: '/Users/dev/.branch-lens' });
+    const infoSpy = vi.spyOn(api, 'getDesktopInfo').mockResolvedValue({
+      platform: 'darwin',
+      arch: 'arm64',
+      shellType: 'macos-chrome-shell',
+      appVersion: '0.4.0',
+      coreVersion: '0.4.0',
+      nodeVersion: '22.14.0',
+      appBundlePath: '/Applications/BranchLens.app',
+      packaged: true,
+      canAutoInstall: true,
+      dataHome: '/Users/dev/.branch-lens',
+    });
+    const checkSpy = vi.spyOn(api, 'checkDesktopUpdate').mockResolvedValue({
+      status: 'available',
+      currentVersion: '0.4.0',
+      latestVersion: '0.4.1',
+      canAutoInstall: true,
+      message: '发现新版枝镜',
+    });
+
+    delete window.branchLensDesktop;
+    window.history.replaceState({}, '', '/?host=desktop');
+
+    let latest: HostState | null = null;
+    const Probe: React.FC = () => {
+      latest = useHost();
+      return React.createElement('div', null, latest.label);
+    };
+
+    await act(async () => {
+      root.render(React.createElement(Probe));
+    });
+
+    expect(latest!.host).toBe('desktop');
+    expect(latest!.isDesktop).toBe(true);
+    expect(latest!.isLightShell).toBe(true);
+    expect(latest!.isDesktopBridgeAvailable).toBe(true);
+    // Chrome --app 窗口使用系统原生标题栏，不再预留旧 Electron hiddenInset 红绿灯空位
+    expect(latest!.isMacDesktop).toBe(false);
+    expect(latest!.desktopBridge).not.toBeNull();
+    expect(latest!.desktopBridge?.kind).toBe('http-shell');
+
+    const picked = await latest!.desktopBridge!.pickFolder();
+    expect(pickSpy).toHaveBeenCalledTimes(1);
+    expect(picked).toBe('/Users/dev/light-shell-repo');
+
+    const opened = await latest!.desktopBridge!.openDataDir();
+    expect(openDirSpy).toHaveBeenCalledTimes(1);
+    expect(opened).toBe(true);
+
+    const versions = await latest!.desktopBridge!.getVersions();
+    expect(infoSpy).toHaveBeenCalledTimes(1);
+    expect(versions.appVersion).toBe('0.4.0');
+    expect(versions.shellType).toBe('macos-chrome-shell');
+
+    const update = await latest!.desktopBridge!.checkForUpdates();
+    expect(checkSpy).toHaveBeenCalledTimes(1);
+    expect(update.status).toBe('available');
+    expect(update.latestVersion).toBe('0.4.1');
+  });
 });

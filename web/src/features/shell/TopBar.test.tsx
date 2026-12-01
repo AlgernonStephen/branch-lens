@@ -37,6 +37,8 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       taskPanelOpen: false,
       settingsOpen: false,
       settingsTab: 'ai',
+      desktopUpdateAvailable: false,
+      latestDesktopUpdate: null,
     });
     useCompareStore.setState({ route: '/' });
     useRepoStore.setState({
@@ -416,6 +418,82 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       });
       expect(pickFolder).toHaveBeenCalledTimes(2);
       expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/picked-from-switcher');
+    } finally {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
+  it('REQ-049 原生 Chrome 轻壳（?host=desktop 无 Electron preload）不留多余 macOS 红绿灯留白、RepoSwitcher 走 /api/desktop/pick-folder，且顶栏静默新版本微蓝点可控', async () => {
+    const pickDesktopSpy = vi
+      .spyOn(api, 'pickDesktopFolder')
+      .mockResolvedValueOnce({ ok: true, path: null })
+      .mockResolvedValueOnce({ ok: true, path: '/Users/dev/light-shell-picked' });
+    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
+
+    try {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/?host=desktop');
+
+      await act(async () => {
+        root.render(<TopBar />);
+      });
+
+      const header = container.querySelector('header');
+      expect(header?.getAttribute('data-host')).toBe('desktop');
+      expect(header?.getAttribute('data-desktop-bridge')).toBe('ready');
+      // 新版 Chrome --app 窗口使用系统原生标题栏，绝不标记 data-macos-inset 留死白
+      expect(header?.getAttribute('data-macos-inset')).toBeNull();
+      // 尚未发现新版本时不显示微蓝点
+      expect(container.querySelector('[data-testid="topbar-update-dot"]')).toBeNull();
+
+      // 启动静默查更新发现新版本后，设置按钮右上角展示冰川蓝微蓝点
+      await act(async () => {
+        useUiStore.getState().setLatestDesktopUpdate({
+          status: 'available',
+          currentVersion: '0.3.8',
+          latestVersion: '0.4.0',
+          canAutoInstall: true,
+          message: '发现新版枝镜',
+        });
+      });
+
+      const dot = container.querySelector('[data-testid="topbar-update-dot"]');
+      expect(dot).not.toBeNull();
+      expect(dot?.getAttribute('aria-label')).toBe('发现新版本 v0.4.0');
+
+      // RepoSwitcher 无 Electron preload 也可直接通过 POST /api/desktop/pick-folder 选目录
+      const switcherBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('demo'),
+      ) as HTMLButtonElement;
+      await act(async () => {
+        switcherBtn.click();
+      });
+
+      const pickBtn = container.querySelector(
+        '[data-testid="repo-switcher-pick-folder"]',
+      ) as HTMLButtonElement;
+      expect(pickBtn).not.toBeNull();
+
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickDesktopSpy).toHaveBeenCalledTimes(1);
+      expect(selectRepoSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickDesktopSpy).toHaveBeenCalledTimes(2);
+      expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/light-shell-picked');
+
+      // 清除更新状态后微蓝点消失
+      await act(async () => {
+        useUiStore.getState().setLatestDesktopUpdate(null);
+      });
+      expect(container.querySelector('[data-testid="topbar-update-dot"]')).toBeNull();
     } finally {
       delete window.branchLensDesktop;
       window.history.replaceState({}, '', '/');

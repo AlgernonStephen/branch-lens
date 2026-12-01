@@ -1,16 +1,21 @@
 import { useEffect, useState } from 'react';
+import { api } from '../api';
 import { useRepoStore } from '../stores';
-import { BRANCH_LENS_HOSTS, type BranchLensHost } from '../types';
+import { BRANCH_LENS_HOSTS, type BranchLensHost, type DesktopShellType } from '../types';
 
 export interface DesktopVersionInfo {
   appVersion: string;
   coreVersion: string;
-  electronVersion: string;
-  chromeVersion: string;
+  electronVersion?: string;
+  chromeVersion?: string;
   nodeVersion: string;
   platform: string;
   arch: string;
   packaged: boolean;
+  shellType?: DesktopShellType;
+  appBundlePath?: string | null;
+  canAutoInstall?: boolean;
+  dataHome?: string;
 }
 
 export interface DesktopUpdateResult {
@@ -36,6 +41,8 @@ export interface DesktopNotification {
 export interface BranchLensDesktopBridge {
   readonly platform: string;
   readonly isMac: boolean;
+  /** 'http-shell' 为原生 Swift 6 Chrome 轻壳（经 /api/desktop/*），缺省或 'legacy-preload' 为旧版 preload */
+  readonly kind?: 'http-shell' | 'legacy-preload';
   pickFolder: () => Promise<string | null>;
   resolveDroppedPath: (file: File) => string | null;
   notify: (payload: DesktopNotification) => Promise<boolean>;
@@ -53,7 +60,7 @@ declare global {
 
 export const HOST_LABELS: Record<BranchLensHost, string> = {
   browser: '浏览器',
-  desktop: '桌面客户端',
+  desktop: 'macOS 原生 Chrome 轻壳',
   'harness-panel': 'Harness 嵌入面板',
   'harness-page': 'Harness 全屏工作台',
 };
@@ -86,14 +93,76 @@ export function resolveHost(search: string | undefined, configHost: unknown): Br
   return 'browser';
 }
 
-export function getDesktopBridge(): BranchLensDesktopBridge | null {
+function inferDesktopPlatform(): string {
+  if (typeof navigator === 'undefined') return 'darwin';
+  const hint = `${navigator.platform || ''} ${navigator.userAgent || ''}`;
+  if (/win/i.test(hint)) return 'win32';
+  if (/linux/i.test(hint) && !/android/i.test(hint)) return 'linux';
+  return 'darwin';
+}
+
+export function createHttpDesktopBridge(): BranchLensDesktopBridge {
+  return {
+    kind: 'http-shell',
+    get platform() {
+      return inferDesktopPlatform();
+    },
+    // 新版原生 Swift Chrome --app 窗口使用系统原生标题栏，不再预留旧 Electron hiddenInset 左侧红绿灯留白
+    isMac: false,
+    pickFolder: async () => {
+      const res = await api.pickDesktopFolder();
+      return res.path ?? null;
+    },
+    resolveDroppedPath: () => null,
+    notify: async () => false,
+    getVersions: async () => {
+      const info = await api.getDesktopInfo();
+      return {
+        appVersion: info.appVersion,
+        coreVersion: info.coreVersion,
+        nodeVersion: info.nodeVersion,
+        platform: info.platform,
+        arch: info.arch,
+        packaged: info.packaged,
+        shellType: info.shellType,
+        appBundlePath: info.appBundlePath,
+        canAutoInstall: info.canAutoInstall,
+        dataHome: info.dataHome,
+      };
+    },
+    checkForUpdates: async () => {
+      const res = await api.checkDesktopUpdate();
+      return {
+        status: res.status,
+        message: res.message,
+        latestVersion: res.latestVersion,
+      };
+    },
+    openDataDir: async () => {
+      await api.openDesktopDataDir();
+      return true;
+    },
+    onAction: () => () => {},
+  };
+}
+
+const HTTP_DESKTOP_BRIDGE = createHttpDesktopBridge();
+
+export function getLegacyElectronBridge(): BranchLensDesktopBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = window.branchLensDesktop;
   return bridge && typeof bridge === 'object' ? bridge : null;
 }
 
-export function detectDesktopBridge(): boolean {
-  return Boolean(getDesktopBridge());
+export function getDesktopBridge(host?: BranchLensHost): BranchLensDesktopBridge | null {
+  const legacy = getLegacyElectronBridge();
+  if (legacy) return legacy;
+  if (host === 'desktop') return HTTP_DESKTOP_BRIDGE;
+  return null;
+}
+
+export function detectDesktopBridge(host?: BranchLensHost): boolean {
+  return Boolean(getDesktopBridge(host));
 }
 
 export interface HostState {
@@ -101,7 +170,10 @@ export interface HostState {
   label: string;
   isBrowser: boolean;
   isDesktop: boolean;
+  /** 仅在检测到旧版 Electron preload 且为 macOS hiddenInset 窗口时为 true；新版 Chrome --app 轻壳恒为 false */
   isMacDesktop: boolean;
+  /** 是否运行在无 Electron preload 的原生 Swift Chrome 轻壳（经 /api/desktop/* 通信） */
+  isLightShell: boolean;
   desktopPlatform: string | null;
   isHarnessPanel: boolean;
   isHarnessPage: boolean;
@@ -126,8 +198,10 @@ export function useHost(): HostState {
 
   const currentSearch = typeof window !== 'undefined' ? window.location.search : search;
   const host = resolveHost(currentSearch, configHost);
-  const desktopBridge = getDesktopBridge();
+  const legacyBridge = getLegacyElectronBridge();
   const isDesktop = host === 'desktop';
+  const isLightShell = isDesktop && !legacyBridge;
+  const desktopBridge = isDesktop ? (legacyBridge ?? HTTP_DESKTOP_BRIDGE) : legacyBridge;
   const desktopPlatform =
     isDesktop && typeof desktopBridge?.platform === 'string' ? desktopBridge.platform : null;
 
@@ -136,7 +210,8 @@ export function useHost(): HostState {
     label: HOST_LABELS[host],
     isBrowser: host === 'browser',
     isDesktop,
-    isMacDesktop: isDesktop && Boolean(desktopBridge?.isMac),
+    isMacDesktop: isDesktop && Boolean(legacyBridge?.isMac),
+    isLightShell,
     desktopPlatform,
     isHarnessPanel: host === 'harness-panel',
     isHarnessPage: host === 'harness-page',

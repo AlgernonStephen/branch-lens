@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -14,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../../api';
+import { useHost } from '../../hooks/useHost';
 import type { AiConfigInput, AiProviderType, AppConfigResponse, DoctorCheck, DoctorResponse } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
 import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
@@ -33,6 +35,9 @@ const CORE_CHECK_META: ReadonlyArray<{ id: 'node' | 'git' | 'packageManager'; la
   { id: 'git', label: 'Git' },
   { id: 'packageManager', label: '包管理器' },
 ];
+
+const DEFAULT_CHROME_DOWNLOAD_URL = 'https://www.google.com/chrome/';
+const DEFAULT_MACOS_CHROME_CMD = 'brew install --cask google-chrome';
 
 function findCheck(checks: DoctorCheck[], id: DoctorCheck['id']): DoctorCheck | undefined {
   return checks.find((c) => c.id === id);
@@ -57,6 +62,7 @@ export const Step1EnvCheck: React.FC<Step1EnvCheckProps> = ({
   onRefresh,
   onNext,
 }) => {
+  const { isDesktop } = useHost();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [chromeExpanded, setChromeExpanded] = useState(false);
 
@@ -96,6 +102,8 @@ export const Step1EnvCheck: React.FC<Step1EnvCheckProps> = ({
   );
   const chromeCheck = findCheck(checks, 'chrome');
   const chromeDocsUrl = isSafeHttpsUrl(chromeCheck?.docsUrl) ? chromeCheck?.docsUrl : null;
+  const chromeDownloadUrl = chromeDocsUrl ?? DEFAULT_CHROME_DOWNLOAD_URL;
+  const chromeInstallCmd = chromeCheck?.fixCommand || DEFAULT_MACOS_CHROME_CMD;
   const chromeReady = chromeCheck?.status === 'ok';
 
   const hasReport = checks.length > 0;
@@ -111,10 +119,12 @@ export const Step1EnvCheck: React.FC<Step1EnvCheckProps> = ({
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="space-y-1 min-w-0">
           <h1 id="bl-step1-heading" className="bl-onboard-title">
-            先确认 3 项核心环境
+            {isDesktop ? '先确认本机核心与 Chrome 环境' : '先确认 3 项核心环境'}
           </h1>
           <p className="bl-onboard-subtitle">
-            Node.js、Git 和包管理器就绪后，就能正常看分支树、代码差异和实时双预览。
+            {isDesktop
+              ? 'Node.js、Git、包管理器与本机 Chrome / Chromium 内核就绪后，即可获得独立桌面应用窗口、实时双预览与红框批注体验。'
+              : 'Node.js、Git 和包管理器就绪后，就能正常看分支树、代码差异和实时双预览。'}
           </p>
         </div>
         <button
@@ -248,8 +258,120 @@ export const Step1EnvCheck: React.FC<Step1EnvCheckProps> = ({
             })}
           </ul>
 
-          {/* Chrome 可选增强轻提示（不阻塞主流程） */}
-          {hasReport && (
+          {/* Chrome 环境确认：桌面轻壳模式直接明确展示，非桌面模式保留清爽可选轻提示 */}
+          {hasReport && isDesktop && (
+            <div
+              data-testid="onboarding-chrome-check"
+              data-chrome-ready={chromeReady ? 'true' : 'false'}
+              data-ready={chromeReady ? 'true' : 'false'}
+              className="bl-onboard-chrome-card space-y-2.5"
+            >
+              {chromeReady ? (
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <CheckCircle2
+                      size={16}
+                      className="mt-0.5 shrink-0"
+                      style={{ color: 'var(--bl-ok-ink)' }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 space-y-1 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[13.5px] font-semibold" style={{ color: 'var(--ink)' }}>
+                          本机 Chrome / Chromium 内核
+                        </span>
+                        <span className="text-[11px]" style={{ color: 'var(--bl-ok-ink)' }}>
+                          桌面轻壳驱动
+                        </span>
+                      </div>
+                      <p
+                        className="text-[12px] leading-relaxed m-0"
+                        style={{ color: 'var(--muted)' }}
+                      >
+                        用于驱动桌面独立应用窗口、红框视觉批注与离线报告抓图（支持 Chrome / Canary / Edge / Brave / Arc）。
+                      </p>
+                      {chromeCheck?.detail && (
+                        <p
+                          className="mono text-[11px] leading-snug break-all m-0"
+                          style={{ color: 'var(--faint)' }}
+                        >
+                          {chromeCheck.detail}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <span className="bl-status-badge shrink-0" data-status="ok">
+                    已就绪
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <AlertTriangle
+                        size={16}
+                        className="mt-0.5 shrink-0"
+                        style={{ color: 'var(--bl-warn-ink)' }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-1 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[13.5px] font-semibold" style={{ color: 'var(--ink)' }}>
+                            本机 Chrome / Chromium 内核
+                          </span>
+                          <span className="text-[11px]" style={{ color: 'var(--bl-warn-ink)' }}>
+                            推荐安装
+                          </span>
+                        </div>
+                        <p
+                          className="text-[12px] leading-relaxed m-0"
+                          style={{ color: 'var(--ink)' }}
+                        >
+                          未检测到本机 Chrome / Edge / Brave / Arc，当前已临时回退到系统默认浏览器；分支树与代码对比可照常使用，装好 Chrome 后即可获得独立应用窗口与红框抓图。
+                        </p>
+                      </div>
+                    </div>
+                    <span className="bl-status-badge shrink-0" data-status="warn">
+                      已回退默认浏览器
+                    </span>
+                  </div>
+
+                  <div className="pl-[26px] flex items-center gap-2 flex-wrap">
+                    <a
+                      href={chromeDownloadUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="onboarding-chrome-download-btn"
+                      data-doctor-docs="chrome"
+                      className="bl-doctor-mini-btn no-underline"
+                    >
+                      <span>下载 Chrome 官方版</span>
+                      <ExternalLink size={11} />
+                    </a>
+
+                    <div className="bl-doctor-cmd">
+                      <code className="truncate max-w-[230px] sm:max-w-[320px]">
+                        {chromeInstallCmd}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy('chrome', chromeInstallCmd)}
+                        data-copy-command="chrome"
+                        data-testid="onboarding-chrome-copy-btn"
+                        className="bl-doctor-mini-btn"
+                        title={`复制命令：${chromeInstallCmd}`}
+                      >
+                        {copiedId === 'chrome' ? <Check size={11} /> : <Copy size={11} />}
+                        <span>{copiedId === 'chrome' ? '已复制' : '复制'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {hasReport && !isDesktop && (
             <div
               data-testid="onboarding-chrome-hint"
               data-chrome-ready={chromeReady ? 'true' : 'false'}
@@ -259,14 +381,14 @@ export const Step1EnvCheck: React.FC<Step1EnvCheckProps> = ({
                 <div className="flex items-center gap-2 text-[12.5px]">
                   <CheckCircle2 size={14} className="shrink-0" style={{ color: 'var(--bl-ok-ink)' }} />
                   <span style={{ color: 'var(--muted)' }}>
-                    可选增强 · Chrome 截图与批注已就绪
+                    可选增强 · Chrome 截图与批注已就绪（兼容 Canary / Edge / Brave / Arc）
                   </span>
                 </div>
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="text-[12px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                      可选增强 · 未检测到 Chrome（不影响代码差异、开发历程与实时预览，截图批注稍后补齐即可）
+                      可选增强 · 未检测到 Chrome / Edge / Brave / Arc（不影响代码差异、开发历程与实时预览，截图批注稍后补齐即可）
                     </div>
                     {(chromeCheck?.fixCommand || chromeDocsUrl) && (
                       <button
@@ -342,7 +464,11 @@ export const Step1EnvCheck: React.FC<Step1EnvCheckProps> = ({
           {!hasReport
             ? '正在检测…'
             : allCoreReady
-              ? '3 项核心环境已全部就绪'
+              ? isDesktop && !chromeReady
+                ? '3 项核心环境已就绪（可先继续使用，稍后补装 Chrome）'
+                : isDesktop
+                  ? '核心环境与本机 Chrome 已全部就绪'
+                  : '3 项核心环境已全部就绪'
               : `有 ${missingCount} 项核心环境待补齐，也可先继续浏览`}
         </div>
         <div className="flex items-center gap-2.5 flex-wrap justify-end">

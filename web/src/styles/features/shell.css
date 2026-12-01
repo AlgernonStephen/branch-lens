@@ -1126,24 +1126,14 @@
 }
 
 /* ==========================================================================
-   REQ-011：Electron 桌面客户端 macOS hiddenInset 红绿灯留白、窗口拖拽区与目录拖入浮层
+   REQ-011 / REQ-049：旧 Electron macOS hiddenInset 留白（仅在显式 data-macos-inset="true" 时启用）
+   原生 Swift 6 Chrome --app 轻壳采用系统原生标题栏，不再保留左侧红绿灯留白
    ========================================================================== */
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar,
 .bl-topbar[data-macos-inset="true"] {
   padding-left: 84px;
   -webkit-app-region: drag;
 }
 
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar button,
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar a,
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar input,
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar select,
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar textarea,
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar [role="button"],
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar [role="tab"],
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar .bl-popover,
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar .bl-pill-action,
-[data-host="desktop"][data-desktop-platform="darwin"] .bl-topbar .bl-nav-tabs,
 .bl-topbar[data-macos-inset="true"] button,
 .bl-topbar[data-macos-inset="true"] a,
 .bl-topbar[data-macos-inset="true"] input,

@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../../api';
+import { useHost } from '../../hooks/useHost';
 import type { SettingsTabId } from '../../stores';
 import type { DoctorCheck, DoctorResponse } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
@@ -104,6 +105,7 @@ export const DoctorChecklist: React.FC<DoctorChecklistProps> = ({
   title = '本机环境自检',
   subtitle,
 }) => {
+  const { isDesktop } = useHost();
   const isControlled = controlledReport !== undefined || onRefresh !== undefined;
 
   const [internalReport, setInternalReport] = useState<DoctorResponse | null>(null);
@@ -269,7 +271,13 @@ export const DoctorChecklist: React.FC<DoctorChecklistProps> = ({
         <ul className="bl-doctor-list m-0 p-0 list-none">
           {checks.map((check) => {
             const meta = CHECK_META[check.id] ?? { label: check.id, tier: '可选' as const };
-            const safeDocsUrl = isSafeHttpsUrl(check.docsUrl) ? check.docsUrl : null;
+            const isDesktopChrome = isDesktop && check.id === 'chrome';
+            const tierLabel = isDesktopChrome ? '桌面轻壳核心依赖' : meta.tier;
+            const rawDocsUrl =
+              isDesktopChrome && check.status !== 'ok' && !check.docsUrl
+                ? 'https://www.google.com/chrome/'
+                : check.docsUrl;
+            const safeDocsUrl = isSafeHttpsUrl(rawDocsUrl) ? rawDocsUrl : null;
             const showSettingsShortcut =
               Boolean(onOpenSettingsTab && meta.settingsTab) &&
               meta.settingsTab !== currentSettingsTab;
@@ -316,7 +324,7 @@ export const DoctorChecklist: React.FC<DoctorChecklistProps> = ({
                           border: '1px solid var(--hair)',
                         }}
                       >
-                        {meta.tier}
+                        {tierLabel}
                       </span>
                     </div>
 
@@ -341,6 +349,15 @@ export const DoctorChecklist: React.FC<DoctorChecklistProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  {isDesktopChrome && (
+                    <p
+                      className="text-[11px] leading-snug m-0"
+                      style={{ color: 'var(--faint)' }}
+                    >
+                      桌面轻壳核心依赖（支持 Chrome / Canary / Edge / Brave / Arc），用于驱动独立桌面应用窗口与红框抓图。
+                    </p>
+                  )}
 
                   <p
                     className="text-[11.5px] leading-snug break-words m-0"

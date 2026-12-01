@@ -11,7 +11,7 @@ import {
   useUiStore,
 } from '../stores';
 import type { AppConfigResponse, RepoTreeResponse } from '../types';
-import { useDesktopBridge } from './useDesktopBridge';
+import { DESKTOP_SILENT_UPDATE_CHECK_DELAY_MS, useDesktopBridge } from './useDesktopBridge';
 import type { BranchLensDesktopBridge, DesktopMenuAction } from './useHost';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -74,6 +74,8 @@ describe('REQ-011 useDesktopBridge 原生动作订阅与窗口拖拽打开目录
       settingsTab: 'ai',
       taskPanelOpen: false,
       desktopUpdateCheckSeq: 0,
+      desktopUpdateAvailable: false,
+      latestDesktopUpdate: null,
       toasts: [],
       globalError: null,
     });
@@ -409,5 +411,102 @@ describe('REQ-011 useDesktopBridge 原生动作订阅与窗口拖拽打开目录
     });
     expect(getConfigSpy).toHaveBeenCalledTimes(1);
     expect(getTreeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('REQ-049 深链 ?host=desktop&action=check-updates 自动打开设置→关于、触发检查更新并清理 URL 中的 action 参数', async () => {
+    window.history.replaceState({}, '', '/?host=desktop&action=check-updates&mode=tree');
+    const silentCheckSpy = vi.spyOn(api, 'checkDesktopUpdate').mockResolvedValue({
+      status: 'up-to-date',
+      currentVersion: '0.4.0',
+      canAutoInstall: true,
+      message: '当前已是最新版本',
+    });
+
+    await act(async () => {
+      root.render(React.createElement(Probe));
+    });
+
+    const ui = useUiStore.getState();
+    expect(ui.settingsOpen).toBe(true);
+    expect(ui.settingsTab).toBe('about');
+    expect(ui.desktopUpdateCheckSeq).toBe(1);
+    // 已清除 action 参数，保留 host=desktop 与 mode=tree，刷新页面不会重复触发
+    expect(window.location.search).toBe('?host=desktop&mode=tree');
+    expect(silentCheckSpy).not.toHaveBeenCalled();
+  });
+
+  it('REQ-049 桌面轻壳启动延迟静默查更新：发现新版本时缓存到 uiStore 供顶栏微蓝点与关于页秒显，失败时完全静默不打扰', async () => {
+    vi.useFakeTimers();
+    try {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/?host=desktop');
+
+      const updatePayload = {
+        status: 'available' as const,
+        currentVersion: '0.3.8',
+        latestVersion: '0.4.0',
+        assetSize: 7_025_459,
+        releaseNotes: '原生 Swift 6 轻壳瘦身 94.6%',
+        releaseUrl: 'https://github.com/AlgernonStephen/branch-lens/releases/tag/v0.4.0',
+        downloadUrl:
+          'https://github.com/AlgernonStephen/branch-lens/releases/download/v0.4.0/BranchLens-0.4.0-arm64.dmg',
+        sha256: 'a'.repeat(64),
+        canAutoInstall: true,
+        message: '发现新版枝镜',
+      };
+      const checkSpy = vi.spyOn(api, 'checkDesktopUpdate').mockResolvedValueOnce(updatePayload);
+
+      await act(async () => {
+        root.render(React.createElement(Probe));
+      });
+      // 首屏立刻渲染不阻塞、未立即发请求
+      expect(checkSpy).not.toHaveBeenCalled();
+      expect(useUiStore.getState().desktopUpdateAvailable).toBe(false);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DESKTOP_SILENT_UPDATE_CHECK_DELAY_MS + 20);
+      });
+
+      expect(checkSpy).toHaveBeenCalledTimes(1);
+      expect(useUiStore.getState().desktopUpdateAvailable).toBe(true);
+      expect(useUiStore.getState().latestDesktopUpdate).toEqual(updatePayload);
+      expect(useUiStore.getState().toasts).toHaveLength(0);
+      expect(useUiStore.getState().globalError).toBeNull();
+
+      // Chrome 轻壳不拦截窗口内拖入文件事件（保护反馈附件拖拽等正常交互）
+      const dragEnterEv = new Event('dragenter', { cancelable: true }) as DragEvent;
+      Object.defineProperty(dragEnterEv, 'dataTransfer', { value: { types: ['Files'] } });
+      await act(async () => {
+        window.dispatchEvent(dragEnterEv);
+      });
+      expect(latestDropActive).toBe(false);
+
+      // 静默查更新网络失败时绝不弹窗、不写 globalError
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      useUiStore.setState({
+        desktopUpdateAvailable: false,
+        latestDesktopUpdate: null,
+        desktopUpdateCheckSeq: 0,
+        toasts: [],
+        globalError: null,
+      });
+      checkSpy.mockRejectedValueOnce(new Error('network offline'));
+
+      await act(async () => {
+        root.render(React.createElement(Probe));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DESKTOP_SILENT_UPDATE_CHECK_DELAY_MS + 20);
+      });
+      expect(checkSpy).toHaveBeenCalledTimes(2);
+      expect(useUiStore.getState().desktopUpdateAvailable).toBe(false);
+      expect(useUiStore.getState().toasts).toHaveLength(0);
+      expect(useUiStore.getState().globalError).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

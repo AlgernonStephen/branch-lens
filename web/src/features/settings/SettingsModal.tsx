@@ -19,6 +19,7 @@ export const SettingsModal: React.FC = () => {
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
   const tab = useUiStore((s) => s.settingsTab);
   const setTab = useUiStore((s) => s.setSettingsTab);
+  const desktopUpdateAvailable = useUiStore((s) => s.desktopUpdateAvailable);
   const config = useRepoStore((s) => s.config);
   const onSave = useRepoStore((s) => s.saveSettings);
   const onCleanWorktrees = useRepoStore((s) => s.cleanWorktrees);
@@ -134,10 +135,17 @@ export const SettingsModal: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className="sheet-tab bl-subtab text-[13px] py-2.5"
+              className="sheet-tab bl-subtab text-[13px] py-2.5 inline-flex items-center gap-1.5"
               aria-selected={tab === item.id}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {item.id === 'about' && desktopUpdateAvailable && (
+                <span
+                  className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ background: 'var(--accent)' }}
+                  aria-hidden="true"
+                />
+              )}
             </button>
           ))}
         </div>

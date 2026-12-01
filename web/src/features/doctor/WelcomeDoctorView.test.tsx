@@ -1090,4 +1090,127 @@ describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引�
     expect(selectRepoSpy).toHaveBeenCalledTimes(3);
     expect(selectRepoSpy.mock.calls[2]).toEqual(['/repo/1', { prewarmAllBranches: true }]);
   });
+
+  it('REQ-049 desktop 原生 Chrome 轻壳：Step 1 明确展示本机 Chrome 就绪态与缺失回退态（下载页 + brew 复制命令且不阻塞下一步），Step 2「选择文件夹…」直连 /api/desktop/pick-folder', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const chromeMissingReport = makeDoctorReport({
+      cwdIsGitRepo: false,
+      cwdRepoPath: null,
+      checks: makeDoctorReport().checks.map((c) =>
+        c.id === 'chrome'
+          ? {
+              id: 'chrome',
+              status: 'warn',
+              detail: '未检测到本机 Chrome / Edge / Brave / Arc',
+              fixCommand: 'brew install --cask google-chrome',
+              docsUrl: 'https://www.google.com/chrome/',
+            }
+          : c,
+      ),
+    });
+
+    const chromeReadyReport = makeDoctorReport({
+      cwdIsGitRepo: false,
+      cwdRepoPath: null,
+      checks: makeDoctorReport().checks.map((c) =>
+        c.id === 'chrome'
+          ? {
+              id: 'chrome',
+              status: 'ok',
+              detail: 'Google Chrome (/Applications/Google Chrome.app/Contents/MacOS/Google Chrome)',
+            }
+          : c,
+      ),
+    });
+
+    vi.spyOn(api, 'getDoctor')
+      .mockResolvedValueOnce(chromeMissingReport)
+      .mockResolvedValueOnce(chromeReadyReport);
+    const pickFolderApiSpy = vi
+      .spyOn(api, 'pickDesktopFolder')
+      .mockResolvedValueOnce({ ok: true, path: '/Users/dev/picked-via-http' });
+    const selectRepoSpy = vi.spyOn(useRepoStore.getState(), 'selectRepo').mockResolvedValue(undefined);
+
+    try {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/?host=desktop');
+      useRepoStore.setState({ config: makeConfig({ host: 'desktop' }), repo: null });
+
+      await act(async () => {
+        root.render(<WelcomeDoctorView />);
+        await Promise.resolve();
+      });
+
+      // 1. 缺失 Chrome：直接醒目展示琥珀色卡片（不折叠隐藏），提供官方下载页和 brew 复制命令，且不阻塞点下一步
+      const chromeCardMissing = container.querySelector('[data-testid="onboarding-chrome-check"]');
+      expect(chromeCardMissing).not.toBeNull();
+      expect(chromeCardMissing?.getAttribute('data-chrome-ready')).toBe('false');
+      expect(chromeCardMissing?.textContent).toContain('未检测到本机 Chrome / Edge / Brave / Arc');
+      expect(chromeCardMissing?.textContent).toContain('临时回退到系统默认浏览器');
+
+      const downloadLink = container.querySelector(
+        '[data-testid="onboarding-chrome-download-btn"]',
+      ) as HTMLAnchorElement;
+      expect(downloadLink).not.toBeNull();
+      expect(downloadLink.getAttribute('href')).toBe('https://www.google.com/chrome/');
+      expect(downloadLink.getAttribute('rel')).toBe('noopener noreferrer');
+
+      const copyBrewBtn = container.querySelector(
+        '[data-testid="onboarding-chrome-copy-btn"]',
+      ) as HTMLButtonElement;
+      expect(copyBrewBtn).not.toBeNull();
+      await act(async () => {
+        copyBrewBtn.click();
+        await Promise.resolve();
+      });
+      expect(writeTextMock).toHaveBeenCalledWith('brew install --cask google-chrome');
+
+      // 不阻塞点击下一步
+      const nextBtnWhileMissing = container.querySelector(
+        '[data-testid="onboarding-next-btn"]',
+      ) as HTMLButtonElement;
+      expect(nextBtnWhileMissing.disabled).toBe(false);
+
+      // 2. 点击「重新检测」刷新为已检测到本机 Chrome，展示绿勾已就绪卡片与路径
+      const refreshBtn = container.querySelector('[data-testid="doctor-refresh-btn"]') as HTMLButtonElement;
+      await act(async () => {
+        refreshBtn.click();
+        await Promise.resolve();
+      });
+
+      const chromeCardReady = container.querySelector('[data-testid="onboarding-chrome-check"]');
+      expect(chromeCardReady?.getAttribute('data-chrome-ready')).toBe('true');
+      expect(chromeCardReady?.textContent).toContain('本机 Chrome / Chromium 内核');
+      expect(chromeCardReady?.textContent).toContain('已就绪');
+      expect(chromeCardReady?.textContent).toContain(
+        '用于驱动桌面独立应用窗口、红框视觉批注与离线报告抓图',
+      );
+      expect(chromeCardReady?.textContent).toContain('/Applications/Google Chrome.app');
+
+      // 3. 进入 Step 2，点击「选择文件夹…」走 POST /api/desktop/pick-folder（零 Electron preload）
+      await act(async () => {
+        (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+      });
+      const pickBtn = container.querySelector(
+        '[data-testid="welcome-pick-folder-btn"]',
+      ) as HTMLButtonElement;
+      expect(pickBtn).not.toBeNull();
+
+      await act(async () => {
+        pickBtn.click();
+        await Promise.resolve();
+      });
+      expect(pickFolderApiSpy).toHaveBeenCalledTimes(1);
+      expect(selectRepoSpy).toHaveBeenCalledWith('/Users/dev/picked-via-http');
+      expect(container.querySelector('[data-testid="onboarding-step-3"]')).not.toBeNull();
+    } finally {
+      delete window.branchLensDesktop;
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

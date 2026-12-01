@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { DesktopUpdateCheckResponse } from '../types';
 import type { SettingsTabId, VisualStyle, WorkspaceMode } from './shared';
 
 export const THEME_STORAGE_KEY = 'branch-lens-theme';
@@ -50,6 +51,8 @@ export interface UiState {
   globalError: string | null;
   initRepoInput: string;
   desktopUpdateCheckSeq: number;
+  desktopUpdateAvailable: boolean;
+  latestDesktopUpdate: DesktopUpdateCheckResponse | null;
   toasts: ToastItem[];
   setTheme: (theme: 'light' | 'dark') => void;
   toggleTheme: () => void;
@@ -74,6 +77,7 @@ export interface UiState {
   setGlobalError: (error: string | null) => void;
   setInitRepoInput: (value: string) => void;
   requestDesktopUpdateCheck: () => void;
+  setLatestDesktopUpdate: (update: DesktopUpdateCheckResponse | null) => void;
   pushToast: (toast: Omit<ToastItem, 'id'> & { durationMs?: number }) => string;
   dismissToast: (id: string) => void;
 }
@@ -98,6 +102,8 @@ export const useUiStore = create<UiState>((set) => ({
   globalError: null,
   initRepoInput: '',
   desktopUpdateCheckSeq: 0,
+  desktopUpdateAvailable: false,
+  latestDesktopUpdate: null,
   toasts: [],
 
   setTheme: (theme) => {
@@ -176,6 +182,13 @@ export const useUiStore = create<UiState>((set) => ({
   setInitRepoInput: (initRepoInput) => set({ initRepoInput }),
   requestDesktopUpdateCheck: () =>
     set((state) => ({ desktopUpdateCheckSeq: state.desktopUpdateCheckSeq + 1 })),
+  setLatestDesktopUpdate: (update) =>
+    set({
+      latestDesktopUpdate: update,
+      desktopUpdateAvailable: Boolean(
+        update && update.status === 'available' && Boolean(update.latestVersion),
+      ),
+    }),
   pushToast: ({ durationMs, ...rest }) => {
     const id = `toast-${++toastSeq}-${Date.now()}`;
     const expiresAt = durationMs && durationMs > 0 ? Date.now() + durationMs : rest.expiresAt;

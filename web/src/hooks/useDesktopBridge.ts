@@ -4,6 +4,8 @@ import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../stor
 import { storeBridge } from '../stores/shared';
 import { useHost, type DesktopMenuAction } from './useHost';
 
+export const DESKTOP_SILENT_UPDATE_CHECK_DELAY_MS = 1500;
+
 function hasDraggedFiles(ev: DragEvent): boolean {
   const types = ev.dataTransfer?.types;
   return Boolean(types && Array.from(types).includes('Files'));
@@ -20,6 +22,26 @@ function isSameRepoPath(a: string | null | undefined, b: string | null | undefin
   const na = normalizeRepoPath(a);
   const nb = normalizeRepoPath(b);
   return Boolean(na && nb && na === nb);
+}
+
+/**
+ * 识别并消费 macOS 菜单栏轻壳深链 `?action=check-updates`：
+ * 自动打开「设置 → 关于」并递增更新检查信号，同时用 history.replaceState 清理 URL 中的 action 参数，防止刷新重复触发。
+ */
+export function consumeCheckUpdatesDeepLink(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('action') !== 'check-updates') {
+      return false;
+    }
+    url.searchParams.delete('action');
+    const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function handleDesktopAction(action: DesktopMenuAction): void {
@@ -105,12 +127,54 @@ export function handleDesktopAction(action: DesktopMenuAction): void {
 }
 
 export function useDesktopBridge(): { dropActive: boolean } {
-  const { isDesktop, isDesktopBridgeAvailable, desktopBridge } = useHost();
+  const { isDesktop, isLightShell, isDesktopBridgeAvailable, desktopBridge } = useHost();
   const [dropActive, setDropActive] = useState(false);
   const dragDepthRef = useRef(0);
+  const silentCheckedRef = useRef(false);
 
+  // REQ-049：响应 Swift 轻壳菜单栏深链 ?action=check-updates
   useEffect(() => {
-    if (!isDesktop || !isDesktopBridgeAvailable || !desktopBridge) {
+    if (consumeCheckUpdatesDeepLink()) {
+      silentCheckedRef.current = true;
+      handleDesktopAction({ type: 'check-updates' });
+    }
+  }, []);
+
+  // REQ-049：桌面端启动后静默检查更新（不阻塞首屏、失败完全静默不打扰）
+  useEffect(() => {
+    if (!isDesktop || silentCheckedRef.current) return;
+    let cancelled = false;
+
+    const timer = window.setTimeout(() => {
+      if (cancelled || silentCheckedRef.current) return;
+      const ui = useUiStore.getState();
+      if (ui.desktopUpdateCheckSeq > 0 || ui.latestDesktopUpdate !== null) {
+        silentCheckedRef.current = true;
+        return;
+      }
+      silentCheckedRef.current = true;
+      void api
+        .checkDesktopUpdate()
+        .then((res) => {
+          if (cancelled) return;
+          if (res && res.status === 'available' && res.latestVersion) {
+            useUiStore.getState().setLatestDesktopUpdate(res);
+          }
+        })
+        .catch(() => {
+          // 静默查更新失败不弹窗、不报错
+        });
+    }, DESKTOP_SILENT_UPDATE_CHECK_DELAY_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isDesktop]);
+
+  // 兼容旧版 preload 的 IPC 动作订阅与窗口拖拽路径解析；Chrome 轻壳不拦截窗口内文件拖拽
+  useEffect(() => {
+    if (!isDesktop || isLightShell || !isDesktopBridgeAvailable || !desktopBridge) {
       dragDepthRef.current = 0;
       setDropActive(false);
       return;
@@ -204,7 +268,7 @@ export function useDesktopBridge(): { dropActive: boolean } {
       window.removeEventListener('blur', resetDrop);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isDesktop, isDesktopBridgeAvailable, desktopBridge]);
+  }, [isDesktop, isLightShell, isDesktopBridgeAvailable, desktopBridge]);
 
   return { dropActive };
 }

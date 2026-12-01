@@ -179,6 +179,8 @@ export const TopBar: React.FC = () => {
   const feedbackOpen = useUiStore((s) => s.feedbackOpen);
   const openFeedback = useUiStore((s) => s.openFeedback);
   const visualStyle = useUiStore((s) => s.visualStyle);
+  const desktopUpdateAvailable = useUiStore((s) => s.desktopUpdateAvailable);
+  const latestDesktopVersion = useUiStore((s) => s.latestDesktopUpdate?.latestVersion ?? null);
 
   const changeMode = useCompareStore((s) => s.changeMode);
 
@@ -327,7 +329,7 @@ export const TopBar: React.FC = () => {
         <button
           type="button"
           onClick={() => setSettingsOpen(true)}
-          className="bl-pill-action inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap"
+          className="bl-pill-action relative inline-flex items-center gap-1.5 text-[13px] font-medium whitespace-nowrap"
         >
           <span>设置</span>
           {aiConfigured && (
@@ -335,6 +337,25 @@ export const TopBar: React.FC = () => {
               className="inline-block w-1.5 h-1.5 rounded-full"
               style={{ background: 'var(--accent)' }}
               title="已配置 AI 模型"
+            />
+          )}
+          {desktopUpdateAvailable && (
+            <span
+              className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full pointer-events-none"
+              style={{
+                background: 'var(--accent)',
+                boxShadow: '0 0 0 2px var(--bg)',
+              }}
+              data-testid="topbar-update-dot"
+              role="status"
+              aria-label={
+                latestDesktopVersion ? `发现新版本 v${latestDesktopVersion}` : '发现新版本'
+              }
+              title={
+                latestDesktopVersion
+                  ? `发现新版本 v${latestDesktopVersion}（可在设置 → 关于一键更新）`
+                  : '发现新版本（可在设置 → 关于一键更新）'
+              }
             />
           )}
         </button>

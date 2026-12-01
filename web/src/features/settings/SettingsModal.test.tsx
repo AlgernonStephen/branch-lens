@@ -109,7 +109,13 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       refreshing: false,
       cleaning: false,
     });
-    useUiStore.setState({ settingsOpen: true, settingsTab: 'ai' });
+    useUiStore.setState({
+      settingsOpen: true,
+      settingsTab: 'ai',
+      desktopUpdateCheckSeq: 0,
+      desktopUpdateAvailable: false,
+      latestDesktopUpdate: null,
+    });
   });
 
   afterEach(async () => {
@@ -824,113 +830,138 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     );
   });
 
-  it('REQ-011 桌面客户端「关于」Tab 展示客户端+内核+Electron 版本、改走桌面检查更新且支持打开数据目录', async () => {
+  it('REQ-049 桌面轻壳「关于」Tab 走 /api/desktop/info 与 /api/desktop/update/check、展示原生 Chrome 轻壳（零 Electron）并支持打开数据目录', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const getVersions = vi.fn().mockResolvedValue({
-      appVersion: '0.2.1',
-      coreVersion: '0.2.0',
-      electronVersion: '35.1.0',
-      chromeVersion: '134.0.6998.0',
-      nodeVersion: '22.14.0',
+    const getInfoSpy = vi.spyOn(api, 'getDesktopInfo').mockResolvedValue({
       platform: 'darwin',
       arch: 'arm64',
+      shellType: 'macos-chrome-shell',
+      appVersion: '0.4.0',
+      coreVersion: '0.4.0',
+      nodeVersion: '22.14.0',
+      appBundlePath: '/Applications/BranchLens.app',
       packaged: true,
+      canAutoInstall: true,
+      dataHome: '/Users/dev/.branch-lens',
     });
-    const checkForUpdates = vi
-      .fn()
-      .mockResolvedValueOnce({ status: 'disabled', message: '未配置更新通道（开发构建或禁用自动更新）。' })
+    const checkUpdateSpy = vi
+      .spyOn(api, 'checkDesktopUpdate')
       .mockResolvedValueOnce({
         status: 'available',
-        latestVersion: '0.3.0',
-        message: '发现新版本 v0.3.0，可在发布页下载更新。',
+        currentVersion: '0.4.0',
+        latestVersion: '0.4.1',
+        assetSize: 7_025_459,
+        releaseNotes: '原生轻壳性能优化与问题修复',
+        releaseUrl: 'https://github.com/AlgernonStephen/branch-lens/releases/tag/v0.4.1',
+        downloadUrl:
+          'https://github.com/AlgernonStephen/branch-lens/releases/download/v0.4.1/BranchLens-0.4.1-arm64.dmg',
+        sha256: 'b'.repeat(64),
+        canAutoInstall: true,
+        message: '发现新版枝镜',
       })
-      .mockResolvedValueOnce({ status: 'up-to-date', message: '当前已是最新正式版本。' });
-    const openDataDir = vi.fn().mockResolvedValue(true);
+      .mockResolvedValueOnce({
+        status: 'up-to-date',
+        currentVersion: '0.4.0',
+        latestVersion: '0.4.0',
+        canAutoInstall: true,
+        message: '当前已是最新版本',
+      });
+    const openDataDirSpy = vi
+      .spyOn(api, 'openDesktopDataDir')
+      .mockResolvedValue({ ok: true, path: '/Users/dev/.branch-lens' });
 
     try {
+      delete window.branchLensDesktop;
       window.history.replaceState({}, '', '/?host=desktop');
-      window.branchLensDesktop = {
-        platform: 'darwin',
-        isMac: true,
-        pickFolder: vi.fn().mockResolvedValue(null),
-        resolveDroppedPath: vi.fn().mockReturnValue(null),
-        notify: vi.fn().mockResolvedValue(true),
-        getVersions,
-        checkForUpdates,
-        openDataDir,
-        onAction: vi.fn().mockReturnValue(() => {}),
-      };
 
       await act(async () => {
-        useUiStore.setState({ settingsOpen: true, settingsTab: 'about', desktopUpdateCheckSeq: 0 });
+        useUiStore.setState({
+          settingsOpen: true,
+          settingsTab: 'about',
+          desktopUpdateCheckSeq: 0,
+          desktopUpdateAvailable: false,
+          latestDesktopUpdate: null,
+        });
         root.render(<SettingsModal />);
         await Promise.resolve();
       });
 
-      expect(getVersions).toHaveBeenCalledTimes(1);
+      expect(getInfoSpy).toHaveBeenCalledTimes(1);
       expect(container.querySelector('[data-testid="about-version-badge"]')?.textContent).toContain(
-        '客户端 v0.2.1',
+        '客户端 v0.4.0',
       );
       expect(
         container.querySelector('[data-testid="about-core-version-badge"]')?.textContent,
-      ).toContain('内核 v0.2.0');
+      ).toContain('内核 v0.4.0');
+      const hostEl = container.querySelector('[data-testid="about-field-host"]');
+      expect(hostEl?.textContent).toContain('macOS 原生 Chrome 轻壳 · 本机 Chrome 内核');
       const runtimeEl = container.querySelector('[data-testid="about-desktop-runtime"]');
-      expect(runtimeEl?.textContent).toContain('Electron 35.1.0');
-      expect(runtimeEl?.textContent).toContain('Chromium 134.0.6998.0');
+      expect(runtimeEl?.textContent).toContain('macOS 原生 Chrome 轻壳 · 本机 Chrome 内核');
       expect(runtimeEl?.textContent).toContain('Node 22.14.0');
       expect(runtimeEl?.textContent).toContain('darwin / arm64');
+      expect(container.textContent).not.toContain('Electron');
 
-      // 点击「打开目录」调用 openDataDir()
+      // 点击「打开目录」调用 POST /api/desktop/open-data-dir
       const openDirBtn = container.querySelector(
         '[data-testid="about-open-data-dir-btn"]',
       ) as HTMLButtonElement;
       expect(openDirBtn).not.toBeNull();
       await act(async () => {
         openDirBtn.click();
+        await Promise.resolve();
       });
-      expect(openDataDir).toHaveBeenCalledTimes(1);
+      expect(openDataDirSpy).toHaveBeenCalledTimes(1);
 
       const checkBtn = container.querySelector(
         '[data-testid="about-check-update-btn"]',
       ) as HTMLButtonElement;
 
-      // 1. disabled
+      // 1. available：展示版本、体积与「立即下载并更新」按钮
       await act(async () => {
         checkBtn.click();
         await Promise.resolve();
       });
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(
-        container
-          .querySelector('[data-testid="about-update-status"]')
-          ?.getAttribute('data-desktop-update-status'),
-      ).toBe('disabled');
-
-      // 2. available
-      await act(async () => {
-        checkBtn.click();
-        await Promise.resolve();
-      });
-      expect(container.querySelector('[data-testid="about-update-status"]')?.textContent).toContain(
-        'v0.3.0',
+      expect(container.querySelector('[data-testid="desktop-update-card"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="desktop-update-card"]')?.textContent).toContain(
+        'v0.4.1',
       );
+      expect(
+        container.querySelector('[data-testid="desktop-update-asset-size"]')?.textContent,
+      ).toContain('6.7 MB');
+      expect(container.querySelector('[data-testid="desktop-update-install-btn"]')).not.toBeNull();
 
-      // 3. 原生菜单触发 desktopUpdateCheckSeq -> up-to-date
+      // 2. 菜单栏 / 深链触发 desktopUpdateCheckSeq -> up-to-date
       await act(async () => {
         useUiStore.getState().requestDesktopUpdateCheck();
         await Promise.resolve();
       });
-      expect(checkForUpdates).toHaveBeenCalledTimes(3);
+      expect(checkUpdateSpy).toHaveBeenCalledTimes(2);
       expect(
         container
           .querySelector('[data-testid="about-update-status"]')
           ?.getAttribute('data-desktop-update-status'),
       ).toBe('up-to-date');
+
+      // 3. 切到「本机环境」Tab，校验桌面轻壳 Chrome 核心依赖提示
+      const envTabBtn = Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === '本机环境',
+      )!;
+      await act(async () => {
+        envTabBtn.click();
+        await Promise.resolve();
+      });
+      const envSection = container.querySelector('[data-settings-tab="env"]')!;
+      expect(envSection.textContent).toContain('桌面轻壳核心依赖（支持 Chrome / Canary / Edge / Brave / Arc）');
     } finally {
       delete window.branchLensDesktop;
       window.history.replaceState({}, '', '/');
       await act(async () => {
-        useUiStore.setState({ desktopUpdateCheckSeq: 0 });
+        useUiStore.setState({
+          desktopUpdateCheckSeq: 0,
+          desktopUpdateAvailable: false,
+          latestDesktopUpdate: null,
+        });
       });
     }
   });
