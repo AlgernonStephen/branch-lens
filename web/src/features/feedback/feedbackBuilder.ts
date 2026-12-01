@@ -72,6 +72,11 @@ export interface CollectSanitizedEnvInput {
   moduleName?: FeedbackModuleName;
 }
 
+export interface FeedbackTextAttachment {
+  name: string;
+  sanitizedContent: string;
+}
+
 export interface BuildFeedbackOptions {
   kind: FeedbackKind;
   title?: string;
@@ -79,6 +84,7 @@ export interface BuildFeedbackOptions {
   steps?: string;
   includeEnv: boolean;
   env: SanitizedEnvSummary;
+  textAttachments?: readonly FeedbackTextAttachment[];
   maxUrlLength?: number;
 }
 
@@ -231,10 +237,60 @@ export function buildFeedbackTitle(kind: FeedbackKind, rawTitle?: string): strin
   return withPrefix.length > 180 ? `${withPrefix.slice(0, 179)}…` : withPrefix;
 }
 
+function getDynamicBacktickFence(content: string): string {
+  const matches = content.match(/`+/g);
+  let maxRun = 0;
+  if (matches) {
+    for (const run of matches) {
+      if (run.length > maxRun) maxRun = run.length;
+    }
+  }
+  return '`'.repeat(Math.max(3, maxRun + 1));
+}
+
+function inferTextFenceLang(filename: string): string {
+  const lower = filename.trim().toLowerCase();
+  if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.md')) return 'markdown';
+  return 'text';
+}
+
+function escapeHtmlSummaryText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function formatTextAttachmentsMarkdown(
+  textAttachments?: readonly FeedbackTextAttachment[],
+): string {
+  if (!textAttachments || textAttachments.length === 0) {
+    return '';
+  }
+
+  const blocks = textAttachments.map((att) => {
+    const safeName = escapeHtmlSummaryText(att.name.trim() || 'attachment.log');
+    const content = att.sanitizedContent.replace(/\r\n/g, '\n').trimEnd();
+    const fence = getDynamicBacktickFence(content);
+    const lang = inferTextFenceLang(att.name);
+    return [
+      '<details>',
+      `<summary>📎 ${safeName}（已自动脱敏）</summary>`,
+      '',
+      `${fence}${lang}`,
+      content,
+      fence,
+      '',
+      '</details>',
+    ].join('\n');
+  });
+
+  return `## 附带脱敏日志\n\n${blocks.join('\n\n')}`;
+}
+
 export function buildFeedbackMarkdown(options: Omit<BuildFeedbackOptions, 'maxUrlLength'>): string {
   const meta = FEEDBACK_KIND_META[options.kind];
   const desc = options.description.trim();
   const steps = options.steps?.trim() ?? '';
+  const logsSection = formatTextAttachmentsMarkdown(options.textAttachments);
 
   const sections: string[] = [
     `## 反馈类型\n${meta.label}`,
@@ -243,6 +299,10 @@ export function buildFeedbackMarkdown(options: Omit<BuildFeedbackOptions, 'maxUr
 
   if (steps) {
     sections.push(`## 复现步骤\n${steps}`);
+  }
+
+  if (logsSection) {
+    sections.push(logsSection);
   }
 
   if (options.includeEnv) {
@@ -314,6 +374,22 @@ export function buildGitHubIssueUrl(options: BuildFeedbackOptions): string {
   const directUrl = composeIssueUrl(meta.labels, title, fullBody);
   if (directUrl.length <= maxUrlLength) {
     return directUrl;
+  }
+
+  // 若因附带文本日志导致超长，优先移除日志折叠块并保留完整描述与环境摘要，避免截断半个 <details> 标签
+  if (options.textAttachments && options.textAttachments.length > 0) {
+    const withoutLogsBody = buildFeedbackMarkdown({
+      ...options,
+      textAttachments: undefined,
+    });
+    const withoutLogsUrl = composeIssueUrl(
+      meta.labels,
+      title,
+      `${withoutLogsBody}\n\n${TRUNCATION_NOTICE}`,
+    );
+    if (withoutLogsUrl.length <= maxUrlLength) {
+      return withoutLogsUrl;
+    }
   }
 
   // 优先保留脱敏运行环境块，仅截断正文描述，确保巡检仍能拿到环境摘要
