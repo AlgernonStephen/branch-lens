@@ -20,7 +20,7 @@
   <meta name="twitter:description" content="一棵分支树看清每个版本：AI 大白话解读、双栏实时对比、红框批注派 Codex 返工。100% 本地运行，MIT 开源免费。" />
   <meta name="twitter:image" content="https://algernonstephen.github.io/branch-lens/assets/og-card.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261130e" />
+  <link rel="stylesheet" href="./styles.css?v=20261201b" />
 </head>
 <body>
   <!-- Sticky Website Header + Persistent Sliding Soft-Blue Active Nav Pill -->
@@ -61,6 +61,20 @@
             <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
           </svg>
         </a>
+        <button
+          type="button"
+          class="nav-feedback-btn"
+          id="nav-feedback-btn"
+          data-feedback-trigger="nav"
+          aria-haspopup="dialog"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            <path d="M12 7v6" />
+            <path d="M9 10h6" />
+          </svg>
+          <span data-i18n="nav.feedback">反馈</span>
+        </button>
         <div class="lang-switch" role="group" aria-label="Language switch">
           <button type="button" class="lang-btn" data-lang="zh" aria-pressed="true">中文</button>
           <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
@@ -784,7 +798,7 @@
               <li><a href="https://github.com/AlgernonStephen/branch-lens/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">macOS .dmg 安装包</a></li>
               <li><a href="https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin" target="_blank" rel="noopener noreferrer" data-i18n="footer.dshPlugin">DeepSeek Harness 插件</a></li>
               <li><a href="https://algernonstephen.github.io/branch-lens/install-guide/" target="_blank" rel="noopener noreferrer" data-i18n="footer.installGuide">完整安装指引</a></li>
-              <li><a href="https://github.com/AlgernonStephen/branch-lens/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">反馈与提建议</a></li>
+              <li><a href="https://github.com/AlgernonStephen/branch-lens/issues" data-feedback-trigger="footer" data-i18n="footer.issues">反馈与提建议</a></li>
             </ul>
           </div>
         </div>
@@ -797,7 +811,81 @@
     </div>
   </section>
 
+  <!-- Bilingual Feedback Modal (Cupertino Optic Glacier Glass) -->
+  <div class="fb-backdrop" id="feedback-modal" hidden>
+    <div class="fb-modal" role="dialog" aria-modal="true" aria-labelledby="fb-modal-title">
+      <div class="fb-head">
+        <div class="fb-head-left">
+          <span class="fb-head-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              <path d="M12 7v6" />
+              <path d="M9 10h6" />
+            </svg>
+          </span>
+          <h3 class="fb-title" id="fb-modal-title" data-i18n="fb.title">提交反馈</h3>
+        </div>
+        <div class="fb-head-right">
+          <a
+            href="https://github.com/AlgernonStephen/branch-lens/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="fb-issues-link"
+            data-i18n="fb.browseIssues"
+          >查看 Issues ↗</a>
+          <button type="button" class="fb-close-btn" id="fb-close-btn" aria-label="关闭">×</button>
+        </div>
+      </div>
+
+      <div class="fb-body">
+        <div class="fb-group">
+          <span class="fb-label" data-i18n="fb.kindLabel">反馈类型</span>
+          <div class="fb-kinds" role="radiogroup" aria-label="Feedback category" id="fb-kind-group">
+            <button type="button" class="fb-kind-btn" role="radio" aria-checked="true" data-fb-kind="bug" data-i18n="fb.kindBug">Bug 反馈</button>
+            <button type="button" class="fb-kind-btn" role="radio" aria-checked="false" data-fb-kind="feature" data-i18n="fb.kindFeature">功能建议</button>
+            <button type="button" class="fb-kind-btn" role="radio" aria-checked="false" data-fb-kind="ux" data-i18n="fb.kindUx">体验优化</button>
+          </div>
+        </div>
+
+        <div class="fb-group">
+          <div class="fb-label-row">
+            <label for="fb-title-input" class="fb-label" data-i18n="fb.titleLabel">标题</label>
+            <span class="fb-prefix-hint mono" id="fb-prefix-hint">[Bug]</span>
+          </div>
+          <input type="text" id="fb-title-input" class="fb-input" maxlength="160" autocomplete="off" />
+        </div>
+
+        <div class="fb-group">
+          <label for="fb-desc-input" class="fb-label" data-i18n="fb.descLabel">详细描述</label>
+          <textarea id="fb-desc-input" class="fb-textarea" rows="4"></textarea>
+        </div>
+
+        <div class="fb-env-card">
+          <label class="fb-env-check">
+            <input type="checkbox" id="fb-include-env" checked />
+            <span class="fb-env-check-copy">
+              <span class="fb-env-check-title" data-i18n="fb.includeEnv">附带脱敏运行环境信息（有助于快速定位问题）</span>
+              <span class="fb-privacy-note" data-i18n="fb.privacyNote">绝不收集个人身份、账号或任何本地代码数据</span>
+            </span>
+          </label>
+          <button type="button" class="fb-env-toggle" id="fb-env-toggle" aria-expanded="false" data-i18n="fb.previewShow">预览附带内容 ▾</button>
+          <pre class="fb-env-preview mono" id="fb-env-preview" hidden></pre>
+        </div>
+
+        <div class="fb-error" id="fb-error" role="alert" hidden></div>
+      </div>
+
+      <div class="fb-footer">
+        <span class="fb-footer-note" data-i18n="fb.footerNote">将在 GitHub 公开仓库预填 Issue，提交前可自由编辑</span>
+        <div class="fb-footer-actions">
+          <button type="button" class="fb-btn-secondary" id="fb-copy-btn" data-i18n="fb.copyMd">复制 Markdown</button>
+          <button type="button" class="fb-btn-primary" id="fb-submit-btn" data-i18n="fb.submitGithub">前往 GitHub 提交 Issue →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=20261201a"></script>
+  <script src="./app.js?v=20261201b"></script>
 </body>
 </html>

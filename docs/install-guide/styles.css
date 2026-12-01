@@ -221,6 +221,29 @@ textarea {
   border-bottom-color: var(--accent);
 }
 
+.nav-feedback-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease);
+}
+
+.nav-feedback-btn:hover {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+
 /* ==========================================================================
    章节框架（图纸 2px 主分割线）
    ========================================================================== */
@@ -1230,6 +1253,37 @@ h4 {
   color: var(--ink);
 }
 
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-chip {
+  appearance: none;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  padding: 5px 9px;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease);
+}
+
+.preset-chip:hover {
+  border-color: var(--rule-strong);
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.preset-chip[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+}
+
 .slash-explain {
   margin: 12px 0 0;
   font-size: var(--text-body);
@@ -1439,8 +1493,278 @@ h4 {
 
 .footer-links {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+}
+
+.footer-feedback-link {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: var(--text-sm);
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color 160ms var(--ease);
+}
+
+.footer-feedback-link:hover {
+  color: var(--accent-hover);
+}
+
+/* ==========================================================================
+   REQ-046: Drawing Sheet 工程图纸风格轻量反馈弹窗
+   ========================================================================== */
+
+.guide-fb-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(17, 22, 28, 0.42);
+}
+
+.guide-fb-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: min(90vh, 720px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1.5px solid var(--rule-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 20px 50px -18px rgba(17, 22, 28, 0.34);
+}
+
+.guide-fb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 2px solid var(--rule-strong);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.guide-fb-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.guide-fb-tag {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 1px 7px;
+  background: var(--ink);
+  color: var(--surface);
+  border-radius: var(--radius);
+  flex-shrink: 0;
+}
+
+.guide-fb-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.guide-fb-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.guide-fb-issues-link {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.guide-fb-close {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-body);
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease);
+}
+
+.guide-fb-close:hover {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+
+.guide-fb-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.guide-fb-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.guide-fb-prefix {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+
+.guide-fb-textarea {
+  min-height: 102px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.guide-fb-env {
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-fb-env-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.guide-fb-env-check input {
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.guide-fb-env-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.guide-fb-env-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.guide-fb-privacy {
+  font-size: var(--text-sm);
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.guide-fb-env-toggle {
+  align-self: flex-start;
+}
+
+.guide-fb-env-preview {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+.guide-fb-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  border-top: 1px solid var(--rule);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.guide-fb-foot-note {
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+
+.guide-fb-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.guide-fb-btn {
+  appearance: none;
+  padding: 7px 14px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease);
+}
+
+.guide-fb-btn:hover {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.guide-fb-btn.is-copied {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--surface);
+}
+
+.guide-fb-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+
+.guide-fb-btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--surface);
 }
 
 /* ==========================================================================
@@ -1492,6 +1816,7 @@ h4 {
   }
 
   .site-nav {
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: 8px;
     border-top: 1px solid var(--rule);
@@ -1500,6 +1825,17 @@ h4 {
 
   .site-nav a {
     font-size: var(--text-sm);
+  }
+
+  .guide-fb-head,
+  .guide-fb-body,
+  .guide-fb-footer {
+    padding-inline: 14px;
+  }
+
+  .guide-fb-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 
   .sheet-opening {

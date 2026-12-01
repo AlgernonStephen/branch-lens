@@ -6,7 +6,7 @@
   <title>枝镜 BranchLens v0.3.5 安装与上手指引</title>
   <meta name="description" content="BranchLens（枝镜）v0.3.5 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、Electron 客户端、YAML 配置生成与 MCP 接入。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=20261201b">
 </head>
 <body>
   <a class="skip-link" href="#install">跳到安装指引</a>
@@ -25,6 +25,14 @@
         <a href="#dsh-lab">DSH 上手</a>
         <a href="#config-mcp">配置与 MCP</a>
         <a href="#faq">常见问题</a>
+        <button type="button" class="nav-feedback-btn" id="guide-feedback-btn" data-feedback-trigger="nav" aria-haspopup="dialog">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            <path d="M12 7v6"></path>
+            <path d="M9 10h6"></path>
+          </svg>
+          <span>反馈</span>
+        </button>
       </nav>
     </div>
   </header>
@@ -183,12 +191,12 @@
             </div>
 
             <div class="control-group">
-              <label class="control-label" for="dsh-workspace-select">切换 DSH 工作区</label>
-              <select class="select-input" id="dsh-workspace-select">
-                <option value="aurora-web">aurora-web（Git 仓库 · 6 分支）</option>
-                <option value="checkout-portal">checkout-portal（Git 仓库 · 4 分支）</option>
-                <option value="meeting-notes">meeting-notes（非 Git 目录）</option>
-              </select>
+              <span class="control-label" id="dsh-workspace-label">切换 DSH 工作区</span>
+              <div class="segmented" role="radiogroup" aria-labelledby="dsh-workspace-label" id="dsh-workspace-group">
+                <button type="button" class="seg-item" role="radio" aria-checked="true" data-workspace="aurora-web">aurora-web (6 分支)</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-workspace="checkout-portal">checkout-portal (4 分支)</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-workspace="meeting-notes">meeting-notes (非 Git)</button>
+              </div>
             </div>
 
             <label class="switch-field" for="synapse-toggle">
@@ -333,16 +341,13 @@
                 </div>
               </div>
 
-              <div class="field-row">
-                <div class="field">
-                  <label for="slash-preset">快速填充常用组合</label>
-                  <select id="slash-preset" class="select-input">
-                    <option value="">自定义输入</option>
-                    <option value="empty">留空参数（按默认分支规则打开）</option>
-                    <option value="orders">main..feature/orders 与 /orders</option>
-                    <option value="dashboard">main..feat/hero-redesign 与 /Dashboard</option>
-                    <option value="route-only">仅指定路由 /checkout</option>
-                  </select>
+              <div class="control-group">
+                <span class="control-label" id="slash-preset-label">快速填充常用组合</span>
+                <div class="preset-chips" role="group" aria-labelledby="slash-preset-label" id="slash-preset-group">
+                  <button type="button" class="preset-chip" data-slash-preset="empty" aria-pressed="false">留空默认</button>
+                  <button type="button" class="preset-chip" data-slash-preset="orders" aria-pressed="false">main..feature/orders · /orders</button>
+                  <button type="button" class="preset-chip" data-slash-preset="dashboard" aria-pressed="false">main..feat/hero-redesign · /Dashboard</button>
+                  <button type="button" class="preset-chip" data-slash-preset="route-only" aria-pressed="false">仅路由 /checkout</button>
                 </div>
               </div>
             </div>
@@ -689,11 +694,75 @@ export default defineConfig({
         <span aria-hidden="true">·</span>
         <a href="https://github.com/AlgernonStephen/branch-lens/releases" target="_blank" rel="noopener noreferrer">Releases 下载</a>
         <span aria-hidden="true">·</span>
+        <button type="button" class="footer-feedback-link" data-feedback-trigger="footer">提交反馈</button>
+        <span aria-hidden="true">·</span>
         <a href="https://github.com/liangmianya/dsh-synapse" target="_blank" rel="noopener noreferrer">致谢 dsh-synapse (MIT)</a>
       </p>
     </div>
   </footer>
 
-  <script src="./app.js"></script>
+  <!-- Drawing Sheet 工程图纸风格轻量反馈弹窗 -->
+  <div class="guide-fb-backdrop" id="guide-feedback-modal" hidden>
+    <div class="guide-fb-modal" role="dialog" aria-modal="true" aria-labelledby="guide-fb-title">
+      <div class="guide-fb-head">
+        <div class="guide-fb-head-left">
+          <span class="guide-fb-tag">FEEDBACK</span>
+          <h3 class="guide-fb-title" id="guide-fb-title">提交问题反馈或建议</h3>
+        </div>
+        <div class="guide-fb-head-right">
+          <a href="https://github.com/AlgernonStephen/branch-lens/issues" target="_blank" rel="noopener noreferrer" class="guide-fb-issues-link">Issues 列表 ↗</a>
+          <button type="button" class="guide-fb-close" id="guide-fb-close" aria-label="关闭反馈弹窗">×</button>
+        </div>
+      </div>
+
+      <div class="guide-fb-body">
+        <div class="control-group">
+          <span class="control-label" id="guide-fb-kind-label">反馈类型</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="guide-fb-kind-label" id="guide-fb-kind-group">
+            <button type="button" class="seg-item" role="radio" aria-checked="true" data-fb-kind="bug">Bug 反馈</button>
+            <button type="button" class="seg-item" role="radio" aria-checked="false" data-fb-kind="feature">功能建议</button>
+            <button type="button" class="seg-item" role="radio" aria-checked="false" data-fb-kind="ux">体验优化</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="guide-fb-label-row">
+            <label for="guide-fb-title-input">标题</label>
+            <span class="guide-fb-prefix" id="guide-fb-prefix">自动加前缀 [Bug]</span>
+          </div>
+          <input type="text" id="guide-fb-title-input" class="text-input" maxlength="160" placeholder="一句话概括遇到的问题（例如：安装或配置步骤中的报错）" autocomplete="off">
+        </div>
+
+        <div class="field">
+          <label for="guide-fb-desc-input">问题描述与复现步骤</label>
+          <textarea id="guide-fb-desc-input" class="text-input guide-fb-textarea" rows="4" placeholder="请描述遇到的问题、对应安装形态或复现步骤…"></textarea>
+        </div>
+
+        <div class="guide-fb-env">
+          <label class="guide-fb-env-check" for="guide-fb-include-env">
+            <input type="checkbox" id="guide-fb-include-env" checked>
+            <span class="guide-fb-env-copy">
+              <span class="guide-fb-env-title">附带脱敏环境摘要（有助于快速定位问题）</span>
+              <span class="guide-fb-privacy">不包含个人身份、本机路径、仓库名或任何代码数据</span>
+            </span>
+          </label>
+          <button type="button" class="text-action guide-fb-env-toggle" id="guide-fb-env-toggle" aria-expanded="false">预览附带内容 ▾</button>
+          <pre class="guide-fb-env-preview" id="guide-fb-env-preview" hidden></pre>
+        </div>
+
+        <p class="field-error" id="guide-fb-error" role="alert" hidden></p>
+      </div>
+
+      <div class="guide-fb-footer">
+        <span class="guide-fb-foot-note">跳转至公开 GitHub Issue 页面，提交前可继续编辑</span>
+        <div class="guide-fb-actions">
+          <button type="button" class="guide-fb-btn" id="guide-fb-copy">复制 Markdown</button>
+          <button type="button" class="guide-fb-btn guide-fb-btn-primary" id="guide-fb-submit">前往 GitHub 提交 Issue →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js?v=20261201b"></script>
 </body>
 </html>

@@ -654,7 +654,7 @@ npm run dist:desktop:win`
   const dshSim = document.getElementById('dsh-sim');
   const dshStyleToggle = document.getElementById('dsh-style-toggle');
   const dshThemeToggle = document.getElementById('dsh-theme-toggle');
-  const workspaceSelect = document.getElementById('dsh-workspace-select');
+  const dshWorkspaceGroup = document.getElementById('dsh-workspace-group');
   const synapseToggle = document.getElementById('synapse-toggle');
   const simSynapse = document.getElementById('sim-synapse');
   const simBlWrap = document.getElementById('sim-bl-wrap');
@@ -751,8 +751,8 @@ npm run dist:desktop:win`
     renderDshSim();
   });
 
-  workspaceSelect.addEventListener('change', () => {
-    simState.workspace = workspaceSelect.value;
+  wireSegmentedGroup(dshWorkspaceGroup, 'workspace', 'aria-checked', (val) => {
+    simState.workspace = val;
     const ws = WORKSPACES[simState.workspace];
     if (ws && ws.isGit) {
       simState.lastGitRepo = ws.name;
@@ -860,8 +860,10 @@ npm run dist:desktop:win`
 
   // 键盘快捷键 Alt+Shift+B 切换工作台
   document.addEventListener('keydown', (e) => {
+    const fbModalEl = document.getElementById('guide-feedback-modal');
+    if (fbModalEl && !fbModalEl.hidden) return;
     const tag = document.activeElement && document.activeElement.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (e.altKey && e.shiftKey && e.code === 'KeyB') {
       e.preventDefault();
       simState.view = simState.view === 'workbench' ? 'chat' : 'workbench';
@@ -886,7 +888,7 @@ npm run dist:desktop:win`
   const slashCmdGroup = document.getElementById('slash-cmd-group');
   const slashBranchesInput = document.getElementById('slash-branches');
   const slashRouteInput = document.getElementById('slash-route');
-  const slashPresetSelect = document.getElementById('slash-preset');
+  const slashPresetGroup = document.getElementById('slash-preset-group');
   const slashResultCode = document.getElementById('slash-result-code');
   const slashExplain = document.getElementById('slash-explain');
   const slashError = document.getElementById('slash-error');
@@ -930,32 +932,45 @@ npm run dist:desktop:win`
     renderSlashBuilder();
   });
 
+  const slashPresetChips = slashPresetGroup
+    ? Array.from(slashPresetGroup.querySelectorAll('[data-slash-preset]'))
+    : [];
+
+  function setActiveSlashPreset(presetId) {
+    slashPresetChips.forEach((chip) => {
+      chip.setAttribute('aria-pressed', String(chip.dataset.slashPreset === presetId));
+    });
+  }
+
   slashBranchesInput.addEventListener('input', () => {
-    slashPresetSelect.value = '';
+    setActiveSlashPreset('');
     renderSlashBuilder();
   });
 
   slashRouteInput.addEventListener('input', () => {
-    slashPresetSelect.value = '';
+    setActiveSlashPreset('');
     renderSlashBuilder();
   });
 
-  slashPresetSelect.addEventListener('change', () => {
-    const preset = slashPresetSelect.value;
-    if (preset === 'empty') {
-      slashBranchesInput.value = '';
-      slashRouteInput.value = '';
-    } else if (preset === 'orders') {
-      slashBranchesInput.value = 'main..feature/orders';
-      slashRouteInput.value = '/orders';
-    } else if (preset === 'dashboard') {
-      slashBranchesInput.value = 'main..feat/hero-redesign';
-      slashRouteInput.value = '/Dashboard';
-    } else if (preset === 'route-only') {
-      slashBranchesInput.value = '';
-      slashRouteInput.value = '/checkout';
-    }
-    renderSlashBuilder();
+  slashPresetChips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const preset = chip.dataset.slashPreset;
+      setActiveSlashPreset(preset);
+      if (preset === 'empty') {
+        slashBranchesInput.value = '';
+        slashRouteInput.value = '';
+      } else if (preset === 'orders') {
+        slashBranchesInput.value = 'main..feature/orders';
+        slashRouteInput.value = '/orders';
+      } else if (preset === 'dashboard') {
+        slashBranchesInput.value = 'main..feat/hero-redesign';
+        slashRouteInput.value = '/Dashboard';
+      } else if (preset === 'route-only') {
+        slashBranchesInput.value = '';
+        slashRouteInput.value = '/checkout';
+      }
+      renderSlashBuilder();
+    });
   });
 
   renderSlashBuilder();
@@ -1326,4 +1341,250 @@ npm run dist:desktop:win`
 
   window.addEventListener('scroll', updateActiveNav, { passive: true });
   updateActiveNav();
+
+  /* ========================================================================
+     10. Drawing Sheet 工程图纸风轻量反馈弹窗（REQ-046）
+     ======================================================================== */
+
+  const GUIDE_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
+  const GUIDE_MAX_URL_LENGTH = 6000;
+  const GUIDE_VERSION = 'v0.3.5';
+  const GUIDE_TRUNCATE_NOTICE =
+    '> ⚠️ 反馈内容较长，链接中已自动截断。请在弹窗中点击「复制 Markdown」后直接粘贴完整内容。';
+
+  const GUIDE_FB_META = {
+    bug: {
+      label: 'Bug 反馈',
+      labels: ['bug', 'triage'],
+      prefix: '[Bug] ',
+      titlePlaceholder: '一句话概括遇到的问题（例如：安装或配置步骤中的报错）',
+      descPlaceholder: '请描述遇到的问题、对应安装形态或复现步骤…'
+    },
+    feature: {
+      label: '功能建议',
+      labels: ['enhancement', 'triage'],
+      prefix: '[建议] ',
+      titlePlaceholder: '一句话概括希望新增的功能或指引说明',
+      descPlaceholder: '请描述你的使用场景与期望效果…'
+    },
+    ux: {
+      label: '体验优化',
+      labels: ['enhancement', 'triage'],
+      prefix: '[体验] ',
+      titlePlaceholder: '一句话概括觉得不够顺手或不够清晰的地方',
+      descPlaceholder: '请描述哪个步骤或交互可以做得更直观…'
+    }
+  };
+
+  let guideFbKind = 'bug';
+  let guideFbPreviewOpen = false;
+  let guideFbCopyTimer = null;
+
+  const guideFbModal = document.getElementById('guide-feedback-modal');
+  const guideFbClose = document.getElementById('guide-fb-close');
+  const guideFbKindGroup = document.getElementById('guide-fb-kind-group');
+  const guideFbPrefix = document.getElementById('guide-fb-prefix');
+  const guideFbTitleInput = document.getElementById('guide-fb-title-input');
+  const guideFbDescInput = document.getElementById('guide-fb-desc-input');
+  const guideFbIncludeEnv = document.getElementById('guide-fb-include-env');
+  const guideFbEnvToggle = document.getElementById('guide-fb-env-toggle');
+  const guideFbEnvPreview = document.getElementById('guide-fb-env-preview');
+  const guideFbError = document.getElementById('guide-fb-error');
+  const guideFbCopyBtn = document.getElementById('guide-fb-copy');
+  const guideFbSubmitBtn = document.getElementById('guide-fb-submit');
+
+  function detectGuidePlatformSummary() {
+    const ua = (navigator.userAgent || '').toLowerCase();
+    const plat = (navigator.platform || '').toLowerCase();
+    const combined = `${plat} ${ua}`;
+    let os = 'Unknown';
+    if (combined.includes('mac') || combined.includes('darwin')) os = 'macOS';
+    else if (combined.includes('win')) os = 'Windows';
+    else if (combined.includes('linux') || combined.includes('x11')) os = 'Linux';
+
+    let browser = 'Browser';
+    if (ua.includes('edg/')) browser = 'Edge';
+    else if (ua.includes('chrome/') && !ua.includes('edg/')) browser = 'Chrome';
+    else if (ua.includes('firefox/')) browser = 'Firefox';
+    else if (ua.includes('safari/') && !ua.includes('chrome/')) browser = 'Safari';
+    return `${os} · ${browser}`;
+  }
+
+  function formatGuideEnvLines() {
+    const viewport = `${Math.round(window.innerWidth || 0)}x${Math.round(window.innerHeight || 0)}`;
+    return [
+      '- 来源: 安装指南 (Install Guide)',
+      `- 版本: ${GUIDE_VERSION}`,
+      `- 平台: ${detectGuidePlatformSummary()}`,
+      `- 视口: ${viewport}`
+    ].join('\n');
+  }
+
+  function buildGuideTitle() {
+    const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
+    const raw = (guideFbTitleInput.value || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return `${meta.prefix}${meta.label}`;
+    const full = raw.toLowerCase().startsWith(meta.prefix.trim().toLowerCase())
+      ? raw
+      : `${meta.prefix}${raw}`;
+    return full.length > 180 ? `${full.slice(0, 179)}…` : full;
+  }
+
+  function buildGuideMarkdown() {
+    const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
+    const desc = (guideFbDescInput.value || '').trim();
+    const sections = [
+      `## 反馈类型\n${meta.label}`,
+      `## 问题描述\n${desc || '（请补充具体现象、对应安装形态或复现步骤）'}`
+    ];
+    if (guideFbIncludeEnv.checked) {
+      sections.push(`## 脱敏运行环境\n${formatGuideEnvLines()}`);
+    }
+    return sections.join('\n\n');
+  }
+
+  function composeGuideIssueUrl(labels, title, body) {
+    const params = new URLSearchParams();
+    params.set('labels', labels.join(','));
+    params.set('title', title);
+    params.set('body', body);
+    return `${GUIDE_ISSUES_NEW_URL}?${params.toString()}`;
+  }
+
+  function buildGuideIssueUrl() {
+    const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
+    const title = buildGuideTitle();
+    const body = buildGuideMarkdown();
+    const direct = composeGuideIssueUrl(meta.labels, title, body);
+    if (direct.length <= GUIDE_MAX_URL_LENGTH) return direct;
+
+    const desc = (guideFbDescInput.value || '').trim();
+    const prefix = `## 反馈类型\n${meta.label}\n\n## 问题描述\n`;
+    const suffix = guideFbIncludeEnv.checked
+      ? `\n\n${GUIDE_TRUNCATE_NOTICE}\n\n## 脱敏运行环境\n${formatGuideEnvLines()}`
+      : `\n\n${GUIDE_TRUNCATE_NOTICE}`;
+
+    let lo = 0;
+    let hi = desc.length;
+    let best = composeGuideIssueUrl(meta.labels, title, `${prefix}${suffix}`);
+    if (best.length > GUIDE_MAX_URL_LENGTH) {
+      return composeGuideIssueUrl(meta.labels, title, GUIDE_TRUNCATE_NOTICE);
+    }
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const cut = desc.slice(0, mid).trimEnd();
+      const candidate = composeGuideIssueUrl(
+        meta.labels,
+        title,
+        cut ? `${prefix}${cut}…${suffix}` : `${prefix}${suffix}`
+      );
+      if (candidate.length <= GUIDE_MAX_URL_LENGTH) {
+        best = candidate;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return best;
+  }
+
+  function syncGuideFeedbackUI() {
+    const meta = GUIDE_FB_META[guideFbKind] || GUIDE_FB_META.bug;
+    if (guideFbPrefix) guideFbPrefix.textContent = `自动加前缀 ${meta.prefix.trim()}`;
+    if (guideFbTitleInput) guideFbTitleInput.placeholder = meta.titlePlaceholder;
+    if (guideFbDescInput) guideFbDescInput.placeholder = meta.descPlaceholder;
+    if (guideFbEnvToggle) {
+      guideFbEnvToggle.setAttribute('aria-expanded', String(guideFbPreviewOpen));
+      guideFbEnvToggle.textContent = guideFbPreviewOpen ? '收起附带内容 ▴' : '预览附带内容 ▾';
+    }
+    if (guideFbEnvPreview) {
+      guideFbEnvPreview.hidden = !guideFbPreviewOpen;
+      guideFbEnvPreview.textContent = formatGuideEnvLines();
+    }
+  }
+
+  function openGuideFeedback() {
+    if (!guideFbModal) return;
+    guideFbModal.hidden = false;
+    if (guideFbError) guideFbError.hidden = true;
+    syncGuideFeedbackUI();
+    requestAnimationFrame(() => guideFbTitleInput && guideFbTitleInput.focus());
+  }
+
+  function closeGuideFeedback() {
+    if (!guideFbModal || guideFbModal.hidden) return;
+    guideFbModal.hidden = true;
+  }
+
+  if (guideFbModal && guideFbKindGroup) {
+    wireSegmentedGroup(guideFbKindGroup, 'fbKind', 'aria-checked', (val) => {
+      guideFbKind = val;
+      syncGuideFeedbackUI();
+    });
+
+    document.querySelectorAll('[data-feedback-trigger]').forEach((trigger) => {
+      trigger.addEventListener('click', (e) => {
+        e.preventDefault();
+        openGuideFeedback();
+      });
+    });
+
+    guideFbClose.addEventListener('click', closeGuideFeedback);
+    guideFbModal.addEventListener('click', (e) => {
+      if (e.target === guideFbModal) closeGuideFeedback();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !guideFbModal.hidden) {
+        e.preventDefault();
+        closeGuideFeedback();
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (!guideFbModal.hidden) syncGuideFeedbackUI();
+    }, { passive: true });
+
+    guideFbEnvToggle.addEventListener('click', () => {
+      guideFbPreviewOpen = !guideFbPreviewOpen;
+      syncGuideFeedbackUI();
+    });
+
+    [guideFbTitleInput, guideFbDescInput].forEach((input) => {
+      input.addEventListener('input', () => {
+        if (!guideFbError.hidden) guideFbError.hidden = true;
+      });
+    });
+
+    guideFbCopyBtn.addEventListener('click', () => {
+      copyText(buildGuideMarkdown()).then(() => {
+        guideFbCopyBtn.textContent = '已复制';
+        guideFbCopyBtn.classList.add('is-copied');
+        clearTimeout(guideFbCopyTimer);
+        guideFbCopyTimer = setTimeout(() => {
+          guideFbCopyBtn.textContent = '复制 Markdown';
+          guideFbCopyBtn.classList.remove('is-copied');
+        }, 1800);
+      }).catch(() => {
+        guideFbCopyBtn.textContent = '复制失败';
+        clearTimeout(guideFbCopyTimer);
+        guideFbCopyTimer = setTimeout(() => {
+          guideFbCopyBtn.textContent = '复制 Markdown';
+        }, 1800);
+      });
+    });
+
+    guideFbSubmitBtn.addEventListener('click', () => {
+      if (!guideFbTitleInput.value.trim() && !guideFbDescInput.value.trim()) {
+        guideFbError.textContent = '请先填写标题或问题描述，方便快速定位问题。';
+        guideFbError.hidden = false;
+        guideFbTitleInput.focus();
+        return;
+      }
+      guideFbError.hidden = true;
+      window.open(buildGuideIssueUrl(), '_blank', 'noopener,noreferrer');
+    });
+
+    syncGuideFeedbackUI();
+  }
 })();

@@ -19,6 +19,7 @@
       'nav.explain': 'AI 讲解',
       'nav.chronicle': '开发历程',
       'nav.install': '免费安装',
+      'nav.feedback': '反馈',
       'nav.download': '下载',
       'common.copy': '复制',
       'common.copied': '已复制到剪贴板',
@@ -166,6 +167,42 @@
       'footer.installGuide': '完整安装指引',
       'footer.issues': '反馈与提建议',
       'footer.privacy': '所有源码、截图与对话记录仅保留在你的本地设备。',
+
+      'fb.title': '提交反馈',
+      'fb.browseIssues': '查看 Issues ↗',
+      'fb.closeLabel': '关闭反馈弹窗',
+      'fb.kindLabel': '反馈类型',
+      'fb.kindBug': 'Bug 反馈',
+      'fb.kindFeature': '功能建议',
+      'fb.kindUx': '体验优化',
+      'fb.titleLabel': '标题',
+      'fb.descLabel': '问题描述 / 建议详情',
+      'fb.phTitleBug': '一句话概括遇到的问题（例如：安装或使用时的报错现象）',
+      'fb.phTitleFeature': '一句话概括希望新增的功能',
+      'fb.phTitleUx': '一句话概括可以做得更顺手的体验',
+      'fb.phDescBug': '请描述遇到的问题、预期行为及复现步骤…',
+      'fb.phDescFeature': '请描述你的使用场景与期望效果…',
+      'fb.phDescUx': '请描述觉得别扭的地方以及你期待的改进…',
+      'fb.includeEnv': '附带脱敏运行环境信息（有助于快速定位问题）',
+      'fb.privacyNote': '绝不收集个人身份、账号或任何本地代码数据',
+      'fb.previewShow': '预览附带内容 ▾',
+      'fb.previewHide': '收起附带内容 ▴',
+      'fb.footerNote': '将在 GitHub 公开仓库预填 Issue，提交前可自由编辑',
+      'fb.copyMd': '复制 Markdown',
+      'fb.submitGithub': '前往 GitHub 提交 Issue →',
+      'fb.copiedToast': '已复制反馈 Markdown，可直接粘贴至 GitHub Issue',
+      'fb.emptyHint': '请先填写标题或详细描述，方便快速定位问题。',
+      'fb.envSourceLabel': '来源',
+      'fb.envSourceValue': '枝镜官网 (Official Site)',
+      'fb.envVersionLabel': '版本',
+      'fb.envLangLabel': '语言',
+      'fb.envPlatformLabel': '平台',
+      'fb.envViewportLabel': '视口',
+      'fb.mdKindHeading': '反馈类型',
+      'fb.mdDescHeading': '问题描述',
+      'fb.mdEnvHeading': '脱敏运行环境',
+      'fb.mdEmptyDesc': '（请补充具体现象、预期效果或复现步骤）',
+      'fb.truncateNotice': '> ⚠️ 反馈内容较长，链接中已自动截断。请在弹窗中点击「复制 Markdown」后直接粘贴完整内容。',
     },
 
     en: {
@@ -177,6 +214,7 @@
       'nav.explain': 'AI Explain',
       'nav.chronicle': 'Chronicle',
       'nav.install': 'Install',
+      'nav.feedback': 'Feedback',
       'nav.download': 'Download',
       'common.copy': 'Copy',
       'common.copied': 'Copied to clipboard',
@@ -324,6 +362,42 @@
       'footer.installGuide': 'Full Install Guide',
       'footer.issues': 'Issues & Feedback',
       'footer.privacy': 'All source code, screenshots, and logs stay strictly on your device.',
+
+      'fb.title': 'Send Feedback',
+      'fb.browseIssues': 'View Issues ↗',
+      'fb.closeLabel': 'Close feedback dialog',
+      'fb.kindLabel': 'Category',
+      'fb.kindBug': 'Bug Report',
+      'fb.kindFeature': 'Feature',
+      'fb.kindUx': 'UX Polish',
+      'fb.titleLabel': 'Title',
+      'fb.descLabel': 'Details & Steps',
+      'fb.phTitleBug': 'Short summary of the bug you ran into',
+      'fb.phTitleFeature': 'Short summary of the feature you would like',
+      'fb.phTitleUx': 'Short summary of what felt rough or unclear',
+      'fb.phDescBug': 'Describe what happened, what you expected, and how to reproduce it…',
+      'fb.phDescFeature': 'Describe your workflow and how this feature would help…',
+      'fb.phDescUx': 'Describe the interaction or visual detail you would like improved…',
+      'fb.includeEnv': 'Include sanitized environment summary (helps triage faster)',
+      'fb.privacyNote': 'Never collects personal identity, accounts, or local code data',
+      'fb.previewShow': 'Preview attached info ▾',
+      'fb.previewHide': 'Hide attached info ▴',
+      'fb.footerNote': 'Opens a pre-filled public GitHub Issue you can review before posting',
+      'fb.copyMd': 'Copy Markdown',
+      'fb.submitGithub': 'Open GitHub Issue →',
+      'fb.copiedToast': 'Feedback Markdown copied to clipboard',
+      'fb.emptyHint': 'Please enter a short title or description before submitting.',
+      'fb.envSourceLabel': 'Source',
+      'fb.envSourceValue': 'BranchLens Official Site (Official Site)',
+      'fb.envVersionLabel': 'Version',
+      'fb.envLangLabel': 'Language',
+      'fb.envPlatformLabel': 'Platform',
+      'fb.envViewportLabel': 'Viewport',
+      'fb.mdKindHeading': 'Category',
+      'fb.mdDescHeading': 'Description',
+      'fb.mdEnvHeading': 'Sanitized Environment',
+      'fb.mdEmptyDesc': '(Please share details, expected behavior, or steps to reproduce)',
+      'fb.truncateNotice': '> ⚠️ Content was truncated to fit URL limits. Use "Copy Markdown" in the modal to paste the full text.',
     },
   };
 
@@ -1995,6 +2069,232 @@
   document.getElementById('hero-copy-btn')?.addEventListener('click', (e) => copyText(e.currentTarget.dataset.copy || 'npx branch-lens'));
   document.getElementById('install-copy-btn')?.addEventListener('click', () => copyText(INSTALL_DATA[state.lang][state.installTab].cmd));
 
+  // ==================== 7. Bilingual Sanitized Feedback Modal (REQ-046) ====================
+  const FB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
+  const FB_MAX_URL_LENGTH = 6000;
+  const FB_VERSION = 'v0.3.5';
+  const FB_KIND_CONFIG = {
+    bug: { labels: ['bug', 'triage'], prefixZh: '[Bug] ', prefixEn: '[Bug] ', labelKey: 'fb.kindBug', phTitleKey: 'fb.phTitleBug', phDescKey: 'fb.phDescBug' },
+    feature: { labels: ['enhancement', 'triage'], prefixZh: '[建议] ', prefixEn: '[Feature] ', labelKey: 'fb.kindFeature', phTitleKey: 'fb.phTitleFeature', phDescKey: 'fb.phDescFeature' },
+    ux: { labels: ['enhancement', 'triage'], prefixZh: '[体验] ', prefixEn: '[UX] ', labelKey: 'fb.kindUx', phTitleKey: 'fb.phTitleUx', phDescKey: 'fb.phDescUx' },
+  };
+
+  const fbState = { open: false, kind: 'bug', previewOpen: false };
+  const fbModal = document.getElementById('feedback-modal');
+  const fbCloseBtn = document.getElementById('fb-close-btn');
+  const fbKindBtns = [...document.querySelectorAll('[data-fb-kind]')];
+  const fbPrefixHint = document.getElementById('fb-prefix-hint');
+  const fbTitleInput = document.getElementById('fb-title-input');
+  const fbDescInput = document.getElementById('fb-desc-input');
+  const fbIncludeEnv = document.getElementById('fb-include-env');
+  const fbEnvToggle = document.getElementById('fb-env-toggle');
+  const fbEnvPreview = document.getElementById('fb-env-preview');
+  const fbError = document.getElementById('fb-error');
+  const fbCopyBtn = document.getElementById('fb-copy-btn');
+  const fbSubmitBtn = document.getElementById('fb-submit-btn');
+
+  function detectSanitizedPlatformSummary() {
+    const ua = (navigator.userAgent || '').toLowerCase();
+    const plat = (navigator.platform || '').toLowerCase();
+    const combined = `${plat} ${ua}`;
+    let os = 'Unknown';
+    if (combined.includes('mac') || combined.includes('darwin')) os = 'macOS';
+    else if (combined.includes('win')) os = 'Windows';
+    else if (combined.includes('linux') || combined.includes('x11')) os = 'Linux';
+
+    let browser = 'Browser';
+    if (ua.includes('edg/')) browser = 'Edge';
+    else if (ua.includes('chrome/') && !ua.includes('edg/')) browser = 'Chrome';
+    else if (ua.includes('firefox/')) browser = 'Firefox';
+    else if (ua.includes('safari/') && !ua.includes('chrome/')) browser = 'Safari';
+    return `${os} · ${browser}`;
+  }
+
+  function formatSiteEnvLines() {
+    const langCode = state.lang === 'en' ? 'en' : 'zh-CN';
+    const viewport = `${Math.round(window.innerWidth || 0)}x${Math.round(window.innerHeight || 0)}`;
+    return [
+      `- ${t('fb.envSourceLabel')}: ${t('fb.envSourceValue')}`,
+      `- ${t('fb.envVersionLabel')}: ${FB_VERSION}`,
+      `- ${t('fb.envLangLabel')}: ${langCode}`,
+      `- ${t('fb.envPlatformLabel')}: ${detectSanitizedPlatformSummary()}`,
+      `- ${t('fb.envViewportLabel')}: ${viewport}`,
+    ].join('\n');
+  }
+
+  function buildSiteFeedbackTitle() {
+    const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
+    const prefix = state.lang === 'en' ? cfg.prefixEn : cfg.prefixZh;
+    const raw = (fbTitleInput?.value || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return `${prefix}${t(cfg.labelKey)}`;
+    const full = raw.toLowerCase().startsWith(prefix.trim().toLowerCase()) ? raw : `${prefix}${raw}`;
+    return full.length > 180 ? `${full.slice(0, 179)}…` : full;
+  }
+
+  function buildSiteFeedbackMarkdown() {
+    const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
+    const desc = (fbDescInput?.value || '').trim();
+    const includeEnv = fbIncludeEnv ? fbIncludeEnv.checked : true;
+    const parts = [
+      `## ${t('fb.mdKindHeading')}\n${t(cfg.labelKey)}`,
+      `## ${t('fb.mdDescHeading')}\n${desc || t('fb.mdEmptyDesc')}`,
+    ];
+    if (includeEnv) {
+      parts.push(`## ${t('fb.mdEnvHeading')}\n${formatSiteEnvLines()}`);
+    }
+    return parts.join('\n\n');
+  }
+
+  function composeSiteIssueUrl(labels, title, body) {
+    const params = new URLSearchParams();
+    params.set('labels', labels.join(','));
+    params.set('title', title);
+    params.set('body', body);
+    return `${FB_ISSUES_NEW_URL}?${params.toString()}`;
+  }
+
+  function buildSiteIssueUrl() {
+    const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
+    const title = buildSiteFeedbackTitle();
+    const body = buildSiteFeedbackMarkdown();
+    const direct = composeSiteIssueUrl(cfg.labels, title, body);
+    if (direct.length <= FB_MAX_URL_LENGTH) return direct;
+
+    const notice = t('fb.truncateNotice');
+    const includeEnv = fbIncludeEnv ? fbIncludeEnv.checked : true;
+    const desc = (fbDescInput?.value || '').trim();
+    const prefix = `## ${t('fb.mdKindHeading')}\n${t(cfg.labelKey)}\n\n## ${t('fb.mdDescHeading')}\n`;
+    const suffix = includeEnv
+      ? `\n\n${notice}\n\n## ${t('fb.mdEnvHeading')}\n${formatSiteEnvLines()}`
+      : `\n\n${notice}`;
+
+    let lo = 0;
+    let hi = desc.length;
+    let best = composeSiteIssueUrl(cfg.labels, title, `${prefix}${suffix}`);
+    if (best.length > FB_MAX_URL_LENGTH) {
+      return composeSiteIssueUrl(cfg.labels, title, notice);
+    }
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const cut = desc.slice(0, mid).trimEnd();
+      const candidate = composeSiteIssueUrl(cfg.labels, title, cut ? `${prefix}${cut}…${suffix}` : `${prefix}${suffix}`);
+      if (candidate.length <= FB_MAX_URL_LENGTH) {
+        best = candidate;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return best;
+  }
+
+  function syncFeedbackModalUI() {
+    const cfg = FB_KIND_CONFIG[fbState.kind] || FB_KIND_CONFIG.bug;
+    fbKindBtns.forEach((btn) => {
+      btn.setAttribute('aria-checked', String(btn.dataset.fbKind === fbState.kind));
+    });
+    if (fbPrefixHint) fbPrefixHint.textContent = (state.lang === 'en' ? cfg.prefixEn : cfg.prefixZh).trim();
+    if (fbTitleInput) fbTitleInput.placeholder = t(cfg.phTitleKey);
+    if (fbDescInput) fbDescInput.placeholder = t(cfg.phDescKey);
+    if (fbCloseBtn) fbCloseBtn.setAttribute('aria-label', t('fb.closeLabel'));
+    if (fbEnvToggle) {
+      fbEnvToggle.setAttribute('aria-expanded', String(fbState.previewOpen));
+      fbEnvToggle.textContent = t(fbState.previewOpen ? 'fb.previewHide' : 'fb.previewShow');
+    }
+    if (fbEnvPreview) {
+      fbEnvPreview.hidden = !fbState.previewOpen;
+      fbEnvPreview.textContent = formatSiteEnvLines();
+    }
+    if (fbError && !fbError.hidden) {
+      fbError.textContent = t('fb.emptyHint');
+    }
+  }
+
+  function openFeedbackModal() {
+    if (!fbModal) return;
+    fbState.open = true;
+    fbModal.hidden = false;
+    if (fbError) fbError.hidden = true;
+    syncFeedbackModalUI();
+    requestAnimationFrame(() => fbTitleInput?.focus());
+  }
+
+  function closeFeedbackModal() {
+    if (!fbModal || !fbState.open) return;
+    fbState.open = false;
+    fbModal.hidden = true;
+  }
+
+  document.querySelectorAll('[data-feedback-trigger]').forEach((trigger) => {
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      openFeedbackModal();
+    });
+  });
+
+  fbCloseBtn?.addEventListener('click', closeFeedbackModal);
+  fbModal?.addEventListener('click', (e) => {
+    if (e.target === fbModal) closeFeedbackModal();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && fbState.open) {
+      e.preventDefault();
+      closeFeedbackModal();
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (fbState.open) syncFeedbackModalUI();
+  }, { passive: true });
+
+  fbKindBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      fbState.kind = btn.dataset.fbKind || 'bug';
+      syncFeedbackModalUI();
+    });
+  });
+
+  fbEnvToggle?.addEventListener('click', () => {
+    fbState.previewOpen = !fbState.previewOpen;
+    syncFeedbackModalUI();
+  });
+
+  [fbTitleInput, fbDescInput].forEach((input) => {
+    input?.addEventListener('input', () => {
+      if (fbError && !fbError.hidden) fbError.hidden = true;
+    });
+  });
+
+  fbCopyBtn?.addEventListener('click', async () => {
+    const md = buildSiteFeedbackMarkdown();
+    try {
+      await navigator.clipboard.writeText(md);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = md;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    showToast(t('fb.copiedToast'));
+  });
+
+  fbSubmitBtn?.addEventListener('click', () => {
+    const hasTitle = Boolean(fbTitleInput?.value.trim());
+    const hasDesc = Boolean(fbDescInput?.value.trim());
+    if (!hasTitle && !hasDesc) {
+      if (fbError) {
+        fbError.textContent = t('fb.emptyHint');
+        fbError.hidden = false;
+      }
+      fbTitleInput?.focus();
+      return;
+    }
+    if (fbError) fbError.hidden = true;
+    const url = buildSiteIssueUrl();
+    window.open(url, '_blank', 'noopener,noreferrer');
+  });
+
   function applyLanguage() {
     document.documentElement.lang = state.lang === 'en' ? 'en' : 'zh-CN';
     document.title = t('pageTitle');
@@ -2008,6 +2308,7 @@
     renderShowcaseStage();
     renderMarquee();
     renderInstallBox();
+    syncFeedbackModalUI();
     requestAnimationFrame(() => {
       setActiveNav(state.activeNav);
       runHeroReel(0);
