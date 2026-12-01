@@ -13,7 +13,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const root = await realpath(fileURLToPath(new URL('..', import.meta.url)));
 const offline = process.argv[2] === '--offline';
 assert.ok(process.argv.length === (offline ? 3 : 2), '用法：npm run smoke:pack [-- --offline]');
-const version = '0.3.4';
+const version = '0.3.5';
 const nodeArgs = ['--preserve-symlinks', '--no-global-search-paths'];
 const tools = ['list_tasks', 'get_task', 'get_annotation', 'capture_preview', 'compare_visual',
     'report_progress', 'complete_task', 'submit_branch_report', 'submit_project_chronicle'];
