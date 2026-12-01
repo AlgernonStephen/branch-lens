@@ -1,4 +1,5 @@
 import type { HonoRequest } from 'hono';
+import type { z } from 'zod';
 import { HttpError } from './errors.js';
 
 export function isJsonContentType(contentType: string | undefined): boolean {
@@ -91,4 +92,14 @@ export function parseOptionalBoolean(value: unknown, fieldName: string): boolean
     if (typeof value === 'boolean')
         return value;
     throw new HttpError(400, `参数 ${fieldName} 必须为布尔值（true 或 false）`);
+}
+
+export function parseBody<T>(schema: z.ZodType<T>, body: Record<string, unknown>): T {
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const field = issue.path.join('.') || '请求体';
+        throw new HttpError(400, issue.code === 'unrecognized_keys' ? `${field} 包含未定义字段` : `参数 ${field} 无效`);
+    }
+    return parsed.data;
 }

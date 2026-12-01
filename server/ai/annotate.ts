@@ -36,7 +36,8 @@ function clipText(text: string, max = 14): string {
     return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function applySmartLocalFallback(regions: AnnotatedRegion[], gitFiles: ChangedFileStat[]): {
+export function applySmartLocalFallback(regions: AnnotatedRegion[], gitFiles: ChangedFileStat[],
+    removalHint = '，可按住空格键闪看原版核对'): {
     summary: string;
     highlights: string[];
 } {
@@ -54,7 +55,7 @@ function applySmartLocalFallback(regions: AnnotatedRegion[], gitFiles: ChangedFi
             r.title = `移除「${first}」`;
             r.beforeDesc = removed.slice(0, 3).map(x => `${x.tag}「${clipText(x.text, 34)}」`).join('、');
             r.afterDesc = '该区域内容在新版中已移除';
-            r.description = `原版页面${pos}的 ${removed.length} 处内容在新版中已被移除，可按住空格键闪看原版核对。`;
+            r.description = `原版页面${pos}的 ${removed.length} 处内容在新版中已被移除${removalHint}。`;
         }
         else if (added.length > 0 && removed.length === 0) {
             r.category = '新增';

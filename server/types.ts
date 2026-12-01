@@ -1261,3 +1261,112 @@ export interface SpotlightExplainResponse {
   isFallback: boolean;
   cached: boolean;
 }
+
+export type VisualDiffSpotKind = 'added' | 'removed' | 'changed' | 'style' | 'layout' | 'mixed';
+
+export interface VisualDiffReportImage {
+  dataUri: string;
+  width: number;
+  height: number;
+  mimeType: string;
+  byteLength: number;
+}
+
+export interface VisualDiffReportSpot {
+  id: number;
+  kind: VisualDiffSpotKind;
+  categoryLabel: string;
+  title: string;
+  normBoxA?: BoundingBox | null;
+  normBoxB?: BoundingBox | null;
+  box?: BoundingBox;
+  diffRatio?: number;
+  summary: string;
+  beforeSummary?: string;
+  afterSummary?: string;
+  differences: string[];
+  impact?: string;
+  relatedFiles: string[];
+  sourceClues?: string[];
+  elementA?: SpotlightElementSnapshot | null;
+  elementB?: SpotlightElementSnapshot | null;
+  aiPowered: boolean;
+  aiProvider?: string;
+}
+
+export interface VisualDiffReportPayload {
+  schemaVersion: 1;
+  repoName: string;
+  baseRef: string;
+  baseSha: string;
+  targetRef: string;
+  targetSha: string;
+  route: string;
+  viewport: { width: number; height: number };
+  generatedAt: string;
+  branchLensVersion: string;
+  kpi: {
+    spotCount: number;
+    changedFilesCount: number;
+    additions: number;
+    deletions: number;
+    frontendFilesCount: number;
+    backendFilesCount: number;
+    otherFilesCount: number;
+    totalDiffRatio: number | null;
+    aiExplainedSpotCount: number;
+  };
+  overview: {
+    headline: string;
+    summary: string;
+    highlights: DiffPlainHighlight[];
+    attentionPoints: string[];
+    contractChanges: string[];
+    risks: string[];
+    aiPowered: boolean;
+    aiProvider?: string;
+  };
+  images?: {
+    base?: VisualDiffReportImage | null;
+    target?: VisualDiffReportImage | null;
+    pixelDiff?: VisualDiffReportImage | null;
+  };
+  spots: VisualDiffReportSpot[];
+  changedFiles: ChangedFileStat[];
+  fileExplanations?: DiffFileExplanation[];
+  notice?: string;
+}
+
+export interface VisualDiffReportRequest {
+  baseRef: string;
+  targetRef: string;
+  route?: string;
+  viewport?: { width: number; height: number };
+  annotationCacheKey?: string;
+  spots?: SpotlightBatchItemInput[];
+  domViewport?: { width: number; height: number; scrollHeight?: number };
+  enrichWithAi?: boolean;
+  saveArtifact?: boolean;
+  includeScreenshots?: boolean;
+}
+
+export interface VisualDiffReportResponse {
+  filename: string;
+  html: string;
+  byteLength: number;
+  savedPath?: string;
+  generatedAt: string;
+  meta: {
+    repoName: string;
+    baseRef: string;
+    targetRef: string;
+    route: string;
+    viewport: { width: number; height: number };
+    spotCount: number;
+    aiExplainedSpotCount: number;
+    changedFilesCount: number;
+    hasScreenshots: boolean;
+    hasPixelDiff: boolean;
+    totalDiffRatio: number | null;
+  };
+}

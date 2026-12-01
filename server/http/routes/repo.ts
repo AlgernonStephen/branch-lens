@@ -12,7 +12,8 @@ import { cancelBackgroundFlights, type AiFlightOptions } from '../../ai/aiStream
 import { buildDshWorkspaceChronicle, buildProjectChronicle } from '../../ai/projectChronicle.js';
 import { getChronicleExecutionTrace, listRepoTraceSessions } from '../../ai/executionTrace.js';
 import { parsePickedElements, resolvePickedSources } from '../../agent/pickedElement.js';
-import { parseOptionalBoolean, readJsonObjectBody } from '../body.js';
+import { parseBody, parseOptionalBoolean, readJsonObjectBody } from '../body.js';
+import { compareRefs, spotlightRoute, spotlightItem, spotlightSpots } from '../spotlightBody.js';
 import { HttpError } from '../errors.js';
 import { deleteBranchReport, listResolvedBranchReports, resolveBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
 import { deleteStoredAgentChronicle, saveAgentChronicle } from '../../store/chronicleStore.js';
@@ -45,42 +46,9 @@ function compactChronicle(result: ProjectChronicle): ProjectChronicle {
     }) };
 }
 
-const clippedString = (limit: number) => z.string().transform(value => value.slice(0, limit));
-const spotlightStyle = clippedString(160).optional();
-const spotlightElement = z.strictObject({
-    tag: clippedString(40),
-    text: clippedString(260),
-    x: z.number().optional(),
-    y: z.number().optional(),
-    w: z.number().optional(),
-    h: z.number().optional(),
-    bg: spotlightStyle,
-    color: spotlightStyle,
-    fontSize: spotlightStyle,
-    fontWeight: spotlightStyle,
-    fontFamily: clippedString(120).optional(),
-    borderRadius: spotlightStyle,
-    borderColor: spotlightStyle,
-    padding: spotlightStyle,
-    selector: clippedString(360).optional()
-}).nullish();
-const compareRefs = {
-    baseRef: z.string().trim().min(1),
-    targetRef: z.string().trim().min(1)
-};
-const spotlightRoute = z.string().trim().min(1).transform(value => value.slice(0, 2048)).default('/');
-const spotlightItem = {
-    spotId: z.number().int().positive(),
-    kind: z.enum(['added', 'removed', 'changed', 'style']),
-    label: clippedString(200),
-    elementA: spotlightElement,
-    elementB: spotlightElement
-};
 const spotlightBody = z.strictObject({
     ...compareRefs, route: spotlightRoute, ...spotlightItem, sideClicked: z.enum(['a', 'b'])
 });
-const spotlightSpots = z.array(z.strictObject(spotlightItem))
-    .refine(spots => new Set(spots.map(spot => spot.spotId)).size === spots.length);
 const scopeKeyInput = z.string().trim().min(1).optional();
 const preloadBody = z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('cancel'), scopeKey: scopeKeyInput }),
@@ -89,16 +57,6 @@ const preloadBody = z.discriminatedUnion('kind', [
         spots: spotlightSpots, scopeKey: scopeKeyInput })
 ]);
 const preloadStatusBody = z.strictObject({ ...compareRefs, route: spotlightRoute, spots: spotlightSpots.default([]) });
-
-function parseBody<T>(schema: z.ZodType<T>, body: Record<string, unknown>): T {
-    const parsed = schema.safeParse(body);
-    if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        const field = issue.path.join('.') || '请求体';
-        throw new HttpError(400, issue.code === 'unrecognized_keys' ? `${field} 包含未定义字段` : `参数 ${field} 无效`);
-    }
-    return parsed.data;
-}
 
 async function readDiffExplainRequest(req: HonoRequest) {
     const { baseRef, targetRef, forceRefresh } = await readJsonObjectBody(req);

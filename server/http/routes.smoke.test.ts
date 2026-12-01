@@ -1,18 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, realpath, readdir, access } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, realpath, readdir, access, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import { createApp } from '../app.js';
 import { deferred } from '../test/deferred.js';
-import { git } from '../git/tree.js';
+import { git, repoHash } from '../git/tree.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
+import { visualReportFixture } from '../test/visualReportFixture.js';
 import type { AppConfigResponse, BranchAnalysis, BranchChangeReport, DoctorResponse, ProjectChronicle, RepoTreeResponse, StoredAgentChronicle } from '../types.js';
 import { API_LEVEL, APP_VERSION } from '../version.js';
 import type { BusEvent } from '../events/bus.js';
-import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult } from '../types.js';
+import type { AcceptTaskResult, AgentStatusResponse, CompareTargetsResponse, CreateRaceResponse, DiffExplanationResult, PrDraftResult, ResponsiveMatrixResult, VisualDiffReportResponse } from '../types.js';
 
 const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'ALL', path: '/*' },
@@ -76,6 +77,7 @@ const EXPECTED_ROUTES: Array<{ method: string; path: string }> = [
     { method: 'POST', path: '/api/tasks/:id/cancel' },
     { method: 'POST', path: '/api/tasks/:id/cleanup' },
     { method: 'GET', path: '/api/tasks/:id/events' },
+    { method: 'POST', path: '/api/report/visual-diff-html' },
     { method: 'POST', path: '/api/snapshots/batch' },
     { method: 'GET', path: '/api/assets/:kind/:hash/:folder/:filename' },
     { method: 'ALL', path: '/api/mcp/*' },
@@ -107,7 +109,7 @@ test('回环 API 写操作拒绝跨站和非 JSON 请求，兼容同源、白名
     for (const [method, path] of [
         ['POST', select], ['POST', '/api/repo/dsh-context'], ['POST', '/api/repo/branch-reports'], ['POST', '/api/branches/delete'],
         ['POST', '/api/repo/diff-explain/stream'], ['POST', '/api/repo/spotlight-explain/stream'],
-        ['POST', '/api/ai/preload'], ['POST', '/api/ai/preload/status'],
+        ['POST', '/api/ai/preload'], ['POST', '/api/ai/preload/status'], ['POST', '/api/report/visual-diff-html'],
         ['POST', '/api/tasks'], ['PUT', '/api/config'], ['PATCH', '/api/tasks'], ['DELETE', '/api/repo/chronicle']
     ]) {
         const res = await app.request(path, {
@@ -157,6 +159,46 @@ test('回环 API 写操作拒绝跨站和非 JSON 请求，兼容同源、白名
         method: 'POST', body: new Uint8Array()
     });
     assert.deepEqual([autoLogin.status, await autoLogin.json()], [400, { error: '请先配置测试账号的自动登录接口' }]);
+});
+
+test('视觉差异 HTML 路由校验参数与跨站请求，导出并保存无图报告', async t => {
+    const { repo, home } = await visualReportFixture(t, 'server/report-route-fixture.ts');
+    const { app, store, taskRunner, pool } = createApp({ serverPort: 14950 });
+    await taskRunner.ensureRecovered();
+    await store.select(repo);
+    const body = { baseRef: 'HEAD', targetRef: '__working__' };
+    const post = (overrides: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+        app.request('/api/report/visual-diff-html', {
+            method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+            body: JSON.stringify({ ...body, ...overrides })
+        });
+
+    assert.equal((await post({}, { origin: 'https://evil.example' })).status, 403);
+    for (const invalid of [
+        { baseRef: '' }, { targetRef: '--bad-option' }, { unknown: 'x' }, { saveArtifact: 'true' },
+        { route: '//other.example' }, { viewport: { width: 1280.5, height: 800 } },
+        { domViewport: { width: 800, height: 600, scrollHeight: -1 } }, { annotationCacheKey: '../bad' },
+        { spots: [{ spotId: 0, kind: 'added', label: '新增' }] },
+        { spots: [{ spotId: 1, kind: 'added', label: '新增', elementB: { tag: 'button', text: '入口', idx: 1 } }] },
+        { spots: [{ spotId: 1, kind: 'added', label: '新增', elementB: { tag: 'button', text: '入口', w: -20 } }] }
+    ]) {
+        const res = await post(invalid);
+        assert.equal(res.status, 400, JSON.stringify(invalid));
+        assert.match((await res.json() as { error: string }).error, /无效|未定义/);
+    }
+    assert.equal((await post({ annotationCacheKey: '0'.repeat(16) })).status, 404);
+    const res = await post({ saveArtifact: true });
+    assert.equal(res.status, 200);
+    const report = await res.json() as VisualDiffReportResponse;
+    assert.match(report.html, /^<!doctype html>/);
+    assert.match(report.html, /未附带页面截图/);
+    assert.match(report.html, /server\/report-route-fixture.ts/);
+    assert.equal(report.meta.changedFilesCount, 1);
+    assert.equal(report.meta.hasScreenshots, false);
+    assert.equal(pool.instances.size, 0);
+    assert.equal(report.savedPath, path.join(home, 'projects', repoHash(repo), 'visual-reports', report.filename));
+    assert.equal(await readFile(report.savedPath!, 'utf8'), report.html);
+    assert.equal(report.byteLength, Buffer.byteLength(report.html));
 });
 
 test('选择非 Git 路径返回中文错误并保留当前项目', async t => {

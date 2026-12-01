@@ -14,6 +14,7 @@ import { register as registerAnnotate } from './http/routes/annotate.js';
 import { register as registerAnalysis } from './http/routes/analysis.js';
 import { register as registerBranches } from './http/routes/branches.js';
 import { register as registerTasks } from './http/routes/tasks.js';
+import { register as registerReport } from './http/routes/report.js';
 import { register as registerSnapshots } from './http/routes/snapshots.js';
 import { register as registerAssets } from './http/routes/assets.js';
 import { register as registerMcp } from './http/routes/mcp.js';
@@ -45,6 +46,7 @@ export function createApp(options: AppContextOptions) {
     registerAnalysis(app, ctx);
     registerBranches(app, ctx);
     registerTasks(app, ctx);
+    registerReport(app, ctx);
     registerSnapshots(app, ctx);
     registerAssets(app, ctx);
     registerMcp(app, ctx);
