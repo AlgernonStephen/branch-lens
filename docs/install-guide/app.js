@@ -313,7 +313,7 @@ branch-lens --help`
     'desktop:source': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>macOS 原生 Chrome 轻壳（约 7 MB .dmg / 解压约 29 MB）</strong>：采用 Apple Swift 6 菜单栏原生轻壳 + 复用本机 Chrome（或 Canary / Edge / Brave / Arc）内核与 Node.js 20+，无地址栏独立应用窗口运行，支持 macOS 菜单栏常驻、原生文件夹选择、Dock 拖入仓库以及「设置 → 关于」应用内一键远程更新（自动校验 SHA-256 并原子替换重启）。',
+        '<strong>macOS 原生 Chrome 轻壳（约 12 MB .dmg / 解压约 29 MB）</strong>：采用 Apple Swift 6 菜单栏原生轻壳 + 复用本机 Chrome（或 Canary / Edge / Brave / Arc）内核与 Node.js 20+，无地址栏独立应用窗口运行，支持 macOS 菜单栏常驻、原生文件夹选择、Dock 拖入仓库以及「设置 → 关于」应用内一键远程更新（自动校验 SHA-256 并原子替换重启）。',
       steps: [
         {
           id: 'clone-install',
@@ -326,8 +326,8 @@ npm ci`
         },
         {
           id: 'dist-pkg',
-          title: '构建原生轻壳并生成约 7 MB 的 macOS ARM64 DMG',
-          desc: '打包产物默认输出在 packages/desktop/release/，包含约 7 MB 的 BranchLens-0.4.0-arm64.dmg（解压 .app 约 29 MB）、.sha256 校验文件与 latest-mac.json。',
+          title: '构建原生轻壳并生成约 12 MB 的 macOS ARM64 DMG',
+          desc: '打包产物默认输出在 packages/desktop/release/，包含约 12 MB 的 BranchLens-0.4.0-arm64.dmg（解压 .app 约 29 MB）、.sha256 校验文件与 latest-mac.json。',
           codeTitle: 'Shell · 打包并校验原生轻壳',
           code: `# 构建前端、服务端与 Swift 6 原生轻壳并输出 ARM64 DMG
 npm run dist:desktop
@@ -357,11 +357,11 @@ npm --workspace branch-lens-desktop run verify:packaged`
     'desktop:npm': {
       calloutType: 'info',
       calloutHtml:
-        '<strong>GitHub Releases 直接下载（v0.4.0 · 约 7 MB .dmg）</strong>：macOS 原生 Chrome 轻壳不通过 npm 全局安装，请前往 GitHub Releases 页面下载 <code>BranchLens-0.4.0-arm64.dmg</code>（Apple Silicon，约 7 MB 安装包 / 解压约 29 MB，告别 300 MB 臃肿客户端）。需本机已装 Node.js 20+ 与 Chrome / Edge / Brave / Arc，首次启动自动检测环境。',
+        '<strong>GitHub Releases 直接下载（v0.4.0 · 约 12 MB .dmg）</strong>：macOS 原生 Chrome 轻壳不通过 npm 全局安装，请前往 GitHub Releases 页面下载 <code>BranchLens-0.4.0-arm64.dmg</code>（Apple Silicon，约 12 MB 安装包 / 解压约 29 MB，告别 300 MB 臃肿客户端）。需本机已装 Node.js 20+ 与 Chrome / Edge / Brave / Arc，首次启动自动检测环境。',
       steps: [
         {
           id: 'download-release',
-          title: '前往 GitHub Releases 下载约 7 MB 的原生轻壳安装包',
+          title: '前往 GitHub Releases 下载约 12 MB 的原生轻壳安装包',
           desc: '在发布页下载 BranchLens-0.4.0-arm64.dmg（macOS Apple Silicon，附同目录 .sha256 校验文件）。',
           codeTitle: '下载页面地址',
           code: `https://github.com/AlgernonStephen/branch-lens/releases`
@@ -491,7 +491,7 @@ npm --workspace branch-lens-desktop run verify:packaged`
     if (!npmBtn) return;
     npmBtn.textContent =
       activeTarget === 'desktop'
-        ? 'GitHub Releases 直接下载（~7 MB DMG）'
+        ? 'GitHub Releases 直接下载（~12 MB DMG）'
         : 'npm 官方一键安装（0.4.0）';
   }
 

@@ -1,5 +1,13 @@
 # 更新日志
 
+## [0.4.0] - 2026-12-01
+
+- **macOS 原生 Swift 6 本机 Chrome 轻壳重构，告别 300 MB Electron 桌面端（REQ-049）**：
+  - **彻底卸载 Electron 依赖与冗余运行时**：全面移除 `electron`、`electron-builder`、`electron-updater` 及其旧版 `packages/desktop/src/**` 与打包配置，改由 Apple Swift 6 原生编译 ARM64 轻壳（`packages/desktop/macos/Sources/{System,main}.swift`）与精简 `stage-runtime.mjs` + Apple 原生 `hdiutil` UDZO + `codesign` 打包脚本驱动。安装包体积从 `123.52 MiB`（`~129.5 MB`）骤降至 **`12.00 MiB`（`12.59 MB`，-90.3%）**，解压 `.app` 体积从 `~317 MB` 骤降至 **`22.23 MiB` / `29M` 磁盘占用（-92.8%）**。
+  - **原生菜单栏托盘 + 本机 Chrome 独立应用窗口**：支持单实例文件锁、Finder 拖入目录/打开目录直接切仓、原生 `NSStatusItem` 菜单栏（打开枝镜、打开项目文件夹、打开数据目录、检查更新、退出）以及自动探测并复用本机 Chrome / Chrome Canary / Edge / Brave / Arc（系统 `/Applications` 与用户 `~/Applications` 12 路径与 `server/ai/capture.ts` 完全对齐），通过独立 profile 启动 `--app=http://127.0.0.1:<port>/?host=desktop` 窗口，彻底告别旧 Electron 左侧红绿灯留白死白与额外 Chromium 进程负担；未安装 Chromium 浏览器时自动降级系统默认浏览器打开。
+  - **端到端远程自动更新（SHA-256 严格校验 + 原子目录互换 + 自动回滚）**：新增 `server/desktop/{native,updater}.ts` 与 `server/http/routes/desktop.ts`（`/api/desktop/{info,register-shell,pick-folder,open-data-dir,update/check,update/install,update/status}`，严格同源与实际监听端口校验），打包同步产出 `BranchLens-0.4.0-arm64.dmg`、`.sha256` 校验文件与 `latest-mac.json` 清单；应用内支持启动静默检查、顶栏/关于页克制微蓝点提醒、可折叠 Release Notes、实时下载百分比与校验/替换/重启阶段进度条；下载逐跳校验 HTTPS 域名白名单（最多 5 跳）、强制校验 64 位 SHA-256 与 `CFBundleIdentifier === com.branchlens.desktop`，基于 macOS `renamex_np` `RENAME_SWAP` + inode 校验实现原子替换与失败自动回滚，无写权限时自动降级挂载 DMG 并在访达引导拖入覆盖。
+  - **开箱引导 Step 1 Chrome 环境快检与官网/文档同步**：桌面轻壳模式下开箱引导第 1 步明确呈现本机 Chrome / Chromium 内核就绪态或温和降级提醒（附官方下载链接与 `brew install --cask google-chrome` 复制按钮，绝不阻塞继续使用），同步更新「设置 → 本机环境」「设置 → 关于」、官网中英双语页与安装指南至 `v0.4.0`。
+
 ## [0.3.8] - 2026-12-01
 
 - **全端液态玻璃 GPU 合成止血减负（REQ-048）** · 根治 Electron 桌面端与高分屏交互卡顿及高 GPU 占用，同时完整保留 Apple Liquid Glass 浅/深双主题通透质感：

@@ -38,7 +38,7 @@
       'hero.subtitle': '分支开多了，早忘了哪个改了啥、长啥样。枝镜把所有版本摊成一棵树：改了哪点一下让 AI 讲成大白话，挑两版拉到一块儿当场比，哪里不一样直接圈给你看。',
       'hero.cta': '免费下载与安装',
       'hero.ctaGithub': 'GitHub 开源仓库 ↗',
-      'hero.meta': '约 7 MB 原生超轻壳（解压 ~29 MB）· 复用本机 Chrome 内核 · 或终端直接跑',
+      'hero.meta': '约 12 MB 原生超轻壳（解压 ~29 MB）· 复用本机 Chrome 内核 · 或终端直接跑',
       'hero.diffBanner': '已自动捕捉 3 处页面差异 · 点击红框即可让 AI 解读',
 
       'cmp.split': '并排',
@@ -157,8 +157,8 @@
 
       'marquee.title': '每次用 AI 改完前端，验收终于不再抓狂',
 
-      'bento.leftTitle': '约 7 MB 原生轻壳，或浏览器直接跑',
-      'bento.leftDesc': '约 7 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端）· 复用本机 Chrome 内核 · 支持应用内一键远程更新。复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境；习惯终端也可一行 npx branch-lens。',
+      'bento.leftTitle': '约 12 MB 原生轻壳，或浏览器直接跑',
+      'bento.leftDesc': '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端）· 复用本机 Chrome 内核 · 支持应用内一键远程更新。复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境；习惯终端也可一行 npx branch-lens。',
       'bento.rightTitle': 'DeepSeek Harness 右侧直接分屏',
       'bento.rightDesc': '装上 branch-lens-dsh 插件后按 Option+Shift+B，枝镜会从对话框右边滑出来，边聊边看分支树、圈红框验页面。',
 
@@ -273,7 +273,7 @@
       'hero.subtitle': 'Juggling too many branches to remember what changed? BranchLens lays every version out on one clear tree — let AI explain changes in plain words, pull any two side by side, and spot every difference at a glance.',
       'hero.cta': 'Download & Install',
       'hero.ctaGithub': 'GitHub Repo ↗',
-      'hero.meta': '~7 MB native light shell (~29 MB unpacked) · Uses local Chrome · or launch via CLI',
+      'hero.meta': '~12 MB native light shell (~29 MB unpacked) · Uses local Chrome · or launch via CLI',
       'hero.diffBanner': '3 clean visual diffs captured · Click any box for AI Explain',
 
       'cmp.split': 'Split',
@@ -392,8 +392,8 @@
 
       'marquee.title': 'Built for the moments AI UI review gets messy',
 
-      'bento.leftTitle': '~7 MB native macOS shell, or browser CLI',
-      'bento.leftDesc': '~7 MB native light shell (~29 MB unpacked, 90% smaller than Electron) · Uses your local Chrome engine · Built-in remote auto-update. Powered by your local Chrome (or Edge / Brave / Arc) and Node.js 20+; checked automatically on first launch, or run npx branch-lens in one line.',
+      'bento.leftTitle': '~12 MB native macOS shell, or browser CLI',
+      'bento.leftDesc': '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) · Uses your local Chrome engine · Built-in remote auto-update. Powered by your local Chrome (or Edge / Brave / Arc) and Node.js 20+; checked automatically on first launch, or run npx branch-lens in one line.',
       'bento.rightTitle': 'Native split pane in DeepSeek Harness',
       'bento.rightDesc': 'Install branch-lens-dsh and press Option+Shift+B to slide BranchLens open right beside your chat.',
 
@@ -747,7 +747,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '约 7 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端）· 复用本机 Chrome 内核 · 支持应用内一键远程更新。下载 BranchLens-0.4.0-arm64.dmg（Apple Silicon），双击拖入应用程序即可；复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
+        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端）· 复用本机 Chrome 内核 · 支持应用内一键远程更新。下载 BranchLens-0.4.0-arm64.dmg（Apple Silicon），双击拖入应用程序即可；复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -761,7 +761,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '~7 MB native light shell (~29 MB unpacked, 90% smaller than Electron) · Uses your local Chrome engine · Built-in remote auto-update. Download BranchLens-0.4.0-arm64.dmg for Apple Silicon and drag to Applications. Powered by your local Chrome (or Edge / Brave / Arc) and Node.js 20+; checked automatically on first launch.',
+        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) · Uses your local Chrome engine · Built-in remote auto-update. Download BranchLens-0.4.0-arm64.dmg for Apple Silicon and drag to Applications. Powered by your local Chrome (or Edge / Brave / Arc) and Node.js 20+; checked automatically on first launch.',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
