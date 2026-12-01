@@ -5,6 +5,7 @@ import { api } from '../../api';
 import { useHost } from '../../hooks/useHost';
 import {
   VIEWPORT_PRESETS,
+  useAnnotationStore,
   useRepoStore,
   useTaskStore,
   useUiStore,
@@ -12,6 +13,7 @@ import {
   type CodeDiffDisplayMode,
   type CompareSurface,
   type ViewportPreset,
+  type VisualDiffReportModalRequest,
 } from '../../stores';
 import type {
   BranchNode,
@@ -20,6 +22,8 @@ import type {
   DiscoveredPageRoute,
   PreviewInstance,
   ResponsiveViewportSpec,
+  SpotlightBatchItemInput,
+  SpotlightElementSnapshot,
 } from '../../types';
 import { CompareToolbar, type CompareViewMode } from './CompareToolbar';
 
@@ -41,7 +45,7 @@ import { useSpaRouteSync } from './hooks/useSpaRouteSync';
 import { useSpotlight } from './hooks/useSpotlight';
 import { useSpotlightExplain } from './hooks/useSpotlightExplain';
 import { buildFrameUrl } from './lib/buildFrameUrl';
-import { computeLiveDiffs } from './lib/computeLiveDiffs';
+import { computeLiveDiffs, toSpotlightElementSnapshot } from './lib/computeLiveDiffs';
 import { resolveNonLoginTargetRoute } from './lib/loginRoute';
 import { StageCanvas } from './views/StageCanvas';
 import { computeHiddenSlots } from './views/stageLayout';
@@ -84,6 +88,7 @@ interface CompareStageProps {
   onSwap: () => void;
   onRetryStart: (ref: string) => void;
   onGoAnnotate: () => void;
+  onOpenVisualReport?: (req: VisualDiffReportModalRequest) => void;
   onOpenPrDraft?: () => void;
   onBackToTree: () => void;
   onOpenLogs: () => void;
@@ -123,6 +128,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
   onSwap,
   onRetryStart,
   onGoAnnotate,
+  onOpenVisualReport,
   onOpenPrDraft,
   onBackToTree,
   onOpenLogs,
@@ -676,6 +682,103 @@ export const CompareStage: React.FC<CompareStageProps> = ({
     [closeExplain, handleJumpBackendDiff],
   );
 
+  const handleOpenVisualReport = useCallback(() => {
+    if (!onOpenVisualReport || !baseRef || !targetRef) return;
+    const normalizedRoute = route.trim() || '/';
+    const validViewport =
+      viewport.width >= 100 && viewport.height >= 100
+        ? {
+            width: Math.min(4096, Math.round(viewport.width)),
+            height: Math.min(4096, Math.round(viewport.height)),
+          }
+        : undefined;
+
+    const sanitizeSnapshot = (
+      snap: SpotlightElementSnapshot | null,
+    ): SpotlightElementSnapshot | null => {
+      if (!snap) return null;
+      const next: SpotlightElementSnapshot = { ...snap };
+      if (next.w !== undefined && !(next.w > 0)) {
+        delete next.w;
+      }
+      if (next.h !== undefined && !(next.h > 0)) {
+        delete next.h;
+      }
+      return next;
+    };
+
+    const spots: SpotlightBatchItemInput[] = liveDiffs.map((spot) => ({
+      spotId: spot.id,
+      kind: spot.kind,
+      label: spot.label,
+      elementA: sanitizeSnapshot(toSpotlightElementSnapshot(spot.itemA)),
+      elementB: sanitizeSnapshot(toSpotlightElementSnapshot(spot.itemB)),
+    }));
+
+    const readDomViewport = (): { width: number; height: number; scrollHeight?: number } | undefined => {
+      const candidates: Array<{ el: HTMLIFrameElement | null; snapHeight?: number }> = [
+        { el: iframeBRef.current, snapHeight: bridgeB.snapshot?.scrollHeight },
+        { el: iframeARef.current, snapHeight: bridgeA.snapshot?.scrollHeight },
+      ];
+      for (const { el, snapHeight } of candidates) {
+        if (!el) continue;
+        const w = Math.round(el.clientWidth);
+        const h = Math.round(el.clientHeight);
+        if (w >= 100 && w <= 4096 && h >= 100 && h <= 4096) {
+          let rawScroll = snapHeight;
+          if (!(typeof rawScroll === 'number' && Number.isFinite(rawScroll) && rawScroll > 0)) {
+            try {
+              rawScroll = el.contentDocument?.documentElement?.scrollHeight;
+            } catch {
+              rawScroll = undefined;
+            }
+          }
+          const sh =
+            typeof rawScroll === 'number' && Number.isFinite(rawScroll)
+              ? Math.round(rawScroll)
+              : 0;
+          return sh > 0 ? { width: w, height: h, scrollHeight: sh } : { width: w, height: h };
+        }
+      }
+      return undefined;
+    };
+    const domViewport = readDomViewport();
+
+    const ann = useAnnotationStore.getState().annotation;
+    const annRoute = (ann?.route || '/').trim() || '/';
+    const matchingCacheKey =
+      ann &&
+      ann.baseRef === baseRef &&
+      ann.targetRef === targetRef &&
+      annRoute === normalizedRoute &&
+      ann.cacheKey
+        ? ann.cacheKey
+        : undefined;
+
+    onOpenVisualReport({
+      baseRef,
+      targetRef,
+      route: normalizedRoute,
+      ...(validViewport ? { viewport: validViewport } : {}),
+      ...(spots.length > 0 ? { spots } : {}),
+      ...(domViewport ? { domViewport } : {}),
+      ...(matchingCacheKey ? { annotationCacheKey: matchingCacheKey } : {}),
+      isPureCode: changeSummary?.mode === 'code',
+      source: 'compare',
+    });
+  }, [
+    baseRef,
+    bridgeA.snapshot?.scrollHeight,
+    bridgeB.snapshot?.scrollHeight,
+    changeSummary?.mode,
+    liveDiffs,
+    onOpenVisualReport,
+    route,
+    targetRef,
+    viewport.height,
+    viewport.width,
+  ]);
+
   const backendFilesCount = changeSummary?.backendFiles ?? 0;
   const showNoVisualDiffBanner =
     compareSurface === 'visual' &&
@@ -832,6 +935,7 @@ export const CompareStage: React.FC<CompareStageProps> = ({
         onSwap={onSwap}
         onReload={() => setReloadNonce((n) => n + 1)}
         onGoAnnotate={onGoAnnotate}
+        onOpenVisualReport={onOpenVisualReport ? handleOpenVisualReport : undefined}
         onOpenPrDraft={onOpenPrDraft}
         onBackToTree={onBackToTree}
       />

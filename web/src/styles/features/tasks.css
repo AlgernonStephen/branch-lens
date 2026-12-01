@@ -392,3 +392,137 @@
   background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
 }
+
+/* ==========================================================================
+   REQ-043：差异可视化 HTML 轻量导出弹窗（4 套主题精简高质感）
+   ========================================================================== */
+.bl-vreport-card {
+  background: var(--surface);
+  border: 1px solid var(--hair-strong);
+  border-radius: 6px;
+}
+
+[data-style="glass"] .bl-vreport-card {
+  border-radius: 14px;
+  border-color: rgba(15, 23, 42, 0.09);
+  background: rgba(15, 23, 42, 0.03);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-vreport-card {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.bl-vreport-card[data-tone="ready"] {
+  border-color: color-mix(in srgb, var(--diff-add-ink) 40%, var(--hair));
+  background: color-mix(in srgb, var(--diff-add-bg) 72%, var(--surface));
+}
+
+.bl-vreport-card[data-tone="accent"] {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--hair));
+  background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
+}
+
+.bl-vreport-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+  color: var(--muted);
+  max-width: 100%;
+}
+
+[data-style="glass"] .bl-vreport-pill {
+  border-radius: 999px;
+  border-color: rgba(15, 23, 42, 0.1);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-vreport-pill {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.bl-vreport-progress-track {
+  width: 100%;
+  height: 5px;
+  overflow: hidden;
+  background: var(--hair);
+}
+
+[data-style="glass"] .bl-vreport-progress-track {
+  border-radius: 999px;
+}
+
+.bl-vreport-progress-bar {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.28s var(--spring);
+}
+
+.bl-vreport-progress-bar[data-complete="true"] {
+  background: var(--diff-add-ink);
+}
+
+.bl-vreport-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--hair-strong);
+  background: var(--bg);
+  cursor: pointer;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    opacity 0.16s ease;
+}
+
+.bl-vreport-switch[aria-checked="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.bl-vreport-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bl-vreport-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--muted);
+  transition:
+    transform 0.22s var(--spring),
+    background-color 0.18s ease;
+}
+
+.bl-vreport-switch[aria-checked="true"] .bl-vreport-switch-thumb {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+
+[data-style="glass"] .bl-vreport-switch-thumb {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+}
+
+[data-style="glass"] .bl-vreport-switch:not([aria-checked="true"]) {
+  background: rgba(15, 23, 42, 0.16);
+  border-color: transparent;
+}
+
+[data-style="glass"][data-theme="dark"] .bl-vreport-switch:not([aria-checked="true"]) {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: transparent;
+}

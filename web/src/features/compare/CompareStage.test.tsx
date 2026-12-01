@@ -842,10 +842,11 @@ describe('CompareStage iframe 常驻不重挂载与隐藏态惰性化', () => {
     expect(secondaryRow).not.toBeNull();
     expect(primaryRow.getAttribute('data-has-surface-tabs')).toBe('true');
 
-    // 「生成 PR 描述」稳定留在第一行右槽
-    const prBtn = primaryRow.querySelector('.bl-compare-pr-btn') as HTMLButtonElement;
-    expect(prBtn).not.toBeNull();
-    expect(prBtn.textContent).toContain('生成 PR 描述');
+    // 「导出 ▾」下拉触发器稳定留在第一行右槽
+    const exportBtn = primaryRow.querySelector('[data-testid="export-menu-trigger"]') as HTMLButtonElement;
+    expect(exportBtn).not.toBeNull();
+    expect(exportBtn.classList.contains('bl-compare-export-btn')).toBe(true);
+    expect(exportBtn.textContent).toContain('导出');
 
     // 依次切换 并排 → 卷帘 → 差异 → 叠图 → 独览：第二行始终保持三槽直系结构 [left, viewmodes, actions]
     for (const label of ['并排', '卷帘', '差异', '叠图', '独览']) {

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import {
   useAnnotationStore,
   useRepoStore,
   useUiStore,
   type CodeDiffDisplayMode,
+  type VisualDiffReportModalRequest,
 } from '../../stores';
 import type {
   AnnotatedRegion,
@@ -27,6 +28,7 @@ import { AnnotatorCanvas } from './AnnotatorCanvas';
 import { AnnotatorSidebar } from './AnnotatorSidebar';
 import type { VerificationOverlayConfig } from './RegionOverlay';
 import { SubModeSwitch, type CanvasSubMode } from './SubModeSwitch';
+import { ExportMenu } from '../tasks/ExportMenu';
 
 export interface AiAnnotatorProps {
   branches: BranchNode[];
@@ -50,6 +52,7 @@ export interface AiAnnotatorProps {
   onBackToLiveCompare: () => void;
   onBackToTree: () => void;
   onDispatchToCodex?: (regions: AnnotatedRegion[], annotation: AnnotationResult) => void;
+  onOpenVisualReport?: (req: VisualDiffReportModalRequest) => void;
   onOpenPrDraft?: (req: PrDraftRequest) => void;
   onOpenBackendDiff?: (displayMode: CodeDiffDisplayMode) => void;
 }
@@ -75,6 +78,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
   onBackToLiveCompare,
   onBackToTree,
   onDispatchToCodex,
+  onOpenVisualReport,
   onOpenPrDraft,
   onOpenBackendDiff,
 }) => {
@@ -410,7 +414,7 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
         </div>
         )}
 
-        {(result || onOpenPrDraft) && (
+        {(result || onOpenPrDraft || onOpenVisualReport) && (
           <div className="flex items-center gap-2.5 flex-wrap">
             {result && (
               <SubModeSwitch
@@ -437,26 +441,45 @@ export const AiAnnotator: React.FC<AiAnnotatorProps> = ({
                 onHoldingOriginalChange={setHoldingOriginal}
               />
             )}
-            {onOpenPrDraft && (
-              <button
-                type="button"
+            {(onOpenVisualReport || onOpenPrDraft) && (
+              <ExportMenu
                 disabled={!result && (!baseRef || !targetRef)}
-                onClick={() => {
-                  const effBase = result?.baseRef || baseRef;
-                  const effTarget = result?.targetRef || targetRef;
-                  if (!effBase || !effTarget) return;
-                  onOpenPrDraft({
-                    baseRef: effBase,
-                    targetRef: effTarget,
-                    ...(result?.cacheKey ? { annotationCacheKey: result.cacheKey } : {}),
-                  });
-                }}
-                className="sheet-btn text-xs py-1 px-2.5 disabled:opacity-35"
-                title="基于当前对比分支与视觉批注生成 PR 描述草稿"
-              >
-                <FileText size={12} />
-                <span>生成 PR 描述</span>
-              </button>
+                onExportVisualHtml={
+                  onOpenVisualReport
+                    ? () => {
+                        const effBase = result?.baseRef || baseRef;
+                        const effTarget = result?.targetRef || targetRef;
+                        if (!effBase || !effTarget) return;
+                        onOpenVisualReport({
+                          baseRef: effBase,
+                          targetRef: effTarget,
+                          route: result?.route || route,
+                          ...(result?.viewport ? { viewport: result.viewport } : {}),
+                          ...(result?.cacheKey ? { annotationCacheKey: result.cacheKey } : {}),
+                          regionCount: effectiveResult?.regions.length,
+                          regionAiReadyCount: effectiveResult?.aiPowered
+                            ? effectiveResult.regions.length
+                            : 0,
+                          source: 'annotate',
+                        });
+                      }
+                    : undefined
+                }
+                onOpenPrDraft={
+                  onOpenPrDraft
+                    ? () => {
+                        const effBase = result?.baseRef || baseRef;
+                        const effTarget = result?.targetRef || targetRef;
+                        if (!effBase || !effTarget) return;
+                        onOpenPrDraft({
+                          baseRef: effBase,
+                          targetRef: effTarget,
+                          ...(result?.cacheKey ? { annotationCacheKey: result.cacheKey } : {}),
+                        });
+                      }
+                    : undefined
+                }
+              />
             )}
           </div>
         )}

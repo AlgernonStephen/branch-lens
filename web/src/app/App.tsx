@@ -60,6 +60,12 @@ const LazyPrDraftModalHost = React.lazy(() =>
     import('../features/tasks/PrDraftModal'),
   ]).then(([, m]) => ({ default: m.PrDraftModalHost })),
 );
+const LazyVisualDiffReportModalHost = React.lazy(() =>
+  Promise.all([
+    import('../styles/features/tasks.css'),
+    import('../features/tasks/VisualDiffReportModal'),
+  ]).then(([, m]) => ({ default: m.VisualDiffReportModalHost })),
+);
 
 export default function App() {
   useBootstrap();
@@ -76,6 +82,7 @@ export default function App() {
   const composerDraft = useTaskStore((s) => s.composerDraft);
   const verificationTaskId = useTaskStore((s) => s.verificationTaskId);
   const prDraftRequest = useTaskStore((s) => s.prDraftRequest);
+  const visualReportRequest = useTaskStore((s) => s.visualReportRequest);
   const globalError = useUiStore((s) => s.globalError);
   const setGlobalError = useUiStore((s) => s.setGlobalError);
   const staleBranchesOpen = useUiStore((s) => s.staleBranchesOpen);
@@ -220,6 +227,11 @@ export default function App() {
       {prDraftRequest && (
         <Suspense fallback={null}>
           <LazyPrDraftModalHost />
+        </Suspense>
+      )}
+      {visualReportRequest && (
+        <Suspense fallback={null}>
+          <LazyVisualDiffReportModalHost />
         </Suspense>
       )}
       {dropActive && (

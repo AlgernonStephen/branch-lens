@@ -566,7 +566,7 @@
     justify-self: center;
   }
 
-  .bl-compare-toolbar-primary[data-has-surface-tabs="true"] > .bl-compare-pr-btn {
+  .bl-compare-toolbar-primary[data-has-surface-tabs="true"] > .bl-compare-export-btn {
     justify-self: end;
   }
 }

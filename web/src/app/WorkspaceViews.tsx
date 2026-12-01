@@ -332,6 +332,7 @@ export const CompareStageContainer: React.FC<CompareStageContainerProps> = ({ ac
 
   const runAnnotationPair = useAnnotationStore((s) => s.runAnnotationPair);
   const openPrDraft = useTaskStore((s) => s.openPrDraft);
+  const openVisualReport = useTaskStore((s) => s.openVisualReport);
 
   const handleToggleMockAuth = useCallback(
     async (next: boolean) => {
@@ -436,6 +437,7 @@ export const CompareStageContainer: React.FC<CompareStageContainerProps> = ({ ac
             void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
           }
         }}
+        onOpenVisualReport={openVisualReport}
         onOpenPrDraft={() => {
           if (!compareBaseRef || !compareTargetRef) return;
           const ann = useAnnotationStore.getState().annotation;
@@ -482,6 +484,7 @@ export const AiAnnotatorContainer: React.FC = () => {
   const openFileDiff = useDiffStore((s) => s.openFileDiff);
   const openComposer = useTaskStore((s) => s.openComposer);
   const openPrDraft = useTaskStore((s) => s.openPrDraft);
+  const openVisualReport = useTaskStore((s) => s.openVisualReport);
 
   if (!repo) return null;
   if (isNoGitCommitsRepo(repo)) {
@@ -547,6 +550,7 @@ export const AiAnnotatorContainer: React.FC = () => {
             compareWith: ann.baseRef !== target ? ann.baseRef : undefined,
           });
         }}
+        onOpenVisualReport={openVisualReport}
         onOpenPrDraft={openPrDraft}
         onOpenBackendDiff={openBackendDiff}
       />

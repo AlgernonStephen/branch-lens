@@ -28,4 +28,9 @@ export { useSnapshotStore } from './snapshotStore';
 export { useAnalysisStore } from './analysisStore';
 export { useChronicleStore } from './chronicleStore';
 export { useDiffStore } from './diffStore';
-export { MAX_TASK_EVENTS, useTaskStore, type TaskComposerDraft } from './taskStore';
+export {
+  MAX_TASK_EVENTS,
+  useTaskStore,
+  type TaskComposerDraft,
+  type VisualDiffReportModalRequest,
+} from './taskStore';

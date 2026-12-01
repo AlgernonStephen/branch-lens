@@ -352,7 +352,7 @@ describe('M4-3 PR 产物预览/编辑/导出弹窗与双入口', () => {
     }
   });
 
-  it('对比舞台与红框批注入口点击「生成 PR 描述」携带 baseRef / targetRef / annotationCacheKey 打开弹窗', async () => {
+  it('对比舞台与红框批注入口通过「导出 ▾ → 生成 PR 描述」携带 baseRef / targetRef / annotationCacheKey 打开弹窗', async () => {
     const draftSpy = vi.spyOn(api, 'generatePrDraft').mockResolvedValue(
       makeDraftResult({
         taskId: undefined,
@@ -363,7 +363,7 @@ describe('M4-3 PR 产物预览/编辑/导出弹窗与双入口', () => {
 
     const branches = [makeBranch('main', true), makeBranch('feat/pr-demo')];
 
-    // 1. CompareStage（在 code 模式下同样可见并可点击「生成 PR 描述」）
+    // 1. CompareStage（在 code 模式下同样可见并可通过「导出 ▾」打开 PR 描述）
     await act(async () => {
       root.render(
         <>
@@ -401,14 +401,24 @@ describe('M4-3 PR 产物预览/编辑/导出弹窗与双入口', () => {
       );
     });
 
-    const comparePrBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('生成 PR 描述'),
+    const compareExportBtn = container.querySelector(
+      '[data-testid="export-menu-trigger"]',
     ) as HTMLButtonElement;
-    expect(comparePrBtn).toBeDefined();
-    expect(comparePrBtn.disabled).toBe(false);
+    expect(compareExportBtn).not.toBeNull();
+    expect(compareExportBtn.disabled).toBe(false);
 
     await act(async () => {
-      comparePrBtn.click();
+      compareExportBtn.click();
+    });
+
+    const comparePrMenuItem = document.body.querySelector(
+      '[data-testid="export-menu-pr-draft"]',
+    ) as HTMLButtonElement;
+    expect(comparePrMenuItem).not.toBeNull();
+    expect(comparePrMenuItem.textContent).toContain('生成 PR 描述');
+
+    await act(async () => {
+      comparePrMenuItem.click();
       await Promise.resolve();
     });
 
@@ -453,13 +463,22 @@ describe('M4-3 PR 产物预览/编辑/导出弹窗与双入口', () => {
       );
     });
 
-    const annPrBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('生成 PR 描述'),
+    const annExportBtn = container.querySelector(
+      '[data-testid="export-menu-trigger"]',
     ) as HTMLButtonElement;
-    expect(annPrBtn).toBeDefined();
+    expect(annExportBtn).not.toBeNull();
 
     await act(async () => {
-      annPrBtn.click();
+      annExportBtn.click();
+    });
+
+    const annPrMenuItem = document.body.querySelector(
+      '[data-testid="export-menu-pr-draft"]',
+    ) as HTMLButtonElement;
+    expect(annPrMenuItem).not.toBeNull();
+
+    await act(async () => {
+      annPrMenuItem.click();
       await Promise.resolve();
     });
 

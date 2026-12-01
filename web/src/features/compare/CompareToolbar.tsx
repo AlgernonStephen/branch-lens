@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
-import { Code2, Crosshair, FileText, LayoutGrid, LayoutPanelLeft } from 'lucide-react';
+import { Code2, Crosshair, LayoutGrid, LayoutPanelLeft } from 'lucide-react';
 import type { CompareSurface } from '../../stores';
 import type { BranchNode, CompareTargetsResponse } from '../../types';
 import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
+import { ExportMenu } from '../tasks/ExportMenu';
 
 export type CompareViewMode = 'split' | 'slider' | 'blend' | 'onion' | 'single';
 
@@ -28,6 +29,7 @@ interface CompareToolbarProps {
   onSwap: () => void;
   onReload: () => void;
   onGoAnnotate: () => void;
+  onOpenVisualReport?: () => void;
   onOpenPrDraft?: () => void;
   onBackToTree: () => void;
 }
@@ -62,6 +64,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
   onSwap,
   onReload,
   onGoAnnotate,
+  onOpenVisualReport,
   onOpenPrDraft,
   onBackToTree,
 }) => {
@@ -94,7 +97,7 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
 
   return (
     <div className="bl-subbar bl-compare-toolbar py-1.5 px-4 shrink-0 flex flex-col gap-1.5 z-10">
-      {/* 第一行：分支选择 + 主舞台切换 + 生成 PR 描述 */}
+      {/* 第一行：分支选择 + 主舞台切换 + 统一导出下拉 */}
       <div
         data-has-surface-tabs={onCompareSurfaceChange ? 'true' : undefined}
         className="bl-compare-toolbar-primary flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap min-w-0"
@@ -193,17 +196,13 @@ export const CompareToolbar: React.FC<CompareToolbarProps> = ({
           </div>
         )}
 
-        {onOpenPrDraft && (
-          <button
-            type="button"
-            onClick={onOpenPrDraft}
+        {(onOpenVisualReport || onOpenPrDraft) && (
+          <ExportMenu
+            className="bl-compare-export-btn"
             disabled={!baseRef || !targetRef}
-            className="bl-compare-pr-btn sheet-btn text-xs py-1 px-2.5 shrink-0 disabled:opacity-35"
-            title="基于当前对比分支生成 PR 描述草稿"
-          >
-            <FileText size={12} />
-            <span>生成 PR 描述</span>
-          </button>
+            onExportVisualHtml={onOpenVisualReport}
+            onOpenPrDraft={onOpenPrDraft}
+          />
         )}
       </div>
 

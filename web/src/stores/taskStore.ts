@@ -13,6 +13,7 @@ import {
   type PickedElement,
   type PrDraftRequest,
   type TaskKind,
+  type VisualDiffReportRequest,
 } from '../types';
 import { registerStoreBridge } from './shared';
 import { useUiStore } from './uiStore';
@@ -36,6 +37,13 @@ export interface TaskComposerDraft {
   defaultInstruction?: string;
 }
 
+export interface VisualDiffReportModalRequest extends VisualDiffReportRequest {
+  source?: 'compare' | 'annotate';
+  regionCount?: number;
+  regionAiReadyCount?: number;
+  isPureCode?: boolean;
+}
+
 export interface TaskState {
   tasks: AgentTask[];
   selectedTaskId: string | null;
@@ -53,6 +61,8 @@ export interface TaskState {
   verificationTaskId: string | null;
   /** 当前 PR 产物弹窗请求上下文 */
   prDraftRequest: PrDraftRequest | null;
+  /** 当前差异可视化 HTML 导出弹窗请求上下文 */
+  visualReportRequest: VisualDiffReportModalRequest | null;
 
   loadAgentStatus: () => Promise<void>;
   loadTasks: () => Promise<void>;
@@ -75,6 +85,8 @@ export interface TaskState {
   closeVerificationView: () => void;
   openPrDraft: (req: PrDraftRequest) => void;
   closePrDraft: () => void;
+  openVisualReport: (req: VisualDiffReportModalRequest) => void;
+  closeVisualReport: () => void;
   resetTaskState: () => void;
 }
 
@@ -319,6 +331,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   composerDraft: null,
   verificationTaskId: null,
   prDraftRequest: null,
+  visualReportRequest: null,
 
   loadAgentStatus: async () => {
     try {
@@ -630,6 +643,8 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   closeVerificationView: () => set({ verificationTaskId: null }),
   openPrDraft: (req) => set({ prDraftRequest: req }),
   closePrDraft: () => set({ prDraftRequest: null }),
+  openVisualReport: (req) => set({ visualReportRequest: req }),
+  closeVisualReport: () => set({ visualReportRequest: null }),
 
   resetTaskState: () => {
     resetEpoch++;
@@ -646,6 +661,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       composerDraft: null,
       verificationTaskId: null,
       prDraftRequest: null,
+      visualReportRequest: null,
     });
   },
 }));
