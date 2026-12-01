@@ -122,14 +122,10 @@ export function buildCodexMcpConfigArgs(options: BuildCodexMcpConfigArgsOptions 
         : resolveMcpSpawnEntry(options.entryMetaUrl, options.env);
     const homeDir = options.homeDir ?? dataHome();
     const argsLiteral = `[${entry.args.map(a => JSON.stringify(a)).join(',')}]`;
-    const env = options.env ?? process.env;
-    const runAsNode = process.versions.electron || env.ELECTRON_RUN_AS_NODE !== undefined
-        ? ',ELECTRON_RUN_AS_NODE="1"' : '';
-
     const out: string[] = [
         '-c', `mcp_servers.branch-lens.command=${JSON.stringify(entry.command)}`,
         '-c', `mcp_servers.branch-lens.args=${argsLiteral}`,
-        '-c', `mcp_servers.branch-lens.env={BRANCH_LENS_HOME=${JSON.stringify(homeDir)}${runAsNode}}`
+        '-c', `mcp_servers.branch-lens.env={BRANCH_LENS_HOME=${JSON.stringify(homeDir)}}`
     ];
     for (const toolName of BRANCH_LENS_MCP_TOOL_NAMES) {
         out.push('-c', `mcp_servers.branch-lens.tools.${toolName}.approval_mode="approve"`);

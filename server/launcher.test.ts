@@ -295,46 +295,22 @@ test('独立启动用退出码报告 CLI 提前失败并隔离环境变量', { t
     assert.equal(process.env.BRANCH_LENS_HOME, home);
 });
 
-test('独立启动在 Electron 下为 CLI 设置 Node 模式，普通 Node 下保留变量缺省状态', async t => {
+test('独立启动使用本机 Node 运行 CLI，并传递宿主模式', async t => {
     const home = await tempHome(t);
     const cliPath = path.join(home, 'record-launch.mjs');
     const launchFile = path.join(home, 'launch.json');
     await writeFile(cliPath, `import { writeFileSync } from 'node:fs';
 writeFileSync(${JSON.stringify(launchFile)}, JSON.stringify({
-    args: process.argv.slice(2), runAsNode: process.env.ELECTRON_RUN_AS_NODE ?? null
+    executable: process.execPath, args: process.argv.slice(2)
 }));
 process.exit(17);
 `);
-
-    const electron = Object.getOwnPropertyDescriptor(process.versions, 'electron');
-    const runAsNode = process.env.ELECTRON_RUN_AS_NODE;
-    t.after(() => {
-        if (electron) Object.defineProperty(process.versions, 'electron', electron);
-        else Reflect.deleteProperty(process.versions, 'electron');
-        if (runAsNode === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
-        else process.env.ELECTRON_RUN_AS_NODE = runAsNode;
+    await assert.rejects(connectOrStartDetached({ cliPath, cwd: home, host: 'harness-panel' }),
+        /守护进程在就绪前退出.*退出码 17/);
+    assert.deepEqual(JSON.parse(await readFile(launchFile, 'utf8')), {
+        executable: process.execPath,
+        args: ['--port', '4950', '--no-open', '--host=harness-panel']
     });
-
-    async function assertLaunch(expectedRunAsNode: string | null) {
-        await assert.rejects(connectOrStartDetached({ cliPath, cwd: home, host: 'harness-panel' }),
-            /守护进程在就绪前退出.*退出码 17/);
-        assert.deepEqual(JSON.parse(await readFile(launchFile, 'utf8')), {
-            args: ['--port', '4950', '--no-open', '--host=harness-panel'], runAsNode: expectedRunAsNode
-        });
-    }
-
-    Reflect.deleteProperty(process.versions, 'electron');
-    delete process.env.ELECTRON_RUN_AS_NODE;
-    await assertLaunch(null);
-
-    Object.defineProperty(process.versions, 'electron', { value: '1.0.0', configurable: true });
-    await assertLaunch('1');
-    assert.equal(process.env.ELECTRON_RUN_AS_NODE, undefined);
-
-    Reflect.deleteProperty(process.versions, 'electron');
-    process.env.ELECTRON_RUN_AS_NODE = '0';
-    await assertLaunch('1');
-    assert.equal(process.env.ELECTRON_RUN_AS_NODE, '0');
 });
 
 test('面板链接只写入白名单查询项，保留分支名和站内路由的原值', () => {
@@ -369,7 +345,7 @@ test('浏览器探测按平台顺序搜索，显式路径优先', async () => {
     assert.deepEqual(tried.splice(0), ['/custom/chromium']);
     const edge = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
     assert.equal(await findChrome({ platform: 'darwin', env: {}, accessFn: accessible(edge) }), edge);
-    assert.equal(tried.splice(0).length, 2);
+    assert.equal(tried.splice(0).length, 5);
     const brave = String.raw`D:\Apps\BraveSoftware\Brave-Browser\Application\brave.exe`;
     assert.equal(await findChrome({
         platform: 'win32', env: { ProgramFiles: String.raw`C:\Apps`, 'PROGRAMFILES(X86)': String.raw`D:\Apps` },

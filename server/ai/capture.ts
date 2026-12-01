@@ -1,18 +1,14 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { PNG } from 'pngjs';
 import type { BoundingBox, RepoSessionData, SpotlightElementSnapshot, VisualDiffReportImage } from '../types.js';
 const exec = promisify(execFile);
-const macBrowsers = [
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-    '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium'
-];
+const macBrowsers = ['Google Chrome', 'Google Chrome Canary', 'Microsoft Edge', 'Brave Browser', 'Arc', 'Chromium'];
 const windowsBrowsers = [
     ['Google', 'Chrome', 'Application', 'chrome.exe'],
     ['Microsoft', 'Edge', 'Application', 'msedge.exe'],
@@ -64,7 +60,11 @@ export async function findChrome({
         const override = await firstAccessible([env.BRANCH_LENS_CHROME_PATH]);
         if (override) return override;
     }
-    if (platform === 'darwin') return firstAccessible(macBrowsers);
+    if (platform === 'darwin') {
+        const directories = ['/Applications', path.posix.join(env.HOME || homedir(), 'Applications')];
+        return firstAccessible(macBrowsers.flatMap(name => directories.map(dir =>
+            path.posix.join(dir, name + '.app', 'Contents/MacOS', name))));
+    }
     if (platform === 'win32') {
         // Windows 环境变量大小写不敏感，显式传入的普通对象也遵循该规则。
         const entries = Object.fromEntries(Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]));

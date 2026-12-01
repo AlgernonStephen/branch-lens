@@ -5,6 +5,7 @@ import { registerWriteProtection } from './http/csrf.js';
 import { HttpError } from './http/errors.js';
 import { register as registerConfig } from './http/routes/config.js';
 import { register as registerDoctor } from './http/routes/doctor.js';
+import { register as registerDesktop } from './http/routes/desktop.js';
 import { register as registerHealth } from './http/routes/health.js';
 import { register as registerEvents } from './http/routes/events.js';
 import { register as registerRepo } from './http/routes/repo.js';
@@ -36,6 +37,7 @@ export function createApp(options: AppContextOptions) {
     }));
     registerWriteProtection(app, () => ctx.allowedParentOrigins);
     registerHealth(app, ctx);
+    registerDesktop(app, ctx);
     registerDoctor(app, ctx);
     registerConfig(app, ctx);
     registerEvents(app, ctx);

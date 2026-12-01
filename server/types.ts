@@ -1408,3 +1408,57 @@ export interface VisualDiffReportResponse {
     totalDiffRatio: number | null;
   };
 }
+
+export type DesktopShellType = 'macos-chrome-shell' | 'browser';
+
+export interface DesktopInfoResponse {
+    platform: string;
+    arch: string;
+    shellType: DesktopShellType;
+    appVersion: string;
+    coreVersion: string;
+    nodeVersion: string;
+    appBundlePath: string | null;
+    packaged: boolean;
+    canAutoInstall: boolean;
+    dataHome: string;
+}
+
+export interface DesktopUpdateCheckResponse {
+    status: 'up-to-date' | 'available' | 'error';
+    currentVersion: string;
+    latestVersion?: string;
+    tag?: string;
+    publishedAt?: string;
+    releaseNotes?: string;
+    releaseUrl?: string;
+    downloadUrl?: string;
+    sha256?: string;
+    assetSize?: number;
+    canAutoInstall: boolean;
+    message: string;
+}
+
+export type DesktopUpdatePhase =
+    | 'idle'
+    | 'checking'
+    | 'downloading'
+    | 'verifying'
+    | 'installing'
+    | 'restarting'
+    | 'manual-dmg'
+    | 'completed'
+    | 'error';
+
+export interface DesktopUpdateStatus {
+    phase: DesktopUpdatePhase;
+    targetVersion?: string;
+    downloadedBytes: number;
+    totalBytes: number;
+    percent: number;
+    message: string;
+    error?: string;
+    releaseUrl?: string;
+    dmgPath?: string;
+    updatedAt: string;
+}

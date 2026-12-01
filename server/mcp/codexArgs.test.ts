@@ -9,20 +9,8 @@ test('生产模式优先使用打包资源目录的 CLI', () => {
     assert.deepEqual(entry, { command: process.execPath, args: [cliPath, 'mcp'] });
 });
 
-test('MCP 子进程在 Electron 内置 Node 中运行并保留数据目录', t => {
-    const envArg = (env: NodeJS.ProcessEnv) =>
-        buildCodexMcpConfigArgs({ command: process.execPath, args: ['cli.js', 'mcp'], homeDir: '/tmp/枝镜', env })
-            .find(arg => arg.startsWith('mcp_servers.branch-lens.env='));
-
-    assert.equal(envArg({}), 'mcp_servers.branch-lens.env={BRANCH_LENS_HOME="/tmp/枝镜"}');
-    assert.equal(envArg({ ELECTRON_RUN_AS_NODE: '0' }),
-        'mcp_servers.branch-lens.env={BRANCH_LENS_HOME="/tmp/枝镜",ELECTRON_RUN_AS_NODE="1"}');
-    const electron = Object.getOwnPropertyDescriptor(process.versions, 'electron');
-    Object.defineProperty(process.versions, 'electron', { configurable: true, value: '45.5.0' });
-    t.after(() => {
-        if (electron) Object.defineProperty(process.versions, 'electron', electron);
-        else Reflect.deleteProperty(process.versions, 'electron');
-    });
-    assert.equal(envArg({}),
-        'mcp_servers.branch-lens.env={BRANCH_LENS_HOME="/tmp/枝镜",ELECTRON_RUN_AS_NODE="1"}');
+test('MCP 子进程以本机 Node 运行并保留数据目录', () => {
+    const args = buildCodexMcpConfigArgs({ command: process.execPath, args: ['cli.js', 'mcp'], homeDir: '/tmp/枝镜' });
+    assert.ok(args.includes(`mcp_servers.branch-lens.command=${JSON.stringify(process.execPath)}`));
+    assert.ok(args.includes('mcp_servers.branch-lens.env={BRANCH_LENS_HOME="/tmp/枝镜"}'));
 });

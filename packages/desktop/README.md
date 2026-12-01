@@ -1,45 +1,22 @@
 # 枝镜桌面客户端
 
-Electron 客户端支持通过系统菜单、文件夹选择器或拖放打开 Git 仓库。开发历程以画布呈现，可切换「按分支」「按对话需求」「完整提交」，配置 AI 后后台生成通俗中文标题和摘要。详情抽屉打开时画布自动避让，按 `/` 可搜索定位节点，点击 `?` 可查看快捷键。
+枝镜桌面端支持 Apple Silicon Mac（macOS 13 及以上）。原生轻壳在顶部菜单栏提供仓库选择、最近打开、预览控制和更新入口。安装 Node.js 20 或以上版本后，即可用本机 Chrome 或其他 Chromium 浏览器打开无地址栏工作台。也可以将 Git 项目文件夹拖到 Dock 图标上。
 
-在 [GitHub Releases](https://github.com/AlgernonStephen/branch-lens/releases) 查找可用安装包，也可从源码构建。枝镜同时提供 `npx branch-lens` 浏览器工作台和 [DeepSeek Harness 插件 `branch-lens-dsh`](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/dsh-plugin#readme)。完整功能见 [BranchLens 仓库](https://github.com/AlgernonStephen/branch-lens)。
+桌面端会复用同一数据目录中已启动的兼容枝镜服务。退出桌面端只会停止由本次轻壳启动的服务。数据和独立浏览器配置默认位于 `~/.branch-lens`，可通过 `BRANCH_LENS_HOME` 指定其他目录。
 
-桌面版通过工作区的 `branch-lens/launcher` 在 Electron 主进程启动服务，或连接由浏览器、CLI、DeepSeek Harness 已启动的共享服务。数据根目录由 `BRANCH_LENS_HOME` 指定，默认是 `~/.branch-lens`。窗口尺寸、位置和首次关闭偏好保存在 `desktop-state.json`，Electron 会话文件位于数据目录的 `desktop/`。退出桌面客户端时会停止由该客户端启动的服务，共享服务继续运行。
+## 构建与验证
 
-## 从源码运行
-
-在仓库根目录使用 Node.js 22 与 npm 安装工作区依赖，再构建并打开 Electron。
+需要 Apple Swift 6（Xcode 或命令行工具）、Node.js 20+ 和 npm。在仓库根目录运行：
 
 ```bash
 npm ci
-npm run build:desktop
-npm --workspace branch-lens-desktop run start
+npm run dist:desktop
+npm --workspace branch-lens-desktop run verify:packaged
+npm --workspace branch-lens-desktop test
 ```
 
-`BRANCH_LENS_PORT` 可设置新服务的起始端口。可通过 `npm --workspace branch-lens-desktop run typecheck` 和 `npm --workspace branch-lens-desktop test` 验证桌面端代码。
+`npm run build:desktop` 生成轻壳可执行文件。完整打包在 `packages/desktop/release/` 输出 ARM64 DMG、SHA-256 文件和 `latest-mac.json`。本地构建使用 ad-hoc 签名。
 
-## 生成安装包
+## 更新
 
-| 命令 | 目标 | 输出目录 |
-| --- | --- | --- |
-| `npm run dist:desktop` | 在 macOS 生成 Apple Silicon ARM64 DMG | `packages/desktop/release/` |
-| `npm run dist:desktop:win` | 生成 Windows x64 NSIS 安装程序 | `packages/desktop/release/` |
-
-Windows 安装程序采用向导模式，可选择安装目录。首次构建时，打包工具可能需要下载 Electron 或其他打包组件。
-
-对于自己构建或经核验的未签名 macOS 安装包，先将 `BranchLens.app` 拖到「应用程序」并尝试打开。若系统阻止，打开「系统设置 → 隐私与安全性」，找到对应的枝镜拦截记录，点击「仍要打开」并按系统要求确认。系统通知的实际呈现还取决于 macOS 的应用签名和通知授权。
-
-## 未安装系统 Node.js 时
-
-| 功能 | 依赖与行为 |
-| --- | --- |
-| 分支树、代码差异、开发历程 | Electron 的内置 Node.js 运行服务，读取仓库仍需要系统 Git。 |
-| AI 总结 | Electron 运行内核。AI 服务取决于可用的模型配置，使用 Codex 供给时需要本机 Codex CLI。 |
-| 分支实时预览 | 按项目启动命令运行。需要 Node.js 或包管理器的项目可通过「帮助 → 本机环境检查」查看安装提示。 |
-| 截图与视觉批注 | 复用本机 Chrome、Edge、Brave 或 Chromium。缺浏览器时可查看欢迎页或本机环境检查，也可配置 `BRANCH_LENS_CHROME_PATH`。 |
-
-## 签名、公证与更新配置
-
-`electron-builder.yml` 中的 `mac.identity: null` 用于本地未签名构建。正式发布时可配置 Developer ID 签名并启用 `mac.notarize`，认证信息通过构建机安全渠道提供。Windows 签名配置位于 `win.signtoolOptions`，证书由获授权的构建机提供。
-
-自动更新默认关闭。配置 `publish` 并构建包含 `app-update.yml` 的安装包后，可通过 `BRANCH_LENS_DESKTOP_UPDATES=1` 启用版本检查。用户主动选择「检查更新」时，客户端联网查询版本状态。
+从菜单栏选择「检查并更新…」。枝镜通过 GitHub Releases 获取版本和安装包信息，下载后核对 SHA-256 与安装包中的应用标识。应用目录可写时会完成替换并重启枝镜。需要手动操作时，访达会显示挂载的安装包，可将应用拖入「应用程序」并选择替换。

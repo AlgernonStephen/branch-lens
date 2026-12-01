@@ -371,9 +371,7 @@ export async function connectOrStartDetached(opts: StartOptions = {}): Promise<O
         env: {
             ...process.env,
             BRANCH_LENS_HOME: home,
-            BRANCH_LENS_EXTRA_ORIGINS: [...new Set(origins)].join(','),
-            ...(process.versions.electron || process.env.ELECTRON_RUN_AS_NODE !== undefined
-                ? { ELECTRON_RUN_AS_NODE: '1' } : {})
+            BRANCH_LENS_EXTRA_ORIGINS: [...new Set(origins)].join(',')
         }
     });
     const failed = new AbortController();

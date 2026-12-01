@@ -4,11 +4,30 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import type { Browser, Page } from 'playwright-core';
 import { PNG } from 'pngjs';
-import { capturePage, captureReportPage, compressImageToWebpOrJpeg, createCaptureBrowser } from './capture.js';
+import { capturePage, captureReportPage, compressImageToWebpOrJpeg, createCaptureBrowser, findChrome } from './capture.js';
 
 const viewport = { width: 800, height: 600 };
 const session = { cookies: { preference: 'dark' }, localStorage: { tab: 'home' }, sessionStorage: {}, updatedAt: '' };
 const png = Buffer.from('fixture screenshot');
+
+test('macOS 按轻壳的浏览器顺序查找，每种先系统再用户目录', async () => {
+    const home = '/Users/枝镜 测试';
+    const names = ['Google Chrome', 'Google Chrome Canary', 'Microsoft Edge', 'Brave Browser', 'Arc', 'Chromium'];
+    const expected = names.flatMap(name => ['/Applications', home + '/Applications']
+        .map(dir => `${dir}/${name}.app/Contents/MacOS/${name}`));
+    for (const [index, installed] of expected.entries()) {
+        const tried: string[] = [];
+        const result = await findChrome({
+            platform: 'darwin', env: { HOME: home },
+            accessFn: async file => {
+                tried.push(file);
+                if (file !== installed) throw Object.assign(new Error('不存在'), { code: 'ENOENT' });
+            }
+        });
+        assert.equal(result, installed);
+        assert.deepEqual(tried, expected.slice(0, index + 1));
+    }
+});
 
 function browserFixture(failAt?: 'newContext' | 'addCookies' | 'addInitScript' | 'newPage', failure = new Error('fixture failure')) {
     const events = new EventEmitter();
