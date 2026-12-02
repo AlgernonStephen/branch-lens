@@ -5,6 +5,7 @@ import { getBranchDiff, getFilePatch, repoHash, resolveRefToSha } from '../git/t
 import type { ConfigStore } from '../store/configStore.js';
 import type { AiConfigInput, BranchDiffResponse, SpotlightBatchItemInput, SpotlightElementSnapshot, SpotlightExplainRequest, SpotlightExplainResponse, SpotlightPreloadPhase, SpotlightPreloadStatus } from '../types.js';
 import { aiModelName, callJsonLlmStream, type callJsonLlm } from './providers.js';
+import { aiTransportCacheParts, isAiConfigured } from './apiConfig.js';
 import { aiAbortError, explanationStreamProgress, getCoveringFlightKey, getFlightCompletion, getFlightStatus, isAiAbort, joinFlight, promoteFlight, runFlight, type AiFlightOptions } from './aiStreamFlight.js';
 
 export interface SpotlightExplainDeps {
@@ -276,15 +277,13 @@ interface SpotlightBatchResult {
     results: SpotlightResults;
 }
 
-export function spotlightAiConfigured(ai: AiConfigInput): boolean {
-    return ai.provider !== 'none' && ai.provider !== 'codex-agent' && !!ai.apiKey?.trim();
-}
+export { isAiConfigured as spotlightAiConfigured };
 
 async function prepareSpotlight(repo: string, { baseRef, targetRef, route }: SpotlightScope, store: ConfigStore,
     deps: SpotlightExplainDeps, config = store.effectiveAi()
 ) {
     const base = resolveRefToSha(repo, baseRef);
-    const [baseSha, targetSha, effective] = await Promise.all([
+    const [baseSha, targetSha, ai] = await Promise.all([
         base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), config
     ]);
     const diffBase = baseRef === '__working__' ? baseRef : baseSha;
@@ -294,12 +293,11 @@ async function prepareSpotlight(repo: string, { baseRef, targetRef, route }: Spo
     const workingDiff = workingSha ? await readDiff(repo, diffBase, diffTarget) : undefined;
     const fingerprint = workingDiff && hash([workingSha, [...workingDiff.files].sort((a, b) => a.path.localeCompare(b.path))
         .map(file => [file.path, file.status, file.additions, file.deletions])]);
-    const ai = { ...effective, apiKey: effective.apiKey?.trim() };
     return {
         repo, route, diffBase, diffTarget, workingSha, ai,
         cachePrefix: [repoHash(repo), baseRef === '__working__' ? fingerprint : baseSha,
             targetRef === '__working__' ? fingerprint : targetSha, route],
-        aiKeyFingerprint: hash([ai.provider, ai.model, ai.baseUrl, ai.apiKey]),
+        aiKeyFingerprint: hash([ai.provider, ai.model, ai.baseUrl, ai.apiKey, ...aiTransportCacheParts(ai)]),
         readDiff: () => workingDiff ?? readDiff(repo, diffBase, diffTarget)
     };
 }
@@ -454,7 +452,7 @@ export async function explainSpotlightDiff(
         const ranked = rankFiles(diff, keywords);
         const relatedFiles = ranked.map(file => file.path);
         const { ai } = context;
-        const useAi = spotlightAiConfigured(ai);
+        const useAi = isAiConfigured(ai);
         const clues = useAi ? await readClues(context, ranked, keywords, deps.readFilePatch ?? getFilePatch) : [];
         await checkWorkingSnapshot(context);
         flightSignal.throwIfAborted();
@@ -767,7 +765,7 @@ export async function explainSpotlightBatch(repoPath: string, request: Spotlight
     const context = await prepareSpotlight(repoPath, request, store, deps);
     const prepared = prepareBatch(context, request);
     const { totalCount, cachedCount, results, selected } = prepared;
-    if (!spotlightAiConfigured(context.ai)) {
+    if (!isAiConfigured(context.ai)) {
         return { skipped: true, reason: 'ai-not-configured', totalCount, cachedCount, generatedCount: 0, results: {} };
     }
     if (request.signal?.aborted) throw aiAbortError();
@@ -783,7 +781,7 @@ export async function preloadSpotlightBatch(repoPath: string, request: Spotlight
     deps: SpotlightExplainDeps = {}
 ) {
     const ai = await store.effectiveAi();
-    if (!spotlightAiConfigured(ai)) return { status: 'skipped', reason: 'ai-not-configured' } as const;
+    if (!isAiConfigured(ai)) return { status: 'skipped', reason: 'ai-not-configured' } as const;
     const context = await prepareSpotlight(repoPath, request, store, deps, Promise.resolve(ai));
     const prepared = prepareBatch(context, request);
     const { totalCount, cachedCount, selected } = prepared;
@@ -819,6 +817,6 @@ export async function peekSpotlightExplainStatus(repoPath: string, input: Spotli
         : inFlight ? tracker?.phase ?? 'preparing' : 'idle';
     return {
         total: totalCount, cached: cachedCount, totalCount, readyCount: cachedCount, inFlight, phase, readySpotIds,
-        activeSpotId: tracker?.activeSpotId, aiConfigured: spotlightAiConfigured(context.ai), cachedBySpotId: results
+        activeSpotId: tracker?.activeSpotId, aiConfigured: isAiConfigured(context.ai), cachedBySpotId: results
     };
 }

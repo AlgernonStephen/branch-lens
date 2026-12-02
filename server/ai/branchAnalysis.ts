@@ -7,6 +7,7 @@ import { resolveBranchReport } from '../store/branchReportStore.js';
 import { agentOnlyReason, reportBranchAnalysis } from './reportAnalysis.js';
 import { analyzeBranchDiffWithCodex, codexExplainOptions, LOCAL_CODEX_NAME } from './codexExplain.js';
 import { aiModelName, analyzeBranchDiff } from './providers.js';
+import { aiTransportCacheParts, isAiConfigured } from './apiConfig.js';
 import type { BranchAnalysis, BranchNode, ChangedFileStat, ExplainSourceMode } from '../types.js';
 
 async function readThumbnail(hash: string, ref: string, sha: string): Promise<Buffer | null> {
@@ -75,7 +76,7 @@ export async function branchAnalysisSettings(store: ConfigStore): Promise<{
     const ai = await store.effectiveAi();
     const sourceMode = ai.explainSourceMode ?? 'agent-first';
     const codex = ai.provider === 'codex-agent' && sourceMode !== 'agent-only' ? await codexExplainOptions(ai, store) : undefined;
-    const profile = JSON.stringify([sourceMode, ai.provider, codex?.model ?? ai.model, codex?.effort, !!ai.apiKey]);
+    const profile = JSON.stringify([sourceMode, ai.provider, codex?.model ?? ai.model, codex?.effort, isAiConfigured(ai), ...aiTransportCacheParts(ai)]);
     return { ai, sourceMode, codex, profile };
 }
 
@@ -211,7 +212,7 @@ export async function analyzeBranchEvolution(
     };
     if (sourceMode === 'agent-only') {
         engine.fallbackReason = agentOnlyReason(report);
-    } else if (codex || (ai.provider !== 'none' && ai.apiKey)) {
+    } else if (codex || isAiConfigured(ai)) {
         try {
             const input = {
                 branchLabel: branch.label, comparedToLabel, commits, files: gitDiff.files, patch: gitDiff.patch,

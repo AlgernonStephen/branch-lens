@@ -22,7 +22,7 @@ import type {
 import { branchAnalysisSettings, loadCachedBranchAnalyses } from './branchAnalysis.js';
 import { synthesizeProjectChronicleWithCodex } from './codexExplain.js';
 import { loadCachedDiffExplanations } from './diffExplain.js';
-import { callJsonLlm } from './providers.js';
+import { callJsonLlm, isAiConfigured } from './providers.js';
 import { buildDshConversationGraph, buildRequirementChronicle } from './requirementChronicle.js';
 import { traceText } from './executionTraceLog.js';
 import { humanizeChronicleNode, needsPlainTitle } from './chronicleHumanizer.js';
@@ -282,14 +282,14 @@ type Settings = Awaited<ReturnType<typeof branchAnalysisSettings>>;
 type PreparedChronicle = { result: ProjectChronicle } | { job: ReturnType<typeof startChronicleJob> };
 
 function engineIsAvailable({ ai, sourceMode, codex }: Settings) {
-    return sourceMode !== 'agent-only' && (!!codex || (ai.provider !== 'none' && !!ai.apiKey?.trim()));
+    return sourceMode !== 'agent-only' && (!!codex || isAiConfigured(ai));
 }
 
 function chronicleRequest(root: string, { ai, codex }: Settings, options: BuildChronicleOptions,
     schema: typeof chronicleOutputSchema | typeof chroniclePhaseSummariesSchema): ChronicleEnricher {
     return options.enricher ?? ((prompt, signal) => codex ?
         synthesizeProjectChronicleWithCodex(root, prompt, schema, codex, signal) :
-        callJsonLlm({ ...ai, apiKey: ai.apiKey!.trim() }, prompt, [], 60_000, signal));
+        callJsonLlm(ai, prompt, [], 60_000, signal));
 }
 
 function reuseChronicleJob(file: string, fingerprint: string, onSaved?: () => void | Promise<void>) {

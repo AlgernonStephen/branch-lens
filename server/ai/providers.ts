@@ -1,71 +1,17 @@
 import { z } from 'zod';
 import { DEFAULT_CODEX_MODEL, validateCodexModelName } from '../store/configStore.js';
-import type { AiConfigInput, AnnotatedRegion, ChangedFileStat } from '../types.js';
+import type { AiApiProtocol, AiConfigInput, AnnotatedRegion, ChangedFileStat } from '../types.js';
+import { isAiConfigured, providerDefaults } from './apiConfig.js';
 import { aiAbortError } from './aiStreamFlight.js';
+import { consumeEvent, requestBody, requestHeaders, resolveEndpointUrl, responseText } from './llmProtocol.js';
+
+export { isAiConfigured, resolveEndpointUrl };
+
 export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated: Buffer, regions: AnnotatedRegion[], files: ChangedFileStat[], patch: string) {
-    if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
-    if (!ai.apiKey || ai.provider === 'none')
-        throw new Error('未配置 AI 密钥');
     const prompt = `请分析两张网页截图，第二张红框编号对应改动区域。结合信息，用简体中文严格返回 JSON：{"summary":"...","highlights":["..."],"regions":[{"id":1,"category":"综合改动","title":"...","description":"...","beforeDesc":"...","afterDesc":"...","relatedFiles":[]}]}。区域：${JSON.stringify(regions)}。文件：${JSON.stringify(files)}。差异：${patch.slice(0, 12000)}`;
-    const images = [base, annotated].map(b => b.toString('base64'));
-    let url: string, headers: Record<string, string> = { 'content-type': 'application/json' }, body: unknown;
-    if (ai.provider === 'gemini') {
-        const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-        const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
-        headers['x-goog-api-key'] = ai.apiKey;
-        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:generateContent`;
-        body = { contents: [{ parts: [{ text: prompt }, ...images.map(data => ({ inline_data: { mime_type: 'image/png', data } }))] }], generationConfig: { responseMimeType: 'application/json' } };
-    }
-    else if (ai.provider === 'anthropic') {
-        url = `${(ai.baseUrl || 'https://api.anthropic.com/v1').replace(/\/$/, '')}/messages`;
-        headers['x-api-key'] = ai.apiKey;
-        headers['anthropic-version'] = '2023-06-01';
-        body = {
-            model: aiModelName(ai),
-            max_tokens: 4096,
-            messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, ...images.map(data => ({ type: 'image', source: {
-                                type: 'base64',
-                                media_type: 'image/png',
-                                data
-                            } }))] }]
-        };
-    }
-    else {
-        url = `${(ai.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`;
-        headers.authorization = `Bearer ${ai.apiKey}`;
-        body = {
-            model: aiModelName(ai),
-            response_format: { type: 'json_object' },
-            messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, ...images.map(data => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${data}` } }))] }]
-        };
-    }
-    let response = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(90000)
-    });
-    if (ai.provider === 'openai' && response.status === 400) {
-        const { response_format: _ignored, ...retryBody } = body as Record<string, unknown>;
-        await response.body?.cancel();
-        response = await fetch(url, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify(retryBody),
-            signal: AbortSignal.timeout(90000)
-        });
-    }
-    if (!response.ok)
-        throw new Error(`AI 服务请求失败（${response.status}）`);
-    const data: any = await response.json();
-    const text = ai.provider === 'gemini' ? data.candidates?.[0]?.content?.parts?.map((p: any) => p.text || '').join('') : ai.provider === 'anthropic' ? data.content?.map((p: any) => p.text || '').join('') : data.choices?.[0]?.message?.content;
-    if (typeof text !== 'string')
-        throw new Error('AI 返回内容无效');
-    return JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')) as {
-        summary: string;
-        highlights: string[];
-        regions: Partial<AnnotatedRegion>[];
-    };
+    const result = await callJsonLlm(ai, prompt, [base, annotated], 90000);
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('AI 返回格式无效');
+    return result as { summary: string; highlights: string[]; regions: Partial<AnnotatedRegion>[] };
 }
 
 export function callJsonLlm(ai: AiConfigInput, prompt: string, images: Buffer[] = [], timeoutMs = 60000,
@@ -85,111 +31,64 @@ export function callJsonLlmStream(ai: AiConfigInput, prompt: string, options: Js
     return requestJsonLlm(ai, prompt, options, true);
 }
 
+async function fetchAi(url: string, headers: Record<string, string>, body: string, signal: AbortSignal) {
+    const origin = new URL(url).origin;
+    let method = 'POST';
+    for (let redirects = 0; ; redirects++) {
+        const response = await fetch(url, { method, headers, body: method === 'POST' ? body : undefined, signal, redirect: 'manual' });
+        const location = response.headers.get('location');
+        if (!location || ![301, 302, 303, 307, 308].includes(response.status)) return response;
+        await response.body?.cancel();
+        const next = new URL(location, url);
+        // fetch 可能向跨域跳转转发 x-api-key 等自定义鉴权头。
+        if (next.origin !== origin || redirects >= 20) throw new Error('AI 服务重定向无效');
+        url = next.href;
+        if (response.status === 301 || response.status === 302 || response.status === 303) method = 'GET';
+    }
+}
+
 async function requestJsonLlm(ai: AiConfigInput, prompt: string,
     { images = [], timeoutMs = 60000, signal, onDelta, onReasoning }: JsonLlmStreamOptions, stream: boolean
 ): Promise<unknown> {
-    const checkAbort = () => {
-        if (signal?.aborted) throw aiAbortError();
-    };
+    const checkAbort = () => { if (signal?.aborted) throw aiAbortError(); };
     checkAbort();
     if (ai.provider === 'codex-agent') throw new Error('本机 Codex 使用只读代码解读引擎');
-    if (!ai.apiKey || ai.provider === 'none')
-        throw new Error('未配置 AI 密钥');
-    const encodedImages = images.map(b => b.toString('base64'));
-    let url: string, headers: Record<string, string> = { 'content-type': 'application/json' }, body: Record<string, unknown>;
-    if (ai.provider === 'gemini') {
-        const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-        const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
-        headers['x-goog-api-key'] = ai.apiKey;
-        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
-        body = {
-            contents: [{
-                parts: [
-                    { text: prompt },
-                    ...encodedImages.map(data => ({ inline_data: { mime_type: 'image/png', data } }))
-                ]
-            }],
-            generationConfig: { responseMimeType: 'application/json' }
-        };
-    }
-    else if (ai.provider === 'anthropic') {
-        url = `${(ai.baseUrl || 'https://api.anthropic.com/v1').replace(/\/$/, '')}/messages`;
-        headers['x-api-key'] = ai.apiKey;
-        headers['anthropic-version'] = '2023-06-01';
-        body = {
-            model: aiModelName(ai),
-            max_tokens: 4096,
-            messages: [{
-                role: 'user',
-                content: [
-                    { type: 'text', text: prompt },
-                    ...encodedImages.map(data => ({
-                        type: 'image',
-                        source: { type: 'base64', media_type: 'image/png', data }
-                    }))
-                ]
-            }]
-        };
-    }
-    else {
-        url = `${(ai.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '')}/chat/completions`;
-        headers.authorization = `Bearer ${ai.apiKey}`;
-        body = {
-            model: aiModelName(ai),
-            response_format: { type: 'json_object' },
-            messages: [{
-                role: 'user',
-                content: encodedImages.length > 0
-                    ? [
-                        { type: 'text', text: prompt },
-                        ...encodedImages.map(data => ({ type: 'image_url', image_url: { url: `data:image/png;base64,${data}` } }))
-                    ]
-                    : prompt
-            }]
-        };
-    }
-    if (stream && ai.provider !== 'gemini') body.stream = true;
+    const baseUrl = ai.baseUrl?.trim() || providerDefaults[ai.provider].baseUrl;
+    if (ai.provider === 'custom' && !baseUrl) throw new Error('请填写自定义 API Base URL');
+    const model = aiModelName(ai);
+    if (!isAiConfigured(ai)) throw new Error('未配置 AI 密钥');
+
+    const protocol: AiApiProtocol = ai.provider === 'custom' ? ai.apiProtocol ?? 'openai-chat'
+        : ai.provider === 'gemini' || ai.provider === 'anthropic' ? ai.provider : 'openai-chat';
+    const headers = requestHeaders(protocol, ai);
     const timeout = AbortSignal.timeout(timeoutMs);
     const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const request = async () => {
-        const init = { method: 'POST', headers, body: JSON.stringify(body), signal: requestSignal };
+    let encodedImages = images.map(image => image.toString('base64'));
+    let structured = protocol !== 'anthropic';
+    let response: Response;
+    for (;;) {
+        const url = resolveEndpointUrl(protocol, baseUrl, model, stream);
+        const body = requestBody(protocol, model, prompt, encodedImages, structured, stream);
         try {
-            return await fetch(url, init);
-        }
-        catch (error) {
+            response = await fetchAi(url, headers, JSON.stringify(body), requestSignal);
+        } catch {
             checkAbort();
-            throw new Error('无法连接到 AI 服务地址，请检查 API Base URL、网络或代理配置', { cause: error });
+            throw new Error('无法连接到 AI 服务地址，请检查 API Base URL、网络或代理配置');
         }
-    };
-    let response = await request();
-    if (ai.provider === 'openai' && response.status === 400) {
+        if (response.ok) break;
         await response.body?.cancel();
-        delete body.response_format;
-        response = await request();
-    }
-    if (stream && ai.provider === 'openai' && [400, 415, 422, 501].includes(response.status)) {
-        await response.body?.cancel();
-        delete body.stream;
-        response = await request();
+        checkAbort();
+        const status = response.status;
+        const unsupportedInput = status === 400 || status === 422;
+        if (unsupportedInput && structured) structured = false;
+        // 上游可能用同一状态码拒绝流式或图片，先保留截图再尝试非流式。
+        else if (stream && (unsupportedInput || status === 415 || status === 501)) stream = false;
+        else if (unsupportedInput && encodedImages.length) {
+            encodedImages = [];
+            prompt = '注：当前模型不支持图片输入，请仅结合下方代码差异与区域文字信息完成分析。\n' + prompt;
+        } else throw new Error(`AI 服务请求失败（${status}）`);
     }
     checkAbort();
-    if (!response.ok) {
-        if (stream) {
-            await response.body?.cancel();
-            checkAbort();
-            throw new Error(`AI 服务请求失败（${response.status}）`);
-        }
-        let detail = '';
-        try {
-            const errJson: any = await response.json();
-            const message = errJson?.error?.message || errJson?.message;
-            if (typeof message === 'string') detail = message;
-        }
-        catch {
-        }
-        checkAbort();
-        throw new Error(`AI 服务请求失败（${response.status}${detail ? `：${detail.slice(0, 120)}` : ''}）`);
-    }
     let text: string | undefined;
     try {
         if (stream && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
@@ -210,71 +109,73 @@ async function requestJsonLlm(ai: AiConfigInput, prompt: string,
                 chunks.push(chunk);
                 onDelta?.(chunk);
             };
-            await readSseData(response.body, requestSignal, data => {
-                if (data.error || data.type === 'error') throw new Error('AI 服务中断了流式响应');
-                if (ai.provider === 'gemini') {
-                    for (const part of geminiParts(data)) {
-                        if (part?.thought === true) appendReasoning(part.text);
-                        else appendText(part?.text);
-                    }
-                } else if (ai.provider === 'anthropic') {
-                    if (data.type !== 'content_block_delta') return;
-                    if (data.delta?.type === 'thinking_delta') appendReasoning(data.delta.thinking);
-                    else appendText(data.delta?.text);
-                } else {
-                    const delta = data.choices?.[0]?.delta;
-                    appendReasoning(delta?.reasoning_content ?? delta?.reasoning);
-                    appendText(delta?.content);
-                }
-            });
+            await readSseData(response.body, requestSignal, (event, data) =>
+                consumeEvent(protocol, event, data, chunks.length > 0, appendText, appendReasoning));
             text = chunks.join('');
         } else {
-            const data: any = await response.json();
-            text = ai.provider === 'gemini'
-                ? geminiParts(data).map(part => part?.thought !== true && typeof part?.text === 'string' ? part.text : '').join('')
-                : ai.provider === 'anthropic' ? data.content?.map((part: any) => part.text || '').join('')
-                : data.choices?.[0]?.message?.content;
+            text = responseText(protocol, await response.json());
             checkAbort();
             if (typeof text === 'string' && text) onDelta?.(text);
         }
-    } catch (error) {
+    } catch {
         checkAbort();
-        throw new Error('无法读取 AI 服务响应，请检查服务地址或网络连接', { cause: error });
+        throw new Error('无法读取 AI 服务响应，请检查服务地址或网络连接');
     }
     checkAbort();
     if (typeof text !== 'string' || !text.trim()) throw new Error('AI 返回内容无效');
-    try {
-        return JSON.parse(text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
-    } catch (error) {
-        throw new Error('AI 返回内容不是有效的 JSON', { cause: error });
+    return parseLlmJson(text);
+}
+
+export function parseLlmJson(rawText: string): unknown {
+    const text = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+        .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    try { return JSON.parse(text); } catch { /* 继续查找说明文字中的完整对象。 */ }
+    let start = 0, depth = 0, quoted = false, escaped = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (quoted) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') quoted = false;
+        } else if (ch === '{') {
+            if (depth === 0) start = i;
+            depth++;
+        } else if (depth && ch === '"') quoted = true;
+        else if (depth && ch === '}' && --depth === 0) {
+            try { return JSON.parse(text.slice(start, i + 1)); } catch { /* 跳过说明文字里的非 JSON 括号。 */ }
+        }
     }
+    throw new Error('AI 返回内容不是有效的 JSON');
 }
 
-function geminiParts(data: any): ({ text?: unknown; thought?: unknown } | null)[] {
-    const parts = data.candidates?.[0]?.content?.parts;
-    return Array.isArray(parts) ? parts : [];
-}
-
-async function readSseData(body: ReadableStream<Uint8Array>, signal: AbortSignal, onData: (data: any) => void) {
+async function readSseData(body: ReadableStream<Uint8Array>, signal: AbortSignal,
+    onData: (event: string, data: Parameters<typeof consumeEvent>[2]) => void) {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     const cancel = () => { void reader.cancel().catch(() => {}); };
     signal.addEventListener('abort', cancel, { once: true });
-    const readLine = (line: string) => {
-        if (!line.startsWith('data:')) return false;
-        const data = line.slice(5).trim();
-        if (data === '[DONE]') return true;
-        if (data) onData(JSON.parse(data));
+    let event = '', pending = '';
+    let data: string[] = [];
+    const readLine = (raw: string) => {
+        const line = raw.replace(/\r$/, '');
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+        else if (line === '') {
+            const message = data.join('\n').trim();
+            if (message === '[DONE]') return true;
+            if (message) onData(event, JSON.parse(message));
+            event = '';
+            data = [];
+        }
         return false;
     };
-    let pending = '';
     try {
-        while (true) {
+        for (;;) {
             signal.throwIfAborted();
             const { done, value } = await reader.read();
             signal.throwIfAborted();
             if (done) {
-                readLine(pending + decoder.decode());
+                if (!readLine(pending + decoder.decode())) readLine('');
                 return;
             }
             const lines = (pending + decoder.decode(value, { stream: true })).split('\n');
@@ -399,7 +300,9 @@ export async function explainCodeDiff(ai: AiConfigInput, input: { paths: string[
 
 export function aiModelName(ai: AiConfigInput) {
     if (ai.provider === 'codex-agent') return validateCodexModelName(ai.model || DEFAULT_CODEX_MODEL);
-    return ai.model || (ai.provider === 'gemini' ? 'gemini-2.5-flash' : ai.provider === 'anthropic' ? 'claude-3-5-sonnet-latest' : 'gpt-4o-mini');
+    const model = ai.model?.trim() || providerDefaults[ai.provider].model;
+    if (ai.provider === 'custom' && !model) throw new Error('请填写自定义模型名称');
+    return model;
 }
 
 export async function testAiConnection(ai: AiConfigInput): Promise<{ ok: true; provider: string; model: string; latencyMs: number }> {

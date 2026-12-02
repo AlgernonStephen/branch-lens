@@ -8,6 +8,7 @@ import { InstancePool } from '../runner/pool.js';
 import { capturePage } from './capture.js';
 import { diffRegionsAsync } from './diffRegions.js';
 import { describeChanges } from './providers.js';
+import { aiTransportCacheParts } from './apiConfig.js';
 import type { AnnotatedRegion, AnnotationResult, ChangedFileStat, RepoSessionData } from '../types.js';
 
 interface ParsedDomHint {
@@ -111,7 +112,8 @@ capture: typeof capturePage = capturePage): Promise<AnnotationResult> {
         throw new Error('视口尺寸无效');
     const [baseSha, targetSha] = await Promise.all([resolveRefToSha(repo, input.baseRef), resolveRefToSha(repo, input.targetRef)]);
     const provider = input.skipAi ? 'local-skip-ai' : ai.provider;
-    const key = createHash('sha256').update(JSON.stringify(['v2', baseSha, targetSha, route, width, height, provider, ai.model, ai.baseUrl])).digest('hex').slice(0, 16);
+    const key = createHash('sha256').update(JSON.stringify(['v2', baseSha, targetSha, route, width, height, provider,
+        ai.model, ai.baseUrl, ...aiTransportCacheParts(ai)])).digest('hex').slice(0, 16);
     const hash = repoHash(repo), root = path.resolve(dataHome(), 'cache', hash), dir = path.join(root, key);
     if (!input.forceRefresh)
         try {

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { AiConfigInput, BranchChangeReport, ChangedFileStat, DiffExplanationResult, DiffFileExplanation, DiffPlainHighlight, DiffPlainSummary, ExplainSourceMode, FileCategory } from '../types.js';
 import { dataHome, writePrivateJson, type ConfigStore } from '../store/configStore.js';
 import { classifyFile, isVisualFrontendFile } from '../git/fileClassifier.js';
+import { aiTransportCacheParts, isAiConfigured } from './apiConfig.js';
 import { getBranchDiff, getFilePatch, mapLimit, repoHash, resolveRefToSha } from '../git/tree.js';
 import { callJsonLlmStream, aiModelName, diffFileTextSchema, diffPlainHighlightSchema, diffNarrativeSchema, diffPlainSummarySchema, explainCodeDiff } from './providers.js';
 
@@ -332,7 +333,7 @@ async function explainEvidence(
     };
     const fallback = { ...local, sourceKind: 'static' as const, aiPowered: false };
     if (ai.explainSourceMode === 'agent-only') return { ...fallback, fallbackReason: agentOnlyReason(report) };
-    if (!codex && (ai.provider === 'none' || !ai.apiKey)) {
+    if (!codex && !isAiConfigured(ai)) {
         return { ...fallback, fallbackReason: '未配置可用的 AI 密钥，已使用本地差异讲解。' };
     }
     if (!evidence.length) return fallback;
@@ -383,22 +384,21 @@ export interface ExplainBranchDiffOptions extends AiFlightOptions<DiffExplanatio
 
 export function diffAiConfigured(ai: AiConfigInput): boolean {
     return ai.explainSourceMode !== 'agent-only'
-        && (ai.provider === 'codex-agent' || (ai.provider !== 'none' && !!ai.apiKey?.trim()));
+        && (ai.provider === 'codex-agent' || isAiConfigured(ai));
 }
 
 async function prepareBranchDiff(repo: string, baseRef: string, targetRef: string, store: ConfigStore,
     config = store.effectiveAi()
 ) {
     const base = resolveRefToSha(repo, baseRef);
-    const [baseSha, targetSha, effective] = await Promise.all([base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), config]);
-    const ai = { ...effective, apiKey: effective.apiKey?.trim() };
+    const [baseSha, targetSha, ai] = await Promise.all([base, baseRef === targetRef ? base : resolveRefToSha(repo, targetRef), config]);
     const hash = repoHash(repo);
     const sourceMode = ai.explainSourceMode ?? 'agent-first';
     const report = sourceMode === 'builtin' ? null : await resolveBranchReport(repo, targetRef, targetSha);
     const codex = ai.provider === 'codex-agent' && sourceMode !== 'agent-only' && (!report || report.stale)
         ? await codexExplainOptions(ai, store) : undefined;
     const cacheKey = createHash('sha256').update(JSON.stringify([
-        'v4', hash, baseSha, targetSha, ai.provider, ai.model || '', !!ai.apiKey, sourceMode,
+        'v4', hash, baseSha, targetSha, ai.provider, ai.model || '', isAiConfigured(ai), sourceMode, ...aiTransportCacheParts(ai),
         ...(report ? [report.id] : []), ...(codex ? [codex.model, codex.effort] : [])
     ])).digest('hex').slice(0, 16);
     const cacheFile = path.join(dataHome(), 'diff-explain', hash, `${cacheKey}.json`);

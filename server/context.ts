@@ -7,6 +7,7 @@ import { InstancePool, type PoolDepsOptions } from './runner/pool.js';
 import { buildAllowedParentOrigins, parseExtraParentOrigins } from './runner/proxy.js';
 import { RepoSessionStore } from './runner/sessionStore.js';
 import { analyzeBranchEvolution, branchAnalysisSettings, loadCachedBranchAnalyses, localNodeAnalysis } from './ai/branchAnalysis.js';
+import { isAiConfigured } from './ai/apiConfig.js';
 import { resolveBranchReport } from './store/branchReportStore.js';
 import { agentOnlyReason, reportBranchAnalysis } from './ai/reportAnalysis.js';
 import { createEventBus, type BusEvent, type EventBus } from './events/bus.js';
@@ -448,7 +449,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
     const scheduleAutoAnalyze = async (repoPath: string, t: RepoTreeResponse, gen: number) => {
         const ai = await store.effectiveAi();
         if (ai.autoAnalyzeNewBranches === false || ai.explainSourceMode === 'agent-only') return;
-        if (ai.provider === 'none' || (ai.provider !== 'codex-agent' && !ai.apiKey)) return;
+        if (!isAiConfigured(ai) && ai.provider !== 'codex-agent') return;
         const pending = t.branches
             .filter(b => !b.isBase && !b.aiAnalysis?.aiPowered && (ai.explainSourceMode === 'builtin' || !b.agentReport || b.agentReport.stale))
             .map(b => b.ref);

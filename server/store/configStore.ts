@@ -4,7 +4,8 @@ import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { TASK_AGENT_IDS, type AgentPerConfig } from '../types.js';
 import { isTaskAgentId, TASK_AGENT_META } from '../agent/adapters/types.js';
-import type { AgentConfig, AiConfigInput, AiProviderType, AppConfigResponse, CodexReasoningEffort, ExplainSourceMode, RecentRepoItem, RepoAuthConfig, RepoAuthConfigUpdate, RepoConfigUpdate, RepoOverrideConfig, SessionSourcesConfig } from '../types.js';
+import type { AgentConfig, AiApiProtocol, AiAuthHeaderMode, AiConfigInput, AiProviderType, AppConfigResponse, CodexReasoningEffort, ExplainSourceMode, RecentRepoItem, RepoAuthConfig, RepoAuthConfigUpdate, RepoConfigUpdate, RepoOverrideConfig, SessionSourcesConfig } from '../types.js';
+import { providerDefaults, requiresAiApiKey } from '../ai/apiConfig.js';
 import { detectAllSessionSources, isLocalSessionSource, normalizeSessionSources } from '../agent/providers/registry.js';
 import { findChrome } from '../ai/capture.js';
 import { isCodexSessionMode, isSafeCodexId, sessionTitle } from '../agent/sessionBinding.js';
@@ -29,9 +30,8 @@ const defaults = (): Config => ({
     recentRepos: [],
     repoConfigs: {},
     ai: {
-        provider: 'gemini',
-        baseUrl: 'https://generativelanguage.googleapis.com',
-        model: 'gemini-2.5-flash',
+        provider: 'deepseek',
+        ...providerDefaults.deepseek,
         explainSourceMode: 'agent-first',
         autoAnalyzeNewBranches: true,
         autoPreloadAi: true
@@ -104,11 +104,33 @@ export function validateExplainSourceMode(value: unknown): ExplainSourceMode {
     }
 }
 
-const aiProviders: readonly unknown[] = ['openai', 'gemini', 'anthropic', 'codex-agent', 'none'];
 const aiStringFields = ['apiKey', 'model', 'baseUrl'] as const;
+const protocols: ReadonlySet<unknown> = new Set<AiApiProtocol>(['openai-chat', 'openai-responses', 'anthropic', 'gemini']);
+const authModes: ReadonlySet<unknown> = new Set<AiAuthHeaderMode>(['auto', 'bearer', 'x-api-key', 'api-key', 'x-goog-api-key', 'none']);
+const reservedHeaders = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'content-type']);
+const maxExtraHeaders = 16;
+const maskedSecret = /^\S*\*+\S*$/;
+const generatedMask = /^(?:\*{4}|.{3}\*{4}.{4})$/su;
 
 function isAiProvider(value: unknown): value is AiProviderType {
-    return aiProviders.includes(value);
+    return typeof value === 'string' && Object.hasOwn(providerDefaults, value);
+}
+
+function validateCustomFields(input: Record<string, unknown>): asserts input is Record<string, unknown> &
+    Pick<AiConfigInput, 'apiProtocol' | 'authHeader' | 'extraHeaders'> {
+    if (input.apiProtocol !== undefined && !protocols.has(input.apiProtocol)) throw new Error('不支持的 AI 接口协议');
+    if (input.authHeader !== undefined && !authModes.has(input.authHeader)) throw new Error('不支持的 AI 鉴权方式');
+    if (input.extraHeaders === undefined) return;
+    if (!isPlainObject(input.extraHeaders)) throw new Error('自定义请求头必须为对象');
+    const entries = Object.entries(input.extraHeaders);
+    if (entries.length > maxExtraHeaders) throw new Error('自定义请求头最多支持 16 个');
+    for (const [rawName, value] of entries) {
+        const name = rawName.trim();
+        if (/[\r\n\0]/.test(rawName) || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/.test(name))
+            throw new Error('自定义请求头名称无效');
+        if (reservedHeaders.has(name.toLowerCase())) throw new Error('不能覆盖保留的 HTTP 请求头');
+        if (typeof value !== 'string' || /[\r\n\0]/.test(value)) throw new Error('自定义请求头值必须是无换行或空字符的字符串');
+    }
 }
 
 function isAiBaseUrl(value: string): boolean {
@@ -126,6 +148,7 @@ function isAiBaseUrl(value: string): boolean {
 
 export function validateAiUpdate(input: unknown): asserts input is Partial<AiConfigInput> {
     if (!isPlainObject(input)) throw new Error('AI 配置必须为对象');
+    validateCustomFields(input);
     for (const field of aiStringFields) {
         if (input[field] !== undefined && typeof input[field] !== 'string')
             throw new Error(`AI 配置中的 ${field} 必须为字符串`);
@@ -140,36 +163,84 @@ export function validateAiUpdate(input: unknown): asserts input is Partial<AiCon
         throw new Error('API Base URL 必须为合法的 http:// 或 https:// 地址');
 }
 
-function normalizeAi(ai: AiConfigInput): AiConfigInput {
-    validateAiUpdate(ai);
-    const next = { ...ai, explainSourceMode: ai.explainSourceMode ?? 'agent-first' as const };
-    if (next.provider === 'codex-agent' && next.model !== undefined) {
-        next.model = next.model.trim() ? validateCodexModelName(next.model) : '';
-    }
-    if (next.baseUrl !== undefined) next.baseUrl = next.baseUrl.trim();
-    return next;
-}
-
 function readAi(value: unknown, base: AiConfigInput): AiConfigInput {
-    if (!isPlainObject(value)) return base;
-    const provider = isAiProvider(value.provider) ? value.provider : base.provider;
-    const ai = { ...base, ...(provider === 'codex-agent' ? { model: '', baseUrl: '' } : {}), provider };
+    if (!isPlainObject(value) || !isAiProvider(value.provider)) return base;
+    const provider = value.provider;
+    const ai: AiConfigInput = { ...base, ...providerDefaults[provider], provider };
     for (const field of aiStringFields) {
         const item = value[field];
         if (typeof item !== 'string' || (field === 'baseUrl' && !isAiBaseUrl(item))) continue;
-        if (field === 'model' && provider === 'codex-agent' && /^-|[\x00-\x20\x7f]/.test(item.trim())) continue;
-        ai[field] = item;
+        if (field === 'model' && provider === 'codex-agent' && /^-|[\s\p{Cc}]/u.test(item.trim())) continue;
+        ai[field] = field === 'baseUrl' || (field === 'model' && provider === 'codex-agent') ? item.trim() : item;
+    }
+    if (provider === 'custom') {
+        validateCustomFields(value);
+        ai.apiProtocol = value.apiProtocol ?? 'openai-chat';
+        ai.authHeader = value.authHeader ?? 'auto';
+        if (value.extraHeaders) ai.extraHeaders = Object.fromEntries(headerMap(value.extraHeaders).values());
     }
     const mode = value.explainSourceMode;
     if (mode === 'agent-first' || mode === 'agent-only' || mode === 'builtin') ai.explainSourceMode = mode;
     if (typeof value.autoAnalyzeNewBranches === 'boolean') ai.autoAnalyzeNewBranches = value.autoAnalyzeNewBranches;
     if (typeof value.autoPreloadAi === 'boolean') ai.autoPreloadAi = value.autoPreloadAi;
-    return normalizeAi(ai);
+    return ai;
 }
 
 export function maskApiKey(key: unknown): string {
     if (typeof key !== 'string' || !key) return '';
-    return key.length <= 8 ? '****' : `${key.slice(0, 3)}****${key.slice(-4)}`;
+    return key.length <= 8 || /^Bearer\s+\S{1,4}$/i.test(key.trim()) ? '****' : `${key.slice(0, 3)}****${key.slice(-4)}`;
+}
+
+export function isSensitiveHeaderName(name: string, value = ''): boolean {
+    return /(?:authorization|api[-_]?key|token|secret|password|cookie|key|auth)/i.test(name) || /^(?:Bearer\s|sk-|AIza)/i.test(value.trimStart());
+}
+
+export function maskExtraHeaders(headers: Record<string, string> = {}): Record<string, string> {
+    return Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, isSensitiveHeaderName(name, value) ? maskApiKey(value) : value]));
+}
+
+function headerMap(headers: Record<string, string> = {}) {
+    const map = new Map<string, [string, string]>();
+    for (const [name, value] of Object.entries(headers)) map.set(name.trim().toLowerCase(), [name.trim(), value]);
+    return map;
+}
+
+function mergeExtraHeaders(saved: Record<string, string> | undefined, patch: Record<string, string>) {
+    const headers = headerMap(saved);
+    for (const [id, entry] of headerMap(patch)) {
+        const [name, value] = entry;
+        const previous = headers.get(id)?.[1];
+        if (value === '') headers.delete(id);
+        else if (previous !== undefined && isSensitiveHeaderName(name, previous) &&
+            (value === maskApiKey(previous) || maskedSecret.test(value))) continue;
+        else if (generatedMask.test(value) || (isSensitiveHeaderName(name, value) && maskedSecret.test(value))) continue;
+        else headers.set(id, entry);
+    }
+    if (headers.size > maxExtraHeaders) throw new Error('自定义请求头最多支持 16 个');
+    return Object.fromEntries(headers.values());
+}
+
+/** 保存和连通测试共用相同的服务商隔离与掩码还原规则。 */
+export function mergeAiUpdate(current: AiConfigInput, patch: Partial<AiConfigInput>): AiConfigInput {
+    const provider = patch.provider ?? current.provider;
+    const saved = provider === current.provider ? current : undefined;
+    const model = patch.model ?? saved?.model ?? providerDefaults[provider].model;
+    const ai: AiConfigInput = {
+        provider, model: provider === 'codex-agent' && model.trim() ? validateCodexModelName(model) : model,
+        baseUrl: patch.baseUrl?.trim() ?? saved?.baseUrl ?? providerDefaults[provider].baseUrl,
+        explainSourceMode: patch.explainSourceMode ?? current.explainSourceMode,
+        autoAnalyzeNewBranches: patch.autoAnalyzeNewBranches ?? current.autoAnalyzeNewBranches,
+        autoPreloadAi: patch.autoPreloadAi ?? current.autoPreloadAi
+    };
+    if (provider !== 'none' && provider !== 'codex-agent') {
+        ai.apiKey = patch.apiKey === undefined || maskedSecret.test(patch.apiKey) || generatedMask.test(patch.apiKey) ? saved?.apiKey : patch.apiKey;
+    }
+    if (provider === 'custom') {
+        ai.apiProtocol = patch.apiProtocol ?? saved?.apiProtocol ?? 'openai-chat';
+        ai.authHeader = patch.authHeader ?? saved?.authHeader ?? 'auto';
+        ai.extraHeaders = patch.extraHeaders ? mergeExtraHeaders(saved?.extraHeaders, patch.extraHeaders) : saved?.extraHeaders;
+    }
+    return ai;
 }
 
 export async function writePrivateText(file: string, content: string, signal?: AbortSignal) {
@@ -239,17 +310,15 @@ function updateAuth(previous: RepoAuthConfig | undefined, auth: RepoAuthConfigUp
 }
 
 function effectiveAiConfig(a: AiConfigInput) {
-    const env = a.provider === 'openai'
-        ? process.env.OPENAI_API_KEY
-        : a.provider === 'gemini'
-            ? (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
-            : a.provider === 'anthropic'
-                ? process.env.ANTHROPIC_API_KEY
-                : undefined;
+    const envKeys: Partial<Record<AiProviderType, string | undefined>> = {
+        deepseek: process.env.DEEPSEEK_API_KEY, openai: process.env.OPENAI_API_KEY,
+        gemini: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY, anthropic: process.env.ANTHROPIC_API_KEY
+    };
     return {
         ...a,
         explainSourceMode: a.explainSourceMode || 'agent-first',
-        apiKey: a.provider === 'codex-agent' ? undefined : a.apiKey || env,
+        apiKey: a.provider === 'codex-agent' || a.provider === 'none' ? undefined : a.apiKey?.trim() || envKeys[a.provider]?.trim(),
+        ...(a.extraHeaders && { extraHeaders: { ...a.extraHeaders } }),
         autoAnalyzeNewBranches: a.autoAnalyzeNewBranches !== false
     };
 }
@@ -315,6 +384,7 @@ export class ConfigStore {
             return this.cache(file, statKey, config);
         }
         catch (e) {
+            if (e instanceof SyntaxError) throw new Error('配置文件不是有效的 JSON');
             if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
                 if (this.cached?.file === file) this.cached = undefined;
                 return undefined;
@@ -377,14 +447,7 @@ export class ConfigStore {
         }
         if (input.ai !== undefined) {
             validateAiUpdate(input.ai);
-            const ai = Object.fromEntries(Object.entries(input.ai).filter(([, value]) => value !== undefined)) as Partial<AiConfigInput>;
-            if (ai.apiKey === undefined || /^\S*\*+\S*$/.test(ai.apiKey))
-                delete ai.apiKey;
-            if (ai.provider === 'codex-agent' && c.ai.provider !== ai.provider) {
-                ai.model ??= '';
-                ai.baseUrl ??= '';
-            }
-            c.ai = normalizeAi({ ...c.ai, ...ai });
+            c.ai = mergeAiUpdate(c.ai, input.ai);
         }
         if (input.repoConfig !== undefined) {
             const patch = input.repoConfig;
@@ -527,6 +590,8 @@ export class ConfigStore {
                 model: ai.model || '',
                 hasApiKey: !!key,
                 apiKeyMasked: maskApiKey(key),
+                requiresApiKey: requiresAiApiKey(ai),
+                ...(ai.provider === 'custom' && { apiProtocol: ai.apiProtocol, authHeader: ai.authHeader, extraHeaders: maskExtraHeaders(ai.extraHeaders) }),
                 autoAnalyzeNewBranches: ai.autoAnalyzeNewBranches !== false,
                 autoPreloadAi: ai.autoPreloadAi !== false
             },

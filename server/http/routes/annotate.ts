@@ -4,7 +4,7 @@ import { repoHash } from '../../git/tree.js';
 import { annotate } from '../../ai/annotate.js';
 import { testAiConnection } from '../../ai/providers.js';
 import { runResponsiveMatrix } from '../../ai/responsiveMatrix.js';
-import { validateAiUpdate } from '../../store/configStore.js';
+import { mergeAiUpdate, validateAiUpdate } from '../../store/configStore.js';
 import { parseOptionalBoolean, parseOptionalPreviewOptions, readJsonObjectBody } from '../body.js';
 import { HttpError } from '../errors.js';
 
@@ -31,16 +31,8 @@ export function register(app: Hono, ctx: AppContext): void {
     app.post('/api/ai/test', async (c) => {
         const body = await readJsonObjectBody(c.req, true);
         validateAiUpdate(body);
-        const effective = await ctx.store.effectiveAi();
-        const provider = body.provider || effective.provider;
-        let model = body.model ?? (provider === 'codex-agent' && effective.provider !== provider ? undefined : effective.model);
-        if (provider === 'codex-agent' && !model) model = (await ctx.store.effectiveAgent()).codexModel;
-        const probe = {
-            provider,
-            baseUrl: body.baseUrl?.trim() ?? effective.baseUrl,
-            model,
-            apiKey: body.apiKey && !/^\S*\*+\S*$/.test(body.apiKey) ? body.apiKey : effective.apiKey
-        };
+        const probe = mergeAiUpdate(await ctx.store.effectiveAi(), { ...body, apiKey: body.apiKey || undefined });
+        if (probe.provider === 'codex-agent' && !probe.model) probe.model = (await ctx.store.effectiveAgent()).codexModel;
         return c.json(await testAiConnection(probe));
     });
 }

@@ -239,13 +239,21 @@ export interface ResponsiveMatrixResult {
   createdAt: string;
 }
 
-export type AiProviderType = 'openai' | 'gemini' | 'anthropic' | 'codex-agent' | 'none';
+export type AiProviderType = 'deepseek' | 'openai' | 'gemini' | 'anthropic' | 'custom' | 'codex-agent' | 'none';
+export type AiApiProtocol = 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini';
+export type AiAuthHeaderMode = 'auto' | 'bearer' | 'x-api-key' | 'api-key' | 'x-goog-api-key' | 'none';
 
 export interface AiConfigInput {
   provider: AiProviderType;
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  /** 自定义接口的协议，默认 openai-chat。 */
+  apiProtocol?: AiApiProtocol;
+  /** 自定义接口的鉴权方式，none 用于免密服务。 */
+  authHeader?: AiAuthHeaderMode;
+  /** 自定义请求头，公开配置中的敏感值会脱敏。 */
+  extraHeaders?: Record<string, string>;
   autoAnalyzeNewBranches?: boolean;
   autoPreloadAi?: boolean;
   explainSourceMode?: ExplainSourceMode;
@@ -255,8 +263,12 @@ export interface AiConfigPublic {
   provider: AiProviderType;
   baseUrl: string;
   model: string;
+  apiProtocol?: AiApiProtocol;
+  authHeader?: AiAuthHeaderMode;
+  extraHeaders?: Record<string, string>;
   hasApiKey: boolean;
   apiKeyMasked: string;
+  requiresApiKey?: boolean;
   autoAnalyzeNewBranches: boolean;
   autoPreloadAi: boolean;
   explainSourceMode?: ExplainSourceMode;

@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { findChrome } from '../ai/capture.js';
+import { aiTransportCacheParts, isAiConfigured } from '../ai/apiConfig.js';
 import type { AgentAdapterInput } from '../agent/adapters/types.js';
 import type { AppContext } from '../context.js';
 import { git } from '../git/tree.js';
@@ -49,7 +50,8 @@ export async function buildDoctorReport(
     ]);
     const cacheKey = JSON.stringify([cwd, activeRepoPath, platform, process.env.PATH,
         process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA, configuredChrome,
-        chromeStat?.ino, chromeStat?.mode, chromeStat?.ctimeMs, ai.provider, !!ai.apiKey, agent.defaultAgent, agent.agents, agent.codexModel, agent.codexReasoningEffort]);
+        chromeStat?.ino, chromeStat?.mode, chromeStat?.ctimeMs, ai.provider, isAiConfigured(ai), ...aiTransportCacheParts(ai),
+        agent.defaultAgent, agent.agents, agent.codexModel, agent.codexReasoningEffort]);
     let cache = cacheable ? doctorCache.get(agentRegistry ?? codexAdapter) : undefined;
     if (cacheable && !cache) {
         cache = new Map();
@@ -112,7 +114,7 @@ export async function buildDoctorReport(
     ]);
     const { codex } = status;
     const nodeSupported = Number(nodeVersion.split('.')[0]) >= 20;
-    const aiReady = !!ai.apiKey || (ai.provider === 'codex-agent' && codex.installed);
+    const aiReady = isAiConfigured(ai) || (ai.provider === 'codex-agent' && codex.installed);
     const invalidChrome = !!configuredChrome && configuredChrome !== chrome;
     const chromeDetail = chrome ? `已找到浏览器，路径为 ${chrome}`
         : '未找到 Chrome 或 Chromium。代码差异、AI 总结、开发历程和双预览仍可使用。截图与视觉批注需要安装 Chrome 或 Chromium，也可设置 BRANCH_LENS_CHROME_PATH。';

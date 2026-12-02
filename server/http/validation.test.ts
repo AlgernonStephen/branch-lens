@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../app.js';
 import { repoHash } from '../git/tree.js';
+import { llmUpstream } from '../test/llmUpstream.js';
 import { maskApiKey } from '../store/configStore.js';
 import { reportFixture, testEnv } from '../test/reportFixture.js';
 import type { AppConfigResponse, RepoConfigUpdate, RepoOverrideConfig, RepoTreeResponse } from '../types.js';
@@ -247,4 +248,131 @@ test('BL-QA-21 配置与连通测试校验 HTTP(S) 地址并翻译网络失败',
     assert.equal(call.mock.callCount(), 1);
     assert.equal((await f.put({ ai: { baseUrl: ' https://ai.example/v1 ' } })).status, 200);
     assert.equal((await f.store.public()).ai.baseUrl, 'https://ai.example/v1');
+});
+
+test('配置和连通测试拒绝非法协议、鉴权和自定义头，既不写盘也不访问上游', async t => {
+    const f = await fixture(t);
+    const upstream = await llmUpstream(t, () => Response.json({}));
+    const original = await readFile(f.configFile, 'utf8');
+    const invalid = [
+        { apiProtocol: 'chat' }, { authHeader: 'basic' }, { extraHeaders: [] }, { extraHeaders: null },
+        { extraHeaders: { 'X-Title': 123 } }, { extraHeaders: { 'X-Title': 'foo\r\nbar' } },
+        { extraHeaders: { 'X-Title': 'foo\n' } }, { extraHeaders: { 'X-Title': '\0bad' } },
+        ...['', 'a'.repeat(65), 'X Space', 'X:Split', 'X-Title\r\n', ' HOST ', 'Content-Length', 'Transfer-Encoding', 'Connection', 'Content-Type']
+            .map(name => ({ extraHeaders: { [name]: 'fixture-sensitive-value' } })),
+        { extraHeaders: Object.fromEntries(Array.from({ length: 17 }, (_, i) => ['X-' + i, 'test'])) }
+    ];
+    for (const patch of invalid) {
+        const ai = { provider: 'custom', baseUrl: upstream.baseUrl, model: 'm', authHeader: 'none', ...patch };
+        for (const response of [await f.put({ ai }), await f.send('/api/ai/test', ai)]) {
+            const message = await errorMessage(response);
+            assert.doesNotMatch(message, /fixture-sensitive-value/);
+        }
+    }
+    assert.equal(upstream.requests.length, 0);
+    assert.equal(await readFile(f.configFile, 'utf8'), original);
+});
+
+test('自定义请求头在公开配置脱敏，同服务商保存和测试可恢复掩码并删除空项', async t => {
+    const f = await fixture(t);
+    const upstream = await llmUpstream(t, () => Response.json({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    const headers = {
+        'X-Auth': 'private-auth-value', 'X-Relay': 'Bearer fixture-upstream', 'X-Project': 'sk-fixture-upstream',
+        'X-Label': 'AIza-fixture-upstream', Cookie: 'fixture-session-value', 'X-Title': 'fixture app',
+        'HTTP-Referer': 'https://fixture.invalid', Accept: '*/*'
+    };
+    const key = 'A B-fixture-XYZ';
+    const create = await f.put({ ai: { provider: 'custom', apiKey: key, model: 'test-model', baseUrl: upstream.baseUrl, extraHeaders: headers } });
+    assert.equal(create.status, 200);
+    const readPublic = async () => (await (await f.app.request('/api/config')).json() as AppConfigResponse).ai;
+    const ai = await readPublic();
+    assert.deepEqual([ai.apiProtocol, ai.authHeader, ai.requiresApiKey, ai.hasApiKey], ['openai-chat', 'auto', true, true]);
+    const masked = { ...headers };
+    for (const name of ['X-Auth', 'X-Relay', 'X-Project', 'X-Label', 'Cookie'] as const) masked[name] = maskApiKey(headers[name]);
+    assert.deepEqual(ai.extraHeaders, masked);
+    assert.equal(ai.apiKeyMasked, maskApiKey(key));
+    const publicText = JSON.stringify(await create.json());
+    for (const secret of [key, headers['X-Auth'], headers['X-Relay'], headers['X-Project'], headers['X-Label'], headers.Cookie]) {
+        assert.ok(!publicText.includes(secret));
+    }
+    const update = await f.put({ ai: { apiKey: ai.apiKeyMasked, extraHeaders: { 'x-auth': '****', 'x-relay': masked['X-Relay'], cookie: '' } } });
+    assert.equal(update.status, 200);
+    const { Cookie: _removed, ...kept } = headers;
+    const { Cookie: _maskedCookie, ...publicHeaders } = masked;
+    assert.deepEqual((await readPublic()).extraHeaders, publicHeaders);
+    const diskAi = (await f.store.read()).ai;
+    assert.deepEqual([diskAi.apiKey, diskAi.extraHeaders], [key, kept]);
+
+    const saved = await readFile(f.configFile, 'utf8');
+    const probe = await f.send('/api/ai/test', { apiKey: ai.apiKeyMasked, extraHeaders: { ...publicHeaders, 'X-Title': '' } });
+    assert.equal(probe.status, 200, await probe.text());
+    const [req] = upstream.requests;
+    assert.equal(req.headers.authorization, 'Bearer ' + key);
+    for (const [name, value] of Object.entries(kept)) {
+        assert.equal(req.headers[name.toLowerCase()], name === 'X-Title' ? undefined : value);
+    }
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(await readFile(f.configFile, 'utf8'), saved);
+    assert.equal(maskApiKey('Bearer xyz'), '****');
+});
+
+test('测试和切换 provider 时不继承旧密钥、地址、模型、协议或自定义头', async t => {
+    const f = await fixture(t);
+    const old = await llmUpstream(t, () => Response.json({}));
+    const next = await llmUpstream(t, () => Response.json({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    testEnv(t, 'DEEPSEEK_API_KEY', undefined);
+    const key = 'fixture-private-key';
+    const extraHeaders = { 'X-Token': 'fixture-private-header', 'X-Relay': 'Bearer another-fixture' };
+    await f.put({ ai: { provider: 'custom', authHeader: 'api-key', apiProtocol: 'gemini', apiKey: key, baseUrl: old.baseUrl,
+        model: 'old-model', extraHeaders } });
+    for (const patch of [{}, { apiKey: maskApiKey(key) }]) {
+        assert.match(await errorMessage(await f.send('/api/ai/test', { provider: 'deepseek', baseUrl: next.baseUrl, ...patch })), /未配置 AI 密钥/);
+    }
+    assert.equal(next.requests.length, 0);
+    const probe = await f.send('/api/ai/test', { provider: 'deepseek', apiKey: 'fresh-key', baseUrl: next.baseUrl });
+    assert.equal(probe.status, 200);
+    const [req] = next.requests;
+    assert.equal(req.url, '/chat/completions');
+    assert.equal(req.body.model, 'deepseek-flash');
+    assert.equal(req.headers.authorization, 'Bearer fresh-key');
+    for (const name of ['api-key', 'x-token', 'x-relay', 'x-goog-api-key']) assert.equal(req.headers[name], undefined);
+    assert.equal(old.requests.length, 0);
+    const switchProvider = await f.put({ ai: { provider: 'deepseek', apiKey: maskApiKey(key), extraHeaders } });
+    assert.equal(switchProvider.status, 200);
+    const { ai } = await switchProvider.json() as AppConfigResponse;
+    assert.deepEqual([ai.provider, ai.baseUrl, ai.model, ai.hasApiKey, ai.apiProtocol, ai.authHeader, ai.extraHeaders],
+        ['deepseek', 'https://api.deepseek.com/v1', 'deepseek-flash', false, undefined, undefined, undefined]);
+    const disk = await readFile(f.configFile, 'utf8');
+    for (const value of [key, old.baseUrl, 'old-model', ...Object.values(extraHeaders)]) assert.ok(!disk.includes(value));
+    await f.put({ ai: { provider: 'custom', extraHeaders: { 'X-Token': '****', 'X-Relay': maskApiKey(extraHeaders['X-Relay']) } } });
+    assert.deepEqual((await f.store.effectiveAi()).extraHeaders, {});
+});
+
+test('Ollama 免密服务连通测试成功，Doctor 和预加载状态随配置立即更新', async t => {
+    const f = await fixture(t);
+    const upstream = await llmUpstream(t, () => Response.json({ choices: [{ message: { content: '{"ok":true}' } }] }));
+    const ai = { provider: 'custom', baseUrl: upstream.baseUrl + '/v1', model: 'local-model', authHeader: 'none', apiKey: '' };
+    const response = await f.put({ ai });
+    assert.equal(response.status, 200);
+    const config = await response.json() as AppConfigResponse;
+    assert.deepEqual([config.ai.requiresApiKey, config.ai.hasApiKey], [false, false]);
+    const probe = await f.send('/api/ai/test', {});
+    assert.equal(probe.status, 200);
+    const { ok, model, provider } = await probe.json() as { ok: boolean; model: string; provider: string };
+    assert.deepEqual([ok, model, provider], [true, 'local-model', 'custom']);
+    const [req] = upstream.requests;
+    assert.equal(req.url, '/v1/chat/completions');
+    for (const name of ['authorization', 'x-api-key', 'api-key', 'x-goog-api-key']) assert.equal(req.headers[name], undefined);
+    const status = async () => {
+        const doctor = await (await f.app.request('/api/doctor')).json() as { checks: { id: string; status: string }[] };
+        const preload = await f.send('/api/ai/preload/status', { baseRef: 'main', targetRef: 'main', route: '/', spots: [] });
+        assert.equal(preload.status, 200);
+        const { aiConfigured, spotlightAiConfigured } = await preload.json() as { aiConfigured: boolean; spotlightAiConfigured: boolean };
+        return [doctor.checks.find(item => item.id === 'ai')?.status, aiConfigured, spotlightAiConfigured];
+    };
+    assert.deepEqual(await status(), ['ok', true, true]);
+    await f.put({ ai: { authHeader: 'bearer' } });
+    assert.deepEqual(await status(), ['warn', false, false]);
+    await f.put({ ai: { authHeader: 'none', baseUrl: '' } });
+    assert.deepEqual(await status(), ['warn', false, false]);
 });
