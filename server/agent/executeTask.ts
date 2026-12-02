@@ -343,6 +343,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             cancelGraceMs: options.cancelGraceMs,
             onPid: async pid => {
                 agentPid = pid;
+                reportedSessionId = undefined;
                 await save({ ...pidFields(), processExitConfirmed: false });
             },
             onSessionId: async id => {

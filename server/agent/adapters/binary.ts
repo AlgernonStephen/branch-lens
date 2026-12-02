@@ -64,6 +64,8 @@ export interface CliProcessOptions extends Pick<AgentRunOptions, 'taskId' | 'tim
 
 const active = new Map<string, () => Promise<void>>();
 
+type CliProcessOutcome = AgentRunOutcome & { failureKind?: 'exit' | 'spawn' | 'output' | 'timeout' };
+
 export async function cancelCliProcess(taskId: string): Promise<boolean> {
     const cancel = active.get(taskId);
     if (!cancel) return false;
@@ -72,9 +74,15 @@ export async function cancelCliProcess(taskId: string): Promise<boolean> {
 }
 
 /** NDJSON 适配器通过 onLine 消费输出，通过 cancelCliProcess 取消同一 taskId。 */
-export async function runCliProcess(options: CliProcessOptions): Promise<AgentRunOutcome> {
+export async function runCliProcess(options: CliProcessOptions): Promise<CliProcessOutcome> {
     const { binary, args, cwd, taskId, label } = options;
-    const child = spawn(binary, args, { cwd, shell: false, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    let child;
+    try {
+        child = spawn(binary, args, { cwd, shell: false, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+        return { status: 'failed', failureKind: 'spawn', exitCode: null, processExitConfirmed: true,
+            error: `启动 ${label} 失败：${(error as Error).message}` };
+    }
     const pid = child.pid;
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     let stderr = '';
@@ -119,10 +127,11 @@ export async function runCliProcess(options: CliProcessOptions): Promise<AgentRu
         if (terminationError) return { ...base, status: 'failed', terminationFailed: true,
             error: `终止 ${label} 进程树失败，已保留临时工作区：${terminationError.message}` };
         if (cancelled) return { ...base, status: 'cancelled' };
-        if (timedOut) return { ...base, status: 'failed', error: `${label} 任务执行超时` };
+        if (timedOut) return { ...base, status: 'failed', failureKind: 'timeout', error: `${label} 任务执行超时` };
         if (spawnError || outputError || exitCode !== 0) {
             const detail = spawnError?.message ?? outputError?.message ?? `退出码 ${exitCode} ${stderr.trim()}`.trimEnd();
-            return { ...base, status: 'failed', error: `${label} 执行失败：${detail}` };
+            return { ...base, status: 'failed', failureKind: spawnError ? 'spawn' : outputError ? 'output' : 'exit',
+                error: `${label} 执行失败：${detail}` };
         }
         return { ...base, status: 'succeeded' };
     } finally {

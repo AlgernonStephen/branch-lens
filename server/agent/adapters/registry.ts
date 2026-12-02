@@ -1,21 +1,10 @@
 import { TASK_AGENT_IDS, type AgentConfig, type AgentInstallStatus, type TaskAgentId, type MultiAgentStatusResponse } from '../../types.js';
-import { detectCliBinary, officialCliPaths } from './binary.js';
+import { AntigravityAdapter } from './antigravity.js';
+import { ClaudeCodeAdapter } from './claudeCode.js';
 import { CodexAdapter } from './codex.js';
+import { GeminiCliAdapter } from './geminiCli.js';
+import { OpenCodeAdapter } from './opencode.js';
 import { TASK_AGENT_META, type AgentAdapter, type AgentAdapterInput } from './types.js';
-
-const pendingCommands = { antigravity: 'agy', 'gemini-cli': 'gemini', opencode: 'opencode', 'claude-code': 'claude' };
-
-function pendingAdapter(id: keyof typeof pendingCommands): AgentAdapter {
-    const meta = TASK_AGENT_META[id];
-    const command = pendingCommands[id];
-    return {
-        ...meta,
-        detect: () => detectCliBinary(command, officialCliPaths(command)),
-        run: async () => ({ status: 'failed', exitCode: null, processExitConfirmed: true,
-            error: `${meta.label} 的任务适配器尚未接入` }),
-        cancel: async () => false
-    };
-}
 
 type Overrides = Partial<Record<Exclude<TaskAgentId, 'codex'>, AgentAdapter>> & { codex?: AgentAdapterInput };
 
@@ -27,10 +16,10 @@ export class AgentAdapterRegistry {
         this.adapters = {
             codex: 'capabilities' in codex ? codex : { ...TASK_AGENT_META.codex,
                 detect: () => codex.detect(), run: options => codex.run(options), cancel: id => codex.cancel(id) },
-            antigravity: overrides.antigravity ?? pendingAdapter('antigravity'),
-            'gemini-cli': overrides['gemini-cli'] ?? pendingAdapter('gemini-cli'),
-            opencode: overrides.opencode ?? pendingAdapter('opencode'),
-            'claude-code': overrides['claude-code'] ?? pendingAdapter('claude-code')
+            antigravity: overrides.antigravity ?? new AntigravityAdapter(),
+            'gemini-cli': overrides['gemini-cli'] ?? new GeminiCliAdapter(),
+            opencode: overrides.opencode ?? new OpenCodeAdapter(),
+            'claude-code': overrides['claude-code'] ?? new ClaudeCodeAdapter()
         };
     }
 
