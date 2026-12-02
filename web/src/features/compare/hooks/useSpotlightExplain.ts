@@ -24,6 +24,7 @@ import {
   type FrameSlot,
 } from '../lib/verifyFrameMessage';
 import type { HiddenSlots } from './useFrameBridge';
+import { buildAiConfigFingerprint } from '../../settings/presets';
 
 export interface SpotlightBatchProgress {
   phase: SpotlightPreloadPhase;
@@ -198,11 +199,7 @@ export function useSpotlightExplain({
   const repoHash = useRepoStore((s) => s.repo?.repoHash ?? '');
   const storeAutoPreloadAi = useRepoStore((s) => s.config?.ai?.autoPreloadAi);
   const effectiveAutoPreloadAi = autoPreloadAi ?? storeAutoPreloadAi !== false;
-  const aiFingerprint = useRepoStore((s) =>
-    s.config?.ai
-      ? `${s.config.ai.provider}|${s.config.ai.model}|${s.config.ai.baseUrl}|${s.config.ai.hasApiKey ? 1 : 0}`
-      : '',
-  );
+  const aiFingerprint = useRepoStore((s) => buildAiConfigFingerprint(s.config?.ai));
 
   const cacheRef = useRef<Map<string, SpotlightExplainResponse>>(new Map());
   const abortRef = useRef<AbortController | null>(null);

@@ -1,4 +1,10 @@
-import type { AiProviderType, AppConfigResponse } from '../../types';
+import type {
+  AiApiProtocol,
+  AiAuthHeaderMode,
+  AiProviderType,
+  AppConfigResponse,
+} from '../../types';
+import { isAiPublicConfigured } from '../settings/presets';
 
 export const ONBOARDING_COMPLETED_STORAGE_KEY = 'branch-lens:onboarding-completed:v1';
 export const INIT_COMMIT_COMMAND = 'git add . && git commit -m "init"';
@@ -18,7 +24,7 @@ export const WIZARD_STEPS: ReadonlyArray<WizardStepMeta> = [
   { step: 4, label: '编程助手' },
 ];
 
-export type AiPresetId = 'deepseek' | 'gemini' | 'openai' | 'anthropic' | 'custom-openai';
+export type AiPresetId = 'deepseek' | 'gemini' | 'openai' | 'anthropic' | 'custom';
 
 export interface AiOnboardingPreset {
   id: AiPresetId;
@@ -27,15 +33,17 @@ export interface AiOnboardingPreset {
   provider: Exclude<AiProviderType, 'none' | 'codex-agent'>;
   baseUrl: string;
   model: string;
+  apiProtocol?: AiApiProtocol;
+  authHeader?: AiAuthHeaderMode;
   keyPlaceholder: string;
 }
 
 export const AI_ONBOARDING_PRESETS: ReadonlyArray<AiOnboardingPreset> = [
   {
     id: 'deepseek',
-    label: 'DeepSeek（推荐 · OpenAI 兼容）',
+    label: 'DeepSeek（推荐）',
     hint: 'deepseek-flash',
-    provider: 'openai',
+    provider: 'deepseek',
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-flash',
     keyPlaceholder: '粘贴 DeepSeek API Key (sk-...)',
@@ -68,13 +76,15 @@ export const AI_ONBOARDING_PRESETS: ReadonlyArray<AiOnboardingPreset> = [
     keyPlaceholder: '粘贴 Anthropic API Key (sk-ant-...)',
   },
   {
-    id: 'custom-openai',
-    label: '自定义 OpenAI 兼容',
-    hint: '自填地址与模型',
-    provider: 'openai',
+    id: 'custom',
+    label: '自定义 API（通用接入）',
+    hint: 'OpenAI / Anthropic / Gemini / 本地免密',
+    provider: 'custom',
     baseUrl: '',
     model: '',
-    keyPlaceholder: '粘贴接口 API Key',
+    apiProtocol: 'openai-chat',
+    authHeader: 'auto',
+    keyPlaceholder: '粘贴接口 API Key（免密模式可留空）',
   },
 ];
 
@@ -87,14 +97,20 @@ export function resolveInitialAiDraft(config: AppConfigResponse | null): {
   provider: Exclude<AiProviderType, 'none' | 'codex-agent'>;
   baseUrl: string;
   model: string;
+  apiProtocol: AiApiProtocol;
+  authHeader: AiAuthHeaderMode;
 } {
   const ai = config?.ai;
-  if (ai && ai.hasApiKey && ai.provider !== 'none' && ai.provider !== 'codex-agent') {
+  if (ai && isAiPublicConfigured(ai) && ai.provider !== 'none' && ai.provider !== 'codex-agent') {
     let presetId: AiPresetId = 'deepseek';
-    if (ai.provider === 'gemini') {
+    if (ai.provider === 'deepseek') {
+      presetId = 'deepseek';
+    } else if (ai.provider === 'gemini') {
       presetId = 'gemini';
     } else if (ai.provider === 'anthropic') {
       presetId = 'anthropic';
+    } else if (ai.provider === 'custom') {
+      presetId = 'custom';
     } else if (ai.provider === 'openai') {
       const normalizedUrl = (ai.baseUrl || '').toLowerCase();
       if (normalizedUrl.includes('deepseek')) {
@@ -102,7 +118,7 @@ export function resolveInitialAiDraft(config: AppConfigResponse | null): {
       } else if (!normalizedUrl || normalizedUrl.includes('api.openai.com')) {
         presetId = 'openai';
       } else {
-        presetId = 'custom-openai';
+        presetId = 'custom';
       }
     }
     const preset = getAiPresetById(presetId);
@@ -111,6 +127,8 @@ export function resolveInitialAiDraft(config: AppConfigResponse | null): {
       provider: ai.provider,
       baseUrl: ai.baseUrl || preset.baseUrl,
       model: ai.model || preset.model,
+      apiProtocol: ai.provider === 'custom' ? (ai.apiProtocol ?? 'openai-chat') : 'openai-chat',
+      authHeader: ai.provider === 'custom' ? (ai.authHeader ?? 'auto') : 'auto',
     };
   }
 
@@ -120,6 +138,8 @@ export function resolveInitialAiDraft(config: AppConfigResponse | null): {
     provider: fallback.provider,
     baseUrl: fallback.baseUrl,
     model: fallback.model,
+    apiProtocol: fallback.apiProtocol ?? 'openai-chat',
+    authHeader: fallback.authHeader ?? 'auto',
   };
 }
 
@@ -159,12 +179,16 @@ export function isEmptyRepoErrorMessage(message: string): boolean {
 
 export function formatAiProviderLabel(provider?: AiProviderType): string {
   switch (provider) {
+    case 'deepseek':
+      return 'DeepSeek';
     case 'gemini':
       return 'Google Gemini';
     case 'openai':
-      return 'OpenAI 兼容';
+      return 'OpenAI';
     case 'anthropic':
       return 'Anthropic Claude';
+    case 'custom':
+      return '自定义 API';
     case 'codex-agent':
       return '本机 Codex Agent';
     default:

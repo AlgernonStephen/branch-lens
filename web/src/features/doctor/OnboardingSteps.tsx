@@ -18,6 +18,8 @@ import { api } from '../../api';
 import { useHost } from '../../hooks/useHost';
 import {
   TASK_AGENT_IDS,
+  type AiApiProtocol,
+  type AiAuthHeaderMode,
   type AiConfigInput,
   type AiProviderType,
   type AppConfigResponse,
@@ -31,7 +33,12 @@ import {
   getAgentMeta,
   resolveDoctorAgentStatuses,
 } from '../../ui/taskAgentsMeta';
-import { validateAiBaseUrl } from '../settings/presets';
+import {
+  CUSTOM_API_PROTOCOL_OPTIONS,
+  CUSTOM_AUTH_HEADER_OPTIONS,
+  isAiPublicConfigured,
+  validateAiBaseUrl,
+} from '../settings/presets';
 import { isSafeHttpsUrl } from './DoctorChecklist';
 import {
   AI_ONBOARDING_PRESETS,
@@ -517,6 +524,8 @@ export interface AiOnboardingDraft {
   provider: Exclude<AiProviderType, 'none' | 'codex-agent'>;
   baseUrl: string;
   model: string;
+  apiProtocol: AiApiProtocol;
+  authHeader: AiAuthHeaderMode;
   apiKey: string;
   dirty: boolean;
 }
@@ -565,14 +574,22 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
   );
 
   const currentPreset = getAiPresetById(draft.presetId);
-  const hasExistingKey = Boolean(config?.ai.hasApiKey);
+  const isCustomProvider = draft.provider === 'custom';
+  const isNoKeyCustom = isCustomProvider && draft.authHeader === 'none';
+  const isSameSavedProvider = config?.ai.provider === draft.provider;
+  const hasExistingKeyForCurrent = Boolean(isSameSavedProvider && config?.ai.hasApiKey);
   const hasCodexAgentAi = config?.ai.provider === 'codex-agent';
-  const hasAnyExistingAi = hasExistingKey || hasCodexAgentAi;
+  const hasExistingNoKeyCustom = Boolean(
+    config?.ai.provider === 'custom' &&
+      (config.ai.requiresApiKey === false || config.ai.authHeader === 'none') &&
+      config.ai.baseUrl?.trim(),
+  );
+  const hasAnyExistingAi = isAiPublicConfigured(config?.ai);
   const keepExistingOnly = hasAnyExistingAi && !draft.dirty && !draft.apiKey.trim();
 
   const validateCurrentBaseUrl = useCallback((): string | null => {
     const trimmed = draft.baseUrl.trim();
-    if (draft.presetId === 'custom-openai' && !trimmed) {
+    if (draft.presetId === 'custom' && !trimmed) {
       return '请填写自定义服务商的 Base URL（以 http:// 或 https:// 开头）';
     }
     return validateAiBaseUrl(trimmed);
@@ -586,6 +603,8 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
         provider: preset.provider,
         baseUrl: preset.baseUrl,
         model: preset.model,
+        apiProtocol: preset.apiProtocol ?? 'openai-chat',
+        authHeader: preset.authHeader ?? 'auto',
         dirty: true,
       });
       setBaseUrlError(null);
@@ -611,6 +630,12 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
         provider: draft.provider,
         baseUrl: draft.baseUrl.trim(),
         model: draft.model.trim(),
+        ...(draft.provider === 'custom'
+          ? {
+              apiProtocol: draft.apiProtocol,
+              authHeader: draft.authHeader,
+            }
+          : {}),
         ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
       });
       if (!mountedRef.current) return;
@@ -629,7 +654,15 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
         setTesting(false);
       }
     }
-  }, [draft.apiKey, draft.baseUrl, draft.model, draft.provider, validateCurrentBaseUrl]);
+  }, [
+    draft.apiKey,
+    draft.apiProtocol,
+    draft.authHeader,
+    draft.baseUrl,
+    draft.model,
+    draft.provider,
+    validateCurrentBaseUrl,
+  ]);
 
   const handleSaveAndContinue = useCallback(async () => {
     if (keepExistingOnly) {
@@ -641,7 +674,7 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
       setBaseUrlError(urlErr);
       return;
     }
-    if (!draft.apiKey.trim() && !hasExistingKey) {
+    if (!isNoKeyCustom && !draft.apiKey.trim() && !hasExistingKeyForCurrent) {
       setSaveError('请先填写 API Key，或点击「先跳过，以后再配」。');
       return;
     }
@@ -653,6 +686,12 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
         provider: draft.provider,
         baseUrl: draft.baseUrl.trim(),
         model: draft.model.trim(),
+        ...(draft.provider === 'custom'
+          ? {
+              apiProtocol: draft.apiProtocol,
+              authHeader: draft.authHeader,
+            }
+          : {}),
         ...(draft.apiKey.trim() ? { apiKey: draft.apiKey.trim() } : {}),
       });
       if (!mountedRef.current) return;
@@ -668,10 +707,13 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
     }
   }, [
     draft.apiKey,
+    draft.apiProtocol,
+    draft.authHeader,
     draft.baseUrl,
     draft.model,
     draft.provider,
-    hasExistingKey,
+    hasExistingKeyForCurrent,
+    isNoKeyCustom,
     keepExistingOnly,
     onDraftChange,
     onSaveAi,
@@ -679,8 +721,18 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
     validateCurrentBaseUrl,
   ]);
 
-  const canTest = Boolean(draft.apiKey.trim() || hasExistingKey) && !testing && !saving;
-  const canSave = (keepExistingOnly || Boolean(draft.apiKey.trim() || hasExistingKey)) && !saving;
+  const canTest =
+    (isNoKeyCustom
+      ? Boolean(draft.baseUrl.trim())
+      : Boolean(draft.apiKey.trim() || hasExistingKeyForCurrent)) &&
+    !testing &&
+    !saving;
+  const canSave =
+    (keepExistingOnly ||
+      (isNoKeyCustom
+        ? Boolean(draft.baseUrl.trim())
+        : Boolean(draft.apiKey.trim() || hasExistingKeyForCurrent))) &&
+    !saving;
 
   return (
     <section
@@ -715,9 +767,11 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
         >
           <CheckCircle2 size={14} className="shrink-0" style={{ color: 'var(--bl-ok-ink)' }} />
           <span className="min-w-0 break-words">
-            {hasExistingKey
-              ? `本机已配置 ${formatAiProviderLabel(config?.ai.provider)}${config?.ai.model ? ` · ${config.ai.model}` : ''}${config?.ai.apiKeyMasked ? `（${config.ai.apiKeyMasked}）` : ''}，可直接保留或下方替换。`
-              : '本机已配置复用 Codex CLI 解读分支差异，可直接保留或下方切换 API。'}
+            {hasCodexAgentAi
+              ? '本机已配置复用 Codex CLI 解读分支差异，可直接保留或下方切换 API。'
+              : hasExistingNoKeyCustom
+                ? `本机已配置 ${formatAiProviderLabel(config?.ai.provider)}（免密模式）${config?.ai.model ? ` · ${config.ai.model}` : ''}，可直接保留或下方替换。`
+                : `本机已配置 ${formatAiProviderLabel(config?.ai.provider)}${config?.ai.model ? ` · ${config.ai.model}` : ''}${config?.ai.apiKeyMasked ? `（${config.ai.apiKeyMasked}）` : ''}，可直接保留或下方替换。`}
           </span>
         </div>
       )}
@@ -743,18 +797,91 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
           />
         </div>
 
+        {isCustomProvider && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="onboarding-custom-protocol-row">
+            <div className="space-y-1.5 min-w-0">
+              <label
+                className="block text-[12px] font-medium"
+                style={{ color: 'var(--muted)' }}
+              >
+                接口协议
+              </label>
+              <LiquidSelect
+                value={draft.apiProtocol}
+                options={CUSTOM_API_PROTOCOL_OPTIONS}
+                onChange={(next) => {
+                  onDraftChange({ apiProtocol: next, dirty: true });
+                  setTestResult(null);
+                  setSaveError(null);
+                }}
+                ariaLabel="选择自定义接口协议"
+                size="md"
+                fullWidth
+                maxMenuWidth={380}
+                testId="onboarding-ai-protocol-select"
+              />
+            </div>
+            <div className="space-y-1.5 min-w-0">
+              <label
+                className="block text-[12px] font-medium"
+                style={{ color: 'var(--muted)' }}
+              >
+                鉴权方式
+              </label>
+              <LiquidSelect
+                value={draft.authHeader}
+                options={CUSTOM_AUTH_HEADER_OPTIONS}
+                onChange={(next) => {
+                  onDraftChange({ authHeader: next, dirty: true });
+                  setTestResult(null);
+                  setSaveError(null);
+                }}
+                ariaLabel="选择自定义鉴权方式"
+                size="md"
+                fullWidth
+                maxMenuWidth={360}
+                testId="onboarding-ai-auth-select"
+              />
+            </div>
+          </div>
+        )}
+
         <div className="space-y-1.5">
           <div className="flex items-baseline justify-between gap-2 flex-wrap">
-            <label
-              htmlFor="bl-onboard-ai-key"
-              className="text-[12px] font-medium"
-              style={{ color: 'var(--muted)' }}
-            >
-              API Key
-            </label>
-            <span className="text-[11px]" style={{ color: 'var(--faint)' }}>
-              仅存本机 ~/.branch-lens/config.json
-            </span>
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="bl-onboard-ai-key"
+                className="text-[12px] font-medium"
+                style={{ color: 'var(--muted)' }}
+              >
+                API Key
+              </label>
+              {isNoKeyCustom && (
+                <span
+                  data-testid="onboarding-ai-nokey-badge"
+                  className="bl-ai-subtle-pill"
+                >
+                  可选 · 免密模式
+                </span>
+              )}
+            </div>
+            <div className="flex items-baseline gap-3 flex-wrap">
+              {draft.presetId === 'deepseek' && !hasExistingKeyForCurrent && (
+                <a
+                  href="https://platform.deepseek.com/api_keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="onboarding-deepseek-key-link"
+                  className="text-[11px] hover:underline"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  获取 DeepSeek API Key ↗
+                </a>
+              )}
+              <span className="text-[11px]" style={{ color: 'var(--faint)' }}>
+                仅存本机 ~/.branch-lens/config.json
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <input
@@ -767,9 +894,11 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
                 setSaveError(null);
               }}
               placeholder={
-                hasExistingKey
-                  ? `留空保持现有 Key（${config?.ai.apiKeyMasked || '已保存'}），或输入新 Key 替换`
-                  : currentPreset.keyPlaceholder
+                isNoKeyCustom
+                  ? '本地免密服务可留空（如 Ollama / LM Studio）'
+                  : hasExistingKeyForCurrent
+                    ? `留空保持现有 Key（${config?.ai.apiKeyMasked || '已保存'}），或输入新 Key 替换`
+                    : currentPreset.keyPlaceholder
               }
               data-testid="onboarding-ai-key-input"
               className="sheet-input flex-1 h-9 text-xs mono min-w-0"
@@ -818,14 +947,17 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
               onChange={(e) => {
                 const next = e.target.value;
                 onDraftChange({ baseUrl: next, dirty: true });
-                if (baseUrlError && !validateAiBaseUrl(next)) {
+                if (baseUrlError && !validateAiBaseUrl(next) && (draft.presetId !== 'custom' || next.trim())) {
                   setBaseUrlError(null);
                 }
                 setTestResult(null);
                 setSaveError(null);
               }}
-              onBlur={() => setBaseUrlError(validateAiBaseUrl(draft.baseUrl))}
-              placeholder={currentPreset.baseUrl || 'https://your-endpoint/v1'}
+              onBlur={() => setBaseUrlError(validateCurrentBaseUrl())}
+              placeholder={
+                currentPreset.baseUrl ||
+                (isNoKeyCustom ? 'http://127.0.0.1:11434/v1' : 'https://your-endpoint/v1')
+              }
               data-testid="onboarding-ai-baseurl-input"
               className="sheet-input w-full h-9 text-xs mono"
             />
@@ -858,7 +990,10 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
                 setTestResult(null);
                 setSaveError(null);
               }}
-              placeholder={currentPreset.model || '例如 deepseek-flash'}
+              placeholder={
+                currentPreset.model ||
+                (isNoKeyCustom ? '例如 qwen2.5:7b' : '例如 deepseek-flash')
+              }
               data-testid="onboarding-ai-model-input"
               className="sheet-input w-full h-9 text-xs mono"
             />

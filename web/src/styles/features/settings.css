@@ -877,3 +877,163 @@
 [data-style="glass"] .bl-agent-boundary-card {
   border-radius: 14px;
 }
+
+/* ==========================================================================
+   REQ-054：设置页「自定义 API（通用接入）」与模型/服务商芯片（四主题自适应）
+   ========================================================================== */
+.bl-ai-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--hair-strong);
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.bl-ai-chip:hover {
+  color: var(--ink);
+  border-color: var(--rule);
+  background: var(--surface);
+}
+
+.bl-ai-chip[data-active="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 560;
+}
+
+[data-style="glass"] .bl-ai-chip {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.45);
+  border-color: var(--hair-strong);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ai-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-style="glass"] .bl-ai-chip:hover {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--hair-strong));
+}
+
+[data-style="glass"][data-theme="dark"] .bl-ai-chip:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+[data-style="glass"] .bl-ai-chip[data-active="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bl-ai-subtle-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  font-weight: 550;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+[data-style="glass"] .bl-ai-subtle-pill {
+  border-radius: 999px;
+}
+
+.bl-custom-ai-card {
+  padding: 13px 14px;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+}
+
+[data-style="glass"] .bl-custom-ai-card {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.52);
+  border-color: rgba(145, 164, 188, 0.28);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-custom-ai-card {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(188, 210, 243, 0.14);
+}
+
+.bl-custom-headers-box {
+  border: 1px solid var(--hair);
+  background: var(--bg);
+}
+
+[data-style="glass"] .bl-custom-headers-box {
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.42);
+  border-color: rgba(145, 164, 188, 0.24);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-custom-headers-box {
+  background: rgba(15, 23, 42, 0.28);
+  border-color: rgba(255, 255, 255, 0.10);
+}
+
+.bl-custom-headers-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.bl-custom-headers-toggle:hover {
+  background: var(--surface);
+}
+
+[data-style="glass"] .bl-custom-headers-toggle:hover {
+  background: rgba(15, 23, 42, 0.035);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-custom-headers-toggle:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.bl-custom-headers-body {
+  padding: 10px 11px 11px;
+  border-top: 1px solid var(--hair);
+}
+
+.bl-header-del-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--hair-strong);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.bl-header-del-btn:hover {
+  color: var(--redline, #dc2626);
+  border-color: color-mix(in srgb, var(--redline, #dc2626) 45%, var(--hair-strong));
+  background: color-mix(in srgb, var(--redline, #dc2626) 8%, transparent);
+}
+
+[data-style="glass"] .bl-header-del-btn {
+  border-radius: 9px;
+}

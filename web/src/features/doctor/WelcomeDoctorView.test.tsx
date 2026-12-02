@@ -1339,4 +1339,171 @@ describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引�
     });
     expect(container.textContent).toContain('编程助手设置');
   });
+
+  it('REQ-054 Step 3: 默认独立 DeepSeek 预设（deepseek-flash + Key 外链）与自定义 API（4 协议 LiquidSelect + Ollama 免密测试/保存/回显）', async () => {
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(makeDoctorReport());
+    const testAiSpy = vi
+      .spyOn(api, 'testAi')
+      .mockResolvedValueOnce({
+        ok: true,
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        latencyMs: 96,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        provider: 'custom',
+        model: 'qwen2.5:7b',
+        latencyMs: 38,
+      });
+    const saveSettingsSpy = vi
+      .spyOn(useRepoStore.getState(), 'saveSettings')
+      .mockResolvedValue(undefined);
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    // 进入 Step 3
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-step2-skip-btn"]') as HTMLButtonElement).click();
+    });
+
+    // 1. 默认首位为 DeepSeek（推荐），使用 provider: 'deepseek' 与 deepseek-flash
+    const presetTrigger = container.querySelector(
+      '[data-testid="onboarding-ai-preset-select"]',
+    ) as HTMLButtonElement;
+    expect(presetTrigger.getAttribute('data-value')).toBe('deepseek');
+    expect(presetTrigger.textContent).toContain('DeepSeek（推荐）');
+
+    const baseUrlInput = container.querySelector(
+      '[data-testid="onboarding-ai-baseurl-input"]',
+    ) as HTMLInputElement;
+    const modelInput = container.querySelector(
+      '[data-testid="onboarding-ai-model-input"]',
+    ) as HTMLInputElement;
+    const keyInput = container.querySelector(
+      '[data-testid="onboarding-ai-key-input"]',
+    ) as HTMLInputElement;
+    expect(baseUrlInput.value).toBe('https://api.deepseek.com/v1');
+    expect(modelInput.value).toBe('deepseek-flash');
+
+    const dsLink = container.querySelector(
+      '[data-testid="onboarding-deepseek-key-link"]',
+    ) as HTMLAnchorElement;
+    expect(dsLink).not.toBeNull();
+    expect(dsLink.getAttribute('href')).toBe('https://platform.deepseek.com/api_keys');
+
+    await act(async () => {
+      setInputValue(keyInput, 'sk-ds-demo-key');
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-ai-test-btn"]') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+    expect(testAiSpy).toHaveBeenNthCalledWith(1, {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-flash',
+      apiKey: 'sk-ds-demo-key',
+    });
+
+    // 2. 通过 LiquidSelect 切换为「自定义 API（通用接入）」
+    await act(async () => {
+      presetTrigger.click();
+    });
+    const customOpt = document.body.querySelector(
+      '[data-testid="onboarding-ai-preset-select-menu"] [data-option-value="custom"]',
+    ) as HTMLButtonElement;
+    expect(customOpt).not.toBeNull();
+    await act(async () => {
+      customOpt.click();
+    });
+
+    // 严格 0 原生 select，显示协议与鉴权 LiquidSelect
+    expect(container.querySelectorAll('select')).toHaveLength(0);
+    expect(document.querySelectorAll('select')).toHaveLength(0);
+    const protocolTrigger = container.querySelector(
+      '[data-testid="onboarding-ai-protocol-select"]',
+    ) as HTMLButtonElement;
+    const authTrigger = container.querySelector(
+      '[data-testid="onboarding-ai-auth-select"]',
+    ) as HTMLButtonElement;
+    expect(protocolTrigger).not.toBeNull();
+    expect(authTrigger).not.toBeNull();
+
+    // 切换协议为 openai-responses、鉴权为 none（本地免密），清空 Key 仍可测试与保存
+    await act(async () => {
+      protocolTrigger.click();
+    });
+    await act(async () => {
+      (
+        document.body.querySelector(
+          '[data-testid="onboarding-ai-protocol-select-menu"] [data-option-value="openai-responses"]',
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await act(async () => {
+      authTrigger.click();
+    });
+    await act(async () => {
+      (
+        document.body.querySelector(
+          '[data-testid="onboarding-ai-auth-select-menu"] [data-option-value="none"]',
+        ) as HTMLButtonElement
+      ).click();
+    });
+
+    expect(container.querySelector('[data-testid="onboarding-ai-nokey-badge"]')?.textContent).toContain(
+      '可选 · 免密模式',
+    );
+    await act(async () => {
+      setInputValue(keyInput, '');
+      setInputValue(baseUrlInput, 'http://127.0.0.1:11434/v1');
+      setInputValue(modelInput, 'qwen2.5:7b');
+    });
+
+    const testBtn = container.querySelector(
+      '[data-testid="onboarding-ai-test-btn"]',
+    ) as HTMLButtonElement;
+    expect(testBtn.disabled).toBe(false);
+    await act(async () => {
+      testBtn.click();
+      await Promise.resolve();
+    });
+    expect(testAiSpy).toHaveBeenNthCalledWith(2, {
+      provider: 'custom',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'qwen2.5:7b',
+      apiProtocol: 'openai-responses',
+      authHeader: 'none',
+    });
+
+    const saveBtn = container.querySelector(
+      '[data-testid="onboarding-ai-save-btn"]',
+    ) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    await act(async () => {
+      saveBtn.click();
+      await Promise.resolve();
+    });
+    expect(saveSettingsSpy).toHaveBeenCalledWith({
+      ai: {
+        provider: 'custom',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'qwen2.5:7b',
+        apiProtocol: 'openai-responses',
+        authHeader: 'none',
+      },
+    });
+    // 保存后进入 Step 4，且就绪概况条标记 AI 解读已配置
+    expect(container.querySelector('[data-testid="onboarding-step-4"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="onboarding-readiness-summary"]')?.textContent).toContain(
+      'AI 解读：已配置',
+    );
+  });
 });

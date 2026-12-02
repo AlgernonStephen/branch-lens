@@ -29,6 +29,7 @@ import type {
   FileCategory,
 } from '../../types';
 import { resolveExplainOriginBadge } from '../../ui/explainSource';
+import { buildAiConfigFingerprint } from '../settings/presets';
 import { PlainDiffSummaryView } from './PlainDiffSummaryView';
 import { parseUnifiedDiff, type DiffLine, type SplitDiffRow } from './lib/parseUnifiedDiff';
 import {
@@ -202,11 +203,7 @@ export const CodeDiffStage: React.FC<CodeDiffStageProps> = ({
   const targetSha = useRepoStore(
     (s) => (targetRef ? s.repo?.branches.find((b) => b.ref === targetRef)?.sha ?? null : null),
   );
-  const aiFingerprint = useRepoStore((s) =>
-    s.config?.ai
-      ? `${s.config.ai.provider}|${s.config.ai.model}|${s.config.ai.baseUrl}|${s.config.ai.hasApiKey ? 1 : 0}`
-      : '',
-  );
+  const aiFingerprint = useRepoStore((s) => buildAiConfigFingerprint(s.config?.ai));
   const stageCacheKey = useMemo(
     () => buildStageCacheKey(repoHash, baseRef, targetRef, baseSha, targetSha),
     [repoHash, baseRef, targetRef, baseSha, targetSha],

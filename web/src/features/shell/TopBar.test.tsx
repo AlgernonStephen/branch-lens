@@ -1028,4 +1028,78 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       }
     }
   });
+
+  it('REQ-054: TopBar AI 指示点在免密 custom（Ollama）与已配 DeepSeek 下点亮，在 none 或缺 Base URL 时熄灭', async () => {
+    const baseCfg = useRepoStore.getState().config!;
+
+    // 1. 默认 none -> 不亮点
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+    expect(container.querySelector('[data-testid="topbar-ai-dot"]')).toBeNull();
+
+    // 2. 免密 custom（Ollama，hasApiKey: false, requiresApiKey: false, authHeader: 'none'）-> 点亮指示点
+    await act(async () => {
+      useRepoStore.setState({
+        config: {
+          ...baseCfg,
+          ai: {
+            provider: 'custom',
+            baseUrl: 'http://127.0.0.1:11434/v1',
+            model: 'qwen2.5:7b',
+            apiProtocol: 'openai-chat',
+            authHeader: 'none',
+            requiresApiKey: false,
+            hasApiKey: false,
+            apiKeyMasked: '',
+            autoAnalyzeNewBranches: true,
+            autoPreloadAi: true,
+          },
+        },
+      });
+    });
+    expect(container.querySelector('[data-testid="topbar-ai-dot"]')).not.toBeNull();
+
+    // 3. 免密 custom 但未填 baseUrl -> 熄灭
+    await act(async () => {
+      useRepoStore.setState({
+        config: {
+          ...baseCfg,
+          ai: {
+            provider: 'custom',
+            baseUrl: '',
+            model: 'qwen2.5:7b',
+            apiProtocol: 'openai-chat',
+            authHeader: 'none',
+            requiresApiKey: false,
+            hasApiKey: false,
+            apiKeyMasked: '',
+            autoAnalyzeNewBranches: true,
+            autoPreloadAi: true,
+          },
+        },
+      });
+    });
+    expect(container.querySelector('[data-testid="topbar-ai-dot"]')).toBeNull();
+
+    // 4. 独立 DeepSeek 有 Key -> 点亮
+    await act(async () => {
+      useRepoStore.setState({
+        config: {
+          ...baseCfg,
+          ai: {
+            provider: 'deepseek',
+            baseUrl: 'https://api.deepseek.com/v1',
+            model: 'deepseek-flash',
+            hasApiKey: true,
+            apiKeyMasked: 'sk-****9999',
+            requiresApiKey: true,
+            autoAnalyzeNewBranches: true,
+            autoPreloadAi: true,
+          },
+        },
+      });
+    });
+    expect(container.querySelector('[data-testid="topbar-ai-dot"]')).not.toBeNull();
+  });
 });

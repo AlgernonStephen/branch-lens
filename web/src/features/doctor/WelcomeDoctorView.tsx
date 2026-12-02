@@ -5,6 +5,7 @@ import { useHost } from '../../hooks/useHost';
 import { useRepoStore, useUiStore } from '../../stores';
 import type { AiConfigInput, DoctorResponse } from '../../types';
 import { BrandMark } from '../../ui/BrandMark';
+import { isAiPublicConfigured } from '../settings/presets';
 import { formatPlatformLabel } from './DoctorChecklist';
 import {
   Step1EnvCheck,
@@ -225,9 +226,7 @@ export const WelcomeDoctorView: React.FC = () => {
   }, []);
 
   const effectiveSelectedRepoPath = wizardSelectedRepoPath || repo?.repoPath || null;
-  const aiConfigured = Boolean(
-    wizardAiSaved || config?.ai.hasApiKey || config?.ai.provider === 'codex-agent',
-  );
+  const aiConfigured = Boolean(wizardAiSaved || isAiPublicConfigured(config?.ai));
   const recentRepos = config?.recentRepos.slice(0, 5) ?? [];
   const versionText = report?.version || config?.version;
 

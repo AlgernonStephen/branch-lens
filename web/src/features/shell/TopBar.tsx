@@ -17,6 +17,7 @@ import {
   DEFAULT_CODEX_MODEL,
   DEFAULT_CODEX_REASONING_EFFORT,
 } from '../settings/codexPresets';
+import { isAiPublicConfigured } from '../settings/presets';
 import { findLatestModelErrorTask, isTaskActive } from '../tasks/taskStatusMeta';
 import { AppearanceControls, AppearanceMenu } from './AppearanceMenu';
 import { AgentStatusPill } from './CodexStatusPill';
@@ -221,7 +222,7 @@ export const TopBar: React.FC = () => {
   const configuredModel = config?.agent?.codexModel || DEFAULT_CODEX_MODEL;
   const configuredEffort =
     config?.agent?.codexReasoningEffort || DEFAULT_CODEX_REASONING_EFFORT;
-  const aiConfigured = Boolean(config?.ai.hasApiKey || config?.ai.provider === 'codex-agent');
+  const aiConfigured = isAiPublicConfigured(config?.ai);
 
   return (
     <header
@@ -335,6 +336,7 @@ export const TopBar: React.FC = () => {
           <span>设置</span>
           {aiConfigured && (
             <span
+              data-testid="topbar-ai-dot"
               className="inline-block w-1.5 h-1.5 rounded-full"
               style={{ background: 'var(--accent)' }}
               title="已配置 AI 模型"

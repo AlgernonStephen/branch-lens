@@ -1,5 +1,6 @@
 import React, { Suspense, useCallback, useMemo, useState } from 'react';
 import { api } from '../api';
+import { isAiPublicConfigured, PROVIDER_DEFAULTS } from '../features/settings/presets';
 import { BranchTree } from '../features/tree/BranchTree';
 import {
   isNoGitCommitsRepo,
@@ -260,11 +261,13 @@ export const BranchTreeContainer: React.FC<BranchTreeContainerProps> = ({ active
       snapshottingRef={snapshottingRef}
       batchSnapshotting={batchSnapshotting}
       snapshotProgress={snapshotProgress}
-      aiHasKey={!!config?.ai.hasApiKey || config?.ai.provider === 'codex-agent'}
+      aiHasKey={isAiPublicConfigured(config?.ai)}
       aiModel={
         config?.ai.provider === 'codex-agent'
           ? `Codex Agent (${config.agent?.codexModel || 'gpt-6.2-astra'})`
-          : config?.ai.model || 'gemini-2.5-flash'
+          : config?.ai.model ||
+            (config?.ai.provider ? PROVIDER_DEFAULTS[config.ai.provider].model : '') ||
+            'deepseek-flash'
       }
       autoAnalyze={config?.ai.autoAnalyzeNewBranches !== false}
       onToggleAutoAnalyze={handleToggleAutoAnalyze}
