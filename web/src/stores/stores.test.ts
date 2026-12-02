@@ -124,6 +124,7 @@ describe('R2 domain stores & SSE dispatch', () => {
     useCompareStore.setState({
       compareBaseRef: null,
       compareTargetRef: null,
+      resolvedPairKey: null,
       route: '/',
       compareTargets: [],
       allRoutes: [],
@@ -386,11 +387,16 @@ describe('R2 domain stores & SSE dispatch', () => {
     });
     const startSpy = vi.spyOn(api, 'startInstance').mockImplementation(async ({ ref }) => makeReadyInst(ref));
 
-    // 1. 仅选 base（target 为空）时及切到 compare 模式时不盲目拉起 Vite
+    // 1. REQ-050: 仅选非纯后端 base（target 为空）进入 compare 时自动启动 main；已 ready 后重复选择不重拉
     useCompareStore.setState({ compareBaseRef: 'main', compareTargetRef: null, compareSurface: 'visual' });
     useCompareStore.getState().changeMode('compare');
+    await vi.waitFor(() => {
+      expect(startSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ ref: 'main' }));
     await useCompareStore.getState().selectBase('main');
-    expect(startSpy).not.toHaveBeenCalled();
+    expect(startSpy).toHaveBeenCalledTimes(1);
+    startSpy.mockClear();
 
     // 2. 下拉选择纯后端分支 target：先查 getCompareTargets，判定 mode === 'code' 后自动切 code 舞台且不启动任何 Vite
     const targetsSpy = vi
@@ -1586,5 +1592,261 @@ describe('R2 domain stores & SSE dispatch', () => {
 
     invalidateChronicleCache();
     expect(getChronicleCacheStats()).toEqual({ repoCount: 0, entryCount: 0 });
+  });
+
+  it('REQ-050: 默认仅选单侧进入 compare 自动启动非后端分支，纯后端跳过且 error/ready/starting 不重复拉起', async () => {
+    const makeInst = (ref: string, status: PreviewInstance['status']): PreviewInstance => ({
+      id: `inst-${ref}`,
+      ref,
+      sha: `${ref}-sha`,
+      label: ref,
+      status,
+      statusMessage: status,
+      upstreamPort: status === 'ready' ? 4410 : null,
+      proxyPort: status === 'ready' ? 4411 : null,
+      previewUrl: status === 'ready' ? 'http://127.0.0.1:4411' : null,
+      worktreePath: null,
+      startedAt: 1,
+      lastUsedAt: 1,
+      logs: [],
+    });
+    const startSpy = vi
+      .spyOn(api, 'startInstance')
+      .mockImplementation(async ({ ref }) => makeInst(ref, 'ready'));
+
+    useRepoStore.setState({
+      repo: makeTree([
+        makeBranch({ ref: 'main', isBase: true }),
+        makeBranch({
+          ref: 'feat/backend-only',
+          isBase: false,
+          changeKind: 'backend',
+          changedFilesCount: 3,
+          changedFrontendFilesCount: 0,
+        }),
+      ]),
+      instances: {},
+    });
+
+    // 1. 仅默认选中 main 时切入实时对比 -> 自动启动 main
+    useCompareStore.setState({ compareBaseRef: 'main', compareTargetRef: null, compareSurface: 'visual' });
+    useCompareStore.getState().changeMode('compare');
+    expect(useUiStore.getState().mode).toBe('compare');
+    expect(useUiStore.getState().userSelectedMode).toBe(true);
+    await vi.waitFor(() => {
+      expect(startSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ ref: 'main' }));
+
+    // 2. 纯后端单分支 -> 跳过自动启动
+    startSpy.mockClear();
+    useRepoStore.setState({ instances: {} });
+    useCompareStore.setState({
+      compareBaseRef: 'feat/backend-only',
+      compareTargetRef: null,
+      compareSurface: 'visual',
+    });
+    useCompareStore.getState().changeMode('compare');
+    await Promise.resolve();
+    expect(startSpy).not.toHaveBeenCalled();
+
+    // 3. 实例已处于 error / ready / starting 时不重复启动、不死循环重试
+    for (const status of ['error', 'ready', 'starting'] as const) {
+      startSpy.mockClear();
+      useRepoStore.setState({ instances: { main: makeInst('main', status) } });
+      useCompareStore.setState({ compareBaseRef: 'main', compareTargetRef: null, compareSurface: 'visual' });
+      useCompareStore.getState().changeMode('compare');
+      await Promise.resolve();
+      expect(startSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it('REQ-050: 分支树 togglePick 双选前端 A & B 后点顶栏 changeMode(compare) 自动拉起 targets + 预览，往返分支树保持 0 额外请求与现态不变', async () => {
+    const makeReadyInst = (ref: string): PreviewInstance => ({
+      id: `inst-${ref}`,
+      ref,
+      sha: `${ref}-sha`,
+      label: ref,
+      status: 'ready',
+      statusMessage: '就绪',
+      upstreamPort: 4410,
+      proxyPort: 4411,
+      previewUrl: 'http://127.0.0.1:4411',
+      worktreePath: null,
+      startedAt: 1,
+      lastUsedAt: 1,
+      logs: [],
+    });
+    const startSpy = vi
+      .spyOn(api, 'startInstance')
+      .mockImplementation(async ({ ref }) => makeReadyInst(ref));
+    const targetsSpy = vi.spyOn(api, 'getCompareTargets').mockResolvedValue({
+      baseRef: 'main',
+      targetRef: 'feat/ui-hero',
+      recommendedRoute: '/hero',
+      targets: [],
+      allRoutes: [],
+      hasSavedSession: false,
+      changeSummary: {
+        totalFiles: 2,
+        frontendFiles: 2,
+        backendFiles: 0,
+        configOrTestFiles: 0,
+        mode: 'visual',
+      },
+    });
+
+    useRepoStore.setState({
+      repo: makeTree([
+        makeBranch({ ref: 'main', isBase: true }),
+        makeBranch({
+          ref: 'feat/ui-hero',
+          isBase: false,
+          changeKind: 'frontend',
+          changedFilesCount: 2,
+          changedFrontendFilesCount: 2,
+        }),
+      ]),
+      instances: {},
+    });
+
+    // 在分支树 togglePick 选中 A & B
+    useCompareStore.getState().togglePick('main');
+    useCompareStore.getState().togglePick('feat/ui-hero');
+    expect(useCompareStore.getState().resolvedPairKey).toBeNull();
+
+    // 直接点顶栏「实时对比」
+    useCompareStore.getState().changeMode('compare');
+    expect(useUiStore.getState().mode).toBe('compare');
+    expect(useUiStore.getState().userSelectedMode).toBe(true);
+    await vi.waitFor(() => {
+      expect(targetsSpy).toHaveBeenCalledTimes(1);
+      expect(startSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(targetsSpy).toHaveBeenCalledWith('main', 'feat/ui-hero');
+    expect(useCompareStore.getState().resolvedPairKey).toBe('/tmp/demo::main::feat/ui-hero');
+
+    // 已启动对比对往返分支树：0 额外请求且保留自定义路由与 changeSummary
+    targetsSpy.mockClear();
+    startSpy.mockClear();
+    useCompareStore.getState().setRoute('/custom-keep');
+    useCompareStore.getState().changeMode('tree');
+    expect(useUiStore.getState().mode).toBe('tree');
+
+    useCompareStore.getState().changeMode('compare');
+    await Promise.resolve();
+    expect(useUiStore.getState().mode).toBe('compare');
+    expect(useCompareStore.getState().route).toBe('/custom-keep');
+    expect(useCompareStore.getState().changeSummary?.mode).toBe('visual');
+    expect(targetsSpy).not.toHaveBeenCalled();
+    expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it('REQ-050: 分支树 togglePick 双选纯后端分支对后点顶栏 changeMode(compare) 严守 0 Vite 启动并自动切 code 舞台', async () => {
+    const startSpy = vi.spyOn(api, 'startInstance');
+    const targetsSpy = vi.spyOn(api, 'getCompareTargets').mockResolvedValue({
+      baseRef: 'main',
+      targetRef: 'feat/api-only',
+      recommendedRoute: '/',
+      targets: [],
+      allRoutes: [],
+      hasSavedSession: false,
+      changeSummary: {
+        totalFiles: 3,
+        frontendFiles: 0,
+        backendFiles: 3,
+        configOrTestFiles: 0,
+        mode: 'code',
+      },
+    });
+
+    useRepoStore.setState({
+      repo: makeTree([
+        makeBranch({ ref: 'main', isBase: true }),
+        makeBranch({
+          ref: 'feat/api-only',
+          isBase: false,
+          changeKind: 'backend',
+          changedFilesCount: 3,
+          changedFrontendFilesCount: 0,
+        }),
+      ]),
+      instances: {},
+    });
+
+    useCompareStore.getState().togglePick('main');
+    useCompareStore.getState().togglePick('feat/api-only');
+    useCompareStore.getState().changeMode('compare');
+
+    await vi.waitFor(() => {
+      expect(useCompareStore.getState().compareSurface).toBe('code');
+    });
+    expect(targetsSpy).toHaveBeenCalledTimes(1);
+    expect(startSpy).not.toHaveBeenCalled();
+
+    // code 舞台往返分支树同样 0 额外请求与 0 Vite 启动
+    targetsSpy.mockClear();
+    useCompareStore.getState().changeMode('tree');
+    useCompareStore.getState().changeMode('compare');
+    await Promise.resolve();
+    expect(targetsSpy).not.toHaveBeenCalled();
+    expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it('REQ-050: 单选 selectBase / selectTarget（另一侧为空）在 visual 态自动启动非后端分支，纯后端与非 visual 态跳过', async () => {
+    const startSpy = vi.spyOn(api, 'startInstance').mockImplementation(async ({ ref }) => ({
+      id: `inst-${ref}`,
+      ref,
+      sha: `${ref}-sha`,
+      label: ref,
+      status: 'ready',
+      statusMessage: '就绪',
+      upstreamPort: 4410,
+      proxyPort: 4411,
+      previewUrl: 'http://127.0.0.1:4411',
+      worktreePath: null,
+      startedAt: 1,
+      lastUsedAt: 1,
+      logs: [],
+    }));
+
+    useRepoStore.setState({
+      repo: makeTree([
+        makeBranch({ ref: 'main', isBase: true }),
+        makeBranch({ ref: 'feat/ui-a', isBase: false, changeKind: 'frontend' }),
+        makeBranch({ ref: 'feat/ui-b', isBase: false, changeKind: 'frontend' }),
+        makeBranch({ ref: 'feat/api', isBase: false, changeKind: 'backend' }),
+      ]),
+      instances: {},
+    });
+
+    // 1. selectBase（target 为空）-> 自动启动 feat/ui-a
+    useCompareStore.setState({ compareBaseRef: null, compareTargetRef: null, compareSurface: 'visual' });
+    await useCompareStore.getState().selectBase('feat/ui-a');
+    await vi.waitFor(() => {
+      expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ ref: 'feat/ui-a' }));
+    });
+    expect(useCompareStore.getState().resolvedPairKey).toBeNull();
+
+    // 2. selectTarget（base 为空）-> 自动启动 feat/ui-b
+    startSpy.mockClear();
+    useCompareStore.setState({ compareBaseRef: null, compareTargetRef: null, compareSurface: 'visual' });
+    await useCompareStore.getState().selectTarget('feat/ui-b');
+    await vi.waitFor(() => {
+      expect(startSpy).toHaveBeenCalledWith(expect.objectContaining({ ref: 'feat/ui-b' }));
+    });
+
+    // 3. 纯后端单选 & code 态单选均不启动预览
+    startSpy.mockClear();
+    useRepoStore.setState({ instances: {} });
+    useCompareStore.setState({ compareBaseRef: null, compareTargetRef: null, compareSurface: 'visual' });
+    await useCompareStore.getState().selectBase('feat/api');
+    await Promise.resolve();
+    expect(startSpy).not.toHaveBeenCalled();
+
+    useCompareStore.setState({ compareBaseRef: null, compareTargetRef: null, compareSurface: 'code' });
+    await useCompareStore.getState().selectTarget('feat/ui-b');
+    await Promise.resolve();
+    expect(startSpy).not.toHaveBeenCalled();
   });
 });

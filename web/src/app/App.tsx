@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { AmbientBackdrop } from '../ui/AmbientBackdrop';
 import { ToastStack } from '../ui/ToastStack';
 import { DiffModal } from '../components/DiffModal';
@@ -9,8 +9,19 @@ import { StaleBranchesModal } from '../features/tree/StaleBranchesModal';
 import { useDesktopBridge } from '../hooks/useDesktopBridge';
 import { useHarnessPageBridge } from '../hooks/useDshSwitchStyle';
 import { useServerEvents } from '../hooks/useServerEvents';
-import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../stores';
+import {
+  useCompareStore,
+  useRepoStore,
+  useTaskStore,
+  useUiStore,
+  type WorkspaceMode,
+} from '../stores';
 import { useBootstrap } from './useBootstrap';
+import {
+  isWorkspaceModeReady,
+  loadWorkspaceMode,
+  prefetchWorkspaceMode,
+} from './workspaceLoaders';
 import {
   AiAnnotatorContainer,
   BranchTreeContainer,
@@ -105,15 +116,74 @@ export default function App() {
 
   // 二级保活状态：记录已懒挂载 CompareStage 的 repoHash；切仓、清空对比分支对或离场满 5 分钟即卸载
   const repoHash = repo?.repoHash ?? null;
+  const hasRepo = Boolean(repo);
   const hasComparePair = Boolean(compareBaseRef && compareTargetRef);
   const [warmCompareRepoHash, setWarmCompareRepoHash] = useState<string | null>(null);
+
+  // 首屏稳态后静默空闲预取 CompareStage JS 与 compare.css，消除首次点击「实时对比」的冷加载
+  useEffect(() => {
+    if (booting || !hasRepo || onboardingOpen || isWorkspaceModeReady('compare')) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: IdleRequestCallback, options?: IdleRequestOptions) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(
+        () => {
+          prefetchWorkspaceMode('compare');
+        },
+        { timeout: 250 },
+      );
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timerId = window.setTimeout(() => {
+      prefetchWorkspaceMode('compare');
+    }, 120);
+    return () => {
+      window.clearTimeout(timerId);
+    };
+  }, [booting, hasRepo, onboardingOpen]);
+
+  // 极速冷切（抢在空闲预取前点击）用 startTransition 包装未就绪懒舞台切换，避免触发 React 19 300ms Suspense 节流
+  const lastCommittedStageModeRef = useRef<WorkspaceMode>(mode);
+  const [transitionTarget, setTransitionTarget] = useState<WorkspaceMode | null>(null);
+  const modeReady = isWorkspaceModeReady(mode);
+  const stageMode: WorkspaceMode =
+    modeReady || transitionTarget === mode ? mode : lastCommittedStageModeRef.current;
+
+  useEffect(() => {
+    lastCommittedStageModeRef.current = stageMode;
+  }, [stageMode]);
+
+  useEffect(() => {
+    if (modeReady || stageMode === mode) return;
+    let cancelled = false;
+    void loadWorkspaceMode(mode)
+      .then(() => {
+        if (cancelled) return;
+        React.startTransition(() => {
+          setTransitionTarget(mode);
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        React.startTransition(() => {
+          setTransitionTarget(mode);
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, modeReady, stageMode]);
 
   useEffect(() => {
     if (!repoHash || booting || onboardingOpen) {
       setWarmCompareRepoHash(null);
       return;
     }
-    if (mode === 'compare') {
+    if (stageMode === 'compare') {
       setWarmCompareRepoHash(repoHash);
       return;
     }
@@ -127,13 +197,13 @@ export default function App() {
       setWarmCompareRepoHash(null);
     }, COMPARE_KEEP_ALIVE_TTL_MS);
     return () => window.clearTimeout(timer);
-  }, [repoHash, booting, onboardingOpen, mode, hasComparePair, warmCompareRepoHash]);
+  }, [repoHash, booting, onboardingOpen, stageMode, hasComparePair, warmCompareRepoHash]);
 
   const shouldMountCompare = Boolean(
     repoHash &&
       !booting &&
       !onboardingOpen &&
-      (mode === 'compare' || (warmCompareRepoHash === repoHash && hasComparePair)),
+      (stageMode === 'compare' || (warmCompareRepoHash === repoHash && hasComparePair)),
   );
 
   const activeDeleteRef = deleteBranchQueue
@@ -175,22 +245,32 @@ export default function App() {
         <EmptyRepoView />
       ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative z-10">
-          {mode === 'tree' && <BranchTreeContainer />}
+          <div
+            key={`tree-${repo.repoHash}`}
+            data-testid="tree-keepalive-host"
+            data-active={stageMode === 'tree' ? 'true' : 'false'}
+            aria-hidden={stageMode !== 'tree' ? 'true' : undefined}
+            className={
+              stageMode === 'tree' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'
+            }
+          >
+            <BranchTreeContainer active={stageMode === 'tree'} />
+          </div>
           {shouldMountCompare && (
             <div
-              key={repo.repoHash}
+              key={`compare-${repo.repoHash}`}
               data-testid="compare-keepalive-host"
-              data-active={mode === 'compare' ? 'true' : 'false'}
-              aria-hidden={mode !== 'compare' ? 'true' : undefined}
+              data-active={stageMode === 'compare' ? 'true' : 'false'}
+              aria-hidden={stageMode !== 'compare' ? 'true' : undefined}
               className={
-                mode === 'compare' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'
+                stageMode === 'compare' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'hidden'
               }
             >
-              <CompareStageContainer active={mode === 'compare'} />
+              <CompareStageContainer active={stageMode === 'compare'} />
             </div>
           )}
-          {mode === 'annotate' && <AiAnnotatorContainer />}
-          {mode === 'chronicle' && <ChronicleStageContainer />}
+          {stageMode === 'annotate' && <AiAnnotatorContainer />}
+          {stageMode === 'chronicle' && <ChronicleStageContainer />}
           {logOpen && (
             <Suspense fallback={null}>
               <LazyLogDrawer />

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from 'node:fs';
+import path from 'node:path';
 import React, { Profiler, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +9,7 @@ import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../../s
 import { LiveDiffPanel } from '../compare/LiveDiffPanel';
 import { LogDrawer } from '../../components/LogDrawer';
 import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
+import { ModeTabs } from './ModeTabs';
 import { TopBar } from './TopBar';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -801,6 +804,128 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     } finally {
       if (originalInnerWidth) {
         Object.defineProperty(window, 'innerWidth', originalInnerWidth);
+      }
+    }
+  });
+
+  it('REQ-050 ModeTabs: 切 Tab 零 ResizeObserver 重建、零同步 offsetLeft/offsetWidth 读取（0 Forced Reflow），且胶囊走 translate3d + width（无 left 布局过渡）', async () => {
+    let roCreateCount = 0;
+    let roDisconnectCount = 0;
+    globalThis.ResizeObserver = class {
+      constructor() {
+        roCreateCount += 1;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        roDisconnectCount += 1;
+      }
+    } as unknown as typeof ResizeObserver;
+
+    const origOffsetLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft');
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    const metricsByLabel: Record<string, { left: number; width: number }> = {
+      分支树: { left: 4, width: 92 },
+      实时对比: { left: 98, width: 84 },
+      红框批注: { left: 184, width: 84 },
+      开发历程: { left: 270, width: 84 },
+    };
+    let layoutReadCount = 0;
+    const resolveMetric = (el: HTMLElement) => {
+      const text = el.textContent?.trim() ?? '';
+      for (const [label, metric] of Object.entries(metricsByLabel)) {
+        if (text.startsWith(label)) return metric;
+      }
+      return { left: 0, width: 0 };
+    };
+
+    Object.defineProperty(HTMLElement.prototype, 'offsetLeft', {
+      configurable: true,
+      get() {
+        layoutReadCount += 1;
+        return resolveMetric(this as HTMLElement).left;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get() {
+        layoutReadCount += 1;
+        return resolveMetric(this as HTMLElement).width;
+      },
+    });
+
+    const onModeChange = vi.fn();
+    try {
+      await act(async () => {
+        root.render(
+          <ModeTabs
+            mode="tree"
+            visualStyle="glass"
+            branchTotal={5}
+            annotationCount={0}
+            onModeChange={onModeChange}
+          />,
+        );
+      });
+
+      expect(roCreateCount).toBe(1);
+      expect(roDisconnectCount).toBe(0);
+      expect(layoutReadCount).toBeGreaterThan(0);
+
+      const glider = container.querySelector('.bl-nav-glider') as HTMLDivElement;
+      expect(glider).not.toBeNull();
+      expect(glider.style.left).toBe('');
+      expect(glider.style.transform).toBe('translate3d(4px, 0, 0)');
+      expect(glider.style.width).toBe('92px');
+      expect(glider.style.opacity).toBe('1');
+
+      // 连续切换全部 4 个模式：0 ResizeObserver 重建、0 disconnect、0 同步布局读写（Forced Reflow = 0）
+      layoutReadCount = 0;
+      const sequence: Array<{ mode: 'tree' | 'compare' | 'annotate' | 'chronicle'; left: number; width: number }> = [
+        { mode: 'compare', left: 98, width: 84 },
+        { mode: 'annotate', left: 184, width: 84 },
+        { mode: 'chronicle', left: 270, width: 84 },
+        { mode: 'tree', left: 4, width: 92 },
+      ];
+      for (const step of sequence) {
+        await act(async () => {
+          root.render(
+            <ModeTabs
+              mode={step.mode}
+              visualStyle="glass"
+              branchTotal={5}
+              annotationCount={0}
+              onModeChange={onModeChange}
+            />,
+          );
+        });
+        expect(roCreateCount).toBe(1);
+        expect(roDisconnectCount).toBe(0);
+        expect(layoutReadCount).toBe(0);
+        expect(glider.style.left).toBe('');
+        expect(glider.style.transform).toBe(`translate3d(${step.left}px, 0, 0)`);
+        expect(glider.style.width).toBe(`${step.width}px`);
+      }
+
+      // 静态 CSS 契约：.bl-nav-glider 锚定 left: 0，仅过渡 transform/width/opacity，严禁 left 布局过渡与 scaleX
+      const cssPath = path.resolve(__dirname, '../../styles/features/shell.css');
+      const cssText = fs.readFileSync(cssPath, 'utf8');
+      const gliderBlock = cssText.match(/\[data-style="glass"\]\s+\.bl-nav-glider\s*\{[^}]*\}/)?.[0] ?? '';
+      expect(gliderBlock).toContain('left: 0;');
+      expect(gliderBlock).toContain('transform 0.4s var(--spring)');
+      expect(gliderBlock).toContain('width 0.4s var(--spring)');
+      expect(gliderBlock).not.toMatch(/left\s+0\.\d+s/);
+      expect(gliderBlock).not.toContain('scaleX');
+    } finally {
+      if (origOffsetLeft) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetLeft', origOffsetLeft);
+      } else {
+        delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetLeft;
+      }
+      if (origOffsetWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetWidth);
+      } else {
+        delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetWidth;
       }
     }
   });

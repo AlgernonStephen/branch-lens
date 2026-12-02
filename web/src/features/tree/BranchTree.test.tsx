@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRepoStore, useSnapshotStore, useUiStore } from '../../stores';
+import * as workspaceLoaders from '../../app/workspaceLoaders';
 import type { AgentTask, BranchNode } from '../../types';
 
 const tiltRenderCounts = new Map<string, number>();
@@ -1019,5 +1020,95 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
       });
     });
     expect(container.querySelector('[data-testid="deps-prewarm-pill"]')).toBeNull();
+  });
+
+  it('REQ-050: BranchTree 失活（active=false）自动收起卡片悬浮菜单，且「对比/批注」入口悬停与聚焦触发对应预取', async () => {
+    const prefetchSpy = vi
+      .spyOn(workspaceLoaders, 'prefetchWorkspaceMode')
+      .mockImplementation(() => {});
+    const base = makeBranch({ ref: 'main', isBase: true, parentBranch: null, mergeBaseSha: null });
+    const feat = makeBranch({ ref: 'feat/ui-polish', label: 'feat/ui-polish', isCurrent: false });
+
+    const treeProps: BranchTreeProps = {
+      active: true,
+      repoName: 'demo',
+      visualStyle: 'glass',
+      branches: [base, feat],
+      baseBranch: 'main',
+      instances: {},
+      selectedA: 'main',
+      selectedB: 'feat/ui-polish',
+      onTogglePick: vi.fn(),
+      onClearSelection: vi.fn(),
+      onSwapSelection: vi.fn(),
+      onEnterCompare: vi.fn(),
+      onEnterAnnotate: vi.fn(),
+      onQuickCompareWithBase: vi.fn(),
+      onComparePair: vi.fn(),
+      onOpenFileDiff: vi.fn(),
+      onBatchSnapshot: vi.fn(),
+      onSnapshotSingle: vi.fn(),
+      snapshottingRef: null,
+      batchSnapshotting: false,
+      snapshotProgress: '',
+      aiHasKey: false,
+      aiModel: 'gemini-2.5-flash',
+      autoAnalyze: true,
+      onToggleAutoAnalyze: vi.fn(),
+      analyzingRefs: {},
+      batchAnalyzing: false,
+      analysisProgress: '',
+      onAnalyzeBranch: vi.fn(),
+      onAnalyzeAll: vi.fn(),
+      onCleanWorktrees: vi.fn(),
+      cleaning: false,
+    };
+
+    await act(async () => {
+      root.render(<BranchTree {...treeProps} />);
+    });
+
+    // 1. 卡片与底部 Dock 按钮悬停/聚焦预取 compare 与 annotate
+    const cardCompareBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '对比 →',
+    ) as HTMLButtonElement;
+    const cardAnnotateBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '批注',
+    ) as HTMLButtonElement;
+    const dockCompareBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '开启实时对比 →',
+    ) as HTMLButtonElement;
+    const dockAnnotateBtn = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '开启红框批注 →',
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      cardCompareBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      cardAnnotateBtn.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
+      dockCompareBtn.dispatchEvent(new FocusEvent('focus', { bubbles: true }));
+      dockAnnotateBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(prefetchSpy).toHaveBeenCalledWith('compare');
+    expect(prefetchSpy).toHaveBeenCalledWith('annotate');
+
+    // 2. 打开分支卡片「更多操作」菜单后切为非激活态（active=false）立刻卸载 Portal 并复位，切回 active=true 不自动重弹
+    const moreBtn = container.querySelector(
+      'button[aria-label="更多操作：feat/ui-polish"]',
+    ) as HTMLButtonElement;
+    expect(moreBtn).not.toBeNull();
+    await act(async () => {
+      moreBtn.click();
+    });
+    expect(document.body.querySelector('[data-testid="branch-card-more-menu"]')).not.toBeNull();
+
+    await act(async () => {
+      root.render(<BranchTree {...treeProps} active={false} />);
+    });
+    expect(document.body.querySelector('[data-testid="branch-card-more-menu"]')).toBeNull();
+
+    await act(async () => {
+      root.render(<BranchTree {...treeProps} active={true} />);
+    });
+    expect(document.body.querySelector('[data-testid="branch-card-more-menu"]')).toBeNull();
   });
 });

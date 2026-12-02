@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, FileText } from 'lucide-react';
 import { useUiStore } from '../../stores';
+import { prefetchWorkspaceMode } from '../../app/workspaceLoaders';
 import type { BranchAnalysis } from '../../types';
 import { resolveExplainOriginBadge } from '../../ui/explainSource';
 import { SafeMarkdown } from '../tasks/SafeMarkdown';
@@ -179,6 +180,8 @@ export const BranchAnalysisPanel: React.FC<BranchAnalysisPanelProps> = ({
             <button
               type="button"
               onClick={() => onComparePair(analysis.comparedToRef, branchRef)}
+              onMouseEnter={() => prefetchWorkspaceMode('compare')}
+              onFocus={() => prefetchWorkspaceMode('compare')}
               className="font-medium hover:underline underline-offset-4"
               style={{ color: 'var(--accent)' }}
             >

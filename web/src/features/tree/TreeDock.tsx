@@ -1,4 +1,5 @@
 import React from 'react';
+import { prefetchWorkspaceMode } from '../../app/workspaceLoaders';
 
 interface TreeDockProps {
   selectedA: string | null;
@@ -79,6 +80,8 @@ export const TreeDock: React.FC<TreeDockProps> = ({
         <button
           type="button"
           onClick={onEnterCompare}
+          onMouseEnter={() => prefetchWorkspaceMode('compare')}
+          onFocus={() => prefetchWorkspaceMode('compare')}
           disabled={!canCompare}
           className="sheet-btn sheet-btn-primary"
         >
@@ -87,6 +90,8 @@ export const TreeDock: React.FC<TreeDockProps> = ({
         <button
           type="button"
           onClick={onEnterAnnotate}
+          onMouseEnter={() => prefetchWorkspaceMode('annotate')}
+          onFocus={() => prefetchWorkspaceMode('annotate')}
           disabled={!canCompare}
           className="sheet-btn sheet-btn-accent"
         >

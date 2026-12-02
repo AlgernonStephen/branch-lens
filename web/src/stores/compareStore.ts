@@ -6,6 +6,7 @@ import type {
   CompareTarget,
   CompareTargetsResponse,
   DiscoveredPageRoute,
+  InstanceStatus,
   RepoTreeResponse,
 } from '../types';
 import {
@@ -36,6 +37,24 @@ function abortInFlightResolveTargets(): void {
     resolveTargetsAbortController.abort();
     resolveTargetsAbortController = null;
   }
+}
+
+function makePairKey(repoPath: string | null, base: string, target: string): string {
+  return `${repoPath ?? ''}::${base}::${target}`;
+}
+
+function isSettledInstanceStatus(status: InstanceStatus | undefined): boolean {
+  return (
+    status === 'ready' ||
+    status === 'starting' ||
+    status === 'preparing' ||
+    status === 'installing' ||
+    status === 'error'
+  );
+}
+
+function isBackendOnlyBranch(repo: RepoTreeResponse | null, ref: string): boolean {
+  return repo?.branches.find((b) => b.ref === ref)?.changeKind === 'backend';
 }
 
 /**
@@ -92,6 +111,7 @@ export function writeStoredCodeDiffMode(mode: CodeDiffDisplayMode): void {
 export interface CompareState {
   compareBaseRef: string | null;
   compareTargetRef: string | null;
+  resolvedPairKey: string | null;
   route: string;
   viewport: ViewportPreset;
   compareTargets: CompareTarget[];
@@ -133,306 +153,366 @@ export interface CompareState {
   applyRoute: (nextRoute: string) => void;
 }
 
-export const useCompareStore = create<CompareState>((set, get) => ({
-  compareBaseRef: null,
-  compareTargetRef: null,
-  route: '/',
-  viewport: VIEWPORT_PRESETS[0],
-  compareTargets: [],
-  allRoutes: [],
-  changeSummary: null,
-  compareSurface: 'visual',
-  codeDiffMode: readStoredCodeDiffMode(),
-  hasSavedSession: false,
-  mockAuthEnabled: false,
-  sessionSyncVersion: 0,
+export const useCompareStore = create<CompareState>((set, get) => {
+  const autoStartSingleRef = (ref: string): void => {
+    if (get().compareSurface !== 'visual') return;
+    const { repo, instances, ensureStart } = useRepoStore.getState();
+    if (isBackendOnlyBranch(repo, ref)) return;
+    if (isSettledInstanceStatus(instances[ref]?.status)) return;
+    void ensureStart(ref);
+  };
 
-  setCompareBaseRef: (compareBaseRef) => set({ compareBaseRef }),
-  setCompareTargetRef: (compareTargetRef) => set({ compareTargetRef }),
-  setRoute: (route) => set({ route }),
-  setViewport: (viewport) => set({ viewport }),
-  setCompareSurface: (compareSurface) => {
-    set({ compareSurface });
-    if (compareSurface === 'visual') {
-      void get().startPreviewPair();
-    }
-  },
-  setCodeDiffMode: (codeDiffMode) => {
-    set({ codeDiffMode });
-    writeStoredCodeDiffMode(codeDiffMode);
-  },
-  openBackendDiff: (displayMode) => {
-    if (displayMode) {
-      get().setCodeDiffMode(displayMode);
-    }
-    set({ compareSurface: 'code' });
-    useUiStore.getState().setMode('compare');
-  },
-  startPreviewPair: async () => {
-    const { compareBaseRef, compareTargetRef } = get();
-    const { ensureStart, instances } = useRepoStore.getState();
-    const isActive = (ref: string) => {
-      const s = instances[ref]?.status;
-      return s === 'ready' || s === 'starting' || s === 'preparing' || s === 'installing';
-    };
-    const jobs: Promise<void>[] = [];
-    if (compareBaseRef && !isActive(compareBaseRef)) {
-      jobs.push(ensureStart(compareBaseRef));
-    }
-    if (compareTargetRef && !isActive(compareTargetRef)) {
-      jobs.push(ensureStart(compareTargetRef));
-    }
-    await Promise.all(jobs);
-  },
-  setHasSavedSession: (hasSavedSession) => set({ hasSavedSession }),
-  setMockAuthEnabled: (mockAuthEnabled) => set({ mockAuthEnabled }),
-  bumpSessionSyncVersion: () =>
-    set((state) => ({ sessionSyncVersion: state.sessionSyncVersion + 1 })),
+  return {
+    compareBaseRef: null,
+    compareTargetRef: null,
+    resolvedPairKey: null,
+    route: '/',
+    viewport: VIEWPORT_PRESETS[0],
+    compareTargets: [],
+    allRoutes: [],
+    changeSummary: null,
+    compareSurface: 'visual',
+    codeDiffMode: readStoredCodeDiffMode(),
+    hasSavedSession: false,
+    mockAuthEnabled: false,
+    sessionSyncVersion: 0,
 
-  clearSelection: () => {
-    abortInFlightResolveTargets();
-    resolveTargetsSeq += 1;
-    set({ compareBaseRef: null, compareTargetRef: null });
-  },
-
-  swapSelection: () =>
-    set((state) => ({
-      compareBaseRef: state.compareTargetRef,
-      compareTargetRef: state.compareBaseRef,
-    })),
-
-  syncSelectionWithTree: (tree) =>
-    set((state) => {
-      const hasRefInTree = (ref: string | null) =>
-        Boolean(
-          ref &&
-            (tree.branches.some((b) => b.ref === ref) ||
-              tree.trunkCommits?.some((c) => c.sha === ref) ||
-              isCommitShaRef(ref)),
-        );
-      return {
-        compareBaseRef: hasRefInTree(state.compareBaseRef)
-          ? state.compareBaseRef
-          : tree.baseBranch,
-        compareTargetRef: hasRefInTree(state.compareTargetRef)
-          ? state.compareTargetRef
-          : null,
-      };
-    }),
-
-  resolveTargetsForPair: async (base, target, autoJump = true) => {
-    abortInFlightResolveTargets();
-    const controller = new AbortController();
-    resolveTargetsAbortController = controller;
-    const mySeq = ++resolveTargetsSeq;
-    const capturedRoute = get().route;
-    const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    try {
-      const res = await runWithRequestSignal(controller.signal, () =>
-        api.getCompareTargets(base, target),
-      );
-      if (mySeq !== resolveTargetsSeq) {
-        return capturedRoute;
+    setCompareBaseRef: (compareBaseRef) =>
+      set((state) => ({
+        compareBaseRef,
+        ...(state.compareBaseRef !== compareBaseRef ? { resolvedPairKey: null } : {}),
+      })),
+    setCompareTargetRef: (compareTargetRef) =>
+      set((state) => ({
+        compareTargetRef,
+        ...(state.compareTargetRef !== compareTargetRef ? { resolvedPairKey: null } : {}),
+      })),
+    setRoute: (route) => set({ route }),
+    setViewport: (viewport) => set({ viewport }),
+    setCompareSurface: (compareSurface) => {
+      set({ compareSurface });
+      if (compareSurface === 'visual') {
+        void get().startPreviewPair();
       }
-      const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-      if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) {
-        return capturedRoute;
+    },
+    setCodeDiffMode: (codeDiffMode) => {
+      set({ codeDiffMode });
+      writeStoredCodeDiffMode(codeDiffMode);
+    },
+    openBackendDiff: (displayMode) => {
+      if (displayMode) {
+        get().setCodeDiffMode(displayMode);
       }
-      const cur = get();
-      if (
-        (cur.compareBaseRef !== null && cur.compareBaseRef !== base) ||
-        (cur.compareTargetRef !== null && cur.compareTargetRef !== target)
-      ) {
-        return capturedRoute;
-      }
-      set({
-        compareTargets: res.targets || [],
-        allRoutes: res.allRoutes || [],
-        changeSummary: res.changeSummary ?? null,
-        mockAuthEnabled: !!res.mockAuthEnabled,
-        hasSavedSession: !!res.hasSavedSession,
-      });
-      if (autoJump && res.recommendedRoute) {
-        set({ route: res.recommendedRoute });
-        return res.recommendedRoute;
-      }
-      return capturedRoute;
-    } catch (err) {
-      if (isAbortError(err)) {
-        return capturedRoute;
-      }
-      return capturedRoute;
-    } finally {
-      if (resolveTargetsAbortController === controller) {
-        resolveTargetsAbortController = null;
-      }
-    }
-  },
-
-  selectBase: async (ref) => {
-    const target = get().compareTargetRef;
-    const surface = get().compareSurface;
-    set({ compareBaseRef: ref, ...(target ? { changeSummary: null } : {}) });
-    if (!target) return;
-    if (surface !== 'visual') {
-      await get().resolveTargetsForPair(ref, target, true);
-      return;
-    }
-    const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    const prestart = shouldPrestartPreview(useRepoStore.getState().repo, ref, target, false);
-    const targetsPromise = get().resolveTargetsForPair(ref, target, true);
-    const previewPromise = prestart ? get().startPreviewPair() : null;
-    await targetsPromise;
-    const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
-    if (
-      get().compareBaseRef !== ref ||
-      get().compareTargetRef !== target ||
-      get().compareSurface !== 'visual'
-    ) {
-      return;
-    }
-    if (get().changeSummary?.mode === 'code') {
       set({ compareSurface: 'code' });
-      return;
-    }
-    if (previewPromise) {
-      await previewPromise;
-    } else {
-      await get().startPreviewPair();
-    }
-  },
-
-  selectTarget: async (ref) => {
-    const base = get().compareBaseRef;
-    const surface = get().compareSurface;
-    set({ compareTargetRef: ref, ...(base ? { changeSummary: null } : {}) });
-    if (!base) return;
-    if (surface !== 'visual') {
-      await get().resolveTargetsForPair(base, ref, true);
-      return;
-    }
-    const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    const prestart = shouldPrestartPreview(useRepoStore.getState().repo, base, ref, false);
-    const targetsPromise = get().resolveTargetsForPair(base, ref, true);
-    const previewPromise = prestart ? get().startPreviewPair() : null;
-    await targetsPromise;
-    const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
-    if (
-      get().compareBaseRef !== base ||
-      get().compareTargetRef !== ref ||
-      get().compareSurface !== 'visual'
-    ) {
-      return;
-    }
-    if (get().changeSummary?.mode === 'code') {
-      set({ compareSurface: 'code' });
-      return;
-    }
-    if (previewPromise) {
-      await previewPromise;
-    } else {
-      await get().startPreviewPair();
-    }
-  },
-
-  // 在全屏分支树上点选两个节点（A & B）
-  togglePick: (ref) =>
-    set((state) => {
-      if (state.compareBaseRef === ref) {
-        return { compareBaseRef: null };
-      }
-      if (state.compareTargetRef === ref) {
-        return { compareTargetRef: null };
-      }
-      if (!state.compareBaseRef) {
-        return { compareBaseRef: ref };
-      }
-      if (!state.compareTargetRef) {
-        return { compareTargetRef: ref };
-      }
-      // A 与 B 都已选时，点第三个节点直接替换 B
-      return { compareTargetRef: ref };
-    }),
-
-  enterCompare: async (
-    baseOverride,
-    targetOverride,
-    preserveRoute = false,
-    forceVisual = false,
-  ) => {
-    const base = baseOverride ?? get().compareBaseRef;
-    const target = targetOverride ?? get().compareTargetRef;
-    if (!base || !target) return;
-    const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    const prestart = shouldPrestartPreview(useRepoStore.getState().repo, base, target, forceVisual);
-    set({
-      compareBaseRef: base,
-      compareTargetRef: target,
-      changeSummary: null,
-      ...(prestart ? { compareSurface: 'visual' as CompareSurface } : {}),
-    });
-    useUiStore.getState().setMode('compare');
-    // 并行拉取 compare-targets 与预热预览实例（startPreviewPair 自动跳过已 ready/starting 实例，避免误杀健康 __working__）
-    const targetsPromise = get().resolveTargetsForPair(base, target, !preserveRoute);
-    const previewPromise = prestart ? get().startPreviewPair() : null;
-    await targetsPromise;
-    const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
-    if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
-    if (get().compareBaseRef !== base || get().compareTargetRef !== target) return;
-    if (!forceVisual && get().changeSummary?.mode === 'code') {
-      set({ compareSurface: 'code' });
-      return;
-    }
-    set({ compareSurface: 'visual' });
-    if (previewPromise) {
-      await previewPromise;
-    } else {
-      await get().startPreviewPair();
-    }
-  },
-
-  quickCompareWithBase: async (branch, openAnnotate = false) => {
-    const repo = useRepoStore.getState().repo;
-    if (!repo) return;
-    // 若分支已并入主干或有明确前置对比版本，优先对比其前置版本以直接呈现改动差异
-    const base =
-      branch.aiAnalysis?.comparedToRef && branch.aiAnalysis.comparedToRef !== branch.ref
-        ? branch.aiAnalysis.comparedToRef
-        : repo.baseBranch;
-    if (openAnnotate) {
-      await storeBridge.enterAnnotate?.(base, branch.ref);
-    } else {
-      await get().enterCompare(base, branch.ref);
-    }
-  },
-
-  changeMode: (next) => {
-    if (next === 'chronicle') {
-      useUiStore.getState().setMode('chronicle', { userInitiated: true });
-      return;
-    }
-    if (next === 'compare') {
+      useUiStore.getState().setMode('compare');
+    },
+    startPreviewPair: async () => {
       const { compareBaseRef, compareTargetRef } = get();
-      if (compareBaseRef && compareTargetRef) {
-        // 已有合法对比对时直接切回实时对比视图，保留当前路由、changeSummary 与运行中实例
-        useUiStore.getState().setMode('compare', { userInitiated: true });
+      const { ensureStart, instances } = useRepoStore.getState();
+      const isActive = (ref: string) => {
+        const s = instances[ref]?.status;
+        return s === 'ready' || s === 'starting' || s === 'preparing' || s === 'installing';
+      };
+      const jobs: Promise<void>[] = [];
+      if (compareBaseRef && !isActive(compareBaseRef)) {
+        jobs.push(ensureStart(compareBaseRef));
+      }
+      if (compareTargetRef && !isActive(compareTargetRef)) {
+        jobs.push(ensureStart(compareTargetRef));
+      }
+      await Promise.all(jobs);
+    },
+    setHasSavedSession: (hasSavedSession) => set({ hasSavedSession }),
+    setMockAuthEnabled: (mockAuthEnabled) => set({ mockAuthEnabled }),
+    bumpSessionSyncVersion: () =>
+      set((state) => ({ sessionSyncVersion: state.sessionSyncVersion + 1 })),
+
+    clearSelection: () => {
+      abortInFlightResolveTargets();
+      resolveTargetsSeq += 1;
+      set({ compareBaseRef: null, compareTargetRef: null, resolvedPairKey: null });
+    },
+
+    swapSelection: () =>
+      set((state) => ({
+        compareBaseRef: state.compareTargetRef,
+        compareTargetRef: state.compareBaseRef,
+        resolvedPairKey: null,
+      })),
+
+    syncSelectionWithTree: (tree) =>
+      set((state) => {
+        const hasRefInTree = (ref: string | null) =>
+          Boolean(
+            ref &&
+              (tree.branches.some((b) => b.ref === ref) ||
+                tree.trunkCommits?.some((c) => c.sha === ref) ||
+                isCommitShaRef(ref)),
+          );
+        const nextBase = hasRefInTree(state.compareBaseRef)
+          ? state.compareBaseRef
+          : tree.baseBranch;
+        const nextTarget = hasRefInTree(state.compareTargetRef)
+          ? state.compareTargetRef
+          : null;
+        const pairChanged =
+          nextBase !== state.compareBaseRef || nextTarget !== state.compareTargetRef;
+        return {
+          compareBaseRef: nextBase,
+          compareTargetRef: nextTarget,
+          ...(pairChanged ? { resolvedPairKey: null } : {}),
+        };
+      }),
+
+    resolveTargetsForPair: async (base, target, autoJump = true) => {
+      abortInFlightResolveTargets();
+      const controller = new AbortController();
+      resolveTargetsAbortController = controller;
+      const mySeq = ++resolveTargetsSeq;
+      const capturedRoute = get().route;
+      const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      try {
+        const res = await runWithRequestSignal(controller.signal, () =>
+          api.getCompareTargets(base, target),
+        );
+        if (mySeq !== resolveTargetsSeq) {
+          return capturedRoute;
+        }
+        const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+        if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) {
+          return capturedRoute;
+        }
+        const cur = get();
+        if (
+          (cur.compareBaseRef !== null && cur.compareBaseRef !== base) ||
+          (cur.compareTargetRef !== null && cur.compareTargetRef !== target)
+        ) {
+          return capturedRoute;
+        }
+        set({
+          compareTargets: res.targets || [],
+          allRoutes: res.allRoutes || [],
+          changeSummary: res.changeSummary ?? null,
+          mockAuthEnabled: !!res.mockAuthEnabled,
+          hasSavedSession: !!res.hasSavedSession,
+          resolvedPairKey: makePairKey(capturedRepoPath, base, target),
+        });
+        if (autoJump && res.recommendedRoute) {
+          set({ route: res.recommendedRoute });
+          return res.recommendedRoute;
+        }
+        return capturedRoute;
+      } catch (err) {
+        if (isAbortError(err)) {
+          return capturedRoute;
+        }
+        return capturedRoute;
+      } finally {
+        if (resolveTargetsAbortController === controller) {
+          resolveTargetsAbortController = null;
+        }
+      }
+    },
+
+    selectBase: async (ref) => {
+      const target = get().compareTargetRef;
+      const surface = get().compareSurface;
+      set({
+        compareBaseRef: ref,
+        resolvedPairKey: null,
+        ...(target ? { changeSummary: null } : {}),
+      });
+      if (!target) {
+        autoStartSingleRef(ref);
         return;
       }
-    }
-    useUiStore.getState().setMode(next, { userInitiated: true });
-  },
+      if (surface !== 'visual') {
+        await get().resolveTargetsForPair(ref, target, true);
+        return;
+      }
+      const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      const prestart = shouldPrestartPreview(useRepoStore.getState().repo, ref, target, false);
+      const targetsPromise = get().resolveTargetsForPair(ref, target, true);
+      const previewPromise = prestart ? get().startPreviewPair() : null;
+      await targetsPromise;
+      const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
+      if (
+        get().compareBaseRef !== ref ||
+        get().compareTargetRef !== target ||
+        get().compareSurface !== 'visual'
+      ) {
+        return;
+      }
+      if (get().changeSummary?.mode === 'code') {
+        set({ compareSurface: 'code' });
+        return;
+      }
+      if (previewPromise) {
+        await previewPromise;
+      } else {
+        await get().startPreviewPair();
+      }
+    },
 
-  applyRoute: (nextRoute) => {
-    set({ route: nextRoute });
-    const mode = useUiStore.getState().mode;
-    const { compareBaseRef, compareTargetRef } = get();
-    if (mode === 'annotate' && compareBaseRef && compareTargetRef) {
-      void storeBridge.runAnnotationPair?.(compareBaseRef, compareTargetRef, false, nextRoute);
-    }
-  },
-}));
+    selectTarget: async (ref) => {
+      const base = get().compareBaseRef;
+      const surface = get().compareSurface;
+      set({
+        compareTargetRef: ref,
+        resolvedPairKey: null,
+        ...(base ? { changeSummary: null } : {}),
+      });
+      if (!base) {
+        autoStartSingleRef(ref);
+        return;
+      }
+      if (surface !== 'visual') {
+        await get().resolveTargetsForPair(base, ref, true);
+        return;
+      }
+      const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      const prestart = shouldPrestartPreview(useRepoStore.getState().repo, base, ref, false);
+      const targetsPromise = get().resolveTargetsForPair(base, ref, true);
+      const previewPromise = prestart ? get().startPreviewPair() : null;
+      await targetsPromise;
+      const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
+      if (
+        get().compareBaseRef !== base ||
+        get().compareTargetRef !== ref ||
+        get().compareSurface !== 'visual'
+      ) {
+        return;
+      }
+      if (get().changeSummary?.mode === 'code') {
+        set({ compareSurface: 'code' });
+        return;
+      }
+      if (previewPromise) {
+        await previewPromise;
+      } else {
+        await get().startPreviewPair();
+      }
+    },
+
+    // 在全屏分支树上点选两个节点（A & B）
+    togglePick: (ref) =>
+      set((state) => {
+        if (state.compareBaseRef === ref) {
+          return { compareBaseRef: null, resolvedPairKey: null };
+        }
+        if (state.compareTargetRef === ref) {
+          return { compareTargetRef: null, resolvedPairKey: null };
+        }
+        if (!state.compareBaseRef) {
+          return { compareBaseRef: ref, resolvedPairKey: null };
+        }
+        if (!state.compareTargetRef) {
+          return { compareTargetRef: ref, resolvedPairKey: null };
+        }
+        // A 与 B 都已选时，点第三个节点直接替换 B
+        return { compareTargetRef: ref, resolvedPairKey: null };
+      }),
+
+    enterCompare: async (
+      baseOverride,
+      targetOverride,
+      preserveRoute = false,
+      forceVisual = false,
+    ) => {
+      const base = baseOverride ?? get().compareBaseRef;
+      const target = targetOverride ?? get().compareTargetRef;
+      if (!base || !target) return;
+      const capturedRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      const prestart = shouldPrestartPreview(useRepoStore.getState().repo, base, target, forceVisual);
+      set({
+        compareBaseRef: base,
+        compareTargetRef: target,
+        resolvedPairKey: null,
+        changeSummary: null,
+        ...(prestart ? { compareSurface: 'visual' as CompareSurface } : {}),
+      });
+      useUiStore.getState().setMode('compare', { userInitiated: true });
+      // 并行拉取 compare-targets 与预热预览实例（startPreviewPair 自动跳过已 ready/starting 实例，避免误杀健康 __working__）
+      const targetsPromise = get().resolveTargetsForPair(base, target, !preserveRoute);
+      const previewPromise = prestart ? get().startPreviewPair() : null;
+      await targetsPromise;
+      const currentRepoPath = storeBridge.getActiveRepoPath?.() ?? null;
+      if (capturedRepoPath && currentRepoPath && capturedRepoPath !== currentRepoPath) return;
+      if (get().compareBaseRef !== base || get().compareTargetRef !== target) return;
+      if (!forceVisual && get().changeSummary?.mode === 'code') {
+        set({ compareSurface: 'code' });
+        return;
+      }
+      set({ compareSurface: 'visual' });
+      if (previewPromise) {
+        await previewPromise;
+      } else {
+        await get().startPreviewPair();
+      }
+    },
+
+    quickCompareWithBase: async (branch, openAnnotate = false) => {
+      const repo = useRepoStore.getState().repo;
+      if (!repo) return;
+      // 若分支已并入主干或有明确前置对比版本，优先对比其前置版本以直接呈现改动差异
+      const base =
+        branch.aiAnalysis?.comparedToRef && branch.aiAnalysis.comparedToRef !== branch.ref
+          ? branch.aiAnalysis.comparedToRef
+          : repo.baseBranch;
+      if (openAnnotate) {
+        await storeBridge.enterAnnotate?.(base, branch.ref);
+      } else {
+        await get().enterCompare(base, branch.ref);
+      }
+    },
+
+    changeMode: (next) => {
+      if (next === 'chronicle') {
+        useUiStore.getState().setMode('chronicle', { userInitiated: true });
+        return;
+      }
+      if (next === 'compare') {
+        const { compareBaseRef, compareTargetRef, compareSurface, resolvedPairKey } = get();
+        if (compareBaseRef && compareTargetRef) {
+          const repoPath = storeBridge.getActiveRepoPath?.() ?? null;
+          const pairKey = makePairKey(repoPath, compareBaseRef, compareTargetRef);
+          const instances = useRepoStore.getState().instances;
+          const baseStatus = instances[compareBaseRef]?.status;
+          const targetStatus = instances[compareTargetRef]?.status;
+          if (
+            resolvedPairKey === pairKey &&
+            (compareSurface === 'code' ||
+              (isSettledInstanceStatus(baseStatus) && isSettledInstanceStatus(targetStatus)))
+          ) {
+            // 已解析且运行态稳态的对比对往返分支树时直接切回，零额外请求并原样保留现态
+            useUiStore.getState().setMode('compare', { userInitiated: true });
+            return;
+          }
+          void get().enterCompare(compareBaseRef, compareTargetRef, true);
+          return;
+        }
+        useUiStore.getState().setMode('compare', { userInitiated: true });
+        const onlyRef = compareBaseRef ?? compareTargetRef;
+        if (onlyRef) {
+          autoStartSingleRef(onlyRef);
+        }
+        return;
+      }
+      useUiStore.getState().setMode(next, { userInitiated: true });
+    },
+
+    applyRoute: (nextRoute) => {
+      set({ route: nextRoute });
+      const mode = useUiStore.getState().mode;
+      const { compareBaseRef, compareTargetRef } = get();
+      if (mode === 'annotate' && compareBaseRef && compareTargetRef) {
+        void storeBridge.runAnnotationPair?.(compareBaseRef, compareTargetRef, false, nextRoute);
+      }
+    },
+  };
+});
 
 registerStoreBridge({
   syncCompareWithTree: (tree) => useCompareStore.getState().syncSelectionWithTree(tree),
@@ -443,6 +523,7 @@ registerStoreBridge({
     useCompareStore.setState({
       compareBaseRef: baseBranch,
       compareTargetRef: null,
+      resolvedPairKey: null,
       route: '/',
       compareTargets: [],
       allRoutes: [],

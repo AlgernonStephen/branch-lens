@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { Clock, MoreHorizontal, Server, Sparkles, Trash2 } from 'lucide-react';
 import { resolveApiUrl } from '../../api';
+import { prefetchWorkspaceMode } from '../../app/workspaceLoaders';
 import { TiltGlass } from '../../ui/TiltGlass';
 import { REPORT_SOURCE_LABELS } from '../../ui/explainSource';
 import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
@@ -9,6 +10,7 @@ import { BranchAnalysisPanel } from './BranchAnalysisPanel';
 import { BranchTaskTimeline } from './BranchTaskTimeline';
 
 export interface BranchNodeCardProps {
+  active?: boolean;
   branch: BranchNode;
   baseBranch: string;
   isGlass: boolean;
@@ -42,6 +44,7 @@ export interface BranchNodeCardProps {
 }
 
 const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
+  active = true,
   branch,
   baseBranch,
   isGlass,
@@ -113,7 +116,13 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   }, [menuOpen, computeMenuPosition]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!active && menuOpen) {
+      setMenuOpen(false);
+    }
+  }, [active, menuOpen]);
+
+  useEffect(() => {
+    if (!active || !menuOpen) return;
     const onOutside = (e: Event) => {
       const target = e.target as Node | null;
       if (!target) return;
@@ -482,6 +491,8 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             <button
               type="button"
               onClick={() => onComparePair(compareSourceRef, branch.ref)}
+              onMouseEnter={() => prefetchWorkspaceMode('compare')}
+              onFocus={() => prefetchWorkspaceMode('compare')}
               className="bl-card-action font-medium"
               style={{ color: 'var(--accent)' }}
               title={`对比源分支 ${compareSourceRef} 与任务分支 ${branch.ref}`}
@@ -493,6 +504,8 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             <button
               type="button"
               onClick={() => onQuickCompareWithBase(branch, false)}
+              onMouseEnter={() => prefetchWorkspaceMode('compare')}
+              onFocus={() => prefetchWorkspaceMode('compare')}
               className="bl-card-action font-medium"
               style={{ color: isPureBackend ? 'var(--accent)' : 'var(--ink)' }}
               title={
@@ -508,6 +521,8 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             <button
               type="button"
               onClick={() => onQuickCompareWithBase(branch, true)}
+              onMouseEnter={() => prefetchWorkspaceMode('annotate')}
+              onFocus={() => prefetchWorkspaceMode('annotate')}
               className="bl-card-action font-medium"
               style={{ color: 'var(--accent)' }}
             >
@@ -547,7 +562,8 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               >
                 <MoreHorizontal size={13} />
               </button>
-              {menuOpen &&
+              {active &&
+                menuOpen &&
                 menuPos &&
                 typeof document !== 'undefined' &&
                 createPortal(

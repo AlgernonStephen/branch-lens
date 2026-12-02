@@ -7,6 +7,7 @@ import { BranchTaskTimeline } from './BranchTaskTimeline';
 import { compareSiblingBranches, type TrunkSegment } from './lib/trunkSegments';
 
 interface TrunkSpineProps {
+  active?: boolean;
   segments: TrunkSegment[];
   baseBranch: string;
   baseNode: BranchNode | null;
@@ -42,6 +43,7 @@ interface TrunkSpineProps {
 }
 
 export const TrunkSpine: React.FC<TrunkSpineProps> = ({
+  active = true,
   segments,
   baseBranch,
   baseNode,
@@ -87,6 +89,7 @@ export const TrunkSpine: React.FC<TrunkSpineProps> = ({
     return (
       <div className="flex flex-col items-stretch w-full min-w-0">
         <BranchNodeCard
+          active={active}
           branch={branch}
           baseBranch={baseBranch}
           isGlass={isGlass}

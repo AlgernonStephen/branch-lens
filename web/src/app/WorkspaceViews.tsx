@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useMemo } from 'react';
+import React, { Suspense, useCallback, useMemo, useState } from 'react';
 import { api } from '../api';
 import { BranchTree } from '../features/tree/BranchTree';
 import {
@@ -12,40 +12,27 @@ import {
   useSnapshotStore,
   useTaskStore,
   useUiStore,
-  type WorkspaceMode,
 } from '../stores';
+import {
+  getResolvedAiAnnotator,
+  getResolvedChronicleStage,
+  getResolvedCompareStage,
+  isWorkspaceModeReady,
+  loadAiAnnotator,
+  loadChronicleStage,
+  loadCompareStage,
+  loadWelcomeDoctorView,
+  prefetchWorkspaceMode,
+} from './workspaceLoaders';
 
-// 与 ModeTabs 悬停/聚焦预取共享同一动态 import 函数，确保点击前 chunk 与功能 CSS 就绪
-export const loadCompareStage = () =>
-  import('../features/compare/CompareStage').then((m) => ({ default: m.CompareStage }));
-export const loadAiAnnotator = () =>
-  Promise.all([
-    import('../styles/features/annotate.css'),
-    import('../features/annotate/AiAnnotator'),
-  ]).then(([, m]) => ({ default: m.AiAnnotator }));
-export const loadChronicleStage = () =>
-  import('../features/chronicle/ChronicleStage').then((m) => ({ default: m.ChronicleStage }));
-export const loadWelcomeDoctorView = () =>
-  Promise.all([
-    import('../styles/features/doctor.css'),
-    import('../features/doctor/WelcomeDoctorView'),
-  ]).then(([, m]) => ({ default: m.WelcomeDoctorView }));
-
-const prefetchedModes = new Set<WorkspaceMode>();
-
-export function prefetchWorkspaceMode(mode: WorkspaceMode): void {
-  if (mode === 'tree' || prefetchedModes.has(mode)) return;
-  prefetchedModes.add(mode);
-  const loader =
-    mode === 'compare'
-      ? loadCompareStage
-      : mode === 'annotate'
-        ? loadAiAnnotator
-        : loadChronicleStage;
-  void loader().catch(() => {
-    prefetchedModes.delete(mode);
-  });
-}
+export {
+  isWorkspaceModeReady,
+  loadAiAnnotator,
+  loadChronicleStage,
+  loadCompareStage,
+  loadWelcomeDoctorView,
+  prefetchWorkspaceMode,
+};
 
 const LazyCompareStage = React.lazy(loadCompareStage);
 const LazyAiAnnotator = React.lazy(loadAiAnnotator);
@@ -112,7 +99,12 @@ export const EmptyRepoView: React.FC = () => (
   </Suspense>
 );
 
-export const BranchTreeContainer: React.FC = () => {
+export interface BranchTreeContainerProps {
+  /** 是否处于当前激活的 ModeTab（后台保活时为 false，用于自动收起打开中的更多菜单） */
+  active?: boolean;
+}
+
+export const BranchTreeContainer: React.FC<BranchTreeContainerProps> = ({ active = true }) => {
   const repo = useRepoStore((s) => s.repo);
   const config = useRepoStore((s) => s.config);
   const instances = useRepoStore((s) => s.instances);
@@ -246,6 +238,7 @@ export const BranchTreeContainer: React.FC = () => {
 
   return (
     <BranchTree
+      active={active}
       repoName={repo.repoName}
       visualStyle={visualStyle}
       branches={repo.branches}
@@ -295,6 +288,10 @@ export interface CompareStageContainerProps {
 }
 
 export const CompareStageContainer: React.FC<CompareStageContainerProps> = ({ active = true }) => {
+  // 挂载时锁定已预取的同步组件引用：已就绪时直接同步渲染，彻底绕过 React.lazy 与 300ms Suspense 节流；
+  // 若冷启动时尚未就绪则全程沿用 LazyCompareStage，避免 chunk 就绪后切换元素类型导致整树重挂载
+  const [SyncCompareStage] = useState(() => getResolvedCompareStage());
+
   const repo = useRepoStore((s) => s.repo);
   const config = useRepoStore((s) => s.config);
   const instances = useRepoStore((s) => s.instances);
@@ -389,6 +386,65 @@ export const CompareStageContainer: React.FC<CompareStageContainerProps> = ({ ac
 
   const canAutoLogin = Boolean(config?.repoConfig?.auth?.autoLogin?.url?.trim());
 
+  const stageProps = {
+    active,
+    branches: repo.branches,
+    instances,
+    baseRef: compareBaseRef,
+    targetRef: compareTargetRef,
+    compareSurface,
+    codeDiffMode,
+    changeSummary,
+    onCompareSurfaceChange: setCompareSurface,
+    onCodeDiffModeChange: setCodeDiffMode,
+    onOpenBackendDiff: openBackendDiff,
+    route,
+    onRouteChange: applyRoute,
+    compareTargets,
+    allRoutes,
+    routeParams: config?.repoConfig?.routeParams,
+    onSaveRouteParams: handleSaveRouteParams,
+    mockAuthEnabled,
+    onToggleMockAuth: handleToggleMockAuth,
+    canAutoLogin,
+    onAutoLogin: handleAutoLogin,
+    sessionSyncVersion,
+    hasSavedSession,
+    onSessionSaved: () => setHasSavedSession(true),
+    onClearSession: () => void clearSession(),
+    viewport,
+    onViewportChange: setViewport,
+    onBaseChange: (ref: string) => void selectBase(ref),
+    onTargetChange: (ref: string) => void selectTarget(ref),
+    onSwap: swapSelection,
+    onRetryStart: (ref: string) => void ensureStart(ref),
+    onGoAnnotate: () => {
+      if (compareBaseRef && compareTargetRef) {
+        void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
+      }
+    },
+    onOpenVisualReport: openVisualReport,
+    onOpenPrDraft: () => {
+      if (!compareBaseRef || !compareTargetRef) return;
+      const ann = useAnnotationStore.getState().annotation;
+      const matchingCacheKey =
+        ann && ann.baseRef === compareBaseRef && ann.targetRef === compareTargetRef
+          ? ann.cacheKey
+          : undefined;
+      openPrDraft({
+        baseRef: compareBaseRef,
+        targetRef: compareTargetRef,
+        ...(matchingCacheKey ? { annotationCacheKey: matchingCacheKey } : {}),
+      });
+    },
+    onBackToTree: () => setMode('tree'),
+    onOpenLogs: () => setLogOpen(true),
+  };
+
+  if (SyncCompareStage) {
+    return <SyncCompareStage {...stageProps} />;
+  }
+
   return (
     <Suspense
       fallback={
@@ -400,65 +456,13 @@ export const CompareStageContainer: React.FC<CompareStageContainerProps> = ({ ac
         </div>
       }
     >
-      <LazyCompareStage
-        active={active}
-        branches={repo.branches}
-        instances={instances}
-        baseRef={compareBaseRef}
-        targetRef={compareTargetRef}
-        compareSurface={compareSurface}
-        codeDiffMode={codeDiffMode}
-        changeSummary={changeSummary}
-        onCompareSurfaceChange={setCompareSurface}
-        onCodeDiffModeChange={setCodeDiffMode}
-        onOpenBackendDiff={openBackendDiff}
-        route={route}
-        onRouteChange={applyRoute}
-        compareTargets={compareTargets}
-        allRoutes={allRoutes}
-        routeParams={config?.repoConfig?.routeParams}
-        onSaveRouteParams={handleSaveRouteParams}
-        mockAuthEnabled={mockAuthEnabled}
-        onToggleMockAuth={handleToggleMockAuth}
-        canAutoLogin={canAutoLogin}
-        onAutoLogin={handleAutoLogin}
-        sessionSyncVersion={sessionSyncVersion}
-        hasSavedSession={hasSavedSession}
-        onSessionSaved={() => setHasSavedSession(true)}
-        onClearSession={() => void clearSession()}
-        viewport={viewport}
-        onViewportChange={setViewport}
-        onBaseChange={(ref) => void selectBase(ref)}
-        onTargetChange={(ref) => void selectTarget(ref)}
-        onSwap={swapSelection}
-        onRetryStart={(ref) => void ensureStart(ref)}
-        onGoAnnotate={() => {
-          if (compareBaseRef && compareTargetRef) {
-            void runAnnotationPair(compareBaseRef, compareTargetRef, false, route);
-          }
-        }}
-        onOpenVisualReport={openVisualReport}
-        onOpenPrDraft={() => {
-          if (!compareBaseRef || !compareTargetRef) return;
-          const ann = useAnnotationStore.getState().annotation;
-          const matchingCacheKey =
-            ann && ann.baseRef === compareBaseRef && ann.targetRef === compareTargetRef
-              ? ann.cacheKey
-              : undefined;
-          openPrDraft({
-            baseRef: compareBaseRef,
-            targetRef: compareTargetRef,
-            ...(matchingCacheKey ? { annotationCacheKey: matchingCacheKey } : {}),
-          });
-        }}
-        onBackToTree={() => setMode('tree')}
-        onOpenLogs={() => setLogOpen(true)}
-      />
+      <LazyCompareStage {...stageProps} />
     </Suspense>
   );
 };
 
 export const AiAnnotatorContainer: React.FC = () => {
+  const [SyncAiAnnotator] = useState(() => getResolvedAiAnnotator());
   const repo = useRepoStore((s) => s.repo);
 
   const setMode = useUiStore((s) => s.setMode);
@@ -496,6 +500,58 @@ export const AiAnnotatorContainer: React.FC = () => {
     );
   }
 
+  const annotatorProps: React.ComponentProps<typeof LazyAiAnnotator> = {
+    branches: repo.branches,
+    baseRef: compareBaseRef,
+    targetRef: compareTargetRef,
+    route,
+    onRouteChange: applyRoute,
+    compareTargets,
+    changeSummary,
+    result: annotation,
+    loading: annotating,
+    progressText: annotateProgress,
+    error: annotateError,
+    onBaseChange: selectAnnotateBase,
+    onTargetChange: selectAnnotateTarget,
+    onRunAnnotate: (force) => {
+      if (compareBaseRef && compareTargetRef) {
+        void runAnnotationPair(compareBaseRef, compareTargetRef, force, route);
+      }
+    },
+    onOpenSettings: () => setSettingsOpen(true),
+    onOpenFileDiff: (base, target, file) => void openFileDiff(base, target, file),
+    onBackToLiveCompare: () => {
+      if (compareBaseRef && compareTargetRef) {
+        void enterCompare(compareBaseRef, compareTargetRef, true);
+      } else {
+        setMode('compare');
+      }
+    },
+    onBackToTree: () => setMode('tree'),
+    onDispatchToCodex: (regions, ann) => {
+      const target =
+        ann.targetRef && ann.targetRef !== '__working__'
+          ? ann.targetRef
+          : repo.baseBranch;
+      openComposer({
+        sourceRef: target,
+        annotationCacheKey: ann.cacheKey,
+        regions,
+        route: ann.route,
+        viewport: ann.viewport,
+        compareWith: ann.baseRef !== target ? ann.baseRef : undefined,
+      });
+    },
+    onOpenVisualReport: openVisualReport,
+    onOpenPrDraft: openPrDraft,
+    onOpenBackendDiff: openBackendDiff,
+  };
+
+  if (SyncAiAnnotator) {
+    return <SyncAiAnnotator {...annotatorProps} />;
+  }
+
   return (
     <Suspense
       fallback={
@@ -507,60 +563,19 @@ export const AiAnnotatorContainer: React.FC = () => {
         </div>
       }
     >
-      <LazyAiAnnotator
-        branches={repo.branches}
-        baseRef={compareBaseRef}
-        targetRef={compareTargetRef}
-        route={route}
-        onRouteChange={applyRoute}
-        compareTargets={compareTargets}
-        changeSummary={changeSummary}
-        result={annotation}
-        loading={annotating}
-        progressText={annotateProgress}
-        error={annotateError}
-        onBaseChange={selectAnnotateBase}
-        onTargetChange={selectAnnotateTarget}
-        onRunAnnotate={(force) => {
-          if (compareBaseRef && compareTargetRef) {
-            void runAnnotationPair(compareBaseRef, compareTargetRef, force, route);
-          }
-        }}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenFileDiff={(base, target, file) => void openFileDiff(base, target, file)}
-        onBackToLiveCompare={() => {
-          if (compareBaseRef && compareTargetRef) {
-            void enterCompare(compareBaseRef, compareTargetRef, true);
-          } else {
-            setMode('compare');
-          }
-        }}
-        onBackToTree={() => setMode('tree')}
-        onDispatchToCodex={(regions, ann) => {
-          const target =
-            ann.targetRef && ann.targetRef !== '__working__'
-              ? ann.targetRef
-              : repo.baseBranch;
-          openComposer({
-            sourceRef: target,
-            annotationCacheKey: ann.cacheKey,
-            regions,
-            route: ann.route,
-            viewport: ann.viewport,
-            compareWith: ann.baseRef !== target ? ann.baseRef : undefined,
-          });
-        }}
-        onOpenVisualReport={openVisualReport}
-        onOpenPrDraft={openPrDraft}
-        onOpenBackendDiff={openBackendDiff}
-      />
+      <LazyAiAnnotator {...annotatorProps} />
     </Suspense>
   );
 };
 
 export const ChronicleStageContainer: React.FC = () => {
+  const [SyncChronicleStage] = useState(() => getResolvedChronicleStage());
   const repo = useRepoStore((s) => s.repo);
   if (!repo) return null;
+
+  if (SyncChronicleStage) {
+    return <SyncChronicleStage />;
+  }
 
   return (
     <Suspense

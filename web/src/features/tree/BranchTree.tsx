@@ -9,6 +9,8 @@ import { buildTreeIndex } from './lib/treeIndex';
 import { buildTrunkSegments, matchesWorkingNode } from './lib/trunkSegments';
 
 export interface BranchTreeProps {
+  /** 是否处于当前激活的 ModeTab（后台保活时为 false，收起卡片打开中的悬浮菜单） */
+  active?: boolean;
   repoName: string;
   visualStyle: VisualStyle;
   branches: BranchNode[];
@@ -48,6 +50,7 @@ export interface BranchTreeProps {
 
 export const BranchTree: React.FC<BranchTreeProps> = (props) => {
   const {
+    active = true,
     repoName,
     visualStyle,
     branches,
@@ -226,6 +229,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
             </div>
           ) : (
             <TrunkSpine
+              active={active}
               segments={segments}
               baseBranch={baseBranch}
               baseNode={baseNode}
