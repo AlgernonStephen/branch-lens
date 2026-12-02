@@ -605,6 +605,136 @@ test('打开默认分屏收缩宿主，窄窗口临时全屏，切换和退场�
     restored();
 });
 
+function splitWithDshToolbar(t, markup) {
+    const { entry, window, context } = browser(t);
+    const { document } = window;
+    window.innerWidth = 1000;
+    const toolbar = document.createElement('header');
+    toolbar.innerHTML = markup;
+    document.body.append(toolbar);
+    entry.factory().apply(context);
+    const branch = branchView(document);
+    branch.workbench.click();
+    assert.equal(branch.overlay.dataset.layout, 'split');
+    branch.overlay.getBoundingClientRect = () => rect(380, 0, 620, 768);
+    return { window, branch, toolbar };
+}
+
+const sidebarIcon = '<svg><rect width="18" height="14"/><path d="M12 0v14"/></svg>';
+const moreIcon = '<svg><circle cx="4"/><circle cx="10"/><circle cx="16"/></svg>';
+
+for (const [name, label, bounds] of [
+    ['展开侧边栏', 'aria-label="展开侧边栏"', rect(343, 24, 32, 32)],
+    ['纯 SVG', '', rect(343, 24, 32, 32)],
+    ['显式右侧栏', 'title="展开右侧栏"', rect(207, 24, 56, 32)],
+    ['宿主菜单类名与非激活标记', 'aria-label="展开侧边栏" class="header-menu-btn" data-active="false"', rect(343, 24, 32, 32)]
+]) {
+    test(`分屏拦截折叠的 DSH 右侧栏按钮并同步全屏（${name}）`, t => {
+        const { window, branch, toolbar } = splitWithDshToolbar(t, `
+            <button id="more">${moreIcon}</button><button id="sidebar" ${label}>${sidebarIcon}</button>
+        `);
+        const more = toolbar.querySelector('#more');
+        const sidebar = toolbar.querySelector('#sidebar');
+        more.getBoundingClientRect = () => rect(307, 24, 32, 32);
+        sidebar.getBoundingClientRect = () => bounds;
+        const nativeClick = t.mock.fn();
+        sidebar.addEventListener('click', nativeClick);
+        const messages = t.mock.method(branch.overlay.querySelector('iframe').contentWindow, 'postMessage', () => {});
+
+        const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+        sidebar.querySelector('rect').dispatchEvent(click);
+
+        assert.equal(click.defaultPrevented, true);
+        assert.equal(nativeClick.mock.callCount(), 0);
+        assert.equal(branch.overlay.dataset.layout, 'fullscreen');
+        assert.deepEqual(messages.mock.calls.map(({ arguments: [data, origin] }) => [data.source, data.type, data.mode, origin]),
+            [['branch-lens-dsh', 'bl:layout-mode', 'fullscreen', window.location.origin]]);
+    });
+}
+
+for (const [name, attributes, tooltip] of [
+    ['按钮按下态', 'aria-pressed="true" aria-label="收起侧边栏"', ''],
+    ['中文提示', 'aria-describedby="missing sidebar-tooltip"', '<span id="sidebar-tooltip">收起侧边栏</span>'],
+    ['关闭侧边栏', 'title="关闭侧边栏"', '']
+]) {
+    test(`分屏先放行 DSH 原生收起，再切换全屏（${name}）`, async t => {
+        const { window, branch, toolbar } = splitWithDshToolbar(t, `
+            <button ${attributes}>${sidebarIcon}</button>${tooltip}
+            <section class="blank-sidebar"></section>
+        `);
+        const sidebar = toolbar.querySelector('button');
+        sidebar.getBoundingClientRect = () => rect(343, 24, 32, 32);
+        const blankSidebar = toolbar.querySelector('.blank-sidebar');
+        const nativeClick = t.mock.fn(event => {
+            assert.equal(event.defaultPrevented, false);
+            assert.equal(branch.overlay.dataset.layout, 'split');
+            blankSidebar.hidden = true;
+        });
+        toolbar.addEventListener('click', nativeClick);
+
+        sidebar.click();
+        assert.equal(nativeClick.mock.callCount(), 1);
+        assert.equal(blankSidebar.hidden, true);
+        await nextLayout(window);
+        assert.equal(branch.overlay.dataset.layout, 'fullscreen');
+        branch.pill.querySelector('[data-action="toggle-layout"]').click();
+        assert.equal(branch.overlay.dataset.layout, 'split');
+        assert.equal(blankSidebar.hidden, true);
+    });
+}
+
+test('分屏放行历史侧栏、新建对话、更多菜单及其他顶栏外按钮', t => {
+    const { branch, toolbar } = splitWithDshToolbar(t, `
+        <button aria-label="展开侧边栏">${sidebarIcon}</button>
+        <button data-testid="new-chat"><svg><path d="M4 0v8M0 4h8"/></svg></button>
+        <button><svg><path d="M5 2v8"/></svg></button>
+        <button>${moreIcon}</button>
+        <button aria-label="展开右侧边栏">${sidebarIcon}</button>
+        <button aria-label="展开右侧边栏">${sidebarIcon}</button>
+        <button aria-label="展开右侧边栏">${sidebarIcon}</button>
+        <button aria-label="展开右侧边栏">${sidebarIcon}</button>
+    `);
+    const [history, newChat, otherIcon, more, sidebar, below, beyond, hidden] = toolbar.querySelectorAll('button');
+    const nativeClick = t.mock.fn();
+    toolbar.addEventListener('click', nativeClick);
+    for (const [button, bounds] of [
+        [history, rect(8, 24, 32, 32)], [newChat, rect(261, 24, 32, 32)], [otherIcon, rect(294, 24, 32, 32)],
+        [more, rect(307, 24, 32, 32)], [below, rect(343, 57, 32, 32)],
+        [beyond, rect(355, 24, 32, 32)], [hidden, rect(375, 24, 0, 32)]
+    ]) button.getBoundingClientRect = () => bounds;
+    sidebar.getBoundingClientRect = () => rect(343, 24, 32, 32);
+
+    const allowed = [history, newChat, otherIcon, more, below, beyond, hidden];
+    for (const button of allowed) button.click();
+    sidebar.remove();
+    more.click();
+    newChat.getBoundingClientRect = () => rect(343, 24, 32, 32);
+    newChat.click();
+    newChat.dataset.testid = 'more-actions';
+    newChat.click();
+    assert.deepEqual(nativeClick.mock.calls.map(({ arguments: [event] }) => [event.target, event.defaultPrevented]),
+        [...allowed, more, newChat, newChat].map(button => [button, false]));
+    assert.equal(branch.overlay.dataset.layout, 'split');
+});
+
+test('全屏及关闭枝镜后，DSH 右侧栏按钮始终放行', t => {
+    const { branch, toolbar } = splitWithDshToolbar(t, `<button aria-label="展开右侧边栏">${sidebarIcon}</button>`);
+    const sidebar = toolbar.querySelector('button');
+    sidebar.getBoundingClientRect = () => rect(343, 24, 32, 32);
+    const nativeClick = t.mock.fn();
+    sidebar.addEventListener('click', nativeClick);
+
+    branch.pill.querySelector('[data-action="toggle-layout"]').click();
+    assert.equal(branch.overlay.dataset.layout, 'fullscreen');
+    sidebar.click();
+    assert.equal(branch.overlay.dataset.layout, 'fullscreen');
+    branch.dialog.click();
+    assert.equal(branch.overlay.hidden, true);
+    sidebar.click();
+    assert.equal(branch.overlay.hidden, true);
+    assert.deepEqual(nativeClick.mock.calls.map(({ arguments: [event] }) => event.defaultPrevented), [false, false]);
+});
+
 test('分屏胶囊随窗口和视图自动停靠，手动拖动优先且右键复位恢复停靠', async t => {
     const { entry, window, context } = browser(t);
     const { document, localStorage } = window;

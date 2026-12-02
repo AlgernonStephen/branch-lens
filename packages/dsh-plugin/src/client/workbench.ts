@@ -1,7 +1,7 @@
 import {
     clampSwitchPosition, clearSplitRatio, clearSwitchPosition, computeAvoidancePosition, computeSplitWidth,
     DEFAULT_SPLIT_RATIO, extractActiveDshContext, formatShortcutHint, isSwitchStyle,
-    readLayoutMode, readSplitRatio, readSwitchPosition, readSwitchStyle,
+    readDshRightSidebarToggleState, readLayoutMode, readSplitRatio, readSwitchPosition, readSwitchStyle,
     writeLayoutMode, writeSplitRatio, writeSwitchPosition, writeSwitchStyle,
     type DshActiveContext, type Position, type SessionsSnapshot, type SwitchStyle,
     type WorkbenchLayoutMode, type WorkspacesSnapshot
@@ -761,8 +761,28 @@ export function mountWorkbench(ctx: WorkbenchContext) {
         if (event.data.type === 'bl:switch-style' && isSwitchStyle(event.data.style)) setStyle(event.data.style);
         if (event.data.type === 'bl:branch-count') setBranchCount(event.data.count);
     }, { signal });
+    const isSplitOpen = () => !overlay.hidden && overlay.dataset.layout === 'split';
     document.addEventListener('click', event => {
-        if (!dismissingSynapse && !overlay.hidden && (event.target as Element).closest?.(synapseSwitch)) setView(false);
+        const target = event.target as Element | null;
+        if (!dismissingSynapse && !overlay.hidden && target?.closest?.(synapseSwitch)) {
+            setView(false);
+            return;
+        }
+        if (!isSplitOpen()) return;
+        const button = target?.closest?.('button, [role="button"]') as HTMLElement | null;
+        if (!button) return;
+        const sidebarState = readDshRightSidebarToggleState(button, overlay.getBoundingClientRect().left);
+        if (sidebarState === 'collapsed') {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            event.stopPropagation();
+            setLayoutMode('fullscreen');
+        } else if (sidebarState === 'expanded') {
+            // 等宿主的原生点击处理完毕，再在下一帧切换布局。
+            window.requestAnimationFrame(() => {
+                if (!signal.aborted && isSplitOpen()) setLayoutMode('fullscreen');
+            });
+        }
     }, { signal, capture: true });
     // Synapse 打开地图后会把键盘焦点移进同源 iframe。
     document.addEventListener('load', ({ target }) => {

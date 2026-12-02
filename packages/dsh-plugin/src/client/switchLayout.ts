@@ -13,6 +13,59 @@ interface Size { width: number; height: number }
 type Rect = Position & Size & { right: number; bottom: number };
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
+const pluginControls = '.bl-dsh-host, .bl-dsh-switch, .bl-dsh-menu, .dsh-synapse-host, .dsh-synapse-switch, .dsh-synapse-overlay';
+const unrelatedControl = /新建|new|更多|more|menu|ellipsis|\.{3}|…|关闭(?![右侧边\s]*(?:栏|面板))|close[\s_-]*window|搜索|search|设置|setting/i;
+const rightSidebarLabel = /右.*侧边栏|右侧栏|right.*sidebar|sidebar.*right|side.?panel/i;
+
+function readControlLabel(button: HTMLElement): string {
+    const descriptions = (button.getAttribute('aria-describedby')?.match(/\S+/g) ?? [])
+        .map(id => button.ownerDocument.getElementById(id));
+    return [button, ...descriptions].flatMap(element => element ? [
+        element.getAttribute('aria-label'), element.getAttribute('title'), element.textContent,
+        element.getAttribute('data-testid')
+    ] : []).join(' ');
+}
+
+function isInDshTopbar(rect: Rect, overlayLeft: number): boolean {
+    return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= 88 && rect.right <= overlayLeft + 6;
+}
+
+function isCompactControl(button: Element, rect: Rect): boolean {
+    return rect.width <= 48 && rect.height <= 48 && button.textContent!.trim() === '';
+}
+
+export function readDshRightSidebarToggleState(button: HTMLElement, overlayLeft: number): 'expanded' | 'collapsed' | null {
+    if (button.closest(pluginControls)) return null;
+    const rect = button.getBoundingClientRect();
+    if (!isInDshTopbar(rect, overlayLeft)) return null;
+
+    const label = readControlLabel(button);
+    const onLeftHalf = rect.left < overlayLeft * 0.5;
+    if (unrelatedControl.test(label) || (onLeftHalf && !/右|right/i.test(label))) return null;
+
+    if (!rightSidebarLabel.test(label)) {
+        if (onLeftHalf || overlayLeft - rect.right > 56 || !isCompactControl(button, rect)) return null;
+        const icon = button.querySelector('svg');
+        if (icon && icon.querySelectorAll('circle').length === 3 && !icon.querySelector('rect, path, line')) return null;
+        if (!/侧边栏|sidebar|面板|panel/i.test(label)) {
+            if (!icon) return null;
+            const hasIconToRight = [...button.ownerDocument.querySelectorAll('button, [role="button"]')].some(other => {
+                if (other === button || other.closest(pluginControls) || !other.querySelector('svg')) return false;
+                const otherRect = other.getBoundingClientRect();
+                return otherRect.right > rect.right && isInDshTopbar(otherRect, overlayLeft) && isCompactControl(other, otherRect);
+            });
+            if (hasIconToRight) return null;
+        }
+    }
+
+    const active = button.getAttribute('data-active');
+    const isExpanded = button.getAttribute('aria-pressed') === 'true' || button.getAttribute('aria-expanded') === 'true' ||
+        /^(open|on|active|true)$/i.test(button.getAttribute('data-state') ?? '') ||
+        (active !== null && active !== 'false' && active !== '0') ||
+        /收起|关闭|隐藏|collapse|close|hide/i.test(label);
+    return isExpanded ? 'expanded' : 'collapsed';
+}
+
 export function computeSplitWidth(viewportWidth: number, ratio: number): {
     effectiveMode: WorkbenchLayoutMode; widthPx: number; leftChatPx: number
 } {
