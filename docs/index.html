@@ -3,24 +3,24 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>枝镜 BranchLens · 可视化分支树与本地多分支实时评审</title>
-  <meta name="description" content="BranchLens（枝镜）是一款完全运行在本机的开源分支树与视觉评审工作台。一棵分支树看清每个版本缩略图，点选任意两版实时对比、点红框听 AI 讲解，或圈出问题直接派给 Codex 返工。" />
+  <title>枝镜 BranchLens · 可视化分支树与多 Agent 本地实时评审</title>
+  <meta name="description" content="BranchLens（枝镜）是一款完全运行在本机的开源分支树与多 Agent 视觉评审工作台。一棵分支树看清每个版本缩略图，点选任意两版实时对比、点红框听 AI 讲解，或圈出问题直接派给 Codex / Antigravity / Gemini CLI / OpenCode / Claude Code 返工与跨 Agent 赛马。" />
   <link rel="canonical" href="https://algernonstephen.github.io/branch-lens/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="枝镜 BranchLens" />
   <meta property="og:url" content="https://algernonstephen.github.io/branch-lens/" />
-  <meta property="og:title" content="枝镜 BranchLens · 可视化分支树与本地多分支实时评审" />
-  <meta property="og:description" content="一棵分支树看清每个版本：改了哪点一下让 AI 讲成大白话，挑两版拉到一块儿当场比，哪里不对直接圈红框派给 Codex 改。100% 本地运行，MIT 开源免费。" />
+  <meta property="og:title" content="枝镜 BranchLens · 可视化分支树与多 Agent 本地实时评审" />
+  <meta property="og:description" content="一棵分支树看清每个版本：AI 大白话解读、双栏实时对比、红框批注派发给 5 大官方编程助手 CLI 或跨 Agent 赛马。100% 本地运行，MIT 开源免费。" />
   <meta property="og:image" content="https://algernonstephen.github.io/branch-lens/assets/og-card.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="枝镜 BranchLens — 可视化分支树与本地多分支实时评审工作台" />
+  <meta property="og:image:alt" content="枝镜 BranchLens — 可视化分支树与多 Agent 本地实时评审工作台" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="枝镜 BranchLens · 可视化分支树与本地多分支实时评审" />
-  <meta name="twitter:description" content="一棵分支树看清每个版本：AI 大白话解读、双栏实时对比、红框批注派 Codex 返工。100% 本地运行，MIT 开源免费。" />
+  <meta name="twitter:title" content="枝镜 BranchLens · 可视化分支树与多 Agent 本地实时评审" />
+  <meta name="twitter:description" content="一棵分支树看清每个版本：AI 大白话解读、双栏实时对比、红框批注派 5 大官方 CLI 返工与跨 Agent 赛马。100% 本地运行，MIT 开源免费。" />
   <meta name="twitter:image" content="https://algernonstephen.github.io/branch-lens/assets/og-card.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261202b" />
+  <link rel="stylesheet" href="./styles.css?v=0.6.0" />
 </head>
 <body>
   <!-- Sticky Website Header + Persistent Sliding Soft-Blue Active Nav Pill -->
@@ -164,7 +164,7 @@
                 </div>
 
                 <div class="bl-tb-right" aria-hidden="true">
-                  <span class="bl-mini-chip"><span class="bl-green-dot"></span> Codex</span>
+                  <span class="bl-mini-chip"><span class="bl-green-dot"></span> <span data-i18n="chrome.agentsChip">Codex · 5 Agent</span></span>
                   <span class="bl-mini-chip"><span data-i18n="chrome.tasks">任务</span> <span class="bl-tb-count" style="background:rgba(15,23,42,0.06);color:var(--bl-muted);">2</span></span>
                   <span class="bl-mini-chip"><span data-i18n="chrome.logs">日志</span> <span class="bl-tb-count">4</span></span>
                   <span class="bl-mini-chip" data-i18n="chrome.settings">设置</span>
@@ -269,7 +269,7 @@
                       </div>
 
                       <div class="bl-node-foot">
-                        <span class="mono">9167062 · 1 天前</span>
+                        <span class="mono" data-i18n="bt.leftMeta">9167062 · 1 天前</span>
                         <span class="bl-card-actions">
                           <span class="bl-card-action" data-i18n="bt.btnCompare">对比 →</span>
                           <span class="bl-card-action is-blue" data-i18n="bt.btnAnnotate">批注</span>
@@ -343,7 +343,7 @@
                       </div>
 
                       <div class="bl-node-foot">
-                        <span class="mono">3288018 · 1 天前 · 2 后端</span>
+                        <span class="mono" data-i18n="bt.rightMeta">3288018 · 1 天前 · 2 后端</span>
                         <span class="bl-card-actions">
                           <span class="bl-card-action" data-i18n="bt.btnCompare">对比 →</span>
                           <span class="bl-card-action is-blue" data-i18n="bt.btnAnnotate">批注</span>
@@ -515,7 +515,7 @@
         <div>
           <h2 class="section-h2" data-i18n="compare.title">两版放一块儿，拉卷帘圈红框。</h2>
           <p class="section-lead" data-i18n="compare.lead">
-            枝镜会自动把两个分支分别跑在各自端口上，互不打架。拉一下卷帘对齐改版，看着别扭的地方直接圈红框派给 Codex 改，顺手也能一键切桌面和手机屏。
+            枝镜会自动把两个分支分别跑在各自端口上，互不打架。拉一下卷帘对齐改版，看着别扭的地方直接圈红框派给任意已安装的官方 Agent CLI 返工或跨 Agent 同题赛马，顺手也能一键切桌面和手机屏。
           </p>
 
           <div class="mode-list" role="tablist" aria-label="Comparison and annotation modes">
@@ -525,7 +525,7 @@
             </button>
             <button type="button" class="mode-tab" role="tab" data-compare-mode="annotate" aria-selected="false">
               <span class="mode-tab-title" data-i18n="compare.tabAnnotate">红框批注检查器</span>
-              <span class="mode-tab-note" data-i18n="compare.tabAnnotateNote">圈框带源码交给 Codex</span>
+              <span class="mode-tab-note" data-i18n="compare.tabAnnotateNote">圈框带源码派发多 Agent</span>
             </button>
             <button type="button" class="mode-tab" role="tab" data-compare-mode="side" aria-selected="false">
               <span class="mode-tab-title" data-i18n="compare.tabSide">左右并排同步</span>
@@ -630,6 +630,87 @@
       </div>
     </section>
 
+    <!-- Section 2.5: v0.6.0 Multi-Agent Dispatch & Cross-Agent Race -->
+    <section class="section-block" id="agents">
+      <div class="content-width reveal">
+        <div class="agents-section-head">
+          <span class="agents-eyebrow" data-i18n="agents.eyebrow">v0.6.0 · MULTI-AGENT DISPATCH &amp; RACE</span>
+          <h2 class="section-h2" data-i18n="agents.title">五大官方编程助手，一键派单或跨 Agent 同题赛马。</h2>
+          <p class="section-lead" data-i18n="agents.lead">
+            把红框批注或点选元素直接派发给本机任意已安装的官方 CLI，或在隔离 git worktree 中同时拉起多路跨 Agent 赛马（如 Codex vs OpenCode vs Claude Code）并排验收。全程严格仅调用官方 CLI、零凭证读取、shell: false 安全执行。
+          </p>
+        </div>
+
+        <div class="agents-grid">
+          <article class="agent-cli-card">
+            <div class="agent-cli-head">
+              <div class="agent-cli-name-wrap">
+                <span class="agent-cli-dot" style="background:#0071e3;" aria-hidden="true"></span>
+                <h3 class="agent-cli-name">Codex CLI</h3>
+              </div>
+              <span class="agent-cli-bin">codex</span>
+            </div>
+            <p class="agent-cli-desc" data-i18n="agents.codexDesc">完整支持结构化方案、图片附件、MCP 注入、推理强度与历史对话分叉/续接。</p>
+            <div class="agent-cli-foot">codex resume &lt;id&gt;</div>
+          </article>
+
+          <article class="agent-cli-card">
+            <div class="agent-cli-head">
+              <div class="agent-cli-name-wrap">
+                <span class="agent-cli-dot" style="background:#7c3aed;" aria-hidden="true"></span>
+                <h3 class="agent-cli-name">Antigravity CLI</h3>
+              </div>
+              <span class="agent-cli-bin">agy</span>
+            </div>
+            <p class="agent-cli-desc" data-i18n="agents.agyDesc">官方无头流式 JSON 会话，支持模型切换、推理强度调节与终端原会话无缝续接。</p>
+            <div class="agent-cli-foot">agy --conversation &lt;id&gt;</div>
+          </article>
+
+          <article class="agent-cli-card">
+            <div class="agent-cli-head">
+              <div class="agent-cli-name-wrap">
+                <span class="agent-cli-dot" style="background:#2563eb;" aria-hidden="true"></span>
+                <h3 class="agent-cli-name">Gemini CLI</h3>
+              </div>
+              <span class="agent-cli-bin">gemini</span>
+            </div>
+            <p class="agent-cli-desc" data-i18n="agents.geminiDesc">原生流式 JSON 输出，支持只读方案沙箱与显式授权后的工作区自动编辑及续接。</p>
+            <div class="agent-cli-foot">gemini --resume &lt;id&gt;</div>
+          </article>
+
+          <article class="agent-cli-card">
+            <div class="agent-cli-head">
+              <div class="agent-cli-name-wrap">
+                <span class="agent-cli-dot" style="background:#059669;" aria-hidden="true"></span>
+                <h3 class="agent-cli-name">OpenCode CLI</h3>
+              </div>
+              <span class="agent-cli-bin">opencode</span>
+            </div>
+            <p class="agent-cli-desc" data-i18n="agents.opencodeDesc">开源多模型引擎，原生支持截图文件附件、推理强度、MCP 协作与跨 Agent 赛马。</p>
+            <div class="agent-cli-foot">opencode -s &lt;id&gt;</div>
+          </article>
+
+          <article class="agent-cli-card">
+            <div class="agent-cli-head">
+              <div class="agent-cli-name-wrap">
+                <span class="agent-cli-dot" style="background:#c2410c;" aria-hidden="true"></span>
+                <h3 class="agent-cli-name">Claude Code</h3>
+              </div>
+              <span class="agent-cli-bin">claude</span>
+            </div>
+            <p class="agent-cli-desc" data-i18n="agents.claudeDesc">支持结构化 Schema、会话续接与分叉；建议配置官方 ANTHROPIC_API_KEY 按量计费调用。</p>
+            <div class="agent-cli-foot">claude --resume &lt;id&gt;</div>
+          </article>
+        </div>
+
+        <div class="agents-trust-bar">
+          <span class="agents-trust-item"><span class="agents-trust-dot" aria-hidden="true"></span><span data-i18n="agents.trust1">100% 仅调用官方已安装 CLI · shell: false 零命令注入</span></span>
+          <span class="agents-trust-item"><span class="agents-trust-dot" aria-hidden="true"></span><span data-i18n="agents.trust2">绝不读取 OAuth / Keychain 凭证 · 零反代 · 日志密钥自动脱敏</span></span>
+          <span class="agents-trust-item"><span class="agents-trust-dot" aria-hidden="true"></span><span data-i18n="agents.trust3">独立 bl/task-* Worktree 沙箱 · 非 Codex 需显式授权写入</span></span>
+        </div>
+      </div>
+    </section>
+
     <!-- Section 3: 3-Column Editorial Hairline Pillars -->
     <section class="section-block">
       <div class="content-width reveal">
@@ -638,7 +719,7 @@
             <div class="pillar-glyph tabular" aria-hidden="true">01</div>
             <h3 class="pillar-title" data-i18n="pillars.p1Title">全部跑在自己电脑上</h3>
             <p class="pillar-desc" data-i18n="pillars.p1Desc">
-              服务只绑在 127.0.0.1，100% 本地只读解析 9 大主流 AI 编程工具对话日志，不读凭证 Token、不联网、零原生二进制膨胀。
+              服务只绑在 127.0.0.1，只读聚合 9 大主流 AI 工具本地日志并合规调用 5 大官方编程助手 CLI：零凭证读取、零反代、零原生二进制膨胀。
             </p>
           </article>
 
@@ -646,7 +727,7 @@
             <div class="pillar-glyph tabular" aria-hidden="true">02</div>
             <h3 class="pillar-title" data-i18n="pillars.p2Title">两版同时跑，不用折腾端口</h3>
             <p class="pillar-desc" data-i18n="pillars.p2Desc">
-              自动用独立目录和空闲端口拉起要对比的分支，不用手敲 stash，也不用停掉手头正在跑的服务。
+              自动用独立 worktree 与空闲端口拉起对比分支或跨 Agent 赛马方案，不用手敲 stash，也不用停掉手头正在跑的服务。
             </p>
           </article>
 
@@ -654,7 +735,7 @@
             <div class="pillar-glyph tabular" aria-hidden="true">03</div>
             <h3 class="pillar-title" data-i18n="pillars.p3Title">不配 AI 也能直接上手</h3>
             <p class="pillar-desc" data-i18n="pillars.p3Desc">
-              自带 4 步轻向导，一分钟就能打开项目。哪怕先不填 API Key，分支树、代码对比和双栏预览照样全都能用。
+              自带 4 步轻向导，一分钟就能打开项目。哪怕先不装任何 Agent CLI 或 API Key，分支树、代码对比和双栏预览照样全都能用。
             </p>
           </article>
         </div>
@@ -669,7 +750,7 @@
         <div class="section-center">
           <h2 class="section-h2" data-i18n="chronicle.title">过三天回头看，依然记得当初为啥改。</h2>
           <p class="section-lead" data-i18n="chronicle.lead">
-            v0.5.0 统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 9 大主流 AI 编程工具的本地对话与执行轨迹：原话留作卡片标题、每天配一段大白话复盘，100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。
+            统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 9 大主流 AI 编程工具的本地对话与执行轨迹：原话留作卡片标题、每天配一段大白话复盘，100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。
           </p>
         </div>
 
@@ -679,8 +760,8 @@
             <span class="showcase-tab-desc" data-i18n="chronicle.tab1Desc">聚合 9 大 AI 编程工具本地对话原话成卡片，支持动态来源筛选与随时隐藏的每日复盘</span>
           </button>
           <button type="button" class="showcase-tab" role="tab" data-showcase="trace" aria-selected="false">
-            <span class="showcase-tab-title" data-i18n="chronicle.tab2Title">执行轨迹与 Codex 返工</span>
-            <span class="showcase-tab-desc" data-i18n="chronicle.tab2Desc">三轨时间条统一查看 9 工具会话思考与工具调用，圈红框改完还会自动验收</span>
+            <span class="showcase-tab-title" data-i18n="chronicle.tab2Title">执行轨迹与多 Agent 返工</span>
+            <span class="showcase-tab-desc" data-i18n="chronicle.tab2Desc">三轨时间条统一查看 9 工具会话思考与工具调用，派发多 Agent 改完还会自动验收</span>
           </button>
           <button type="button" class="showcase-tab" role="tab" data-showcase="canvas" aria-selected="false">
             <span class="showcase-tab-title" data-i18n="chronicle.tab3Title">历史合入泳道演进</span>
@@ -756,7 +837,7 @@
             class="btn-primary-hero"
             data-i18n="closing.cta"
           >
-            前往 GitHub Releases 下载 v0.5.0
+            前往 GitHub Releases 下载 v0.6.0
           </a>
         </div>
       </div>
@@ -984,6 +1065,6 @@
   </div>
 
   <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=20261202b"></script>
+  <script src="./app.js?v=0.6.0"></script>
 </body>
 </html>

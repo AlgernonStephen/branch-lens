@@ -21,7 +21,7 @@
 
   const I18N = {
     zh: {
-      pageTitle: '枝镜 BranchLens · 可视化分支树与本地多分支实时评审',
+      pageTitle: '枝镜 BranchLens · 可视化分支树与多 Agent 本地实时评审',
       'brand.name': '枝镜',
       'brand.sub': 'BRANCHLENS',
       'nav.tree': '分支树',
@@ -63,6 +63,7 @@
       'chrome.compare': '实时对比',
       'chrome.annotate': '红框批注',
       'chrome.chronicle': '开发历程',
+      'chrome.agentsChip': 'Codex · 5 Agent',
       'chrome.tasks': '任务',
       'chrome.logs': '日志',
       'chrome.settings': '设置',
@@ -104,6 +105,8 @@
       'bt.anRightB2': '非法签名直接返回 401 拦截，并补齐幂等重试集成测试',
       'bt.anCompareBtn': '直接对比前置版本 →',
       'bt.anReanalyze': '重新分析',
+      'bt.leftMeta': '9167062 · 1 天前',
+      'bt.rightMeta': '3288018 · 1 天前 · 2 后端',
       'bt.btnCompare': '对比 →',
       'bt.btnAnnotate': '批注',
       'bt.dockLabel': '已选对比',
@@ -120,11 +123,11 @@
       'reel.hint': '点选步骤可随时跳段查看',
 
       'compare.title': '两版放一块儿，拉卷帘圈红框。',
-      'compare.lead': '枝镜会自动把两个分支分别跑在各自端口上，互不打架。拉一下卷帘对齐改版，看着别扭的地方直接圈红框派给 Codex 改，顺手也能一键切桌面和手机屏。',
+      'compare.lead': '枝镜会自动把两个分支分别跑在各自端口上，互不打架。拉一下卷帘对齐改版，看着别扭的地方直接圈红框派给任意已安装的官方 Agent CLI 返工或跨 Agent 同题赛马，顺手也能一键切桌面和手机屏。',
       'compare.tabCurtain': '实时卷帘对比',
       'compare.tabCurtainNote': '左右拖动瞬间对齐',
       'compare.tabAnnotate': '红框批注检查器',
-      'compare.tabAnnotateNote': '圈框带源码交给 Codex',
+      'compare.tabAnnotateNote': '圈框带源码派发多 Agent',
       'compare.tabSide': '左右并排同步',
       'compare.tabSideNote': '双栏联动滚动',
       'compare.tabMatrix': '响应式视口切换',
@@ -139,19 +142,31 @@
       'explain.stop1': '#2 主横幅',
       'explain.stop2': '#3 指标卡',
 
+      'agents.eyebrow': 'v0.6.0 · MULTI-AGENT DISPATCH & RACE',
+      'agents.title': '五大官方编程助手，一键派单或跨 Agent 同题赛马。',
+      'agents.lead': '把红框批注或点选元素直接派发给本机任意已安装的官方 CLI，或在隔离 git worktree 中同时拉起多路跨 Agent 赛马（如 Codex vs OpenCode vs Claude Code）并排验收。全程严格仅调用官方 CLI、零凭证读取、shell: false 安全执行。',
+      'agents.codexDesc': '完整支持结构化方案、图片附件、MCP 注入、推理强度与历史对话分叉/续接。',
+      'agents.agyDesc': '官方无头流式 JSON 会话，支持模型切换、推理强度调节与终端原会话无缝续接。',
+      'agents.geminiDesc': '原生流式 JSON 输出，支持只读方案沙箱与显式授权后的工作区自动编辑及续接。',
+      'agents.opencodeDesc': '开源多模型引擎，原生支持截图文件附件、推理强度、MCP 协作与跨 Agent 赛马。',
+      'agents.claudeDesc': '支持结构化 Schema、会话续接与分叉；建议配置官方 ANTHROPIC_API_KEY 按量计费调用。',
+      'agents.trust1': '100% 仅调用官方已安装 CLI · shell: false 零命令注入',
+      'agents.trust2': '绝不读取 OAuth / Keychain 凭证 · 零反代 · 日志密钥自动脱敏',
+      'agents.trust3': '独立 bl/task-* Worktree 沙箱 · 非 Codex 需显式授权写入',
+
       'pillars.p1Title': '全部跑在自己电脑上',
-      'pillars.p1Desc': '服务只绑在 127.0.0.1，100% 本地只读解析 9 大主流 AI 编程工具对话日志，不读凭证 Token、不联网、零原生二进制膨胀。',
+      'pillars.p1Desc': '服务只绑在 127.0.0.1，只读聚合 9 大主流 AI 工具本地日志并合规调用 5 大官方编程助手 CLI：零凭证读取、零反代、零原生二进制膨胀。',
       'pillars.p2Title': '两版同时跑，不用折腾端口',
-      'pillars.p2Desc': '自动用独立目录和空闲端口拉起要对比的分支，不用手敲 stash，也不用停掉手头正在跑的服务。',
+      'pillars.p2Desc': '自动用独立 worktree 与空闲端口拉起对比分支或跨 Agent 赛马方案，不用手敲 stash，也不用停掉手头正在跑的服务。',
       'pillars.p3Title': '不配 AI 也能直接上手',
-      'pillars.p3Desc': '自带 4 步轻向导，一分钟就能打开项目。哪怕先不填 API Key，分支树、代码对比和双栏预览照样全都能用。',
+      'pillars.p3Desc': '自带 4 步轻向导，一分钟就能打开项目。哪怕先不装任何 Agent CLI 或 API Key，分支树、代码对比和双栏预览照样全都能用。',
 
       'chronicle.title': '过三天回头看，依然记得当初为啥改。',
-      'chronicle.lead': 'v0.5.0 统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 9 大主流 AI 编程工具的本地对话与执行轨迹：原话留作卡片标题、每天配一段大白话复盘，100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。',
+      'chronicle.lead': '统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 9 大主流 AI 编程工具的本地对话与执行轨迹：原话留作卡片标题、每天配一段大白话复盘，100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。',
       'chronicle.tab1Title': '原话地图与每日复盘',
       'chronicle.tab1Desc': '聚合 9 大 AI 编程工具本地对话原话成卡片，支持动态来源筛选与随时隐藏的每日复盘',
-      'chronicle.tab2Title': '执行轨迹与 Codex 返工',
-      'chronicle.tab2Desc': '三轨时间条统一查看 9 工具会话思考与工具调用，圈红框改完还会自动验收',
+      'chronicle.tab2Title': '执行轨迹与多 Agent 返工',
+      'chronicle.tab2Desc': '三轨时间条统一查看 9 工具会话思考与工具调用，派发多 Agent 改完还会自动验收',
       'chronicle.tab3Title': '历史合入泳道演进',
       'chronicle.tab3Desc': '合完早删掉的老分支也能从 Git 记录里还原，来龙去脉一眼理清',
 
@@ -167,7 +182,7 @@
       'install.tabCli': '命令行 CLI',
       'install.tabMac': 'macOS 桌面端',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': '前往 GitHub Releases 下载 v0.5.0',
+      'closing.cta': '前往 GitHub Releases 下载 v0.6.0',
 
       'footer.tagline': '写给拿 AI 写前端的开发者：在合并代码之前，亲眼看清每一处视觉变化。',
       'footer.colProduct': '功能',
@@ -256,7 +271,7 @@
     },
 
     en: {
-      pageTitle: 'BranchLens · Visual Branch Tree & Local Multi-Branch Review',
+      pageTitle: 'BranchLens · Visual Branch Tree & Multi-Agent Local Review',
       'brand.name': 'BranchLens',
       'brand.sub': '',
       'nav.tree': 'Branch Tree',
@@ -298,6 +313,7 @@
       'chrome.compare': 'Compare',
       'chrome.annotate': 'Annotate',
       'chrome.chronicle': 'Chronicle',
+      'chrome.agentsChip': 'Codex · 5 Agents',
       'chrome.tasks': 'Tasks',
       'chrome.logs': 'Logs',
       'chrome.settings': 'Settings',
@@ -339,6 +355,8 @@
       'bt.anRightB2': 'Rejects invalid signatures with 401 and adds idempotent retry tests.',
       'bt.anCompareBtn': 'Compare against base →',
       'bt.anReanalyze': 'Re-analyze',
+      'bt.leftMeta': '9167062 · 1d ago',
+      'bt.rightMeta': '3288018 · 1d ago · 2 backend',
       'bt.btnCompare': 'Compare →',
       'bt.btnAnnotate': 'Annotate',
       'bt.dockLabel': 'Selected',
@@ -355,11 +373,11 @@
       'reel.hint': 'Click any step to jump camera',
 
       'compare.title': 'Pick two branches. Curtain, circle, or inspect.',
-      'compare.lead': 'BranchLens boots each branch on its own free local port without touching your working copy. Drag a curtain to check alignment, circle bugs straight to Codex, or flip desktop and phone viewports.',
+      'compare.lead': 'BranchLens boots each branch on its own free local port without touching your working copy. Drag a curtain to check alignment, circle bugs straight to any installed official coding CLI or a cross-agent race, or flip desktop and phone viewports.',
       'compare.tabCurtain': 'Live curtain compare',
       'compare.tabCurtainNote': 'Drag to align themes',
       'compare.tabAnnotate': 'Red-box inspector',
-      'compare.tabAnnotateNote': 'Circle UI & dispatch Codex',
+      'compare.tabAnnotateNote': 'Circle UI & dispatch Agents',
       'compare.tabSide': 'Synced side by side',
       'compare.tabSideNote': 'Lockstep scrolling',
       'compare.tabMatrix': 'Responsive viewports',
@@ -374,18 +392,30 @@
       'explain.stop1': '#2 Hero banner',
       'explain.stop2': '#3 KPI cards',
 
+      'agents.eyebrow': 'v0.6.0 · MULTI-AGENT DISPATCH & RACE',
+      'agents.title': 'Five official coding CLIs. Dispatch one, or race them head-to-head.',
+      'agents.lead': 'Dispatch red-box annotations or picked DOM elements straight to any installed official CLI, or run a cross-agent race in isolated git worktrees (e.g. Codex vs OpenCode vs Claude Code) and compare results side by side. Strictly official CLIs, zero credential reading, and shell: false execution.',
+      'agents.codexDesc': 'Full structured plans, image attachments, MCP injection, reasoning effort, and session fork/resume.',
+      'agents.agyDesc': 'Official headless JSON stream with model override, reasoning effort, and terminal session resume.',
+      'agents.geminiDesc': 'Streaming JSON events with read-only plan mode, explicit workspace auto-edit, and session resume.',
+      'agents.opencodeDesc': 'Open-source multi-model CLI with native file attachments, reasoning effort, MCP, and cross-agent race.',
+      'agents.claudeDesc': 'Structured JSON schema, resume, and session fork; recommends official ANTHROPIC_API_KEY pay-as-you-go billing.',
+      'agents.trust1': '100% official installed CLIs only · shell: false zero command injection',
+      'agents.trust2': 'Never reads OAuth or Keychain tokens · zero proxy · automatic log secret redaction',
+      'agents.trust3': 'Isolated bl/task-* git worktree sandboxes · explicit write consent for non-Codex CLIs',
+
       'pillars.p1Title': 'Runs strictly on your machine',
-      'pillars.p1Desc': 'Binds strictly to 127.0.0.1. 100% local read-only log parsing across 9 AI coding tools — never reads auth tokens, never phones home, zero native binary bloat.',
+      'pillars.p1Desc': 'Binds strictly to 127.0.0.1. Read-only log parsing across 9 AI coding tools plus compliant dispatch across 5 official CLIs — never reads auth tokens, zero proxy, zero native binary bloat.',
       'pillars.p2Title': 'Both branches live, zero port fights',
-      'pillars.p2Desc': 'Spins up isolated worktrees on free local ports automatically so you never stash work or kill your dev server.',
+      'pillars.p2Desc': 'Spins up isolated git worktrees on free local ports automatically for live comparisons or cross-agent races so you never stash work or kill your dev server.',
       'pillars.p3Title': 'Works great even without AI',
-      'pillars.p3Desc': 'Guided 4-step setup gets you running in a minute. Branch tree, code diff, and live compare all work without an API key.',
+      'pillars.p3Desc': 'Guided 4-step setup gets you running in a minute. Branch tree, code diff, and live compare all work without any Agent CLI or API key.',
 
       'chronicle.title': 'Remember why every UI change happened.',
-      'chronicle.lead': 'v0.5.0 unifies local conversation history and execution traces across 9 AI coding tools — Codex, DeepSeek Harness, Claude Code, Antigravity, Gemini CLI, Cursor, T3 Code, OpenCode, and Orca. 100% local read-only logs, never reads auth tokens, offline, zero native binary bloat.',
+      'chronicle.lead': 'Unifies local conversation history and execution traces across 9 AI coding tools — Codex, DeepSeek Harness, Claude Code, Antigravity, Gemini CLI, Cursor, T3 Code, OpenCode, and Orca. 100% local read-only logs, never reads auth tokens, offline, zero native binary bloat.',
       'chronicle.tab1Title': 'Prompt map & daily recaps',
       'chronicle.tab1Desc': 'Aggregate prompts from 9 AI coding tools with dynamic source filters & toggleable daily recaps',
-      'chronicle.tab2Title': 'Execution trace & Codex loop',
+      'chronicle.tab2Title': 'Execution trace & Agent loop',
       'chronicle.tab2Desc': '3-lane waterfall across 9 AI tools for thinking, tool calls, and auto visual verify',
       'chronicle.tab3Title': 'Merged branch swimlanes',
       'chronicle.tab3Desc': 'Deleted merged branches stay cleanly restorable from Git history',
@@ -402,7 +432,7 @@
       'install.tabCli': 'Browser CLI',
       'install.tabMac': 'macOS App',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': 'Download v0.5.0 on GitHub Releases',
+      'closing.cta': 'Download v0.6.0 on GitHub Releases',
 
       'footer.tagline': 'Built for developers shipping UI with coding agents: inspect every visual change before merging.',
       'footer.colProduct': 'Product',
@@ -601,7 +631,7 @@
         width: 8,
         status: '已就绪',
         meta: ['输入 · 1.4k tokens', '来源 · 红框批注 #02'],
-        note: '枝镜自动把圈中的红框坐标、对应 React 组件路径与对比截图打包给 Codex，无需手贴上下文。',
+        note: '枝镜自动把圈中的红框坐标、对应 React 组件路径与对比截图打包给所选官方编程助手 CLI，无需手贴上下文。',
         code: 'Target: src/components/ActionBar.tsx\nPrompt: 把右上角「创建发布」升级成科技蓝胶囊主按钮，并同步刷新 Hero 视觉层级',
       },
       {
@@ -640,7 +670,7 @@
         width: 37,
         status: '✓ 验收通过',
         meta: ['工具 · visual_verify', '视觉回归 · 0 处意外偏移'],
-        note: 'Codex 改完自动触发枝镜真机复拍：目标红框 #02 命中预期改版，其余区域 0 偏移，直接交付审阅。',
+        note: '编程助手改完自动触发枝镜真机复拍：目标红框 #02 命中预期改版，其余区域 0 偏移，直接交付审阅。',
         code: '✓ Box #02 matched: primary CTA pill & blue Hero active\n✓ Layout shift outside target: 0.00% (1440px & 375px)\n✓ Ready for human merge review',
       },
     ],
@@ -655,7 +685,7 @@
         width: 8,
         status: 'Ready',
         meta: ['Input · 1.4k tokens', 'Source · Red-box #02'],
-        note: 'BranchLens automatically packs the circled coordinates, component file path, and crop for Codex.',
+        note: 'BranchLens automatically packs the circled coordinates, component file path, and crop for your selected official coding CLI.',
         code: 'Target: src/components/ActionBar.tsx\nPrompt: Upgrade top-right CTA to blue pill and lift Hero card hierarchy',
       },
       {
@@ -706,7 +736,7 @@
         '一棵分支树摆齐全部 Git 版本，开缩略图一键全抓画面',
         '不用杀端口，两个分支的本地服务自动隔离启动',
         '拉一下卷帘，暗色模式和浅色改版瞬间对齐',
-        '打开红框批注检查器，自动带上源码发给 Codex',
+        '打开红框批注检查器，自动带上源码派给 5 大官方 Agent CLI 或跨 Agent 赛马',
         '点中红框让 AI 直接讲色值、字重和对应源码',
         '手机和桌面断点一键切，提前发现窄屏错位',
       ],
@@ -724,7 +754,7 @@
         'See every Git branch laid out on one clear tree',
         'Toggle thumbnails on demand to capture every branch at once',
         'Drag a live curtain across two real running localhost apps',
-        'Open the floating red-box inspector and dispatch straight to Codex',
+        'Open the floating red-box inspector and dispatch across 5 official CLIs or cross-agent race',
         'Click any red box to read A vs B swatches and source files',
         'Switch 1440 / 768 / 375 viewports in one click',
       ],
@@ -747,7 +777,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.5.0-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
+        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.6.0-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -761,7 +791,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.5.0-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
+        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.6.0-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -1576,7 +1606,7 @@
               <div class="insp-item" data-insp="3">
                 <div class="insp-item-title"><span class="insp-check"></span><span>03 ${zh ? '中部 Hero 视觉层次与回归看板' : 'Hero hierarchy & metrics'}</span></div>
               </div>
-              <button type="button" class="insp-cta" id="insp-send-codex">${zh ? '✦ 交给 Codex（当前 #02）' : '✦ Send to Codex (#02)'}</button>
+              <button type="button" class="insp-cta" id="insp-send-codex">${zh ? '✦ 派发给 Agent（当前 #02）' : '✦ Dispatch to Agent (#02)'}</button>
             </aside>
           </div>
         </div>
@@ -1585,7 +1615,7 @@
       const item2 = document.getElementById('insp-item-2');
       const sendBtn = document.getElementById('insp-send-codex');
       const cursor = document.getElementById('compare-cursor');
-      sendBtn?.addEventListener('click', () => showToast(zh ? '演示：已派发 #02 给 Codex' : 'Demo: dispatched #02 to Codex'));
+      sendBtn?.addEventListener('click', () => showToast(zh ? '演示：已派发 #02 给所选 Agent' : 'Demo: dispatched #02 to selected Agent'));
 
       if (!prefersReducedMotion) {
         compareStepTimers.push(setTimeout(() => moveStageCursor(frame, cursor, item2, 0.45, 0.25), 550));
@@ -1593,7 +1623,7 @@
         compareStepTimers.push(setTimeout(() => moveStageCursor(frame, cursor, sendBtn, 0.52, 0.55), 2450));
         compareStepTimers.push(setTimeout(() => clickStageCursor(cursor, () => {
           sendBtn?.classList.add('is-dispatched');
-          if (sendBtn) sendBtn.textContent = zh ? '✓ 已派发 Codex 任务 (#02)' : '✓ Dispatched to Codex (#02)';
+          if (sendBtn) sendBtn.textContent = zh ? '✓ 已派发 Agent 任务 (#02)' : '✓ Dispatched to Agent (#02)';
         }, compareStepTimers), 3250));
         compareStepTimers.push(setTimeout(() => cursor?.classList.remove('is-visible'), 5000));
       }
@@ -1873,7 +1903,7 @@
         <div class="stage-swap bl-frame" id="trace-stage-card">
           <div class="bl-subbar">
             <div class="bl-subbar-group">
-              <strong class="mono" style="color:var(--bl-ink);">TASK #42 · CODEX TRACE</strong>
+              <strong class="mono" style="color:var(--bl-ink);">TASK #42 · AGENT TRACE</strong>
               <span class="bl-pill-sm is-blue">${zh ? '时长' : 'Timeline'}</span>
               <span class="bl-pill-sm">${zh ? '轮次' : 'Turns'}</span>
               <span class="bl-pill-sm">${zh ? '调用' : 'Calls'}</span>
@@ -2162,7 +2192,7 @@
   // ==================== 7. Bilingual Feedback Modal with Attachments & Gateway (REQ-047) ====================
   const FB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const FB_MAX_URL_LENGTH = 6000;
-  const FB_VERSION = 'v0.5.0';
+  const FB_VERSION = 'v0.6.0';
   const FB_MAX_ATTACHMENTS = 4;
   const FB_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
   const FB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;

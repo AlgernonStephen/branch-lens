@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>枝镜 BranchLens v0.5.0 安装与上手指引</title>
-  <meta name="description" content="BranchLens（枝镜）v0.5.0 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、macOS 原生 Chrome 轻壳（.dmg）、YAML 配置生成与 MCP 接入。">
+  <title>枝镜 BranchLens v0.6.0 安装与上手指引</title>
+  <meta name="description" content="BranchLens（枝镜）v0.6.0 中文安装与交互式上手指引：覆盖 5 大官方编程助手 CLI 多 Agent 派单与跨 Agent 赛马、DeepSeek Harness 插件、CLI 浏览器工作台、macOS 原生 Chrome 轻壳（.dmg）、YAML 配置生成与 MCP 接入。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261202b">
+  <link rel="stylesheet" href="./styles.css?v=0.6.0">
 </head>
 <body>
   <a class="skip-link" href="#install">跳到安装指引</a>
@@ -23,6 +23,7 @@
       <nav class="site-nav" aria-label="主导航">
         <a href="#install">安装指引</a>
         <a href="#dsh-lab">DSH 上手</a>
+        <a href="#multi-agent">多 Agent 派单</a>
         <a href="#config-mcp">配置与 MCP</a>
         <a href="#faq">常见问题</a>
         <button type="button" class="nav-feedback-btn" id="guide-feedback-btn" data-feedback-trigger="nav" aria-haspopup="dialog">
@@ -43,8 +44,8 @@
       <div class="container">
         <div class="opening-grid">
           <div class="opening-main">
-            <h1 id="page-title">安装并配置枝镜 v0.5.0</h1>
-            <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。v0.5.0 起统一支持 <strong>Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca</strong> 9 大主流 AI 编程工具的本地对话记录与执行轨迹聚合——<strong>100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀</strong>。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>。</p>
+            <h1 id="page-title">安装并配置枝镜 v0.6.0</h1>
+            <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。v0.6.0 新增<strong>统一多 Agent 任务派单与跨 Agent 赛马</strong>，原生适配 <strong>Codex CLI、Antigravity CLI（<code>agy</code>）、Gemini CLI、OpenCode CLI、Claude Code</strong> 五大官方编程助手，并持续提供 9 大主流 AI 编程工具的 100% 本地只读对话与执行轨迹聚合——<strong>绝不读取 OAuth / Keychain 凭证、<code>shell: false</code> 安全执行、零反代、零原生二进制膨胀</strong>。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>。</p>
           </div>
           <dl class="prereq-strip" aria-label="基础运行前提">
             <div class="prereq-cell">
@@ -78,7 +79,7 @@
               <span class="control-label" id="source-label">获取来源</span>
               <div class="segmented" role="tablist" aria-labelledby="source-label" id="source-tabs">
                 <button type="button" class="seg-item" role="tab" aria-selected="true" data-source="source">GitHub 源码构建（本地 tgz）</button>
-                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.5.0）</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.6.0）</button>
               </div>
             </div>
 
@@ -131,9 +132,9 @@
                     <td>用于驱动 macOS 原生轻壳独立应用窗口、自动截图、响应式矩阵批量截屏与红框像素比对（支持 Chrome / Canary / Edge / Brave / Arc），可用 <code>BRANCH_LENS_CHROME_PATH</code> 指定</td>
                   </tr>
                   <tr>
-                    <td>Codex CLI</td>
+                    <td>编程助手 CLI（多 Agent）</td>
                     <td class="cell-opt">可选</td>
-                    <td>用于派发方案审批任务、多方案竞速以及免 API Key 的本机只读解读</td>
+                    <td>自动探测本机 5 大官方 CLI（<code>codex</code> / <code>agy</code> / <code>gemini</code> / <code>opencode</code> / <code>claude</code>），用于红框派单、方案审批、跨 Agent 赛马；装有 Codex 时还支持免 API Key 本机只读解读</td>
                   </tr>
                   <tr>
                     <td>AI 模型配置</td>
@@ -395,6 +396,78 @@
       </div>
     </section>
 
+    <!-- Section 2.5: v0.6.0 多 Agent 任务派单与 5 大官方 CLI 矩阵 -->
+    <section class="sheet-section" id="multi-agent" aria-labelledby="multi-agent-title">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="multi-agent-title">多 Agent 任务派单与跨 Agent 赛马（v0.6.0）</h2>
+          <p class="prose">在「红框批注」或「点选元素」中圈选界面问题后，可自由指定本机任意已安装的官方编程助手 CLI 执行修改，或同时启动多路<strong>跨 Agent 赛马</strong>（例如 方案 A 交 Codex、方案 B 交 OpenCode、方案 C 交 Claude Code），所有任务均在隔离的 <code>bl/task-*</code> git worktree 沙箱中执行并自动触发视觉验收。</p>
+        </div>
+
+        <div class="lab-block">
+          <div class="lab-header">
+            <h3>5 大官方编程助手 CLI 支持矩阵</h3>
+            <p class="prose">进入「设置 → 编程助手（Agent）」或运行 <code>branch-lens doctor</code> 可自动探测本机已安装的 CLI 与版本，按需配置默认 Agent、单 Agent 模型覆盖与写入授权。</p>
+          </div>
+
+          <div class="table-scroll">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th scope="col">官方 CLI</th>
+                  <th scope="col">命令名</th>
+                  <th scope="col">推荐安装命令</th>
+                  <th scope="col">终端续接命令</th>
+                  <th scope="col">核心能力与授权说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Codex CLI</strong></td>
+                  <td><code>codex</code></td>
+                  <td><code>npm i -g @openai/codex</code></td>
+                  <td><code>codex resume &lt;id&gt;</code></td>
+                  <td>完整支持只读方案、结构化 Schema、截图附件、MCP 注入、推理强度调节及历史对话分叉/续接</td>
+                </tr>
+                <tr>
+                  <td><strong>Antigravity CLI</strong></td>
+                  <td><code>agy</code></td>
+                  <td><code>agy install</code></td>
+                  <td><code>agy --conversation &lt;id&gt;</code></td>
+                  <td>支持流式 JSON 事件、模型覆盖与推理强度调节；需在「设置 → 编程助手」显式开启工作区写入授权</td>
+                </tr>
+                <tr>
+                  <td><strong>Gemini CLI</strong></td>
+                  <td><code>gemini</code></td>
+                  <td><code>npm i -g @google/gemini-cli</code></td>
+                  <td><code>gemini --resume &lt;id&gt;</code></td>
+                  <td>支持只读方案沙箱、流式 JSON 与模型覆盖；需在「设置 → 编程助手」显式开启工作区写入授权</td>
+                </tr>
+                <tr>
+                  <td><strong>OpenCode CLI</strong></td>
+                  <td><code>opencode</code></td>
+                  <td><code>curl -fsSL https://opencode.ai/install | bash</code></td>
+                  <td><code>opencode -s &lt;id&gt;</code></td>
+                  <td>支持截图文件附件、流式 JSON、推理强度、MCP 协作与多模型切换；需显式开启工作区写入授权</td>
+                </tr>
+                <tr>
+                  <td><strong>Claude Code</strong></td>
+                  <td><code>claude</code></td>
+                  <td><code>npm i -g @anthropic-ai/claude-code</code></td>
+                  <td><code>claude --resume &lt;id&gt;</code></td>
+                  <td>支持结构化 Schema、会话续接与分叉；需显式开启写入授权，<strong>合规建议配置官方 <code>ANTHROPIC_API_KEY</code> 按量计费</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="route-callout" style="margin-top:16px;">
+            <strong>合规与安全执行边界</strong>：枝镜严格仅通过 <code>child_process.spawn(..., { shell: false })</code> 直接调用本机已安装的官方 CLI，<strong>绝不读取或提取任何工具的 OAuth / Keychain / 浏览器登录凭证，不搭建或转发任何反代</strong>；任务全部在独立 <code>bl/task-*</code> worktree 沙箱中运行，事件流日志对常见密钥自动脱敏。对于 Claude Code 自动化派单，请遵守 Anthropic 官方服务条款，建议在环境变量中配置官方 <code>ANTHROPIC_API_KEY</code> 按量计费调用，避免违规自动化消耗消费级订阅额度。
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Section 3: 可选 YAML 配置生成与 MCP / Vite 进阶接入 -->
     <section class="sheet-section" id="config-mcp" aria-labelledby="config-mcp-title">
       <div class="container">
@@ -515,7 +588,7 @@
         <div class="lab-block" id="mcp-setup">
           <div class="lab-header">
             <h3>把枝镜 MCP 接入 AI 编程工具</h3>
-            <p class="prose">接入 <code>branch-lens mcp</code> 后，AI 可以直接读取页面红框批注、自行截图做视觉核查，并在完成开发后把分支说明和开发历程写回工作台。DSH 插件和枝镜内部派发的 Codex 任务已自动挂载，无需重复配置。</p>
+            <p class="prose">接入 <code>branch-lens mcp</code> 后，AI 可以直接读取页面红框批注、自行截图做视觉核查，并在完成开发后把分支说明和开发历程写回工作台。DSH 插件和枝镜内部支持 MCP 注入的任务（如 Codex / OpenCode）已自动挂载，无需重复配置。</p>
           </div>
 
           <div class="mcp-toolbar">
@@ -532,7 +605,7 @@
               <span class="control-label" id="mcp-mode-label">执行方式</span>
               <div class="segmented" role="radiogroup" aria-labelledby="mcp-mode-label" id="mcp-mode-toggle">
                 <button type="button" class="seg-item" role="radio" aria-checked="true" data-mcp-mode="local">本地源码构建路径</button>
-                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.5.0）</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.6.0）</button>
               </div>
             </div>
           </div>
@@ -630,10 +703,18 @@ export default defineConfig({
 
         <div class="faq-list">
           <details class="faq-item" open>
-            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.5.0</code> 或需要离线本地安装怎么办？</span></summary>
+            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.6.0</code> 或需要离线本地安装怎么办？</span></summary>
             <div class="faq-body">
-              <p class="prose"><code>v0.5.0</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.5.0</code> 导致 404。</p>
-              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.5.0）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.5.0.tgz</code> 和 <code>branch-lens-dsh-0.5.0.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
+              <p class="prose"><code>v0.6.0</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.6.0</code> 导致 404。</p>
+              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.6.0）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.6.0.tgz</code> 和 <code>branch-lens-dsh-0.6.0.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary><span class="faq-q">如何启用 Antigravity / Gemini CLI / OpenCode / Claude Code 派单与跨 Agent 赛马？</span></summary>
+            <div class="faq-body">
+              <p class="prose">只需在本机先安装对应的官方 CLI 并完成官方登录（Claude Code 建议通过环境变量配置官方 <code>ANTHROPIC_API_KEY</code> 按量计费）。打开枝镜进入「设置 → 编程助手（Agent）」，确认探测到绿勾版本后，按需开启对应非 Codex Agent 的「允许工作区写入授权」开关，即可在红框批注或点选元素派单弹窗中自由切换任意官方 CLI 或发起跨 Agent 赛马。</p>
+              <p class="prose">枝镜严格仅调用官方 CLI 二进制（<code>shell: false</code>），绝不读取任何工具的 OAuth / Keychain 凭证，所有代码修改均限制在独立的 <code>bl/task-*</code> git worktree 沙箱中。</p>
             </div>
           </details>
 
@@ -688,7 +769,7 @@ export default defineConfig({
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>枝镜 BranchLens v0.5.0 · MIT License · 本指引严格对齐仓库源码与文档</p>
+      <p>枝镜 BranchLens v0.6.0 · MIT License · 本指引严格对齐仓库源码与文档</p>
       <p class="footer-links">
         <a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <span aria-hidden="true">·</span>
@@ -840,6 +921,6 @@ export default defineConfig({
     </div>
   </div>
 
-  <script src="./app.js?v=20261202b"></script>
+  <script src="./app.js?v=0.6.0"></script>
 </body>
 </html>
