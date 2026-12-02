@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRepoStore, useSnapshotStore, useUiStore } from '../../stores';
 import * as workspaceLoaders from '../../app/workspaceLoaders';
 import type { AgentTask, BranchNode } from '../../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 
 const tiltRenderCounts = new Map<string, number>();
 
@@ -192,6 +196,8 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
       useSnapshotStore.getState().resetSnapshotState();
       useRepoStore.setState({
         config: {
+          sessionSources: createDefaultSessionSources(),
+          sessionSourceStatuses: createDefaultSessionSourceStatuses(),
           activeRepoPath: '/tmp/demo',
           recentRepos: [],
           repoConfig: {},
@@ -763,6 +769,8 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
     useUiStore.setState({ toasts: [], settingsOpen: false, settingsTab: 'repo' });
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},

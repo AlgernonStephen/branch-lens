@@ -13,6 +13,10 @@ import { useRepoStore, useUiStore } from '../../stores';
 import type { AppConfigResponse, BranchNode, HealthResponse, RepoTreeResponse } from '../../types';
 import { AppearanceControls } from '../shell/AppearanceMenu';
 import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { AboutTab } from './AboutTab';
 import { EnvTab } from './EnvTab';
 
@@ -63,6 +67,8 @@ function makeRepo(branchNames: string[]): RepoTreeResponse {
 
 function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: '/tmp/dsh-demo',
     recentRepos: [],
     repoConfig: {

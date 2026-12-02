@@ -6,6 +6,7 @@ import { useRepoStore, useUiStore, type SettingsTabId } from '../../stores';
 import type { AppConfigResponse } from '../../types';
 import { BrandMark } from '../../ui/BrandMark';
 import { DoctorChecklist } from '../doctor/DoctorChecklist';
+import { SessionSourcesCard } from './SessionSourcesCard';
 
 interface EnvTabProps {
   hidden: boolean;
@@ -180,6 +181,9 @@ export const EnvTab: React.FC<EnvTabProps> = ({ hidden, config, onCleanWorktrees
           </div>
         )}
       </div>
+
+      {/* 本地对话记录来源（9 大 AI 编程工具只读日志开关与探测状态） */}
+      <SessionSourcesCard config={config} />
 
       {/* 复用 7 项环境自检清单，支持随时复检与快捷跳转 */}
       <div className="pb-3" style={{ borderBottom: '1px solid var(--hair)' }}>

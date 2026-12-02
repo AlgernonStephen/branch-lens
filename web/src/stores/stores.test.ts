@@ -4,6 +4,10 @@ import { isSameOrSubdirPath, normalizeFsPath } from '../hooks/useDshSwitchStyle'
 import { dispatchServerEvent } from '../hooks/useServerEvents';
 import { clearDiffCache } from './diffStore';
 import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../ui/sessionSourcesMeta';
+import {
   MAX_CHRONICLE_CACHE_ENTRIES,
   MAX_CHRONICLE_CACHE_REPOS,
   getCachedChronicle,
@@ -83,6 +87,8 @@ function makeTree(branches: BranchNode[] = [makeBranch()]): RepoTreeResponse {
 
 function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: '/tmp/demo',
     recentRepos: [],
     repoConfig: {},

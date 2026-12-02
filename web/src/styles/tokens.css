@@ -25,9 +25,29 @@
   --diff-del-ink: #991b1b;
   --bl-logo-trunk: #121722;
   --bl-logo-branch: #0071E3;
+  --bl-src-codex: #0f766e;
+  --bl-src-dsh: #1d4ed8;
+  --bl-src-claude-code: #b54d2b;
+  --bl-src-antigravity: #4338ca;
+  --bl-src-gemini-cli: #0369a1;
+  --bl-src-cursor: #334155;
+  --bl-src-t3-code: #9d174d;
+  --bl-src-opencode: #15803d;
+  --bl-src-orca: #0e7490;
+  --bl-src-task: #6d28d9;
 }
 
 [data-theme="dark"] {
   --bl-logo-trunk: #F5F7FA;
   --bl-logo-branch: #1A8CFF;
+  --bl-src-codex: #5eead4;
+  --bl-src-dsh: #60a5fa;
+  --bl-src-claude-code: #f09a7a;
+  --bl-src-antigravity: #818cf8;
+  --bl-src-gemini-cli: #38bdf8;
+  --bl-src-cursor: #cbd5e1;
+  --bl-src-t3-code: #f472b6;
+  --bl-src-opencode: #4ade80;
+  --bl-src-orca: #22d3ee;
+  --bl-src-task: #c4b5fd;
 }

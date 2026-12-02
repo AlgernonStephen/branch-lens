@@ -404,6 +404,10 @@
   max-width: 132px;
 }
 
+.bl-ch-filter-source-select {
+  max-width: 152px;
+}
+
 .bl-ch-actions {
   display: inline-flex;
   align-items: center;
@@ -1588,6 +1592,36 @@
   color: var(--muted);
   border-color: var(--hair);
   font-weight: 500;
+}
+
+/* REQ-051：9 大本地 AI 工具对话来源克制语义色标（兼容浅/深双玻璃与图纸四主题） */
+[data-conversation-source="codex"] { --ch-src-ink: var(--bl-src-codex); }
+[data-conversation-source="dsh"] { --ch-src-ink: var(--bl-src-dsh); }
+[data-conversation-source="claude-code"] { --ch-src-ink: var(--bl-src-claude-code); }
+[data-conversation-source="antigravity"] { --ch-src-ink: var(--bl-src-antigravity); }
+[data-conversation-source="gemini-cli"] { --ch-src-ink: var(--bl-src-gemini-cli); }
+[data-conversation-source="cursor"] { --ch-src-ink: var(--bl-src-cursor); }
+[data-conversation-source="t3-code"] { --ch-src-ink: var(--bl-src-t3-code); }
+[data-conversation-source="opencode"] { --ch-src-ink: var(--bl-src-opencode); }
+[data-conversation-source="orca"] { --ch-src-ink: var(--bl-src-orca); }
+[data-conversation-source="branch-lens"] { --ch-src-ink: var(--bl-src-task); }
+[data-conversation-source="agent-report"] { --ch-src-ink: var(--accent); }
+
+.bl-ch-card-origin[data-conversation-source]:not([data-conversation-source="git-inferred"]),
+.bl-ch-drawer-origin[data-conversation-source]:not([data-conversation-source="git-inferred"]) {
+  color: var(--ch-src-ink, var(--muted));
+  font-weight: 550;
+}
+
+.bl-ch-badge[data-conversation-source]:not([data-conversation-source="git-inferred"]) {
+  color: var(--ch-src-ink, var(--accent));
+  background: color-mix(in srgb, var(--ch-src-ink, var(--accent)) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ch-src-ink, var(--accent)) 26%, transparent);
+}
+
+[data-theme="dark"] .bl-ch-badge[data-conversation-source]:not([data-conversation-source="git-inferred"]) {
+  background: color-mix(in srgb, var(--ch-src-ink, var(--accent)) 16%, transparent);
+  border-color: color-mix(in srgb, var(--ch-src-ink, var(--accent)) 34%, transparent);
 }
 
 .bl-ch-badge[data-tone="stale"] {

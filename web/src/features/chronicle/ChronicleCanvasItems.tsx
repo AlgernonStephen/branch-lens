@@ -228,6 +228,7 @@ export const ChronicleCard: React.FC<ChronicleCardProps> = React.memo(
               <span
                 className="bl-ch-card-origin truncate"
                 data-tone={originTone}
+                data-conversation-source={node.origin.conversationSource || undefined}
                 title={originText}
               >
                 {originText}

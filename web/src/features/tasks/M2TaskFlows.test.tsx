@@ -13,6 +13,10 @@ import type {
   TaskVerification,
 } from '../../types';
 import { PlanCard } from './PlanCard';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { TaskActionBar } from './TaskActionBar';
 import { TaskPanel } from './TaskPanel';
 import { VerificationSummaryCard, VerificationView } from './VerificationView';
@@ -125,6 +129,8 @@ describe('M2-F1 前端闭环：方案卡片 / 验收视图 / 结果操作栏', (
     useRepoStore.setState({
       repo: null,
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},

@@ -5,6 +5,7 @@ import type {
   DoctorResponse,
   HealthResponse,
   RepoOverrideConfig,
+  SessionSourcesConfig,
 } from '../types';
 import { request } from './client';
 
@@ -19,6 +20,7 @@ export const configApi = {
     ai?: AiConfigInput;
     repoConfig?: RepoOverrideConfig;
     agent?: Partial<AgentConfig>;
+    sessionSources?: SessionSourcesConfig;
   }) =>
     request<AppConfigResponse>('/api/config', {
       method: 'PUT',

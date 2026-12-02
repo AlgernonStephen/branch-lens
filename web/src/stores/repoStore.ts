@@ -14,6 +14,7 @@ import type {
   RepoConfigUpdate,
   RepoOverrideConfig,
   RepoTreeResponse,
+  SessionSourcesConfig,
 } from '../types';
 import { registerStoreBridge, storeBridge } from './shared';
 import { useUiStore } from './uiStore';
@@ -124,6 +125,7 @@ export interface RepoState {
     ai?: AiConfigInput;
     repoConfig?: RepoOverrideConfig | RepoConfigUpdate;
     agent?: Partial<AgentConfig>;
+    sessionSources?: SessionSourcesConfig;
   }) => Promise<void>;
   clearSession: () => Promise<void>;
 }
@@ -592,7 +594,12 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       (nextConfiguredBase !== '' && nextConfiguredBase !== prevEffectiveBase) ||
       clearedBaseOverride;
 
-    if (baseBranchChanged || payload.ai !== undefined || payload.agent !== undefined) {
+    if (
+      baseBranchChanged ||
+      payload.ai !== undefined ||
+      payload.agent !== undefined ||
+      payload.sessionSources !== undefined
+    ) {
       storeBridge.markChronicleStale?.();
     }
     if (payload.agent !== undefined || payload.ai !== undefined) {

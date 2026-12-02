@@ -7,6 +7,10 @@ import { dispatchServerEvent } from '../../hooks/useServerEvents';
 import { MAX_TASK_EVENTS, useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import { normalizeVerification, type AgentEventBrief, type AgentTask, type AnnotationResult, type TaskStatus } from '../../types';
 import { TopBar } from '../shell/TopBar';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { TaskComposer } from './TaskComposer';
 import { TaskPanel } from './TaskPanel';
 import { VerificationSummaryCard } from './VerificationSummaryCard';
@@ -621,6 +625,8 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
   it('REQ-006 TaskComposer 继承仓库默认会话、支持切换 new/fork/resume 与赛马 resume→fork 隔离提示，TaskPanel 展示绑定状态并复用剪贴板复制 codex resume', async () => {
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {
@@ -764,6 +770,8 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
     const createSpy = vi.spyOn(api, 'createTask').mockResolvedValue(makeTask('tquick', 'draft'));
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},

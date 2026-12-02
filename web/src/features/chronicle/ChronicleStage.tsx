@@ -13,7 +13,6 @@ import type {
   AgentChronicleInput,
   ChronicleGranularity,
   ChronicleNode,
-  TraceSource,
 } from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
 import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
@@ -30,8 +29,11 @@ import {
   ORIGIN_META,
   filterChronicleNodes,
   formatChronicleDate,
+  getAvailableConversationSources,
   hasActiveFilters,
   isRedundantAutoOverview,
+  resolveTraceSourceFromChronicleNode,
+  type ChronicleConversationSourceFilter,
   type ChronicleImpactFilter,
   type ChronicleOriginFilter,
   type ChronicleStatusFilter,
@@ -111,7 +113,7 @@ const GRANULARITY_OPTIONS: ReadonlyArray<{
   {
     id: 'requirement',
     label: '按对话需求',
-    title: '聚合 DSH / Codex / BranchLens / 外部 Agent 对话轮次与 Git 归纳',
+    title: '只读聚合本机 9 大 AI 编程工具对话轮次、BranchLens 任务与 Git 归纳',
   },
   {
     id: 'commit',
@@ -303,9 +305,9 @@ export const ChronicleStage: React.FC = () => {
   useEffect(() => {
     if (!repo?.repoPath) return;
     if (staleVersion > 0) {
-      invalidateChronicleCache(repo.repoPath, granularity);
+      invalidateChronicleCache(repo.repoPath);
     }
-  }, [repo?.repoPath, granularity, staleVersion]);
+  }, [repo?.repoPath, staleVersion]);
 
   // Reset transient search / menu state when switching repo or granularity
   useEffect(() => {
@@ -429,6 +431,45 @@ export const ChronicleStage: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [canvasKey, selectedNodeId, setRepoSelectedNodeId]);
+
+  const availableConversationSources = useMemo(
+    () => (chronicle ? getAvailableConversationSources(chronicle.nodes) : []),
+    [chronicle],
+  );
+
+  const conversationSourceOptions = useMemo<
+    LiquidSelectOption<ChronicleConversationSourceFilter>[]
+  >(() => {
+    if (availableConversationSources.length < 2) return [];
+    const totalCount = availableConversationSources.reduce((sum, item) => sum + item.count, 0);
+    return [
+      { value: 'all', label: `全部对话来源 (${totalCount})` },
+      ...availableConversationSources.map((item) => ({
+        value: item.source,
+        label: `${item.label} (${item.count})`,
+      })),
+    ];
+  }, [availableConversationSources]);
+
+  useEffect(() => {
+    if (!storeChronicle || chronicleMismatch || granularityMismatch) return;
+    if (
+      filters.conversationSource &&
+      filters.conversationSource !== 'all' &&
+      (availableConversationSources.length < 2 ||
+        !availableConversationSources.some((item) => item.source === filters.conversationSource))
+    ) {
+      setRepoFilters(canvasKey, (prev) => ({ ...prev, conversationSource: 'all' }));
+    }
+  }, [
+    storeChronicle,
+    chronicleMismatch,
+    granularityMismatch,
+    filters.conversationSource,
+    availableConversationSources,
+    canvasKey,
+    setRepoFilters,
+  ]);
 
   const filteredNodes = useMemo(
     () => (chronicle ? filterChronicleNodes(chronicle.nodes, filters) : []),
@@ -1165,6 +1206,21 @@ export const ChronicleStage: React.FC = () => {
                 className="bl-ch-filter-select"
               />
 
+              {conversationSourceOptions.length > 0 && (
+                <LiquidSelect
+                  ariaLabel="按对话来源筛选"
+                  testId="chronicle-filter-conversation-source"
+                  value={filters.conversationSource ?? 'all'}
+                  defaultValue="all"
+                  minMenuWidth={172}
+                  options={conversationSourceOptions}
+                  onChange={(next) =>
+                    setRepoFilters(canvasKey, (prev) => ({ ...prev, conversationSource: next }))
+                  }
+                  className="bl-ch-filter-select bl-ch-filter-source-select"
+                />
+              )}
+
               <LiquidSelect
                 ariaLabel="按状态筛选"
                 testId="chronicle-filter-status"
@@ -1512,15 +1568,7 @@ export const ChronicleStage: React.FC = () => {
             isFocused={focusedNodeId === selectedNode.id}
             onFocusNode={handleFocusNode}
             onOpenTrace={(node) => {
-              const source: TraceSource = node.evidence.taskId
-                ? 'branch-lens-task'
-                : node.requirementMeta?.conversationSource === 'dsh' ||
-                    node.origin.conversationSource === 'dsh'
-                  ? 'dsh'
-                  : node.requirementMeta?.conversationSource === 'codex' ||
-                      node.origin.conversationSource === 'codex'
-                    ? 'codex'
-                    : 'git';
+              const source = resolveTraceSourceFromChronicleNode(node);
               setTraceTarget({
                 source,
                 sessionId: node.requirementMeta?.sessionId,

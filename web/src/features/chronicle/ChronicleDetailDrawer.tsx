@@ -407,7 +407,11 @@ export const ChronicleDetailDrawer: React.FC<ChronicleDetailDrawerProps> = ({
                 </span>
               </>
             )}
-            <span className="bl-ch-drawer-origin truncate" data-tone={originTone}>
+            <span
+              className="bl-ch-drawer-origin truncate"
+              data-tone={originTone}
+              data-conversation-source={node.origin.conversationSource || undefined}
+            >
               {formatOriginBadgeText(node.origin)}
             </span>
             {node.origin.stale && (

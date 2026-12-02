@@ -133,7 +133,11 @@ export const ChronicleTimelineView: React.FC<ChronicleTimelineViewProps> = ({
                             {reqMeta && (
                               <span className="bl-ch-turn-badge mono">#{reqMeta.turnIndex}</span>
                             )}
-                            <span className="bl-ch-badge" data-tone={originTone}>
+                            <span
+                              className="bl-ch-badge"
+                              data-tone={originTone}
+                              data-conversation-source={node.origin.conversationSource || undefined}
+                            >
                               {formatOriginBadgeText(node.origin)}
                             </span>
                             {node.origin.stale && (

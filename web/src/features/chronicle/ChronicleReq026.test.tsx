@@ -437,7 +437,7 @@ describe('REQ-026: 开发历程视觉精修（卡片去胶囊 + 抽屉瘦身 + 6
           phases={phases}
           nodes={[trunkNode, branchNode]}
           edges={edges}
-          filters={{ phaseId: 'all', originGroup: 'all', statusGroup: 'active', impact: 'all' }}
+          filters={{ phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'active', impact: 'all' }}
           selectedNodeId={null}
           savedCamera={{ x: -200, y: 15, zoom: 1 }}
           cameraInitialized={true}

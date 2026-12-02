@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import '../../styles/features/trace.css';
 import { api } from '../../api';
+import { useRepoStore } from '../../stores';
 import type {
   ExecutionTrace,
   TraceLane,
@@ -40,6 +41,7 @@ import {
   formatTraceDuration,
   formatTraceTimestamp,
   formatTraceTps,
+  getAvailableTraceSources,
   groupStepsByTurn,
   hasStepTiming,
   hasTokenUsage,
@@ -150,11 +152,19 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [timelineMode, setTimelineMode] = useState<TraceTimelineMode>('duration');
+  const [sourceFilter, setSourceFilter] = useState<'all' | TraceSource>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<TraceInspectorTab>('overview');
   const [thinkingExpanded, setThinkingExpanded] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const sessionSources = useRepoStore((s) => s.config?.sessionSources);
+  const sessionSourcesKey = useMemo(
+    () => (sessionSources ? JSON.stringify(sessionSources) : ''),
+    [sessionSources],
+  );
+  const prevSessionSourcesKeyRef = useRef(sessionSourcesKey);
 
   const reqSeqRef = useRef(0);
   const stepListRef = useRef<HTMLDivElement>(null);
@@ -218,6 +228,22 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
   useEffect(() => {
     void loadTrace();
   }, [loadTrace, repoKey]);
+
+  useEffect(() => {
+    setSourceFilter('all');
+  }, [repoKey]);
+
+  useEffect(() => {
+    if (
+      prevSessionSourcesKeyRef.current &&
+      sessionSourcesKey &&
+      prevSessionSourcesKeyRef.current !== sessionSourcesKey &&
+      mode === 'chronicle'
+    ) {
+      void loadTrace();
+    }
+    prevSessionSourcesKeyRef.current = sessionSourcesKey;
+  }, [sessionSourcesKey, mode, loadTrace]);
 
   useEffect(
     () => () => {
@@ -404,20 +430,43 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
     copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1800);
   }, []);
 
+  const availableSources = useMemo(() => getAvailableTraceSources(sessions), [sessions]);
+
+  const filteredSessions = useMemo(
+    () =>
+      sourceFilter === 'all' ? sessions : sessions.filter((s) => s.source === sourceFilter),
+    [sessions, sourceFilter],
+  );
+
+  useEffect(() => {
+    if (
+      sourceFilter !== 'all' &&
+      (availableSources.length < 2 || !sessions.some((s) => s.source === sourceFilter))
+    ) {
+      setSourceFilter('all');
+    }
+  }, [availableSources.length, sessions, sourceFilter]);
+
+  useEffect(() => {
+    if (targetSource && sourceFilter !== 'all' && targetSource !== sourceFilter) {
+      setSourceFilter('all');
+    }
+  }, [targetSource, sourceFilter]);
+
   const sessionOptions = useMemo<LiquidSelectOption<string>[]>(
     () =>
-      sessions.map((s) => ({
+      filteredSessions.map((s) => ({
         value: makeSessionKey(s),
         label: `[${TRACE_SOURCE_META[s.source]?.badge ?? s.source}] ${s.title}`,
         hint: `${s.turnCount} 轮`,
       })),
-    [sessions],
+    [filteredSessions],
   );
 
   const activeSessionValue = useMemo(() => {
-    if (sessions.length === 0) return '';
+    if (filteredSessions.length === 0) return '';
     if (trace) {
-      const byId = sessions.find(
+      const byId = filteredSessions.find(
         (s) =>
           (trace.sessionId && s.id === trace.sessionId && s.source === trace.source) ||
           (trace.taskId && s.taskId === trace.taskId) ||
@@ -426,11 +475,11 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
       if (byId) return makeSessionKey(byId);
     }
     if (targetSessionId) {
-      const byTarget = sessions.find((s) => s.id === targetSessionId);
+      const byTarget = filteredSessions.find((s) => s.id === targetSessionId);
       if (byTarget) return makeSessionKey(byTarget);
     }
-    return makeSessionKey(sessions[0]);
-  }, [sessions, trace, targetSessionId]);
+    return makeSessionKey(filteredSessions[0]);
+  }, [filteredSessions, trace, targetSessionId]);
 
   const handleSessionChange = useCallback(
     (nextKey: string) => {
@@ -462,6 +511,28 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
       }
     },
     [onTargetChange, sessions],
+  );
+
+  const handleSourceFilterChange = useCallback(
+    (nextSource: 'all' | TraceSource) => {
+      setSourceFilter(nextSource);
+      if (nextSource === 'all') return;
+      const nextList = sessions.filter((s) => s.source === nextSource);
+      if (nextList.length === 0) return;
+      const currentStillVisible = Boolean(
+        trace &&
+          nextList.some(
+            (s) =>
+              (trace.sessionId && s.id === trace.sessionId && s.source === trace.source) ||
+              (trace.taskId && s.taskId === trace.taskId) ||
+              (s.id === trace.id && s.source === trace.source),
+          ),
+      );
+      if (!currentStillVisible) {
+        handleSessionChange(makeSessionKey(nextList[0]));
+      }
+    },
+    [handleSessionChange, sessions, trace],
   );
 
   const summaryDuration = formatTraceDuration(trace?.summary.totalDurationMs);
@@ -569,7 +640,7 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
               </button>
             )}
 
-            {mode === 'chronicle' && sessions.length > 0 && (
+            {mode === 'chronicle' && filteredSessions.length > 0 && (
               <LiquidSelect
                 ariaLabel="选择执行轨迹会话"
                 testId="trace-session-select"
@@ -579,6 +650,24 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
                 onChange={handleSessionChange}
                 className="bl-tr-session-select"
               />
+            )}
+
+            {trace && (
+              <span
+                className="bl-tr-source-badge"
+                data-testid="trace-active-source-badge"
+                data-trace-source={trace.source}
+                title={TRACE_SOURCE_META[trace.source]?.label ?? trace.source}
+              >
+                <span
+                  className="bl-tr-source-dot"
+                  style={{
+                    background: TRACE_SOURCE_META[trace.source]?.colorToken ?? 'var(--muted)',
+                  }}
+                  aria-hidden="true"
+                />
+                <span>{TRACE_SOURCE_META[trace.source]?.badge ?? trace.source}</span>
+              </span>
             )}
 
             <div className="bl-tr-mode-switch" role="tablist" aria-label="轨迹时间轴视角">
@@ -632,6 +721,52 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
             {renderSummaryMetrics()}
           </div>
         </div>
+
+        {/* REQ-051：存在 >= 2 种来源时按需呈现动态来源筛选条 */}
+        {mode === 'chronicle' && availableSources.length >= 2 && (
+          <div
+            className="bl-tr-source-bar"
+            data-testid="trace-source-filter-bar"
+            role="group"
+            aria-label="按来源筛选执行轨迹会话"
+          >
+            <button
+              type="button"
+              data-testid="trace-source-filter-all"
+              data-active={sourceFilter === 'all' ? 'true' : 'false'}
+              aria-pressed={sourceFilter === 'all'}
+              onClick={() => handleSourceFilterChange('all')}
+              className="bl-tr-source-pill"
+            >
+              <span>全部</span>
+              <span className="bl-tr-source-count mono">({sessions.length})</span>
+            </button>
+            {availableSources.map((item) => {
+              const active = sourceFilter === item.source;
+              return (
+                <button
+                  key={item.source}
+                  type="button"
+                  data-testid={`trace-source-filter-${item.source}`}
+                  data-trace-source={item.source}
+                  data-active={active ? 'true' : 'false'}
+                  aria-pressed={active}
+                  onClick={() => handleSourceFilterChange(item.source)}
+                  className="bl-tr-source-pill"
+                  title={`仅查看 ${item.label}`}
+                >
+                  <span
+                    className="bl-tr-source-dot"
+                    style={{ background: item.colorToken }}
+                    aria-hidden="true"
+                  />
+                  <span>{item.badge}</span>
+                  <span className="bl-tr-source-count mono">({item.count})</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* 纯 Git 节点或截断温和提示条 */}
         {trace?.emptyReason && (
@@ -726,7 +861,7 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
             {trace?.emptyReason || '当前尚无关联的本地执行轨迹'}
           </div>
           <p className="text-[12px] max-w-md text-center leading-relaxed" style={{ color: 'var(--muted)' }}>
-            枝镜会自动读取本机关联的 DSH / Codex 对话会话与 BranchLens 任务执行日志，无需额外配置。
+            枝镜会自动只读聚合本机 9 大主流 AI 编程工具（Codex / DSH / Claude Code / Antigravity / Gemini CLI / Cursor / T3 Code / OpenCode / Orca）对话记录与 BranchLens 任务执行日志，可在「设置 → 本机环境」管理启停。
           </p>
         </div>
       ) : (
@@ -852,7 +987,17 @@ export const ExecutionTraceView: React.FC<ExecutionTraceViewProps> = ({
                       <dl className="bl-tr-kv-grid">
                         <div className="bl-tr-kv">
                           <dt>来源</dt>
-                          <dd>{TRACE_SOURCE_META[trace.source]?.label ?? trace.source}</dd>
+                          <dd className="inline-flex items-center gap-1.5" data-testid="trace-inspector-source">
+                            <span
+                              className="bl-tr-source-dot"
+                              style={{
+                                background:
+                                  TRACE_SOURCE_META[trace.source]?.colorToken ?? 'var(--muted)',
+                              }}
+                              aria-hidden="true"
+                            />
+                            <span>{TRACE_SOURCE_META[trace.source]?.label ?? trace.source}</span>
+                          </dd>
                         </div>
                         <div className="bl-tr-kv">
                           <dt>类型</dt>

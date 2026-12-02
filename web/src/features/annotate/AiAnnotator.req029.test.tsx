@@ -4,6 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAnnotationStore, useRepoStore } from '../../stores';
 import type { AnnotatedRegion, AnnotationResult, BranchNode, CompareTarget } from '../../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { AiAnnotator } from './AiAnnotator';
 import { ANNOTATE_ROUTE_BAR_COLLAPSED_KEY } from './AnnotateRouteBar';
 import type { VerificationOverlayConfig } from './RegionOverlay';
@@ -149,6 +153,8 @@ describe('REQ-029 红框批注界面重构：单行可收起路由栏 + 全幅�
     useAnnotationStore.getState().clearManualRegions();
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},

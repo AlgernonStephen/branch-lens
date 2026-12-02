@@ -4,12 +4,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { THEME_STORAGE_KEY, useRepoStore, useUiStore } from '../stores';
 import type { AppConfigResponse } from '../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../ui/sessionSourcesMeta';
 import { useHarnessPageBridge } from './useDshSwitchStyle';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: '/tmp/dsh-theme-sync',
     recentRepos: [],
     repoConfig: {},

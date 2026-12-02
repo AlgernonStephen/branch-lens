@@ -4,6 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readStoredManualRegions, useAnnotationStore, useRepoStore, useUiStore } from '../../stores';
 import type { AnnotatedRegion, AnnotationResult, BranchNode } from '../../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { AiAnnotator } from './AiAnnotator';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -96,6 +100,8 @@ describe('BL-P1-04 & BL-P2-10 红框批注手动拉框 CRUD、勾选态文案与
     useAnnotationStore.getState().clearManualRegions();
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},
@@ -273,6 +279,8 @@ describe('BL-P1-04 & BL-P2-10 红框批注手动拉框 CRUD、勾选态文案与
   it('缺 Chrome 时禁用「开始红框批注 →」并提供「查看本机 Chrome 配置 →」直达本机环境设置', async () => {
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},

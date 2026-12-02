@@ -6,6 +6,10 @@ import { api } from '../api';
 import { useBootstrap } from '../app/useBootstrap';
 import { useRepoStore } from '../stores';
 import type { AppConfigResponse } from '../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../ui/sessionSourcesMeta';
 import { resolveHost, useHost, type BranchLensDesktopBridge, type HostState } from './useHost';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -36,6 +40,8 @@ function makeDesktopBridge(overrides: Partial<BranchLensDesktopBridge> = {}): Br
 
 function makeBaseConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: null,
     recentRepos: [],
     repoConfig: {},

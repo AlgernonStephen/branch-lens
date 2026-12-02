@@ -11,6 +11,10 @@ import {
   useUiStore,
 } from '../stores';
 import type { AppConfigResponse, RepoTreeResponse } from '../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../ui/sessionSourcesMeta';
 import { DESKTOP_SILENT_UPDATE_CHECK_DELAY_MS, useDesktopBridge } from './useDesktopBridge';
 import type { BranchLensDesktopBridge, DesktopMenuAction } from './useHost';
 
@@ -18,6 +22,8 @@ import type { BranchLensDesktopBridge, DesktopMenuAction } from './useHost';
 
 function makeMockConfig(activeRepoPath = '/Users/dev/opened-from-menu'): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath,
     recentRepos: [],
     repoConfig: { defaultRoute: '/dashboard' },

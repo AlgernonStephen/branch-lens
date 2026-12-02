@@ -12,6 +12,10 @@ import { DoctorChecklist } from './DoctorChecklist';
 import { ONBOARDING_COMPLETED_STORAGE_KEY } from './onboardingStorage';
 import { WelcomeDoctorView } from './WelcomeDoctorView';
 import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -65,6 +69,8 @@ function makeDoctorReport(overrides: Partial<DoctorResponse> = {}): DoctorRespon
 
 function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: null,
     recentRepos: [
       { path: '/repo/1', name: 'repo-one', lastOpenedAt: '2026-11-28T01:00:00Z' },

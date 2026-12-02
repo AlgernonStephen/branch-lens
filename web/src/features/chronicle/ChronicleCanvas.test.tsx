@@ -535,10 +535,10 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     const coordMap = new Map(baseLayout.nodes.map((n) => [n.id, { x: n.x, y: n.y }]));
 
     const filterCases: ChronicleFilters[] = [
-      { phaseId: 'all', originGroup: 'agent', statusGroup: 'all', impact: 'all' },
-      { phaseId: 'all', originGroup: 'all', statusGroup: 'merged', impact: 'all' },
-      { phaseId: 'all', originGroup: 'all', statusGroup: 'all', impact: 'frontend' },
-      { phaseId: 'all', originGroup: 'all', statusGroup: 'trunk', impact: 'all' },
+      { phaseId: 'all', originGroup: 'agent', conversationSource: 'all', statusGroup: 'all', impact: 'all' },
+      { phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'merged', impact: 'all' },
+      { phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'all', impact: 'frontend' },
+      { phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'trunk', impact: 'all' },
     ];
     for (const filters of filterCases) {
       const filteredLayout = computeSwimlaneLayout(
@@ -564,19 +564,19 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
     // Filter out intermediate trunk:101 & trunk:102 (keep only 'agent' / 'fullstack' / 'backend' or filter by impact='backend' + trunk:100)
     // Filter out branch:feat/auth by selecting impact='frontend' or originGroup='ai-git' -> trunk:100 -> trunk:200 via hidden trunk:101/102 or branch:feat/auth-sub
     const spanLayout = computeSwimlaneLayout(fixture.phases, fixture.nodes, fixture.edges, 'main', {
-      filters: { phaseId: 'all', originGroup: 'all', statusGroup: 'all', impact: 'config' },
+      filters: { phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'all', impact: 'config' },
       trunkCollapseEnabled: false,
     });
     expect(spanLayout.nodes.map((n) => n.id)).toEqual(['trunk:100', 'trunk:101', 'trunk:102']);
     // When only trunk:100 and branch:feat/auth-sub are visible (hide feat/auth), spanning edge bridges trunk:100 -> branch:feat/auth-sub
     const spanFocus = computeSwimlaneLayout(fixture.phases, fixture.nodes, fixture.edges, 'main', {
-      filters: { phaseId: 'all', originGroup: 'task', statusGroup: 'all', impact: 'all' },
+      filters: { phaseId: 'all', originGroup: 'task', conversationSource: 'all', statusGroup: 'all', impact: 'all' },
       trunkCollapseEnabled: false,
     });
     expect(spanFocus.nodes.map((n) => n.id)).toEqual(['branch:feat/auth-sub']);
     // Hide intermediate branch:feat/auth while keeping trunk:100 (git) & trunk:200 (agent) via status=trunk
     const onlyTrunkSpan = computeSwimlaneLayout(fixture.phases, fixture.nodes, fixture.edges, 'main', {
-      filters: { phaseId: 'all', originGroup: 'ai-git', statusGroup: 'all', impact: 'all' },
+      filters: { phaseId: 'all', originGroup: 'ai-git', conversationSource: 'all', statusGroup: 'all', impact: 'all' },
       trunkCollapseEnabled: true,
     });
     expect(onlyTrunkSpan.nodes.map((n) => n.id)).toEqual(['trunk:100']);
@@ -585,12 +585,12 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
       n.id === 'trunk:101' || n.id === 'trunk:102' ? { ...n, impactCategory: 'docs' as const } : n,
     );
     const spanned = computeSwimlaneLayout(fixture.phases, midHiddenNodes, fixture.edges, 'main', {
-      filters: { phaseId: 'all', originGroup: 'all', statusGroup: 'trunk', impact: 'all' },
+      filters: { phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'trunk', impact: 'all' },
       trunkCollapseEnabled: false,
     });
     expect(spanned.nodes.length).toBe(4);
     const spannedFiltered = computeSwimlaneLayout(fixture.phases, midHiddenNodes, fixture.edges, 'main', {
-      filters: { phaseId: 'all', originGroup: 'all', statusGroup: 'all', impact: 'config' },
+      filters: { phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'all', impact: 'config' },
       trunkCollapseEnabled: false,
     });
     expect(spannedFiltered.nodes.map((n) => n.id)).toEqual(['trunk:100']);
@@ -599,7 +599,7 @@ describe('REQ-012-WEB 开发历程画布化（PRE 缺陷修复 + 阶段 A–D �
       n.id === 'trunk:200' ? { ...n, impactCategory: 'config' as const } : n,
     );
     const bridgedLayout = computeSwimlaneLayout(fixture.phases, bridgeNodes, fixture.edges, 'main', {
-      filters: { phaseId: 'all', originGroup: 'all', statusGroup: 'all', impact: 'config' },
+      filters: { phaseId: 'all', originGroup: 'all', conversationSource: 'all', statusGroup: 'all', impact: 'config' },
       trunkCollapseEnabled: false,
     });
     expect(bridgedLayout.edges.some((e) => e.fromId === 'trunk:100' && e.toId === 'trunk:200' && e.spanning)).toBe(true);

@@ -12,6 +12,10 @@ import type {
   DesktopUpdateStatus,
 } from '../../types';
 import { TopBar } from '../shell/TopBar';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { DESKTOP_UPDATE_POLL_INTERVAL_MS } from './AboutTab';
 import { SettingsModal } from './SettingsModal';
 
@@ -19,6 +23,8 @@ import { SettingsModal } from './SettingsModal';
 
 function makeDesktopConfig(): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: '/Users/dev/demo',
     recentRepos: [],
     repoConfig: {},

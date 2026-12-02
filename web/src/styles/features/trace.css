@@ -82,6 +82,120 @@
   max-width: 240px;
 }
 
+.bl-tr-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--ink);
+  border: 1px solid var(--hair);
+  background: var(--surface);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+[data-style="glass"] .bl-tr-source-badge {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(145, 164, 188, 0.30);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-source-badge {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(188, 210, 243, 0.16);
+}
+
+.bl-tr-source-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+/* REQ-051：执行轨迹动态来源筛选条（>= 2 种来源时按需出现） */
+.bl-tr-source-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.bl-tr-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 520;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--hair);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.bl-tr-source-pill:hover {
+  color: var(--ink);
+  border-color: var(--hair-strong);
+  background: var(--surface);
+}
+
+.bl-tr-source-pill[data-active="true"] {
+  color: var(--bg);
+  background: var(--ink);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+
+.bl-tr-source-pill[data-active="true"] .bl-tr-source-count {
+  opacity: 0.78;
+}
+
+[data-style="glass"] .bl-tr-source-pill {
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.035);
+  border-color: rgba(145, 164, 188, 0.28);
+}
+
+[data-style="glass"] .bl-tr-source-pill:hover {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(145, 164, 188, 0.42);
+}
+
+[data-style="glass"] .bl-tr-source-pill[data-active="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-source-pill {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(188, 210, 243, 0.14);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-source-pill:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-tr-source-pill[data-active="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, rgba(255, 255, 255, 0.04));
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+}
+
+.bl-tr-source-count {
+  font-size: 10.5px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+
 .bl-tr-mode-switch,
 .bl-tr-tab-switch {
   display: inline-flex;

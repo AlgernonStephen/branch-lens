@@ -13,6 +13,10 @@ import type {
 } from '../../types';
 import { formatDepsCacheBytes } from '../settings/RepoSettingsTab';
 import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
+import {
   FramePlaceholder,
   extractRecentProgressLogs,
   stripAnsiAndCleanLine,
@@ -67,6 +71,8 @@ function makeTree(overrides: Partial<RepoTreeResponse> = {}): RepoTreeResponse {
 
 function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: '/tmp/sample-repo',
     recentRepos: [],
     repoConfig: {},

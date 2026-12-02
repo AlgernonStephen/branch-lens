@@ -215,7 +215,7 @@ describe('REQ-024-WEB: 空主干轨兜底收拢 & 默认 100% 缩放自动聚焦
 
     // 2. 筛选仅「BranchLens 任务」（过滤掉全部 Lane 0 主干节点）：空 Lane 0 自动收拢消失！
     const taskOnly = computeSwimlaneLayout(fixture.phases, fixture.nodes, fixture.edges, 'main', {
-      filters: { phaseId: 'all', originGroup: 'task', statusGroup: 'all', impact: 'all' },
+      filters: { phaseId: 'all', originGroup: 'task', conversationSource: 'all', statusGroup: 'all', impact: 'all' },
       trunkCollapseEnabled: false,
     });
     expect(taskOnly.hasTrunkLane).toBe(false);

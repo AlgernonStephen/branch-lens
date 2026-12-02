@@ -19,6 +19,10 @@ import type {
   ProjectChronicle,
   RepoTreeResponse,
 } from '../../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { SettingsModal } from '../settings/SettingsModal';
 import { Modal } from '../../ui/Modal';
 import { ChronicleDetailDrawer, stripChronicleSectionHeaders } from './ChronicleDetailDrawer';
@@ -731,6 +735,8 @@ describe('BranchLens v0.3.0 Chronicle 精修回归（BL-P1-07/08/10 & BL-P2-13/1
       }),
     );
     vi.spyOn(api, 'getConfig').mockResolvedValueOnce({
+      sessionSources: createDefaultSessionSources(),
+      sessionSourceStatuses: createDefaultSessionSourceStatuses(),
       activeRepoPath: '/tmp/v030-repo-2',
       recentRepos: [],
       repoConfig: {},
@@ -918,6 +924,8 @@ describe('BranchLens v0.3.0 Chronicle 精修回归（BL-P1-07/08/10 & BL-P2-13/1
     });
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/v030-repo',
         recentRepos: [],
         repoConfig: {},

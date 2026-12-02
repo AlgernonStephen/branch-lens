@@ -268,7 +268,7 @@ export const useChronicleStore = create<ChronicleState>((set, get) => ({
   markStale: () => {
     const activeRepoPath = storeBridge.getActiveRepoPath?.();
     if (activeRepoPath) {
-      invalidateChronicleCache(activeRepoPath, get().granularity);
+      invalidateChronicleCache(activeRepoPath);
     }
     set((state) => ({ staleVersion: state.staleVersion + 1 }));
   },

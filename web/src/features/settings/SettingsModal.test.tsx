@@ -6,6 +6,10 @@ import { api } from '../../api';
 import { useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import type { AppConfigResponse } from '../../types';
 import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { SettingsModal } from './SettingsModal';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,6 +26,8 @@ function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: str
 
 function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: '/tmp/demo',
     recentRepos: [],
     repoConfig: {

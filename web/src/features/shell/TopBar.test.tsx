@@ -9,6 +9,10 @@ import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../../s
 import { LiveDiffPanel } from '../compare/LiveDiffPanel';
 import { LogDrawer } from '../../components/LogDrawer';
 import { BRAND_LOGO_BRANCH_PATH, BRAND_LOGO_TRUNK_PATH } from '../../ui/BrandMark';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { ModeTabs } from './ModeTabs';
 import { TopBar } from './TopBar';
 
@@ -58,6 +62,8 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
         instances: {},
       },
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},

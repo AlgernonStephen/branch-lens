@@ -1,13 +1,16 @@
-import type {
-  ChronicleConversationSource,
-  ChronicleEdge,
-  ChronicleImpactCategory,
-  ChronicleNode,
-  ChronicleNodeOrigin,
-  ChronicleNodeStatus,
-  ChronicleOriginKind,
-  ChroniclePhase,
+import {
+  LOCAL_SESSION_SOURCES,
+  type ChronicleConversationSource,
+  type ChronicleEdge,
+  type ChronicleImpactCategory,
+  type ChronicleNode,
+  type ChronicleNodeOrigin,
+  type ChronicleNodeStatus,
+  type ChronicleOriginKind,
+  type ChroniclePhase,
+  type TraceSource,
 } from '../../types';
+import { isLocalSessionSource } from '../../ui/sessionSourcesMeta';
 import { connectorPath } from './canvas/edges';
 import {
   buildGraphAdjacency,
@@ -26,12 +29,14 @@ import { RegionIndex, type Point } from './canvas/regionIndex';
 
 export type ChronicleViewMode = 'swimlane' | 'timeline' | 'trace';
 export type ChronicleOriginFilter = 'all' | 'agent' | 'task' | 'ai-git';
+export type ChronicleConversationSourceFilter = 'all' | ChronicleConversationSource;
 export type ChronicleStatusFilter = 'all' | 'merged' | 'active' | 'trunk' | 'working' | 'archived';
 export type ChronicleImpactFilter = 'all' | 'frontend' | 'backend' | 'fullstack' | 'config' | 'docs';
 
 export interface ChronicleFilters {
   phaseId: string;
   originGroup: ChronicleOriginFilter;
+  conversationSource: ChronicleConversationSourceFilter;
   statusGroup: ChronicleStatusFilter;
   impact: ChronicleImpactFilter;
 }
@@ -39,6 +44,7 @@ export interface ChronicleFilters {
 export const DEFAULT_CHRONICLE_FILTERS: ChronicleFilters = {
   phaseId: 'all',
   originGroup: 'all',
+  conversationSource: 'all',
   statusGroup: 'all',
   impact: 'all',
 };
@@ -78,16 +84,140 @@ export const IMPACT_META: Record<ChronicleImpactCategory, { label: string; tone:
   unknown: { label: '其他', tone: 'unknown' },
 };
 
+export interface ConversationSourceMeta {
+  shortLabel: string;
+  badgeLabel: string;
+  tone: OriginMeta['tone'];
+  colorToken: string;
+}
+
 export const CONVERSATION_SOURCE_META: Record<
   ChronicleConversationSource,
-  { shortLabel: string; tone: OriginMeta['tone'] }
+  ConversationSourceMeta
 > = {
-  dsh: { shortLabel: '✦ DSH 对话', tone: 'agent' },
-  codex: { shortLabel: '✦ Codex 对话', tone: 'agent' },
-  'branch-lens': { shortLabel: 'BranchLens 任务', tone: 'task' },
-  'agent-report': { shortLabel: '✦ 外部 Agent 说明', tone: 'agent' },
-  'git-inferred': { shortLabel: 'Git 归纳', tone: 'git' },
+  codex: {
+    shortLabel: '✦ Codex 对话',
+    badgeLabel: 'Codex',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-codex)',
+  },
+  dsh: {
+    shortLabel: '✦ DSH 对话',
+    badgeLabel: 'DSH',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-dsh)',
+  },
+  'claude-code': {
+    shortLabel: '✦ Claude Code',
+    badgeLabel: 'Claude Code',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-claude-code)',
+  },
+  antigravity: {
+    shortLabel: '✦ Antigravity',
+    badgeLabel: 'Antigravity',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-antigravity)',
+  },
+  'gemini-cli': {
+    shortLabel: '✦ Gemini CLI',
+    badgeLabel: 'Gemini CLI',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-gemini-cli)',
+  },
+  cursor: {
+    shortLabel: '✦ Cursor',
+    badgeLabel: 'Cursor',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-cursor)',
+  },
+  't3-code': {
+    shortLabel: '✦ T3 Code',
+    badgeLabel: 'T3 Code',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-t3-code)',
+  },
+  opencode: {
+    shortLabel: '✦ OpenCode',
+    badgeLabel: 'OpenCode',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-opencode)',
+  },
+  orca: {
+    shortLabel: '✦ Orca',
+    badgeLabel: 'Orca',
+    tone: 'agent',
+    colorToken: 'var(--bl-src-orca)',
+  },
+  'branch-lens': {
+    shortLabel: 'BranchLens 任务',
+    badgeLabel: 'BranchLens 任务',
+    tone: 'task',
+    colorToken: 'var(--bl-src-task)',
+  },
+  'agent-report': {
+    shortLabel: '✦ 外部 Agent 说明',
+    badgeLabel: '外部 Agent',
+    tone: 'agent',
+    colorToken: 'var(--accent)',
+  },
+  'git-inferred': {
+    shortLabel: 'Git 归纳',
+    badgeLabel: 'Git 归纳',
+    tone: 'git',
+    colorToken: 'var(--muted)',
+  },
 };
+
+export const CONVERSATION_SOURCE_ORDER: ReadonlyArray<ChronicleConversationSource> = [
+  ...LOCAL_SESSION_SOURCES,
+  'branch-lens',
+  'agent-report',
+  'git-inferred',
+];
+
+export interface AvailableConversationSource {
+  source: ChronicleConversationSource;
+  label: string;
+  shortLabel: string;
+  colorToken: string;
+  count: number;
+}
+
+export function getAvailableConversationSources(
+  nodes: ReadonlyArray<ChronicleNode>,
+): AvailableConversationSource[] {
+  const counts = new Map<ChronicleConversationSource, number>();
+  for (const node of nodes) {
+    const src = node.origin.conversationSource;
+    if (!src || !CONVERSATION_SOURCE_META[src]) continue;
+    counts.set(src, (counts.get(src) ?? 0) + 1);
+  }
+  const result: AvailableConversationSource[] = [];
+  for (const source of CONVERSATION_SOURCE_ORDER) {
+    const count = counts.get(source) ?? 0;
+    if (count > 0) {
+      const meta = CONVERSATION_SOURCE_META[source];
+      result.push({
+        source,
+        label: meta.badgeLabel,
+        shortLabel: meta.shortLabel,
+        colorToken: meta.colorToken,
+        count,
+      });
+    }
+  }
+  return result;
+}
+
+export function resolveTraceSourceFromChronicleNode(node: ChronicleNode): TraceSource {
+  if (node.evidence.taskId) return 'branch-lens-task';
+  const reqSrc = node.requirementMeta?.conversationSource;
+  if (isLocalSessionSource(reqSrc)) return reqSrc;
+  const originSrc = node.origin.conversationSource;
+  if (isLocalSessionSource(originSrc)) return originSrc;
+  return 'git';
+}
 
 export const UNRECORDED_REQUIREMENT_PLACEHOLDER = '原始需求尚未记录';
 
@@ -201,6 +331,7 @@ export function hasActiveFilters(filters: ChronicleFilters): boolean {
   return (
     filters.phaseId !== 'all' ||
     filters.originGroup !== 'all' ||
+    (Boolean(filters.conversationSource) && filters.conversationSource !== 'all') ||
     filters.statusGroup !== 'all' ||
     filters.impact !== 'all'
   );
@@ -215,6 +346,9 @@ export function filterChronicleNodes(
     if (filters.originGroup !== 'all') {
       const group = ORIGIN_META[node.origin.kind]?.group ?? 'ai-git';
       if (group !== filters.originGroup) return false;
+    }
+    if (filters.conversationSource && filters.conversationSource !== 'all') {
+      if (node.origin.conversationSource !== filters.conversationSource) return false;
     }
     if (filters.statusGroup !== 'all') {
       if (filters.statusGroup === 'merged') {

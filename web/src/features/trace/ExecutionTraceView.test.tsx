@@ -26,6 +26,10 @@ import { useChronicleViewStore } from '../chronicle/chronicleViewStore';
 import { TopBar } from '../shell/TopBar';
 import { TaskPanel } from '../tasks/TaskPanel';
 import { ExecutionTraceView } from './ExecutionTraceView';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,6 +59,8 @@ function makeRepo(overrides: Partial<RepoTreeResponse> = {}): RepoTreeResponse {
 
 function makeConfig(overrides: Partial<AppConfigResponse> = {}): AppConfigResponse {
   return {
+    sessionSources: createDefaultSessionSources(),
+    sessionSourceStatuses: createDefaultSessionSourceStatuses(),
     activeRepoPath: '/tmp/req027-repo',
     recentRepos: [],
     repoConfig: {},
@@ -826,5 +832,194 @@ describe('REQ-027-WEB: 顶栏冗余清理 + 原生执行轨迹检查器 + 分屏
     });
     expect(stepList.querySelector('[data-testid="trace-step-item-bulk-step-180"]')).not.toBeNull();
     expect(stepList.querySelectorAll('.bl-tr-step-item')).toHaveLength(1);
+  });
+
+  it('REQ-051: 多工具会话（Antigravity + Codex + Claude Code + OpenCode）动态来源筛选条展示、切换过滤与徽标准确映射', async () => {
+    const multiSessions = [
+      {
+        id: 'sess-ag-1',
+        source: 'antigravity' as const,
+        title: 'Antigravity 前端联调',
+        turnCount: 3,
+        model: 'gemini-3-pro',
+      },
+      {
+        id: 'sess-cx-1',
+        source: 'codex' as const,
+        title: 'Codex 适配器实现',
+        turnCount: 2,
+        model: 'gpt-6.2-sol',
+      },
+      {
+        id: 'sess-cc-1',
+        source: 'claude-code' as const,
+        title: 'Claude Code 重构评审',
+        turnCount: 4,
+        model: 'claude-sonnet-4',
+      },
+      {
+        id: 'sess-oc-1',
+        source: 'opencode' as const,
+        title: 'OpenCode CLI 会话',
+        turnCount: 1,
+        model: 'deepseek-v3',
+      },
+    ];
+
+    const traceSpy = vi.spyOn(api, 'getChronicleTrace').mockImplementation(async (params) => {
+      const targetSrc = params?.source ?? 'antigravity';
+      const targetSess = multiSessions.find((s) => s.source === targetSrc) ?? multiSessions[0];
+      return {
+        repoPath: '/tmp/req051-repo',
+        sessions: multiSessions,
+        trace: {
+          id: `trace-${targetSess.id}`,
+          source: targetSess.source,
+          title: targetSess.title,
+          sessionId: targetSess.id,
+          model: targetSess.model,
+          summary: {
+            turnCount: targetSess.turnCount,
+            stepCount: 1,
+            callCount: 1,
+            toolCallCount: 0,
+            errorCount: 0,
+            totalDurationMs: 600,
+          },
+          steps: [
+            {
+              id: `step-${targetSess.id}`,
+              turnIndex: 1,
+              stepIndex: 0,
+              lane: 'model',
+              kind: 'assistant',
+              title: `${targetSess.title} 主步骤`,
+              offsetMs: 0,
+              durationMs: 600,
+              status: 'ok',
+              summary: '执行完成',
+            },
+          ],
+        },
+      };
+    });
+
+    await act(async () => {
+      root.render(<ExecutionTraceView mode="chronicle" repoKey="repo-051" />);
+    });
+    await flush();
+
+    // 1. Dynamic filter bar shows ONLY the 4 present sources + All (4), zero native <select>
+    expect(container.querySelectorAll('select')).toHaveLength(0);
+    const filterBar = container.querySelector('[data-testid="trace-source-filter-bar"]') as HTMLElement;
+    expect(filterBar).not.toBeNull();
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-all"]')?.textContent).toContain('(4)');
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-antigravity"]')?.textContent).toContain('Antigravity');
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-codex"]')?.textContent).toContain('Codex');
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-claude-code"]')?.textContent).toContain('Claude Code');
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-opencode"]')?.textContent).toContain('OpenCode');
+    // Unpresent sources must NOT appear in the filter bar
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-dsh"]')).toBeNull();
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-cursor"]')).toBeNull();
+    expect(filterBar.querySelector('[data-testid="trace-source-filter-orca"]')).toBeNull();
+
+    // 2. Active source badge and overview inspector label accurately map Antigravity (never mislabeled as Codex)
+    expect(container.querySelector('[data-testid="trace-active-source-badge"]')?.textContent).toBe(
+      'Antigravity',
+    );
+    expect(container.querySelector('[data-testid="trace-inspector-source"]')?.textContent).toContain(
+      'Antigravity 对话',
+    );
+
+    // 3. Click Claude Code filter pill -> filters dropdown options & auto-switches active trace to Claude Code
+    const claudePill = filterBar.querySelector(
+      '[data-testid="trace-source-filter-claude-code"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      claudePill.click();
+    });
+    await flush();
+
+    expect(claudePill.getAttribute('aria-pressed')).toBe('true');
+    expect(traceSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: 'claude-code',
+        sessionId: 'sess-cc-1',
+      }),
+    );
+    expect(container.querySelector('[data-testid="trace-active-source-badge"]')?.textContent).toBe(
+      'Claude Code',
+    );
+    expect(container.querySelector('[data-testid="trace-inspector-source"]')?.textContent).toContain(
+      'Claude Code 会话',
+    );
+
+    // Dropdown only lists Claude Code session
+    const selectTrigger = container.querySelector(
+      '[data-testid="trace-session-select"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      selectTrigger.click();
+    });
+    const menuOptions = Array.from(
+      document.body.querySelectorAll('[data-testid="trace-session-select-menu"] [role="option"]'),
+    );
+    expect(menuOptions).toHaveLength(1);
+    expect(menuOptions[0].textContent).toContain('[Claude Code] Claude Code 重构评审');
+
+    // Close menu and switch to OpenCode pill -> verifies OpenCode badge
+    await act(async () => {
+      (filterBar.querySelector('[data-testid="trace-source-filter-opencode"]') as HTMLButtonElement).click();
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="trace-active-source-badge"]')?.textContent).toBe(
+      'OpenCode',
+    );
+    expect(container.querySelector('[data-testid="trace-inspector-source"]')?.textContent).toContain(
+      'OpenCode 会话',
+    );
+  });
+
+  it('REQ-051: 仅单来源会话时隐藏执行轨迹动态来源筛选条', async () => {
+    vi.spyOn(api, 'getChronicleTrace').mockResolvedValue({
+      repoPath: '/tmp/single-source',
+      sessions: [
+        {
+          id: 'sess-orca-1',
+          source: 'orca',
+          title: 'Orca 独立会话',
+          turnCount: 1,
+        },
+      ],
+      trace: {
+        id: 'trace-orca-1',
+        source: 'orca',
+        title: 'Orca 独立会话',
+        sessionId: 'sess-orca-1',
+        summary: { turnCount: 1, stepCount: 1, callCount: 1, toolCallCount: 0, errorCount: 0 },
+        steps: [
+          {
+            id: 'orca-step-1',
+            turnIndex: 1,
+            stepIndex: 0,
+            lane: 'model',
+            kind: 'assistant',
+            title: 'Orca 回复',
+            offsetMs: 0,
+            status: 'ok',
+          },
+        ],
+      },
+    });
+
+    await act(async () => {
+      root.render(<ExecutionTraceView mode="chronicle" repoKey="repo-orca" />);
+    });
+    await flush();
+
+    expect(container.querySelector('[data-testid="trace-source-filter-bar"]')).toBeNull();
+    expect(container.querySelector('[data-testid="trace-active-source-badge"]')?.textContent).toBe(
+      'Orca',
+    );
   });
 });

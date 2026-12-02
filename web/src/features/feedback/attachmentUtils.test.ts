@@ -31,6 +31,11 @@ describe('REQ-047 attachmentUtils 附件校验、脱敏与网关封装', () => {
       'GH_PAT=github_pat_mockFineGrained123456',
       'OPENAI=sk-proj-mockSecretKey987654321',
       'NPM=npm_mockPublishToken123456',
+      'GEMINI=AIzaSyMockGeminiKey1234567890abcdef',
+      'REQ=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse&key=mockQuerySecret98765#frag',
+      'ALT=https://api.example.com/v1/test?api_key=mockApiKeyQuery1234&page=2',
+      'x-goog-api-key: mockHeaderGeminiSecret99',
+      'x-api-key: mockHeaderAnthropicSecret88',
       'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig',
     ].join('\n');
 
@@ -44,11 +49,21 @@ describe('REQ-047 attachmentUtils 附件校验、脱敏与网关封装', () => {
     expect(cleaned).not.toContain('github_pat_mock');
     expect(cleaned).not.toContain('sk-proj-mock');
     expect(cleaned).not.toContain('npm_mockPublish');
+    expect(cleaned).not.toContain('AIzaSyMockGeminiKey');
+    expect(cleaned).not.toContain('mockQuerySecret98765');
+    expect(cleaned).not.toContain('mockApiKeyQuery1234');
+    expect(cleaned).not.toContain('mockHeaderGeminiSecret99');
+    expect(cleaned).not.toContain('mockHeaderAnthropicSecret88');
     expect(cleaned).not.toContain('eyJhbGci');
 
     expect(cleaned).toContain('/Users/<redacted>/workspace/demo-app/src/main.ts:12');
     expect(cleaned).toContain('/home/<redacted>/.cache/branch-lens');
     expect(cleaned).toContain('C:\\Users\\<redacted>\\Documents\\repo\\vite.config.ts');
+    expect(cleaned).toContain('GEMINI=[REDACTED_TOKEN]');
+    expect(cleaned).toContain('?alt=sse&key=[REDACTED_TOKEN]#frag');
+    expect(cleaned).toContain('?api_key=[REDACTED_TOKEN]&page=2');
+    expect(cleaned).toContain('x-goog-api-key: [REDACTED_TOKEN]');
+    expect(cleaned).toContain('x-api-key: [REDACTED_TOKEN]');
     expect(cleaned).toContain('[REDACTED_TOKEN]');
   });
 

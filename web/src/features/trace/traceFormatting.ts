@@ -1,20 +1,90 @@
-import type {
-  TraceLane,
-  TraceSource,
-  TraceStep,
-  TraceStepKind,
-  TraceTokenUsage,
+import {
+  LOCAL_SESSION_SOURCES,
+  type TraceLane,
+  type TraceSessionSummary,
+  type TraceSource,
+  type TraceStep,
+  type TraceStepKind,
+  type TraceTokenUsage,
 } from '../../types';
 
 export type TraceTimelineMode = 'duration' | 'turn' | 'call';
 export type TraceInspectorTab = 'overview' | 'preview' | 'raw';
 
-export const TRACE_SOURCE_META: Record<TraceSource, { label: string; badge: string }> = {
-  dsh: { label: 'DSH 对话', badge: 'DSH' },
-  codex: { label: 'Codex 会话', badge: 'Codex' },
-  'branch-lens-task': { label: 'BranchLens 任务', badge: '任务' },
-  git: { label: 'Git 记录', badge: 'Git' },
+export interface TraceSourceMeta {
+  label: string;
+  badge: string;
+  colorToken: string;
+}
+
+export const TRACE_SOURCE_META: Record<TraceSource, TraceSourceMeta> = {
+  codex: { label: 'Codex 会话', badge: 'Codex', colorToken: 'var(--bl-src-codex)' },
+  dsh: { label: 'DSH 对话', badge: 'DSH', colorToken: 'var(--bl-src-dsh)' },
+  'claude-code': {
+    label: 'Claude Code 会话',
+    badge: 'Claude Code',
+    colorToken: 'var(--bl-src-claude-code)',
+  },
+  antigravity: {
+    label: 'Antigravity 对话',
+    badge: 'Antigravity',
+    colorToken: 'var(--bl-src-antigravity)',
+  },
+  'gemini-cli': {
+    label: 'Gemini CLI 会话',
+    badge: 'Gemini CLI',
+    colorToken: 'var(--bl-src-gemini-cli)',
+  },
+  cursor: { label: 'Cursor 对话', badge: 'Cursor', colorToken: 'var(--bl-src-cursor)' },
+  't3-code': { label: 'T3 Code 会话', badge: 'T3 Code', colorToken: 'var(--bl-src-t3-code)' },
+  opencode: { label: 'OpenCode 会话', badge: 'OpenCode', colorToken: 'var(--bl-src-opencode)' },
+  orca: { label: 'Orca 会话', badge: 'Orca', colorToken: 'var(--bl-src-orca)' },
+  'branch-lens-task': {
+    label: 'BranchLens 任务',
+    badge: '任务',
+    colorToken: 'var(--bl-src-task)',
+  },
+  git: { label: 'Git 记录', badge: 'Git', colorToken: 'var(--muted)' },
 };
+
+export const TRACE_SOURCE_ORDER: ReadonlyArray<TraceSource> = [
+  ...LOCAL_SESSION_SOURCES,
+  'branch-lens-task',
+  'git',
+];
+
+export interface AvailableTraceSource {
+  source: TraceSource;
+  label: string;
+  badge: string;
+  colorToken: string;
+  count: number;
+}
+
+export function getAvailableTraceSources(
+  sessions: ReadonlyArray<TraceSessionSummary>,
+): AvailableTraceSource[] {
+  const counts = new Map<TraceSource, number>();
+  for (const session of sessions) {
+    if (!session.source || !TRACE_SOURCE_META[session.source]) continue;
+    counts.set(session.source, (counts.get(session.source) ?? 0) + 1);
+  }
+  const result: AvailableTraceSource[] = [];
+  for (const source of TRACE_SOURCE_ORDER) {
+    const count = counts.get(source) ?? 0;
+    if (count > 0) {
+      const meta = TRACE_SOURCE_META[source];
+      result.push({
+        source,
+        label: meta.label,
+        badge: meta.badge,
+        colorToken: meta.colorToken,
+        count,
+      });
+    }
+  }
+  return result;
+}
 
 export const TRACE_LANE_META: Record<TraceLane, { label: string }> = {
   input: { label: '输入' },

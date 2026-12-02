@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api';
 import { useCompareStore, useRepoStore, useTaskStore, useUiStore } from '../../stores';
 import type { AgentTask, TaskStatus } from '../../types';
+import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
 import { TaskComposer } from './TaskComposer';
 import { TaskPanel } from './TaskPanel';
 
@@ -92,6 +96,8 @@ describe('M4-1 多方案赛马 UI（TaskComposer + TaskPanel + RaceComparisonStr
     });
     useRepoStore.setState({
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         activeRepoPath: '/tmp/demo',
         recentRepos: [],
         repoConfig: {},

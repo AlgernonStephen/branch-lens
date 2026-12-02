@@ -4,6 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRepoStore, useUiStore } from '../../stores';
 import {
+  createDefaultSessionSources,
+  createDefaultSessionSourceStatuses,
+} from '../../ui/sessionSourcesMeta';
+import {
   GITHUB_ISSUES_NEW_URL,
   MAX_ISSUE_URL_LENGTH,
   buildGitHubIssueUrl,
@@ -105,6 +109,8 @@ describe('REQ-046 FeedbackModal 与脱敏环境构造器', () => {
         instances: {},
       },
       config: {
+        sessionSources: createDefaultSessionSources(),
+        sessionSourceStatuses: createDefaultSessionSourceStatuses(),
         version: '0.4.1',
         host: 'browser',
         dataHome: '/Users/alice/.branch-lens',
