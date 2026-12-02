@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRepoStore, useUiStore, type DshLayoutMode } from '../stores';
 import { storeBridge } from '../stores/shared';
 import type { DshActiveContext } from '../types';
@@ -204,17 +204,57 @@ function applyDshHostTheme(mode: DshHostThemeMode): void {
   }
 }
 
+function readSameOriginDshLayoutMode(): DshLayoutMode | null {
+  if (typeof window === 'undefined') return null;
+  const parentWin = window.parent;
+  if (!parentWin || parentWin === window) return null;
+  try {
+    const parentDoc = parentWin.document;
+    const layout = parentDoc?.querySelector('.bl-dsh-overlay')?.getAttribute('data-layout');
+    return isDshLayoutMode(layout) ? layout : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyDshLayoutMode(mode: DshLayoutMode): void {
+  const repoStore = useRepoStore.getState();
+  if (repoStore.dshLayoutMode !== mode) {
+    repoStore.setDshLayoutMode(mode);
+  }
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.dshLayout = mode;
+  }
+}
+
 /**
  * Harness 全屏工作台宿主桥接（仅在 host === 'harness-page' 时激活）：
+ * - 首帧绘制前同步读取同源 DSH 父窗口主题与 .bl-dsh-overlay[data-layout]，消除首帧高度/明暗跳动
  * - 在仓库启动就绪后及后续分支刷新时，向同源 DSH 父窗口推送实时分支数量 bl:branch-count
  * - booting 阶段绝不提前推送 0，同值自动去重避免刷屏
- * - 接收同源 DSH 宿主同步的 bl:host-theme（light / dark），保留当前材质（glass / sheet）切换明暗模式
+ * - 接收同源 DSH 宿主同步的 bl:host-theme（light / dark）与 bl:layout-mode（split / fullscreen）
  */
 export function useHarnessPageBridge(): void {
   const { isHarnessPage } = useHost();
   const booting = useRepoStore((s) => s.booting);
   const branchCount = useRepoStore((s) => (s.repo ? s.repo.branches.length : null));
   const lastSentCountRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isHarnessPage || typeof window === 'undefined') {
+      return;
+    }
+
+    const initialHostTheme = readSameOriginDshHostTheme();
+    if (initialHostTheme) {
+      applyDshHostTheme(initialHostTheme);
+    }
+
+    const initialLayoutMode = readSameOriginDshLayoutMode();
+    if (initialLayoutMode) {
+      applyDshLayoutMode(initialLayoutMode);
+    }
+  }, [isHarnessPage]);
 
   useEffect(() => {
     if (!isHarnessPage) {
@@ -244,11 +284,6 @@ export function useHarnessPageBridge(): void {
       return;
     }
 
-    const initialHostTheme = readSameOriginDshHostTheme();
-    if (initialHostTheme) {
-      applyDshHostTheme(initialHostTheme);
-    }
-
     const handleHostMessage = (event: MessageEvent) => {
       const expectedOrigin = window.location?.origin;
       if (!expectedOrigin || expectedOrigin === 'null' || event.origin !== expectedOrigin) {
@@ -275,10 +310,7 @@ export function useHarnessPageBridge(): void {
       }
 
       if (data.type === 'bl:layout-mode' && isDshLayoutMode(data.mode)) {
-        useRepoStore.getState().setDshLayoutMode(data.mode);
-        if (typeof document !== 'undefined') {
-          document.documentElement.dataset.dshLayout = data.mode;
-        }
+        applyDshLayoutMode(data.mode);
         return;
       }
 

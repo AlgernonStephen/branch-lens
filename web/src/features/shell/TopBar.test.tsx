@@ -1102,4 +1102,97 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     });
     expect(container.querySelector('[data-testid="topbar-ai-dot"]')).not.toBeNull();
   });
+
+  it('REQ-055: DSH 嵌入态区分左右分屏（48px 紧凑单行顶栏，无 56px 顶距）与全屏覆盖（保留 48px 避让）并同步收紧开发历程与执行轨迹工具栏', async () => {
+    // 1. 验证 harness-page 在 split 与 fullscreen 两种 data-dsh-layout 下均严守 REQ-013（不折叠紧凑模式）
+    try {
+      window.history.replaceState({}, '', '/branch-lens/?host=harness-page');
+      for (const layout of ['split', 'fullscreen'] as const) {
+        document.documentElement.dataset.dshLayout = layout;
+        await act(async () => {
+          root.render(<TopBar />);
+        });
+        const header = container.querySelector('header');
+        expect(header?.getAttribute('data-host')).toBe('harness-page');
+        expect(header?.getAttribute('data-compact')).toBeNull();
+        expect(container.querySelector('[data-testid="topbar-brand"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="appearance-trigger"]')).not.toBeNull();
+        expect(container.textContent).toContain('日志');
+      }
+    } finally {
+      document.documentElement.removeAttribute('data-dsh-layout');
+      window.history.replaceState({}, '', '/');
+    }
+
+    // 2. shell.css 契约：非全屏 harness-page 收紧至 48px 且彻底去除旧 56px 顶距 / 108px 最小高度
+    const shellCss = fs.readFileSync(
+      path.resolve(__dirname, '../../styles/features/shell.css'),
+      'utf8',
+    );
+    expect(shellCss).not.toContain('padding-top: 56px');
+    expect(shellCss).not.toContain('min-height: 108px');
+
+    const splitTopbarBlock =
+      shellCss.match(
+        /\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar[\s\S]*?\{[^}]*\}/,
+      )?.[0] ?? '';
+    expect(splitTopbarBlock).toContain('height: 48px;');
+    expect(splitTopbarBlock).toContain('min-height: 48px;');
+    expect(splitTopbarBlock).toContain('padding-top: 0;');
+    expect(splitTopbarBlock).toContain('padding-bottom: 0;');
+
+    // 内部品牌、导航胶囊、按钮均同步微调垂直比例
+    expect(shellCss).toMatch(
+      /\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar\s+\.bl-brand-title[\s\S]*?font-size:\s*17px;/,
+    );
+    expect(shellCss).toMatch(
+      /\[data-style="glass"\]\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar\s+\.bl-nav-tabs[\s\S]*?padding:\s*3px;/,
+    );
+    expect(shellCss).toMatch(
+      /\[data-style="glass"\]\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar\s+\.bl-nav-tabs\s+\.sheet-tab[\s\S]*?padding:\s*4px\s+12px;[\s\S]*?font-size:\s*13px;/,
+    );
+    expect(shellCss).toMatch(
+      /\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar\s+\.bl-pill-action[\s\S]*?height:\s*30px;/,
+    );
+
+    // 全屏覆盖态仅在 [data-dsh-layout="fullscreen"] 保留顶部避让（宽屏 & <=980px）
+    const fullscreenTopbarBlock =
+      shellCss.match(
+        /\[data-host="harness-page"\]\[data-dsh-layout="fullscreen"\]\s+\.bl-topbar[\s\S]*?\{[^}]*\}/,
+      )?.[0] ?? '';
+    expect(fullscreenTopbarBlock).toContain('height: auto;');
+    expect(fullscreenTopbarBlock).toContain('min-height: 92px;');
+    expect(fullscreenTopbarBlock).toContain('padding-top: 48px;');
+    expect(fullscreenTopbarBlock).toContain('padding-bottom: 6px;');
+
+    const fullscreenNarrowBlock =
+      shellCss.match(
+        /@media\s*\(max-width:\s*980px\)\s*\{\s*\[data-host="harness-page"\]\[data-dsh-layout="fullscreen"\][\s\S]*?\}\s*\}/,
+      )?.[0] ?? '';
+    expect(fullscreenNarrowBlock).toContain('min-height: 88px;');
+    expect(fullscreenNarrowBlock).toContain('padding: 48px 12px 6px;');
+
+    // 3. chronicle.css 与 trace.css 的 harness-page 紧凑收紧规则存在
+    const chronicleCss = fs.readFileSync(
+      path.resolve(__dirname, '../../styles/features/chronicle.css'),
+      'utf8',
+    );
+    const chHeaderBlock =
+      chronicleCss.match(/\[data-host="harness-page"\]\s+\.bl-ch-header\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(chHeaderBlock).toContain('padding: 6px 16px;');
+    expect(chHeaderBlock).toContain('gap: 4px;');
+    const chRow1Block =
+      chronicleCss.match(/\[data-host="harness-page"\]\s+\.bl-ch-header-row1\s*\{[^}]*\}/)?.[0] ??
+      '';
+    expect(chRow1Block).toContain('min-height: 24px;');
+
+    const traceCss = fs.readFileSync(
+      path.resolve(__dirname, '../../styles/features/trace.css'),
+      'utf8',
+    );
+    const trTopBlock =
+      traceCss.match(/\[data-host="harness-page"\]\s+\.bl-tr-top\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(trTopBlock).toContain('padding: 6px 14px;');
+    expect(trTopBlock).toContain('gap: 6px;');
+  });
 });

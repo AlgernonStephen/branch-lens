@@ -66,12 +66,14 @@ describe('useHarnessPageBridge DSH 宿主主题同步（bl:host-theme）', () =>
     window.localStorage.clear();
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.removeAttribute('data-style');
+    document.documentElement.removeAttribute('data-dsh-layout');
     window.history.replaceState({}, '', '/branch-lens/?host=harness-page');
 
     useUiStore.setState({ theme: 'light', visualStyle: 'glass' });
     useRepoStore.setState({
       booting: true,
       repo: null,
+      dshLayoutMode: null,
       config: makeConfig({ host: 'harness-page' }),
     });
   });
@@ -88,6 +90,8 @@ describe('useHarnessPageBridge DSH 宿主主题同步（bl:host-theme）', () =>
     window.localStorage.clear();
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.removeAttribute('data-style');
+    document.documentElement.removeAttribute('data-dsh-layout');
+    useRepoStore.setState({ dshLayoutMode: null });
     vi.restoreAllMocks();
   });
 
@@ -258,5 +262,97 @@ describe('useHarnessPageBridge DSH 宿主主题同步（bl:host-theme）', () =>
     }
 
     otherFrame.remove();
+  });
+
+  it('REQ-055: 首次挂载同步读取同源父窗口 .bl-dsh-overlay[data-layout="split"|"fullscreen"] 写入 dataset.dshLayout 与 store', async () => {
+    for (const initialLayout of ['split', 'fullscreen'] as const) {
+      document.documentElement.removeAttribute('data-dsh-layout');
+      useRepoStore.setState({ dshLayoutMode: null });
+
+      const hostDoc = document.implementation.createHTMLDocument('dsh-host-layout');
+      const overlay = hostDoc.createElement('section');
+      overlay.className = 'bl-dsh-overlay';
+      overlay.setAttribute('data-layout', initialLayout);
+      hostDoc.body.appendChild(overlay);
+      attachMockParent(hostDoc);
+
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+
+      await act(async () => {
+        root.render(React.createElement(BridgeProbe));
+      });
+
+      expect(useRepoStore.getState().dshLayoutMode).toBe(initialLayout);
+      expect(document.documentElement.dataset.dshLayout).toBe(initialLayout);
+      expect(parentPostMessage).not.toHaveBeenCalled();
+    }
+  });
+
+  it('REQ-055: 同源父文档不可访问或无合法 data-layout 时保持默认，收到同源 bl:layout-mode 即时切换且拒收跨源消息', async () => {
+    // 1. 跨域访问 parent.document 抛异常时静默兜底不报错
+    const restrictedParent = {
+      postMessage: vi.fn(),
+      get document() {
+        throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError');
+      },
+    } as unknown as Window;
+    Object.defineProperty(window, 'parent', {
+      configurable: true,
+      get: () => restrictedParent,
+    });
+
+    await act(async () => {
+      root.render(React.createElement(BridgeProbe));
+    });
+    expect(useRepoStore.getState().dshLayoutMode).toBeNull();
+    expect(document.documentElement.dataset.dshLayout).toBeUndefined();
+
+    // 2. 收到跨源或非法 bl:layout-mode 全部忽略
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://evil.example.com',
+          source: restrictedParent,
+          data: { source: 'branch-lens-dsh', type: 'bl:layout-mode', mode: 'fullscreen' },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          source: restrictedParent,
+          data: { source: 'branch-lens-dsh', type: 'bl:layout-mode', mode: 'invalid-mode' },
+        }),
+      );
+    });
+    expect(useRepoStore.getState().dshLayoutMode).toBeNull();
+    expect(document.documentElement.dataset.dshLayout).toBeUndefined();
+
+    // 3. 收到同源合法 bl:layout-mode 在 fullscreen 与 split 之间即时同步
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          source: restrictedParent,
+          data: { source: 'branch-lens-dsh', type: 'bl:layout-mode', mode: 'fullscreen' },
+        }),
+      );
+    });
+    expect(useRepoStore.getState().dshLayoutMode).toBe('fullscreen');
+    expect(document.documentElement.dataset.dshLayout).toBe('fullscreen');
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: window.location.origin,
+          source: restrictedParent,
+          data: { source: 'branch-lens-dsh', type: 'bl:layout-mode', mode: 'split' },
+        }),
+      );
+    });
+    expect(useRepoStore.getState().dshLayoutMode).toBe('split');
+    expect(document.documentElement.dataset.dshLayout).toBe('split');
   });
 });

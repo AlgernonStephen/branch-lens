@@ -864,3 +864,16 @@
     width: 100%;
   }
 }
+
+/* ==========================================================================
+   REQ-055：DSH 嵌入态（harness-page）执行轨迹工具栏克制收紧
+   ========================================================================== */
+[data-host="harness-page"] .bl-tr-top {
+  padding: 6px 14px;
+  gap: 6px;
+}
+
+[data-host="harness-page"] .bl-tr-root[data-compact="true"] .bl-tr-top {
+  padding: 6px 12px;
+  gap: 5px;
+}

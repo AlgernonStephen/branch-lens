@@ -2751,3 +2751,22 @@
   font-weight: 500;
   color: var(--muted);
 }
+
+/* ==========================================================================
+   REQ-055：DSH 嵌入态（harness-page）开发历程工具栏克制收紧，释放画布与时间线视口
+   ========================================================================== */
+[data-host="harness-page"] .bl-ch-header {
+  padding: 6px 16px;
+  gap: 4px;
+}
+
+[data-host="harness-page"] .bl-ch-header-row1 {
+  min-height: 24px;
+}
+
+@media (max-width: 960px) {
+  [data-host="harness-page"] .bl-ch-header {
+    padding: 6px 12px;
+    gap: 4px;
+  }
+}

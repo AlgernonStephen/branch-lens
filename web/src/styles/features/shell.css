@@ -1186,25 +1186,213 @@
 }
 
 /* ==========================================================================
-   REQ-013：DSH 原生全窗口工作台（harness-page）顶部悬浮切换胶囊（y=12..48px）避让
+   REQ-055（演进自 REQ-013）：DSH 嵌入态（harness-page）顶栏分级高度
+   - 左右分屏态与默认态（非 fullscreen）：右侧枝镜已贴顶且 .bl-dsh-switch 停靠在左侧对话区，
+     彻底去除 56px 顶距并收紧至 48px 单行顶栏，与左侧 DSH 标题栏高度视觉平齐；
+   - 全屏覆盖态（data-dsh-layout="fullscreen"）：仅此时保留克制顶距，避让 y=12..44px 悬浮胶囊。
    ========================================================================== */
-.bl-topbar[data-host="harness-page"],
-[data-host="harness-page"] .bl-topbar,
-[data-style="glass"] .bl-topbar[data-host="harness-page"],
-[data-style="glass"][data-host="harness-page"] .bl-topbar {
+[data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
+:root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"],
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] {
+  height: 48px;
+  min-height: 48px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+[data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-brand-title,
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-brand-title,
+:root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-brand-title,
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-brand-title {
+  font-size: 17px;
+}
+
+[data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,
+:root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs {
+  gap: 20px;
+}
+
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs {
+  gap: 2px;
+  padding: 3px;
+}
+
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-glider,
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-glider {
+  top: 3px;
+  bottom: 3px;
+}
+
+[data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs .sheet-tab,
+:root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs .sheet-tab {
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs .sheet-tab,
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs .sheet-tab {
+  padding: 4px 12px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-count-badge,
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-count-badge {
+  height: 17px;
+  min-width: 17px;
+  padding: 0 5px;
+  margin-left: 5px;
+  font-size: 11px;
+}
+
+[data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-pill-action,
+:root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-pill-action {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-pill-action,
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-pill-action {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  line-height: 1;
+}
+
+[data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-icon-pill,
+[data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-icon-pill,
+:root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-icon-pill,
+[data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-icon-pill {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+@media (max-width: 980px) and (min-width: 721px) {
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"],
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] {
+    height: 48px;
+    min-height: 48px;
+    padding: 0 12px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs {
+    gap: 2px;
+    padding: 3px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs .sheet-tab,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs .sheet-tab,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs .sheet-tab,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs .sheet-tab {
+    padding: 4px 9px;
+    font-size: 12.5px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-pill-action,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-pill-action,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-pill-action,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-pill-action {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-icon-pill,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-icon-pill,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-icon-pill,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-icon-pill {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-count-badge,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-count-badge {
+    height: 16px;
+    min-width: 16px;
+    padding: 0 4px;
+    margin-left: 4px;
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 720px) {
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"],
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] {
+    height: auto;
+    min-height: 46px;
+    padding: 6px 12px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs {
+    width: 100%;
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs .sheet-tab,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs .sheet-tab,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs .sheet-tab,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-nav-tabs .sheet-tab {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-pill-action,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-pill-action,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-pill-action,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-pill-action {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-icon-pill,
+  [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-icon-pill,
+  :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-icon-pill,
+  [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] .bl-icon-pill {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+}
+
+/* DSH 全屏覆盖态：顶部中央存在悬浮切换胶囊（y=12..44px），仅此态保留克制顶距避让 */
+[data-host="harness-page"][data-dsh-layout="fullscreen"] .bl-topbar,
+[data-style="glass"][data-host="harness-page"][data-dsh-layout="fullscreen"] .bl-topbar,
+[data-dsh-layout="fullscreen"] .bl-topbar[data-host="harness-page"],
+[data-style="glass"][data-dsh-layout="fullscreen"] .bl-topbar[data-host="harness-page"] {
   height: auto;
-  min-height: 108px;
-  padding-top: 56px;
-  padding-bottom: 10px;
+  min-height: 92px;
+  padding-top: 48px;
+  padding-bottom: 6px;
 }
 
 @media (max-width: 980px) {
-  .bl-topbar[data-host="harness-page"],
-  [data-host="harness-page"] .bl-topbar,
-  [data-style="glass"] .bl-topbar[data-host="harness-page"],
-  [data-style="glass"][data-host="harness-page"] .bl-topbar {
-    min-height: 102px;
-    padding: 56px 12px 8px;
+  [data-host="harness-page"][data-dsh-layout="fullscreen"] .bl-topbar,
+  [data-style="glass"][data-host="harness-page"][data-dsh-layout="fullscreen"] .bl-topbar,
+  [data-dsh-layout="fullscreen"] .bl-topbar[data-host="harness-page"],
+  [data-style="glass"][data-dsh-layout="fullscreen"] .bl-topbar[data-host="harness-page"] {
+    height: auto;
+    min-height: 88px;
+    padding: 48px 12px 6px;
   }
 }
 
