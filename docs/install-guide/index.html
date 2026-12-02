@@ -6,7 +6,7 @@
   <title>枝镜 BranchLens v0.4.1 安装与上手指引</title>
   <meta name="description" content="BranchLens（枝镜）v0.4.1 中文安装与交互式上手指引：覆盖 DeepSeek Harness 桌面版/网页版插件、CLI 浏览器工作台、macOS 原生 Chrome 轻壳（.dmg）、YAML 配置生成与 MCP 接入。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261201e">
+  <link rel="stylesheet" href="./styles.css?v=20261202b">
 </head>
 <body>
   <a class="skip-link" href="#install">跳到安装指引</a>
@@ -44,7 +44,7 @@
         <div class="opening-grid">
           <div class="opening-main">
             <h1 id="page-title">安装并配置枝镜 v0.4.1</h1>
-            <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>，三端形态共用同一本机单实例。</p>
+            <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。v0.5.0 起统一支持 <strong>Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca</strong> 9 大主流 AI 编程工具的本地对话记录与执行轨迹聚合——<strong>100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀</strong>。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>。</p>
           </div>
           <dl class="prereq-strip" aria-label="基础运行前提">
             <div class="prereq-cell">
@@ -670,7 +670,7 @@ export default defineConfig({
           <details class="faq-item">
             <summary><span class="faq-q">我的代码、截图和 API Key 会写进仓库或传到云端吗？</span></summary>
             <div class="faq-body">
-              <p class="prose">不会。枝镜主服务严格只绑定 <code>127.0.0.1</code>，全部配置、API Key、快照缓存和任务记录都保存在本机 <code>~/.branch-lens</code>（或自定义 <code>BRANCH_LENS_HOME</code>），仅当前系统用户可读，绝不向业务仓库写入私密文件。DSH 全窗口工作台通过同源路径 <code>/branch-lens/?host=harness-page</code> 代理转发，自动拦截路径穿越和未鉴权 MCP 请求。只有你主动触发 AI 解读或派发 Codex 任务时，相关改动片段才会发送给你自己配置的模型接口。</p>
+              <p class="prose">不会。枝镜主服务严格只绑定 <code>127.0.0.1</code>，全部配置、API Key、快照缓存和任务记录都保存在本机 <code>~/.branch-lens</code>（或自定义 <code>BRANCH_LENS_HOME</code>），仅当前系统用户可读，绝不向业务仓库写入私密文件。对于 9 大主流 AI 编程工具（Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca）的本地历史聚合，严格执行 <strong>100% 本地只读解析日志文件、不读账号凭证 / Token、不联网、零原生二进制膨胀</strong>，并可在「设置 → 本机环境 → 本地对话记录来源」独立启停任意工具。DSH 全窗口工作台通过同源路径 <code>/branch-lens/?host=harness-page</code> 代理转发，自动拦截路径穿越和未鉴权 MCP 请求。</p>
             </div>
           </details>
 
@@ -840,6 +840,6 @@ export default defineConfig({
     </div>
   </div>
 
-  <script src="./app.js?v=20261201e"></script>
+  <script src="./app.js?v=20261202b"></script>
 </body>
 </html>

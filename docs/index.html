@@ -20,7 +20,7 @@
   <meta name="twitter:description" content="一棵分支树看清每个版本：AI 大白话解读、双栏实时对比、红框批注派 Codex 返工。100% 本地运行，MIT 开源免费。" />
   <meta name="twitter:image" content="https://algernonstephen.github.io/branch-lens/assets/og-card.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=20261202a" />
+  <link rel="stylesheet" href="./styles.css?v=20261202b" />
 </head>
 <body>
   <!-- Sticky Website Header + Persistent Sliding Soft-Blue Active Nav Pill -->
@@ -638,7 +638,7 @@
             <div class="pillar-glyph tabular" aria-hidden="true">01</div>
             <h3 class="pillar-title" data-i18n="pillars.p1Title">全部跑在自己电脑上</h3>
             <p class="pillar-desc" data-i18n="pillars.p1Desc">
-              服务只绑在 127.0.0.1，代码、截图和对话记录全都留在本地，不注册账号，也不往外传。
+              服务只绑在 127.0.0.1，100% 本地只读解析 9 大主流 AI 编程工具对话日志，不读凭证 Token、不联网、零原生二进制膨胀。
             </p>
           </article>
 
@@ -669,18 +669,18 @@
         <div class="section-center">
           <h2 class="section-h2" data-i18n="chronicle.title">过三天回头看，依然记得当初为啥改。</h2>
           <p class="section-lead" data-i18n="chronicle.lead">
-            当时发给 AI 的原话直接留在卡片标题上，每天配一段大白话复盘；点开还能顺着看完整执行轨迹，合完早删掉的老分支也能从 Git 记录里捞回来。
+            v0.5.0 统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 9 大主流 AI 编程工具的本地对话与执行轨迹：原话留作卡片标题、每天配一段大白话复盘，100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。
           </p>
         </div>
 
         <div class="showcase-tabs" role="tablist" aria-label="Chronicle views">
           <button type="button" class="showcase-tab" role="tab" data-showcase="recap" aria-selected="true">
             <span class="showcase-tab-title" data-i18n="chronicle.tab1Title">原话地图与每日复盘</span>
-            <span class="showcase-tab-desc" data-i18n="chronicle.tab1Desc">按你当时的原话串成卡片，每天附一段随时能藏起来的口语复盘</span>
+            <span class="showcase-tab-desc" data-i18n="chronicle.tab1Desc">聚合 9 大 AI 编程工具本地对话原话成卡片，支持动态来源筛选与随时隐藏的每日复盘</span>
           </button>
           <button type="button" class="showcase-tab" role="tab" data-showcase="trace" aria-selected="false">
             <span class="showcase-tab-title" data-i18n="chronicle.tab2Title">执行轨迹与 Codex 返工</span>
-            <span class="showcase-tab-desc" data-i18n="chronicle.tab2Desc">三轨时间条看清模型思考和工具调用，圈红框改完还会自动验收</span>
+            <span class="showcase-tab-desc" data-i18n="chronicle.tab2Desc">三轨时间条统一查看 9 工具会话思考与工具调用，圈红框改完还会自动验收</span>
           </button>
           <button type="button" class="showcase-tab" role="tab" data-showcase="canvas" aria-selected="false">
             <span class="showcase-tab-title" data-i18n="chronicle.tab3Title">历史合入泳道演进</span>
@@ -984,6 +984,6 @@
   </div>
 
   <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
-  <script src="./app.js?v=20261202a"></script>
+  <script src="./app.js?v=20261202b"></script>
 </body>
 </html>

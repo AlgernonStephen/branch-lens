@@ -140,18 +140,18 @@
       'explain.stop2': '#3 指标卡',
 
       'pillars.p1Title': '全部跑在自己电脑上',
-      'pillars.p1Desc': '服务只绑在 127.0.0.1，代码、截图和对话记录全都留在本地，不注册账号，也不往外传。',
+      'pillars.p1Desc': '服务只绑在 127.0.0.1，100% 本地只读解析 9 大主流 AI 编程工具对话日志，不读凭证 Token、不联网、零原生二进制膨胀。',
       'pillars.p2Title': '两版同时跑，不用折腾端口',
       'pillars.p2Desc': '自动用独立目录和空闲端口拉起要对比的分支，不用手敲 stash，也不用停掉手头正在跑的服务。',
       'pillars.p3Title': '不配 AI 也能直接上手',
       'pillars.p3Desc': '自带 4 步轻向导，一分钟就能打开项目。哪怕先不填 API Key，分支树、代码对比和双栏预览照样全都能用。',
 
       'chronicle.title': '过三天回头看，依然记得当初为啥改。',
-      'chronicle.lead': '当时发给 AI 的原话直接留在卡片标题上，每天配一段大白话复盘；点开还能顺着看完整执行轨迹，合完早删掉的老分支也能从 Git 记录里捞回来。',
+      'chronicle.lead': 'v0.5.0 统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 9 大主流 AI 编程工具的本地对话与执行轨迹：原话留作卡片标题、每天配一段大白话复盘，100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。',
       'chronicle.tab1Title': '原话地图与每日复盘',
-      'chronicle.tab1Desc': '按你当时的原话串成卡片，每天附一段随时能藏起来的口语复盘',
+      'chronicle.tab1Desc': '聚合 9 大 AI 编程工具本地对话原话成卡片，支持动态来源筛选与随时隐藏的每日复盘',
       'chronicle.tab2Title': '执行轨迹与 Codex 返工',
-      'chronicle.tab2Desc': '三轨时间条看清模型思考和工具调用，圈红框改完还会自动验收',
+      'chronicle.tab2Desc': '三轨时间条统一查看 9 工具会话思考与工具调用，圈红框改完还会自动验收',
       'chronicle.tab3Title': '历史合入泳道演进',
       'chronicle.tab3Desc': '合完早删掉的老分支也能从 Git 记录里还原，来龙去脉一眼理清',
 
@@ -375,18 +375,18 @@
       'explain.stop2': '#3 KPI cards',
 
       'pillars.p1Title': 'Runs strictly on your machine',
-      'pillars.p1Desc': 'Binds only to 127.0.0.1. Code, screenshots, and chat history stay on your disk — no accounts, no cloud uploads.',
+      'pillars.p1Desc': 'Binds strictly to 127.0.0.1. 100% local read-only log parsing across 9 AI coding tools — never reads auth tokens, never phones home, zero native binary bloat.',
       'pillars.p2Title': 'Both branches live, zero port fights',
       'pillars.p2Desc': 'Spins up isolated worktrees on free local ports automatically so you never stash work or kill your dev server.',
       'pillars.p3Title': 'Works great even without AI',
       'pillars.p3Desc': 'Guided 4-step setup gets you running in a minute. Branch tree, code diff, and live compare all work without an API key.',
 
       'chronicle.title': 'Remember why every UI change happened.',
-      'chronicle.lead': 'Keep your original prompts as card titles with plain daily recaps, inspect full Agent execution traces and Codex fix loops, and restore deleted merged branches straight from Git history.',
+      'chronicle.lead': 'v0.5.0 unifies local conversation history and execution traces across 9 AI coding tools — Codex, DeepSeek Harness, Claude Code, Antigravity, Gemini CLI, Cursor, T3 Code, OpenCode, and Orca. 100% local read-only logs, never reads auth tokens, offline, zero native binary bloat.',
       'chronicle.tab1Title': 'Prompt map & daily recaps',
-      'chronicle.tab1Desc': 'Original prompts on top with toggleable plain-language recaps',
+      'chronicle.tab1Desc': 'Aggregate prompts from 9 AI coding tools with dynamic source filters & toggleable daily recaps',
       'chronicle.tab2Title': 'Execution trace & Codex loop',
-      'chronicle.tab2Desc': '3-lane waterfall timeline for thinking, edits, and auto visual verify',
+      'chronicle.tab2Desc': '3-lane waterfall across 9 AI tools for thinking, tool calls, and auto visual verify',
       'chronicle.tab3Title': 'Merged branch swimlanes',
       'chronicle.tab3Desc': 'Deleted merged branches stay cleanly restorable from Git history',
 
@@ -716,7 +716,7 @@
         '合并删掉的老分支也能从 Git 记录里还原回泳道画布',
         '默认进分支树不乱抓图，保持秒开清爽',
         '在 DeepSeek Harness 按 Option+Shift+B 右侧秒出分屏',
-        '全在 127.0.0.1 本地跑，不注册账号不传代码',
+        '100% 本地只读聚合 9 大 AI 编程工具对话与轨迹，不读凭证 Token 不联网',
       ],
     ],
     en: [
@@ -734,7 +734,7 @@
         'Restore deleted merged branches directly from Git history',
         'Isolated Git worktrees on free local ports, zero port fights',
         'Slide BranchLens open beside your chat in DeepSeek Harness',
-        '100% local on 127.0.0.1, MIT open source, no cloud account',
+        '100% local read-only logs across 9 AI coding tools, zero tokens read, offline',
       ],
     ],
   };
@@ -2043,21 +2043,21 @@
             </div>
             <div class="bl-chron-cards">
               <article class="bl-chron-card">
-                <div class="bl-chron-card-top"><span>#14 · ${zh ? '对话原话' : 'Prompt'}</span><span class="bl-chron-status"><span class="bl-chron-new">${zh ? '最新' : 'New'}</span><span class="bl-chron-doing">● ${zh ? '进行中' : 'Active'}</span></span></div>
+                <div class="bl-chron-card-top"><span>#14 · ✦ Antigravity</span><span class="bl-chron-status"><span class="bl-chron-new">${zh ? '最新' : 'New'}</span><span class="bl-chron-doing">● ${zh ? '进行中' : 'Active'}</span></span></div>
                 <div class="bl-chron-title">${zh ? '“把原话放主标题，每天下面给一段人话总结。”' : '"Use my original prompt as card title with a daily recap."'}</div>
                 <div class="bl-chron-branch">main · 22c189a · 2 ${zh ? '提交' : 'commits'}</div>
                 <div class="bl-chron-sub">${zh ? '改动 · 主副标题分离与可一键隐藏的每日复盘' : 'Edit · Split prompt title & toggleable daily recap'}</div>
                 <div class="bl-chron-foot"><span>${zh ? '前端 · 13 文件' : 'UI · 13 files'}</span><span>11/29</span></div>
               </article>
               <article class="bl-chron-card">
-                <div class="bl-chron-card-top"><span>#13 · ${zh ? '对话原话' : 'Prompt'}</span><span class="bl-chron-doing">● ${zh ? '已合入' : 'Merged'}</span></div>
+                <div class="bl-chron-card-top"><span>#13 · ✦ Claude Code</span><span class="bl-chron-doing">● ${zh ? '已合入' : 'Merged'}</span></div>
                 <div class="bl-chron-title">${zh ? '“给红框加个 AI 讲解按钮，点一下说清楚哪儿变了。”' : '"Add an AI Explain button to explain each red diff box."'}</div>
                 <div class="bl-chron-branch">feat/ai-explain · 19b785f · 2 ${zh ? '提交' : 'commits'}</div>
                 <div class="bl-chron-sub">${zh ? '改动 · 双侧悬停同步与带色块讲解浮窗' : 'Edit · Sync hover & swatch explain popover'}</div>
                 <div class="bl-chron-foot"><span>${zh ? '前端 · 9 文件' : 'UI · 9 files'}</span><span>11/29</span></div>
               </article>
               <article class="bl-chron-card">
-                <div class="bl-chron-card-top"><span>#12 · ${zh ? '对话原话' : 'Prompt'}</span><span class="bl-chron-doing">● ${zh ? '已合入' : 'Merged'}</span></div>
+                <div class="bl-chron-card-top"><span>#12 · ✦ Codex</span><span class="bl-chron-doing">● ${zh ? '已合入' : 'Merged'}</span></div>
                 <div class="bl-chron-title">${zh ? '“并排对比按钮怎么跑最左边了，不应该在正中间吗？”' : '"Center the compare mode switcher toolbar."'}</div>
                 <div class="bl-chron-branch">main · e8ed8bd · 1 ${zh ? '提交' : 'commit'}</div>
                 <div class="bl-chron-sub">${zh ? '改动 · 三列网格居中，切叠图零位移' : 'Edit · 3-column toolbar centering, zero shift'}</div>
@@ -2264,6 +2264,9 @@
       .replace(/\bgithub_pat_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
       .replace(/\b(?:ghp|gho|ghu|ghs|ghr|npm)_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
       .replace(/\bsk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{6,}/g, '[REDACTED_TOKEN]')
+      .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_TOKEN]')
+      .replace(/([?&](?:api_?key|key)=)[^&\s"'`<>()[\]{}#]+/gi, '$1[REDACTED_TOKEN]')
+      .replace(/\b(x-(?:goog-)?api-key\s*[:=]\s*)[^\s"'`<>()[\]{},;]+/gi, '$1[REDACTED_TOKEN]')
       .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi, 'Bearer [REDACTED_TOKEN]');
   }
 

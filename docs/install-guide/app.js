@@ -1036,12 +1036,12 @@ npm --workspace branch-lens-desktop run verify:packaged`
     chronicle: {
       img: '../images/chronicle-branch-light.png',
       alt: '枝镜开发历程画布与详情抽屉视图截图',
-      title: '开发历程：按分支、按每一轮对话回看项目演进',
-      summary: '将 Git 拓扑、DeepSeek Harness / Codex 历史对话与任务交付汇总到一张可平移缩放的画布，并提供纵向编年视图。',
+      title: '开发历程与执行轨迹：9 大主流 AI 编程工具纯本地只读统一聚合',
+      summary: 'v0.5.0 统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 的本机对话记录、执行轨迹与 Git 拓扑；100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。',
       points: [
-        '随时切换「按分支」「按对话需求」「完整提交」三种粒度，后台增量润色通俗中文标题。',
-        '点开右侧详情抽屉时画布自动避让不遮挡选中卡片，顶栏按 / 快速定位节点与 SHA。',
-        '在详情抽屉里划选任意文字即可带着历史节点 ref / SHA 直接发起迭代或 Fork 新分支。'
+        '随时切换「按分支」「按对话需求」「完整提交」三种粒度，多来源仓库自动呈现动态来源筛选器。',
+        '内置三轨「执行轨迹」检查器，统一查看 9 大工具会话的模型思考、工具调用与真实耗时。',
+        '在「设置 → 本机环境」可一目了然查看 9 工具本机探测状态，并按需独立启停每个只读日志来源。'
       ],
       cmd: '/bl-chronicle'
     }
@@ -1490,6 +1490,9 @@ npm --workspace branch-lens-desktop run verify:packaged`
       .replace(/\bgithub_pat_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
       .replace(/\b(?:ghp|gho|ghu|ghs|ghr|npm)_[A-Za-z0-9_-]{4,}/g, '[REDACTED_TOKEN]')
       .replace(/\bsk-(?:proj-|live-|test-|ant-)?[A-Za-z0-9_-]{6,}/g, '[REDACTED_TOKEN]')
+      .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_TOKEN]')
+      .replace(/([?&](?:api_?key|key)=)[^&\s"'`<>()[\]{}#]+/gi, '$1[REDACTED_TOKEN]')
+      .replace(/\b(x-(?:goog-)?api-key\s*[:=]\s*)[^\s"'`<>()[\]{},;]+/gi, '$1[REDACTED_TOKEN]')
       .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi, 'Bearer [REDACTED_TOKEN]');
   }
 
