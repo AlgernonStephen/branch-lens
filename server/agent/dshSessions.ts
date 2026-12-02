@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { redactedExcerpt } from './providers/redact.js';
 import { git } from '../git/tree.js';
 import {
     canonicalFile, cleanUserPrompt, conversationLines, excerpt, isoDate, MiB, scanConversationFiles, sessionLimit, turnLimit, unavailableConversation,
@@ -86,7 +87,11 @@ async function readTurns(info: ConversationFile, header: DshHeader) {
     try {
         for await (const { text } of dshConversationLines(info)) {
             if (!text.trim()) continue;
-            if (row++ === -1) continue;
+            if (row++ === -1) {
+                const current = dshHeaderFrom(JSON.parse(text), info.file);
+                if (current?.id !== header.id || current.cwd !== header.cwd) return { prompts: [], turns: [] };
+                continue;
+            }
             const event: DshEvent | null = JSON.parse(text);
             if (!event) continue;
             const index = dshEventIndex(event, row);
@@ -110,7 +115,7 @@ async function readTurns(info: ConversationFile, header: DshHeader) {
                 // 即使可见轮次窗口已滑过开头，分叉仍需从首轮比较。
                 prompts.push({ ...prompt, userPrompt: excerpt(userPrompt, 400) });
                 current = {
-                    ...prompt, sessionId: header.id, sessionTitle: excerpt(header.title, 120) || undefined, turnIndex: loggedTurn,
+                    ...prompt, sessionId: header.id, sessionTitle: redactedExcerpt(header.title, 120) || undefined, turnIndex: loggedTurn,
                     gitBranch: typeof header.gitBranch === 'string' ? header.gitBranch : undefined,
                     gitSha: typeof header.gitSha === 'string' ? header.gitSha : undefined
                 };
@@ -120,7 +125,7 @@ async function readTurns(info: ConversationFile, header: DshHeader) {
             } else if (current && event.type === 'assistant/message') {
                 const isFinal = event.data?.phase === 'final_answer';
                 if (final && !isFinal) continue;
-                const outcome = excerpt(messageText(event.data, true), 500);
+                const outcome = redactedExcerpt(messageText(event.data, true), 500);
                 if (outcome) {
                     current.outcomeSummary = outcome;
                     current.endedAt = timestamp;

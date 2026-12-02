@@ -91,9 +91,9 @@ export function register(app: Hono, ctx: AppContext): void {
 
     app.get('/api/tasks/:id/trace', async c => {
         const id = validateTaskId(c.req.param('id'));
-        const { repoPath, hasGitCommits, dshContext } = await ctx.activeWorkspace();
+        const [{ repoPath, hasGitCommits, dshContext }, { sessionSources }] = await Promise.all([ctx.activeWorkspace(), ctx.store.read()]);
         return c.json(await getTaskExecutionTrace(repoPath, ctx.taskStore, id, {
-            workspaceOnly: !hasGitCommits, activeDshSessionId: hasGitCommits ? undefined : dshContext?.sessionId
+            sessionSources, workspaceOnly: !hasGitCommits, activeDshSessionId: hasGitCommits ? undefined : dshContext?.sessionId
         }));
     });
 

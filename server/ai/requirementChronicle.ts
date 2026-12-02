@@ -1,21 +1,27 @@
 import { chronicleCommits, chronicleCommitsWithFiles, chronicleImpact, type ChronicleCommit } from '../git/chronicleGraph.js';
 import { GitRefNotFoundError, mapLimit, resolveRefToSha } from '../git/tree.js';
 import { cleanUserPrompt, excerpt, type ConversationTurn } from '../agent/conversationFiles.js';
+import { getSessionProvider, SESSION_PROVIDER_METADATA } from '../agent/providers/registry.js';
+import { redactedExcerpt, redactText, sanitizeTurn } from '../agent/providers/redact.js';
 import { parseBranchReportMarkdown } from '../store/branchReportMarkdown.js';
 import { traceText } from './executionTraceLog.js';
 import type {
     AgentTask, BranchChangeReport, ChronicleConversationSource, ChronicleEdge, ChronicleNode, ChronicleNodeOrigin,
-    ChroniclePhase, StoredAgentChronicle
+    ChroniclePhase, LocalSessionSource, StoredAgentChronicle
 } from '../types.js';
 
 type Source = ChronicleConversationSource;
 const origins = {
-    dsh: { kind: 'agent-chronicle', label: 'DSH 对话', agentName: 'DeepSeek Harness', sourceChannel: 'dsh-session' },
-    codex: { kind: 'agent-chronicle', label: 'Codex 对话', agentName: 'Codex', sourceChannel: 'codex-session' },
     'branch-lens': { kind: 'branch-lens-task', label: 'BranchLens 任务', sourceChannel: 'task' },
     'agent-report': { kind: 'agent-report', label: '外部 Agent 说明' },
     'git-inferred': { kind: 'git-static', label: 'Git 归纳' }
-} satisfies Record<Source, ChronicleNodeOrigin>;
+} satisfies Record<Exclude<Source, LocalSessionSource>, ChronicleNodeOrigin>;
+
+function origin(source: Source): ChronicleNodeOrigin {
+    if (source === 'branch-lens' || source === 'agent-report' || source === 'git-inferred') return origins[source];
+    const { label, agentName } = getSessionProvider(source) ?? SESSION_PROVIDER_METADATA[source];
+    return { kind: 'agent-chronicle', label: label + ' 对话', agentName, sourceChannel: source + '-session' };
+}
 const twoHours = 2 * 60 * 60 * 1000;
 const nodeLimit = 120;
 const requirementNumber = (text: string) => /\bREQ[-_ ]?(\d+)\b/i.exec(text)?.[1]?.replace(/^0+(?=\d)/, '');
@@ -43,7 +49,7 @@ interface HistoryCommit extends ChronicleCommit {
     onTrunk?: boolean;
 }
 
-function localTurns(source: 'dsh' | 'codex', turns: ConversationTurn[]): Turn[] {
+function localTurns(source: LocalSessionSource, turns: ConversationTurn[]): Turn[] {
     return turns.flatMap(turn => {
         const userPrompt = recordedPrompt(turn.userPrompt);
         if (!userPrompt) return [];
@@ -108,7 +114,7 @@ function addTaskTurns(codex: Turn[], tasks: AgentTask[], anchors: Map<string, Ch
         }, ...task.followUps ?? []];
         let parent: Turn | undefined;
         for (const [index, item] of known.entries()) {
-            const prompt = recordedPrompt(item.prompt);
+            const prompt = redactText(recordedPrompt(item.prompt));
             if (!prompt) continue;
             const exact = thread.find(turn => !used.has(turn.id) && turn.userPrompt === prompt &&
                 Date.parse(turn.timestamp) >= Date.parse(task.createdAt) - 60_000);
@@ -121,14 +127,14 @@ function addTaskTurns(codex: Turn[], tasks: AgentTask[], anchors: Map<string, Ch
             const explicitShas = item.commitSha ? [item.commitSha] : index === 0 && !task.followUpCount && anchor?.status === 'accepted' ?
                 anchor.evidence.commitShas : undefined;
             const turn: Turn = match ?? {
-                id: `task:${task.id}:${index + 1}`, source: 'branch-lens', sessionId: task.id, sessionTitle: excerpt(task.title, 120),
+                id: `task:${task.id}:${index + 1}`, source: 'branch-lens', sessionId: task.id, sessionTitle: redactedExcerpt(task.title, 120),
                 timestamp: item.createdAt, endedAt: next, userPrompt: prompt, commits: [],
                 parentSessionId: index === 0 && task.usedSessionMode === 'fork' ? task.baseSessionId : undefined
             };
             if (match) used.add(match.id);
             Object.assign(turn, {
                 ref, anchor, explicitShas, userPrompt: prompt, gitSha: task.sourceSha ?? turn.gitSha,
-                outcomeSummary: excerpt(item.outcomeSummary, 500) ||
+                outcomeSummary: redactedExcerpt(item.outcomeSummary, 500) ||
                     [...wrapped].reverse().find(candidate => candidate.outcomeSummary)?.outcomeSummary || turn.outcomeSummary,
                 parentTurnId: parent?.id ?? turn.parentTurnId
             });
@@ -152,7 +158,7 @@ function addTaskTurns(codex: Turn[], tasks: AgentTask[], anchors: Map<string, Ch
 function reportTurns(chronicles: StoredAgentChronicle[], reports: BranchChangeReport[], refShas: Map<string, string>) {
     const turns: Turn[] = [];
     chronicles.forEach(chronicle => chronicle.entries?.forEach((entry, index) => {
-        const userPrompt = recordedPrompt(entry.requirementOrigin);
+        const userPrompt = redactText(recordedPrompt(entry.requirementOrigin));
         if (!userPrompt) return;
         const ref = entry.ref && refName(entry.ref);
         const shas = [entry.sha, ...entry.commitShas ?? []].filter((sha): sha is string => !!sha);
@@ -160,17 +166,17 @@ function reportTurns(chronicles: StoredAgentChronicle[], reports: BranchChangeRe
         if (tip && !shas.length) shas.push(tip);
         turns.push({
             id: `chronicle:${chronicle.id}:${index}`, source: 'agent-report', timestamp: chronicle.createdAt,
-            userPrompt, outcomeSummary: excerpt(entry.summary, 500) || undefined, title: excerpt(entry.title, 100),
+            userPrompt, outcomeSummary: redactedExcerpt(entry.summary, 500) || undefined, title: redactedExcerpt(entry.title, 100),
             ref, agentName: chronicle.agentName, sourceChannel: chronicle.source, explicitShas: shas,
             reportId: chronicle.id, commits: []
         });
     }));
     for (const report of reports) {
-        const userPrompt = recordedPrompt(report.requirementOrigin ?? parseBranchReportMarkdown(report.markdown).requirementOrigin);
+        const userPrompt = redactText(recordedPrompt(report.requirementOrigin ?? parseBranchReportMarkdown(report.markdown).requirementOrigin));
         if (!userPrompt) continue;
         turns.push({
             id: `report:${report.id}`, source: 'agent-report', timestamp: report.createdAt, ref: report.ref,
-            userPrompt, outcomeSummary: excerpt(report.overview || report.headline, 500), title: excerpt(report.headline, 100),
+            userPrompt, outcomeSummary: redactedExcerpt(report.overview || report.headline, 500), title: redactedExcerpt(report.headline, 100),
             agentName: report.agentName, sourceChannel: report.source, reportId: report.id,
             explicitShas: [report.headSha], commits: []
         });
@@ -345,7 +351,7 @@ function linkTurns(turns: Turn[], forkedSessions: Set<string>) {
         let parent = turn.parentTurnId ? byId.get(turn.parentTurnId) : undefined;
         if (!parent && turn.parentSessionId) {
             const candidates = sameSession.get(`${turn.source}:${turn.parentSessionId}`) ??
-                sameSession.get(`codex:${turn.parentSessionId}`);
+                (turn.source === 'branch-lens' ? sameSession.get(`codex:${turn.parentSessionId}`) : undefined);
             parent = candidates?.find(candidate => candidate.id !== turn.id && candidate.timestamp <= turn.timestamp &&
                 (turn.parentEventIndex === undefined || (candidate.eventIndex ?? Infinity) <= turn.parentEventIndex));
         }
@@ -380,7 +386,7 @@ export function buildDshConversationGraph(input: ConversationTurn[], baseRef: st
             id: turn.id, phaseId, ref, title: userPromptTitle(prompt), parentRef: sessionRef(turn.parentSessionId),
             sha: '', shortSha: '', mergeBaseSha: '', status: ref === baseRef ? 'trunk' : 'archived', timestamp: turn.timestamp,
             requirementOrigin: prompt, hasRecordedRequirement: true, summary: outcome ?? '尚未记录改进结论',
-            improvements: [], impactCategory: 'unknown', origin: { ...origins.dsh, conversationSource: 'dsh' },
+            improvements: [], impactCategory: 'unknown', origin: { ...origin('dsh'), conversationSource: 'dsh' },
             requirementMeta: {
                 turnIndex, conversationSource: 'dsh', sessionId, sessionTitle: traceText(turn.sessionTitle, 120),
                 parentSessionId: turn.parentSessionId, userPrompt: prompt, outcomeSummary: outcome, linkedRefs: [], linkedCommitCount: 0
@@ -393,13 +399,20 @@ export function buildDshConversationGraph(input: ConversationTurn[], baseRef: st
 
 export async function buildRequirementChronicle(input: {
     repo: string; baseRef: string; baseSha: string; headSha: string; graphNodes: ChronicleNode[]; tasks: AgentTask[];
-    dsh: ConversationTurn[]; codex: ConversationTurn[]; chronicles: StoredAgentChronicle[]; reports: BranchChangeReport[];
+    providerTurns?: Array<{ source: LocalSessionSource; turns: ConversationTurn[] }>;
+    dshTurns?: ConversationTurn[]; codexTurns?: ConversationTurn[]; dsh?: ConversationTurn[]; codex?: ConversationTurn[];
+    chronicles: StoredAgentChronicle[]; reports: BranchChangeReport[];
 }) {
     const { repo, baseRef, baseSha, headSha, graphNodes, tasks } = input;
     const byTask = new Map(graphNodes.flatMap(node => node.evidence.taskId ? [[node.evidence.taskId, node] as const] : []));
     const byRef = new Map(graphNodes.filter(node => node.id.startsWith('branch:') || node.status === 'working').map(node => [node.ref, node]));
-    const codex = skipInheritedCodexTurns(localTurns('codex', input.codex)).sort(chronological);
-    const real = [...localTurns('dsh', input.dsh), ...addTaskTurns(codex, tasks, byTask)];
+    const groups = new Map(input.providerTurns?.map(({ source, turns }) => [source, turns]));
+    for (const [source, turns] of [['dsh', input.dshTurns ?? input.dsh], ['codex', input.codexTurns ?? input.codex]] as const) {
+        if (turns && !groups.has(source)) groups.set(source, turns.map(sanitizeTurn));
+    }
+    const codex = skipInheritedCodexTurns(localTurns('codex', groups.get('codex') ?? [])).sort(chronological);
+    groups.delete('codex');
+    const real = [...[...groups].flatMap(([source, turns]) => localTurns(source, turns)), ...addTaskTurns(codex, tasks, byTask)];
     const refShas = new Map([...byRef.values()].map(node => [node.ref, node.sha]));
     refShas.set(baseRef, baseSha);
     const reported = reportTurns(input.chronicles, input.reports, refShas).filter(report => {
@@ -464,7 +477,7 @@ export async function buildRequirementChronicle(input: {
             requirementOrigin: turn.userPrompt, summary: summary || '尚未记录改进结论',
             improvements: items.slice(0, 5).map(commit => excerpt(commit.subject, 240)),
             impactCategory: chronicleImpact(files),
-            origin: { ...origins[turn.source], conversationSource: turn.source,
+            origin: { ...origin(turn.source), conversationSource: turn.source,
                 ...(turn.agentName ? { agentName: turn.agentName } : {}),
                 ...(turn.sourceChannel ? { sourceChannel: turn.sourceChannel } : {}) },
             requirementMeta: {

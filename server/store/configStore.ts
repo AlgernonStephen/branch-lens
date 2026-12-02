@@ -2,7 +2,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import type { AgentConfig, AiConfigInput, AiProviderType, AppConfigResponse, CodexReasoningEffort, ExplainSourceMode, RecentRepoItem, RepoAuthConfig, RepoAuthConfigUpdate, RepoConfigUpdate, RepoOverrideConfig } from '../types.js';
+import type { AgentConfig, AiConfigInput, AiProviderType, AppConfigResponse, CodexReasoningEffort, ExplainSourceMode, RecentRepoItem, RepoAuthConfig, RepoAuthConfigUpdate, RepoConfigUpdate, RepoOverrideConfig, SessionSourcesConfig } from '../types.js';
+import { detectAllSessionSources, isLocalSessionSource, normalizeSessionSources } from '../agent/providers/registry.js';
 import { findChrome } from '../ai/capture.js';
 import { isCodexSessionMode, isSafeCodexId, sessionTitle } from '../agent/sessionBinding.js';
 import { assertStringMap, isPlainObject } from '../core/input.js';
@@ -14,6 +15,7 @@ export const DEFAULT_VERIFY_SIDE_EFFECT_RATIO = 0.005;
 export const DEFAULT_MAX_FOLLOW_UPS = 5;
 export const DEFAULT_ENABLE_MCP = true;
 type Config = {
+    sessionSources?: SessionSourcesConfig;
     activeRepoPath: string | null;
     recentRepos: RecentRepoItem[];
     repoConfigs: Record<string, RepoOverrideConfig>;
@@ -217,6 +219,7 @@ function effectiveAiConfig(a: AiConfigInput) {
 function normalizeConfig(parsed: Partial<Config>): Config {
     const base = defaults();
     const agent = parsed.agent;
+    if (parsed.sessionSources !== undefined) validateSessionSources(parsed.sessionSources);
     return {
         ...base,
         ...parsed,
@@ -234,6 +237,14 @@ function normalizeConfig(parsed: Partial<Config>): Config {
 }
 
 const configStatKey = (stat: { ino: bigint; size: bigint; mtimeNs: bigint }) => `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+
+function validateSessionSources(value: unknown): asserts value is SessionSourcesConfig {
+    if (!isPlainObject(value)) throw new Error('会话来源配置必须为对象');
+    for (const [id, enabled] of Object.entries(value)) {
+        if (!isLocalSessionSource(id)) throw new Error('会话来源配置包含未知来源');
+        if (typeof enabled !== 'boolean') throw new Error(`会话来源 ${id} 的开关必须为布尔值`);
+    }
+}
 
 function assertPrewarmAllBranches(value: unknown): asserts value is boolean {
     if (typeof value !== 'boolean') throw new Error('后台预加载所有分支依赖开关必须为布尔值');
@@ -311,12 +322,17 @@ export class ConfigStore {
         await this.save(c);
     }
     async update(input: {
+        sessionSources?: SessionSourcesConfig;
         ai?: Partial<AiConfigInput>;
         repoConfig?: RepoConfigUpdate;
         agent?: Partial<AgentConfig>;
     }) {
         if (!isPlainObject(input)) throw new Error('配置必须为对象');
         const c = await this.read();
+        if (input.sessionSources !== undefined) {
+            validateSessionSources(input.sessionSources);
+            c.sessionSources = { ...c.sessionSources, ...input.sessionSources };
+        }
         if (input.ai !== undefined) {
             validateAiUpdate(input.ai);
             const ai = Object.fromEntries(Object.entries(input.ai).filter(([, value]) => value !== undefined)) as Partial<AiConfigInput>;
@@ -440,13 +456,13 @@ export class ConfigStore {
             c.agent = nextAgent;
         }
         await this.save(c);
-        return this.publicConfig(c);
+        return this.getPublicConfig(c);
     }
     async effectiveAi() {
         return effectiveAiConfig((await this.readCached())?.config.ai ?? defaults().ai);
     }
     async public() {
-        return this.publicConfig(await this.read());
+        return this.getPublicConfig();
     }
     private chromePath() {
         const key = `${process.platform}\0${process.env.BRANCH_LENS_CHROME_PATH ?? ''}`;
@@ -458,10 +474,13 @@ export class ConfigStore {
         this.chrome = { key, expiresAt: Date.now() + 60_000, result };
         return result;
     }
-    private async publicConfig(c: Config): Promise<AppConfigResponse & { agent: AgentConfig }> {
+    async getPublicConfig(config?: Config): Promise<AppConfigResponse & { agent: AgentConfig }> {
+        const c = config ?? await this.read();
         const ai = effectiveAiConfig(c.ai);
         const key = ai.apiKey || '';
         return {
+            sessionSources: normalizeSessionSources(c.sessionSources),
+            sessionSourceStatuses: await detectAllSessionSources(c.sessionSources),
             activeRepoPath: c.activeRepoPath,
             recentRepos: c.recentRepos,
             repoConfig: c.activeRepoPath ? c.repoConfigs[c.activeRepoPath] || {} : {},

@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { lstat, readdir, realpath, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import * as zlib from 'node:zlib';
@@ -205,9 +205,11 @@ export async function scanConversationFiles(root: string, pattern: RegExp) {
 export class ConversationLimitError extends Error {}
 
 export function unavailableConversation(error: unknown) {
+    if (!(error instanceof Error)) return false;
     const code = (error as NodeJS.ErrnoException).code;
     return error instanceof SyntaxError || error instanceof ConversationLimitError ||
-        code === 'ENOENT' || code === 'ENOTDIR' || code === 'Z_BUF_ERROR' || code === 'ERR_BUFFER_TOO_LARGE' ||
+        ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EIO', 'EBUSY', 'EISDIR', 'ELOOP', 'EMFILE', 'ENFILE', 'ESTALE',
+            'Z_BUF_ERROR', 'ERR_BUFFER_TOO_LARGE'].includes(code ?? '') ||
         code?.startsWith('ZSTD_') || code === 'ERR_ZSTD_ERROR';
 }
 
@@ -286,7 +288,8 @@ export async function* conversationLines(info: ConversationFile, limits: { input
     compressed = false) {
     if (info.size > limits.input) throw new ConversationLimitError();
     if (compressed && typeof zlib.zstdDecompress !== 'function') return;
-    const input = createReadStream(info.file, { end: limits.input });
+    const file = await open(info.file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const input = file.createReadStream({ end: limits.input });
     const stream = compressed ? zstdChunks(input, limits.output) : input as AsyncIterable<Buffer>;
     let total = 0;
     let pending: Buffer[] = [];

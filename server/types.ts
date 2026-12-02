@@ -394,7 +394,26 @@ export interface DoctorResponse {
   activeRepoPath?: string | null;
 }
 
+export const LOCAL_SESSION_SOURCES = [
+  'codex', 'dsh', 'claude-code', 'antigravity', 'gemini-cli', 'cursor', 't3-code', 'opencode', 'orca',
+] as const;
+export type LocalSessionSource = (typeof LOCAL_SESSION_SOURCES)[number];
+export type SessionSourceStorageKind = 'jsonl' | 'sqlite' | 'mixed';
+export type SessionSourcesConfig = Partial<Record<LocalSessionSource, boolean>>;
+
+export interface SessionSourceStatus {
+  id: LocalSessionSource;
+  label: string;
+  storageKind: SessionSourceStorageKind;
+  enabled: boolean;
+  detected: boolean;
+  detectedPath: string | null;
+  description: string;
+}
+
 export interface AppConfigResponse {
+  sessionSources: Record<LocalSessionSource, boolean>;
+  sessionSourceStatuses: SessionSourceStatus[];
   activeRepoPath: string | null;
   recentRepos: RecentRepoItem[];
   repoConfig: RepoOverrideConfig;
@@ -473,7 +492,7 @@ export interface BranchChangeReport {
 
 export type ChronicleOriginKind = 'agent-chronicle' | 'agent-report' | 'branch-lens-task' | 'ai-synthesis' | 'git-static';
 export type ChronicleGranularity = 'branch' | 'requirement' | 'commit';
-export type ChronicleConversationSource = 'dsh' | 'codex' | 'branch-lens' | 'agent-report' | 'git-inferred';
+export type ChronicleConversationSource = LocalSessionSource | 'branch-lens' | 'agent-report' | 'git-inferred';
 
 export interface ChronicleRequirementMeta {
   turnIndex: number;
@@ -635,7 +654,7 @@ export interface ProjectChronicle {
   fullMarkdown: string;
 }
 
-export type TraceSource = 'dsh' | 'codex' | 'branch-lens-task' | 'git';
+export type TraceSource = LocalSessionSource | 'branch-lens-task' | 'git';
 export type TraceLane = 'input' | 'model' | 'tool';
 export type TraceStepKind = 'system' | 'user' | 'thinking' | 'assistant' | 'tool_call' | 'tool_result' | 'commit';
 

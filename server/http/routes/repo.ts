@@ -19,8 +19,9 @@ import { emptyDepsPrewarmStatus } from '../../runner/pool.js';
 import { deleteBranchReport, listResolvedBranchReports, resolveBranchReport, saveBranchReport } from '../../store/branchReportStore.js';
 import { deleteStoredAgentChronicle, saveAgentChronicle } from '../../store/chronicleStore.js';
 import type { AiPreloadStatusResponse, DiffExplanationResult, DshActiveContext, ProjectChronicle, SpotlightExplainResponse } from '../../types.js';
+import { LOCAL_SESSION_SOURCES } from '../../types.js';
 
-const traceSources = new Set(['dsh', 'codex', 'branch-lens-task', 'git']);
+const traceSources = new Set([...LOCAL_SESSION_SOURCES, 'branch-lens-task', 'git']);
 
 function trimChronicleText(value: string, limit: number) {
     if (value.length <= limit) return value;
@@ -104,9 +105,10 @@ function streamExplain<T>(c: Context, explain: (options: AiFlightOptions<T>) => 
 
 export function register(app: Hono, ctx: AppContext): void {
     const traceWorkspace = async () => {
-        const active = await ctx.activeWorkspace();
+        const [active, config] = await Promise.all([ctx.activeWorkspace(), ctx.store.read()]);
         return {
             repo: active.repoPath,
+            sessionSources: config.sessionSources,
             workspaceOnly: !active.hasGitCommits,
             activeDshSessionId: active.hasGitCommits ? undefined : active.dshContext?.sessionId
         };
@@ -164,10 +166,12 @@ export function register(app: Hono, ctx: AppContext): void {
         return c.json({ ok: true, isGitRepo: tree.isGitRepo, hasGitCommits: tree.hasGitCommits, tree });
     });
     app.get('/api/repo/tree', async (c) => c.json(await ctx.tree(true, c.req.query('refresh') === '1')));
-    app.get('/api/repo/chronicle/traces', async c => {
+    const traceSessions = async (c: Context) => {
         const workspace = await traceWorkspace();
         return c.json(await listRepoTraceSessions(workspace.repo, ctx.taskStore, workspace));
-    });
+    };
+    app.get('/api/repo/chronicle/traces', traceSessions);
+    app.get('/api/trace/sessions', traceSessions);
     app.get('/api/repo/chronicle/trace', async c => {
         const { source, sessionId, taskId, nodeId, turnIndex: rawIndex } = c.req.query();
         if (source !== undefined && !traceSources.has(source)) throw new HttpError(400, '无效的执行轨迹来源');
@@ -198,10 +202,12 @@ export function register(app: Hono, ctx: AppContext): void {
         return hasGitCommits ? buildProjectChronicle(root, ctx.store, ctx.taskStore, refresh, granularity, options) :
             buildDshWorkspaceChronicle(root, dshContext, ctx.store, refresh, options);
     }
-    app.get('/api/repo/chronicle', async c => {
+    const chronicle = async (c: Context) => {
         const result = await loadChronicle(c, c.req.query('refresh') === '1');
         return c.json(c.req.query('omitMarkdown') === '1' ? compactChronicle(result) : result);
-    });
+    };
+    app.get('/api/repo/chronicle', chronicle);
+    app.get('/api/chronicle', chronicle);
     app.get('/api/repo/chronicle/markdown', async c => {
         const result = await loadChronicle(c);
         return c.json({ markdown: result.fullMarkdown });

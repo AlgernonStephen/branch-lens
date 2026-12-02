@@ -1,8 +1,10 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { cacheCodexIndex, codexIndexVersion, codexStatePath, CodexSnapshotUnavailable, withCodexSnapshot } from './codexSessions.js';
+import { cacheCodexIndex, codexIndexVersion, codexStatePath } from './codexSessions.js';
+import { redactedExcerpt } from './providers/redact.js';
+import { unavailableSqlite, withReadOnlySqlite, type ReadOnlySqliteDb } from './providers/sqliteReadOnly.js';
 import {
-    canonicalFile, cleanUserPrompt, containsPath, conversationFile, conversationFileWithin, conversationLines, excerpt, isoDate, MiB,
+    canonicalFile, cleanUserPrompt, containsPath, conversationFileWithin, conversationLines, isoDate, MiB,
     scanConversationFiles, sessionLimit, traceReadLimits, turnLimit, unavailableConversation,
     type ConversationFile, type ConversationTurn, type repoConversationMatcher
 } from './conversationFiles.js';
@@ -55,37 +57,31 @@ function taskPrompt(value: string): ConversationTurn['branchLensPrompt'] {
         (/^请(?:先)?阅读 .+/u.test(value) && /这一阶段\*\*只做分析|然后按下面这份任务要求执行/.test(value))) return 'initial';
 }
 
-function readSessionRows(snapshot: string): Session[] {
-    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-    const db = new DatabaseSync(snapshot, { readOnly: true });
-    try {
-        const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row => row.name));
-        const optional = (name: string) => columns.has(name) ? name : `NULL AS ${name}`;
-        const date = (field: string) => `COALESCE(${columns.has(field + '_ms') ? field + '_ms' : 'NULL'}, ${columns.has(field) ? field + ' * 1000' : 'NULL'}) AS ${field}_ms`;
-        const rows = db.prepare(`SELECT id, cwd, ${[
-            'title', 'rollout_path', 'first_user_message', 'git_branch', 'git_sha', 'attached_thread_parent_id', 'forked_from_id'
-        ].map(optional).join(', ')}, ${date('created_at')}, ${date('updated_at')}
-            FROM threads ORDER BY updated_at_ms DESC, id`).all();
-        return rows.filter(row => typeof row.id === 'string' && typeof row.cwd === 'string').map(row => ({
-            id: row.id as string, cwd: row.cwd as string, file: stringValue(row.rollout_path),
-            title: excerpt(row.title, 120) || undefined, firstPrompt: userText(stringValue(row.first_user_message) ?? '') || undefined,
-            gitBranch: stringValue(row.git_branch), gitSha: stringValue(row.git_sha),
-            createdAt: isoDate(Number(row.created_at_ms ?? NaN)), updatedAt: isoDate(Number(row.updated_at_ms ?? NaN)),
-            parentId: stringValue(row.attached_thread_parent_id) ?? stringValue(row.forked_from_id)
-        }));
-    } finally {
-        db.close();
-    }
+function readSessionRows(db: ReadOnlySqliteDb): Session[] | undefined {
+    const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row => row.name));
+    if (!columns.has('id') || !columns.has('cwd')) return;
+    const optional = (name: string) => columns.has(name) ? name : `NULL AS ${name}`;
+    const date = (field: string) => `COALESCE(${columns.has(field + '_ms') ? field + '_ms' : 'NULL'}, ${columns.has(field) ? field + ' * 1000' : 'NULL'}) AS ${field}_ms`;
+    const rows = db.prepare(`SELECT id, cwd, ${[
+        'title', 'rollout_path', 'first_user_message', 'git_branch', 'git_sha', 'attached_thread_parent_id', 'forked_from_id'
+    ].map(optional).join(', ')}, ${date('created_at')}, ${date('updated_at')}
+        FROM threads ORDER BY updated_at_ms DESC, id`).all();
+    return rows.filter(row => typeof row.id === 'string' && typeof row.cwd === 'string').map(row => ({
+        id: row.id as string, cwd: row.cwd as string, file: stringValue(row.rollout_path),
+        title: redactedExcerpt(row.title, 120) || undefined, firstPrompt: userText(stringValue(row.first_user_message) ?? '') || undefined,
+        gitBranch: stringValue(row.git_branch), gitSha: stringValue(row.git_sha),
+        createdAt: isoDate(Number(row.created_at_ms ?? NaN)), updatedAt: isoDate(Number(row.updated_at_ms ?? NaN)),
+        parentId: stringValue(row.attached_thread_parent_id) ?? stringValue(row.forked_from_id)
+    }));
 }
 
-const readIndex = cacheCodexIndex((db: string) => withCodexSnapshot(db, readSessionRows));
+const readIndex = cacheCodexIndex((db: string) => withReadOnlySqlite(db, readSessionRows));
 
 async function indexedSessions(home: string) {
     try {
         return await readIndex(await codexStatePath(home));
     } catch (error) {
-        if (error instanceof CodexSnapshotUnavailable || unavailableConversation(error) ||
-            (error as NodeJS.ErrnoException).code === 'ERR_SQLITE_ERROR') return undefined;
+        if (unavailableConversation(error) || unavailableSqlite(error)) return undefined;
         throw error;
     }
 }
@@ -94,7 +90,7 @@ function rolloutMeta({ type, payload, timestamp }: RolloutRecord): Session | und
     if (type !== 'session_meta' || typeof payload?.id !== 'string' || typeof payload.cwd !== 'string') return;
     return {
         id: payload.id, cwd: payload.cwd, createdAt: isoDate(payload.timestamp ?? timestamp),
-        title: excerpt(payload.title, 120) || undefined,
+        title: redactedExcerpt(payload.title, 120) || undefined,
         parentId: stringValue(payload.attached_thread_parent_id) ?? stringValue(payload.forked_from_id),
         gitBranch: stringValue(payload.git?.branch), gitSha: stringValue(payload.git?.commit_hash)
     };
@@ -111,15 +107,15 @@ function outcome(value: string) {
     if (raw.startsWith('{')) {
         try {
             const parsed = JSON.parse(raw);
-            if (typeof parsed?.summary === 'string') return excerpt(parsed.summary, 500);
+            if (typeof parsed?.summary === 'string') return redactedExcerpt(parsed.summary, 500);
         } catch (error) {
             if (!(error instanceof SyntaxError)) throw error;
         }
     }
-    return excerpt(value, 500);
+    return redactedExcerpt(value, 500);
 }
 
-async function readRollout(info: ConversationFile, session: Session) {
+async function readRollout(info: ConversationFile, session: Session, matches: Awaited<ReturnType<typeof repoConversationMatcher>>) {
     const turns: ConversationTurn[] = [];
     let current: ConversationTurn | undefined;
     let userSource: 'event_msg' | 'response_item' | undefined;
@@ -128,6 +124,7 @@ async function readRollout(info: ConversationFile, session: Session) {
     let number = 0;
     let turnId: string | undefined;
     let meta = session;
+    let verified = false;
     try {
         for await (const { text, terminated } of rolloutLines(info)) {
             if (!text.trim()) continue;
@@ -137,6 +134,11 @@ async function readRollout(info: ConversationFile, session: Session) {
                 // Codex может записывать последнюю строку, пока её читает BranchLens.
                 if (!terminated && error instanceof SyntaxError) break;
                 throw error;
+            }
+            if (!verified) {
+                const header = record && rolloutMeta(record);
+                if (!header || header.id !== session.id || !await matches(header.cwd)) return [];
+                verified = true;
             }
             const payload = record?.payload;
             if (!payload) continue;
@@ -243,6 +245,13 @@ async function fallbackSessions(home: string, matches: Awaited<ReturnType<typeof
 const traceHeaders: HeaderCache = new Map();
 export const codexHome = () => path.resolve(process.env.BRANCH_LENS_CODEX_HOME || process.env.CODEX_HOME || path.join(homedir(), '.codex'));
 
+async function indexedRollout(home: string, file: string) {
+    if (file.includes('\0') || !file.endsWith('.jsonl')) return;
+    const info = await conversationFileWithin(home, file);
+    const root = info && await canonicalFile(home);
+    if (info && root && ['sessions', 'archived_sessions'].some(dir => containsPath(path.join(root, dir), info.file))) return info;
+}
+
 export async function codexConversationSignature() {
     const home = codexHome();
     const [index, files] = await Promise.all([
@@ -263,9 +272,9 @@ export async function discoverCodexRollouts(matches: Awaited<ReturnType<typeof r
     const result: { session: Session; info: ConversationFile }[] = [];
     const seen = new Set<string>();
     for (const row of rows) {
-        if (!row.file?.endsWith('.jsonl') || row.file.includes('\0') || seen.has(row.id) ||
+        if (!row.file || seen.has(row.id) ||
             (result.length >= sessionLimit && row.id !== sessionId) || !await matches(row.cwd)) continue;
-        const info = await conversationFileWithin(home, row.file);
+        const info = await indexedRollout(home, row.file);
         if (!info) continue;
         // 会话 ID 与工作区归属均以实际日志头为准。
         const session = await cachedHeader(info, traceHeaders, true);
@@ -282,7 +291,6 @@ export async function discoverCodexConversations(matches: Awaited<ReturnType<typ
     const rows = await indexedSessions(home);
     const selected: { session: Session; info?: ConversationFile }[] = [];
     if (rows) {
-        const root = await canonicalFile(home);
         let files: Map<string, ConversationFile> | undefined;
         for (const session of rows) {
             if (!await matches(session.cwd)) continue;
@@ -292,8 +300,7 @@ export async function discoverCodexConversations(matches: Awaited<ReturnType<typ
                     return id ? [[id, info] as const] : [];
                 }));
             }
-            const file = session.file && !session.file.includes('\0') && await canonicalFile(path.resolve(home, session.file));
-            const info = file && root && containsPath(root, file) && file.endsWith('.jsonl') ? await conversationFile(file) : files?.get(session.id);
+            const info = session.file ? await indexedRollout(home, session.file) : files?.get(session.id);
             selected.push({ session, info });
             if (selected.length === sessionLimit) break;
         }
@@ -306,7 +313,7 @@ export async function discoverCodexConversations(matches: Awaited<ReturnType<typ
             const turns: ConversationTurn[] = [];
             for (const { session, info } of selected) {
                 if (info) {
-                    turns.push(...await readRollout(info, session));
+                    turns.push(...await readRollout(info, session, matches));
                 } else if (session.firstPrompt) {
                     const timestamp = session.createdAt ?? session.updatedAt;
                     if (timestamp) turns.push({

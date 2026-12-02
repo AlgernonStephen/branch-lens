@@ -277,6 +277,10 @@ test('任务轨迹覆盖真实事件与后续追问，优先读取任务清理�
     const second = (await f.read<ExecutionTraceResponse>(route)).trace!;
     assert.deepEqual([second.source, second.sessionId, second.taskId], ['codex', 'codex-task', task.id]);
     assert.equal(second.steps[0].previewText, '任务的真实 Codex 输入');
+    await f.store.update({ sessionSources: { codex: false } });
+    const disabled = await f.read<ExecutionTraceResponse>(route);
+    assert.equal(disabled.trace?.source, 'branch-lens-task');
+    assert.ok(!JSON.stringify(disabled).includes('任务的真实 Codex 输入'));
     assert.equal((await f.app.request('/api/tasks/unknown/trace')).status, 404);
     assert.equal((await f.app.request('/api/tasks/in%20valid/trace')).status, 400);
 });

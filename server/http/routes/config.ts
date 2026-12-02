@@ -6,7 +6,7 @@ import { readJsonObjectBody } from '../body.js';
 
 export function register(app: Hono, ctx: AppContext): void {
     const runtime = { host: ctx.host, version: APP_VERSION, dataHome: dataHome(), port: ctx.serverPort };
-    app.get('/api/config', async (c) => c.json({ ...await ctx.store.public(), ...runtime }));
+    app.get('/api/config', async (c) => c.json({ ...await ctx.store.getPublicConfig(), ...runtime }));
     app.put('/api/config', async c => {
         const body = await readJsonObjectBody(c.req);
         const config = await ctx.withWorkspaceLock(async () => {

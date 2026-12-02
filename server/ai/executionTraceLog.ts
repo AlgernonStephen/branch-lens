@@ -1,3 +1,6 @@
+import { fieldLimit, traceText } from '../agent/providers/redact.js';
+import { isLocalSessionSource, SESSION_PROVIDER_METADATA } from '../agent/providers/metadata.js';
+export { traceText } from '../agent/providers/redact.js';
 import {
     ConversationLimitError, conversationLines, isoDate, traceReadLimits, unavailableConversation, type ConversationFile
 } from '../agent/conversationFiles.js';
@@ -8,18 +11,6 @@ import type {
 } from '../types.js';
 
 export const traceStepLimit = 600;
-const fieldLimit = 16_000;
-const credential = /\b(?:sk-[a-z0-9_-]{16,}|(?:ghp|gho|npm)_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|Bearer\s+[a-z0-9._~+\/-]{16,}={0,2})/gi;
-const assignment = /(?<![\w.-])[\w.-]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD)["']?\s*[:=]\s*(?:"(?:\\[^\r\n]|[^"\\\r\n]){8,}(?:"|\\?$)|'(?:\\[^\r\n]|[^'\\\r\n]){8,}(?:'|\\?$)|[^\s"',;}\]]{8,})/gi;
-const encryptedField = /["']?\bencrypted_content["']?\s*[:=]\s*(?:"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|'(?:\\[\s\S]|[^'\\])*(?:'|\\?$)|[^\s,;}\]]+)/gi;
-
-export function traceText(value: unknown, limit = fieldLimit) {
-    if (typeof value !== 'string') return;
-    const text = value.slice(0, limit + 512);
-    if (!text.trim()) return;
-    return text.replace(encryptedField, '[REDACTED]').replace(assignment, '[REDACTED]').replace(credential, '[REDACTED]').slice(0, limit);
-}
-
 function contentText(value: unknown) {
     if (typeof value === 'string') return value;
     return Array.isArray(value) ? value.flatMap(item => {
@@ -188,7 +179,8 @@ export class TraceBuilder {
     metadata(updatedAt?: string): TraceSessionSummary {
         return {
             id: this.identity.sessionId ?? this.identity.taskId ?? this.identity.nodeId!,
-            source: this.identity.source, title: this.title || (this.identity.source === 'dsh' ? 'DSH 对话' : 'Codex 对话'),
+            source: this.identity.source, title: this.title || (isLocalSessionSource(this.identity.source) ?
+                SESSION_PROVIDER_METADATA[this.identity.source].label + ' 对话' : '执行轨迹'),
             startedAt: this.start, updatedAt: this.last ?? updatedAt ?? this.start, turnCount: this.turns.size,
             model: traceText(this.model, 160), gitBranch: traceText(this.identity.gitBranch, 250), taskId: this.identity.taskId
         };
@@ -199,7 +191,7 @@ export class TraceBuilder {
         const first = this.sequence > traceStepLimit ? this.sequence % traceStepLimit : 0;
         const steps = Array.from({ length: this.steps.length }, (_, index) =>
             this.formatStep(this.steps[(first + index) % traceStepLimit]));
-        const local = this.identity.source === 'dsh' || this.identity.source === 'codex';
+        const local = isLocalSessionSource(this.identity.source);
         let startedAt = local ? undefined : this.start;
         let endedAt = local ? undefined : this.end;
         if (local) {

@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { codexConversationSignature, discoverCodexConversations } from '../agent/codexSessionTurns.js';
 import { canonicalFile, repoConversationMatcher } from '../agent/conversationFiles.js';
-import { discoverDshConversations, dshConversationSignature } from '../agent/dshSessions.js';
+import { chronicleSourcesVersion, readAllChronicleTurns, sessionSourceCacheKey } from '../agent/providers/registry.js';
 import type { TaskStore } from '../agent/taskStore.js';
 import { buildChronicleGraph } from '../git/chronicleGraph.js';
 import { classifyFile } from '../git/fileClassifier.js';
@@ -18,7 +17,7 @@ import { normalizeVerification } from '../types.js';
 import type {
     AgentChronicleEntryInput, AgentChroniclePhaseInput, AgentTask, BranchAnalysis, BranchChangeReport, ChronicleNode,
     ChronicleGranularity, ChronicleOriginKind, ChroniclePhase, DiffExplanationResult, DshActiveContext, ProjectChronicle,
-    RepoTreeResponse, StoredAgentChronicle
+    RepoTreeResponse, SessionSourcesConfig, StoredAgentChronicle
 } from '../types.js';
 import { branchAnalysisSettings, loadCachedBranchAnalyses } from './branchAnalysis.js';
 import { synthesizeProjectChronicleWithCodex } from './codexExplain.js';
@@ -345,17 +344,27 @@ export async function buildProjectChronicle(repoPath: string, store: ConfigStore
     return chronicleResponse(prepared, options);
 }
 
+async function chronicleConversations(repo: string, config?: SessionSourcesConfig, workspace?: { activeDshSessionId?: string }) {
+    const options = workspace && { source: 'dsh' as const, ...workspace };
+    const read = async () => readAllChronicleTurns(await repoConversationMatcher(repo, !!workspace), config, options);
+    // 无 Git 工作区的分叉归属依赖当前家族锚点，须按本次匹配到的轮次生成指纹。
+    const version = !workspace && await chronicleSourcesVersion(config);
+    if (version) return { version, read };
+    const turns = await read();
+    return { version: [sessionSourceCacheKey(config), turns], read: async () => turns };
+}
+
 export async function buildDshWorkspaceChronicle(repo: string, context?: DshActiveContext, store?: ConfigStore,
     forceRefresh = false, options: BuildChronicleOptions = {}): Promise<ProjectChronicle> {
     const prepared = await withChronicleCacheLock(repo, async (): Promise<PreparedChronicle> => {
         const granularity = 'requirement';
         const file = chronicleCacheFile(repo, granularity);
         if (forceRefresh) cancelChronicleJob(file);
-        const [matches, settings] = await Promise.all([repoConversationMatcher(repo, true), store && branchAnalysisSettings(store)]);
-        const source = await discoverDshConversations(matches, { activeSessionId: context?.sessionId });
-        const engineAvailable = !!settings && engineIsAvailable(settings);
+        const [settings, config] = await Promise.all([store && branchAnalysisSettings(store), store?.read()]);
+        const conversations = await chronicleConversations(repo, config?.sessionSources, { activeDshSessionId: context?.sessionId });
+        const engineAvailable = !!options.enricher && !!settings && engineIsAvailable(settings);
         const fingerprint = createHash('sha256').update(JSON.stringify([
-            'humanized-v5', 'dsh-workspace', repo, context, source.signature, settings?.profile, settings?.ai.baseUrl, engineAvailable
+            'humanized-v5', 'dsh-workspace', repo, context, conversations.version, settings?.profile, settings?.ai.baseUrl, engineAvailable
         ])).digest('hex');
         const onSaved = onChronicleSaved(repo, granularity, options);
         if (store) {
@@ -366,7 +375,8 @@ export async function buildDshWorkspaceChronicle(repo: string, context?: DshActi
         }
 
         const baseBranch = '对话';
-        const { nodes, phases: definitions, edges } = buildDshConversationGraph(await source.read(), baseBranch);
+        const [dsh] = await conversations.read();
+        const { nodes, phases: definitions, edges } = buildDshConversationGraph(dsh?.turns ?? [], baseBranch);
         for (const node of nodes) humanizeChronicleNode(node);
         const { phases, pending } = preparePhases(definitions, nodes, granularity);
         const result = {
@@ -457,24 +467,26 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     const hash = repoHash(root);
     const home = dataHome();
     const gitState = gitChronicleSignature(root);
+    const configRead = store.read();
     const [config, settings, tasks, workingSha, { refs: gitRefs, head: headSha }, files, sessions, cacheKey, documents] = await Promise.all([
-        store.read(), branchAnalysisSettings(store), taskStore.list(hash), resolveRefToSha(root, '__working__'), gitState,
+        configRead, branchAnalysisSettings(store), taskStore.list(hash), resolveRefToSha(root, '__working__'), gitState,
         Promise.all([
             chronicleFileStatKey(path.join(home, 'chronicles', hash, 'agent-chronicle.json')),
             ...['branch-reports', 'branch-analysis', 'diff-explain'].map(dir => jsonDirectorySignature(path.join(home, dir, hash)))
         ]),
-        granularity === 'requirement' ? Promise.all([dshConversationSignature(), codexConversationSignature()]) : undefined,
+        granularity === 'requirement' ? configRead.then(c => chronicleConversations(root, c.sessionSources)) : undefined,
         chronicleFileStatKey(cacheFile),
         gitState.then(({ head }) => Promise.all(['.branch-lens/chronicle.json', '.branch-lens/chronicle.md']
             .map(file => chronicleDocumentSignature(root, file, head))))
     ]);
     const baseBranch = config.repoConfigs[root]?.baseBranch;
     const { ai, sourceMode, codex, profile } = settings;
-    const engineAvailable = engineIsAvailable(settings);
+    const configuredEngine = engineIsAvailable(settings);
     const taskSignature = tasks.map(task => [task.id, task.status, task.sourceSha ?? null, task.taskBranch, task.updatedAt,
         ...(granularity === 'commit' ? [] : [task.version])]);
     const fastSig = createHash('sha256').update(JSON.stringify([
-        gitRefs, headSha, workingSha, baseBranch, profile, ai.baseUrl, engineAvailable, sourceMode, taskSignature, files, sessions, documents
+        gitRefs, headSha, workingSha, baseBranch, profile, ai.baseUrl, configuredEngine, !!options.enricher, sourceMode, taskSignature,
+        files, sessions?.version, documents
     ])).digest('hex');
     const memory = recentChronicles.get(cacheFile);
     if (!forceRefresh && !getChronicleJob(cacheFile) && memory?.key === cacheKey && memory?.fastSig === fastSig) {
@@ -484,10 +496,11 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     const [tree, agentChronicles, tags, conversations, storedReports] = await Promise.all([
         chronicleTree(root, options, baseBranch), resolveAgentChronicles(root),
         git(root, 'for-each-ref', '--format=%(refname:lstrip=2)%00%(objectname)%00%(*objectname)', 'refs/tags'),
-        granularity === 'requirement' ? repoConversationMatcher(root)
-            .then(matches => Promise.all([discoverDshConversations(matches), discoverCodexConversations(matches)])) : undefined,
+        sessions?.read(),
         granularity === 'requirement' ? listStoredBranchReports(root) : []
     ]);
+    // 本地对话不能作为内置远端 AI 或外部 Codex 进程的输入。显式传入的整理函数在调用方进程内运行。
+    const engineAvailable = configuredEngine && (!!options.enricher || !conversations?.some(group => group.turns.length));
     const resolved = agentChronicles[0];
     const hasWorking = tree.branches.some(branch => branch.isWorkingTree && branch.dirtyFilesCount);
     const refs = tree.branches.filter(branch => !branch.isWorkingTree).map(({ ref, sha }) => ({ ref, sha }));
@@ -504,7 +517,7 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
         reports.map(report => [report.id, report.headSha, report.stale]),
         taskSignature,
         [...analyses].filter(([, analysis]) => targetShas.has(analysis.sha)).sort(([a], [b]) => a.localeCompare(b)), diffs,
-        ...(conversations ? ['req-trunk-v5', conversations.map(source => source.signature),
+        ...(conversations ? ['req-providers-v1', sessionSourceCacheKey(config.sessionSources), conversations,
             agentChronicles.map(({ chronicle }) => [chronicle.id, chronicle.createdAt, chronicle.updatedAt]),
             storedReports.map(report => report.id).sort()] : [])
     ])).digest('hex');
@@ -551,10 +564,9 @@ async function prepareChronicle(root: string, store: ConfigStore, taskStore: Tas
     }
     nodes.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
     if (conversations) {
-        const [dsh, codex] = await Promise.all(conversations.map(source => source.read()));
         ({ nodes, edges, phases: definitions } = await buildRequirementChronicle({
             repo: root, baseRef: tree.baseBranch, baseSha: tree.branches.find(branch => branch.isBase)!.sha, headSha, graphNodes: nodes, tasks,
-            dsh, codex, chronicles: agentChronicles.map(item => item.chronicle),
+            providerTurns: conversations, chronicles: agentChronicles.map(item => item.chronicle),
             reports: [...new Map([...storedReports, ...reports].map(report => [report.id, report])).values()]
         }));
         hints = new Map(nodes.flatMap(node => {
