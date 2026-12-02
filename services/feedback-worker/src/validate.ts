@@ -24,6 +24,8 @@ const EXECUTABLE_OR_ARCHIVE_SIGNATURES = [
 
 export function sanitizeSensitiveText(text: string): string {
     return text
+        .replace(/\b(x-(?:goog-)?api-key\s*[:=]\s*)[^\s"'`<>()[\]{},;]+/gi, '$1[REDACTED]')
+        .replace(/([?&](?:api_?key|key)=)[^&\s"'`<>()[\]{}#]+/gi, '$1[REDACTED]')
         .replace(/(\/(?:Users|home)\/)[^/\s"'`<>]+/g, '$1<redacted>')
         .replace(/[A-Za-z]:(\\{1,2})Users\1[^\\\s"'`<>]+/gi, (_match, separator: string) =>
             'C:' + separator + 'Users' + separator + '<redacted>')

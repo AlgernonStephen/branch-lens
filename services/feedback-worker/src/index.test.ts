@@ -358,6 +358,38 @@ test('脱敏列出的所有密钥前缀和 Bearer 令牌', () => {
     assert.equal(sanitizeSensitiveText(secrets.join('\n')), secrets.map(() => '[REDACTED]').join('\n'));
 });
 
+test('反馈正文和日志附件脱敏 API Key 查询参数与请求头', async () => {
+    const f = fixture();
+    const googleKey = 'AIza' + 'x'.repeat(35);
+    const diagnostics = [
+        `独立令牌 ${googleKey}`,
+        `https://example.test/models?alt=sse&key=${googleKey}%2Bfixture&page=2`,
+        'https://example.test/models?api_key=fixture-query-key&page=2',
+        'https://example.test/models?ApIkEy=fixture-compact-key#details',
+        `x-goog-api-key: ${googleKey}.fixture`,
+        'X-Api-Key = fixture-header-key',
+        '已脱敏 https://example.test/models?key=[REDACTED]&page=2',
+        'x-api-key: [REDACTED]',
+    ];
+    const redacted = [
+        '独立令牌 [REDACTED]',
+        'https://example.test/models?alt=sse&key=[REDACTED]&page=2',
+        'https://example.test/models?api_key=[REDACTED]&page=2',
+        'https://example.test/models?ApIkEy=[REDACTED]#details',
+        'x-goog-api-key: [REDACTED]',
+        'X-Api-Key = [REDACTED]',
+        '已脱敏 https://example.test/models?key=[REDACTED]&page=2',
+        'x-api-key: [REDACTED]',
+    ];
+    const data = form({ body: diagnostics.join('\n') });
+    attach(data, 'diagnostics.log', diagnostics.join('\n'));
+    assert.equal((await f.submit(data)).status, 201);
+    const { body } = issuePayload(f.calls[0]);
+    const fence = '\x60'.repeat(3);
+    assert.ok(body.includes(`## 问题描述\n\n${redacted.map(line => `> ${line}`).join('\n')}\n\n## 日志附件`));
+    assert.ok(body.includes(`<summary>📎 附件：diagnostics.log</summary>\n\n${fence}\n${redacted.join('\n')}\n${fence}\n</details>`));
+});
+
 test('多份接近 100 KB 的日志保持 Issue 容量、围栏和截断提示', async () => {
     const f = fixture();
     const data = form({ body: '\n内容'.repeat(2000), environment: '环境'.repeat(750) });
