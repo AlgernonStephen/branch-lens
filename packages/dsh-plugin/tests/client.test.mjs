@@ -234,6 +234,14 @@ function branchView(document) {
     };
 }
 
+function mockPillRect(window, pill, width = 210) {
+    pill.getBoundingClientRect = () => rect(
+        pill.style.left ? parseFloat(pill.style.left) : (window.innerWidth - width) / 2,
+        pill.style.top ? parseFloat(pill.style.top) : 60,
+        width, 32
+    );
+}
+
 function assertActiveView(branch, synapse, expected) {
     const branchOpen = expected === '枝镜';
     const mapOpen = expected === '会话地图';
@@ -533,10 +541,15 @@ test('打开默认分屏收缩宿主，窄窗口临时全屏，切换和退场�
     assert.equal(html.getAttribute(splitAttr), 'true');
     assert.equal(html.style.getPropertyValue(widthVar), '620px');
     assert.equal(resize.mock.callCount(), 1);
-    const hostRule = [...document.querySelector('style[data-bl-dsh-style]').sheet.cssRules]
-        .find(rule => rule.selectorText?.startsWith('html[data-bl-dsh-split'));
+    const rules = [...document.querySelector('style[data-bl-dsh-style]').sheet.cssRules];
+    const hostRule = rules.find(rule => rule.selectorText?.startsWith('html[data-bl-dsh-split'));
     assert.match(hostRule.style.getPropertyValue('width'), /calc\(100% - var\(--bl-dsh-split-width, 62%\)\)/);
     assert.deepEqual([...document.querySelectorAll(hostRule.selectorText)], [root]);
+    const property = (selector, name) => rules.find(rule => rule.selectorText === selector).style.getPropertyValue(name);
+    assert.equal(property('.bl-dsh-overlay[data-layout="split"]', 'top'), '0');
+    assert.match(property('.bl-dsh-overlay', 'inset'),
+        /^var\(--dsh-frame-chrome-top,\s*var\(--dsh-frame-top-clearance,\s*0px\)\) 0 0$/);
+    assert.equal(property('html[data-fullscreen] .bl-dsh-overlay', 'top'), '0');
     const frame = branch.overlay.querySelector('iframe');
     const frameWindow = frame.contentWindow;
     const messages = t.mock.method(frameWindow, 'postMessage', () => {});
@@ -592,12 +605,110 @@ test('打开默认分屏收缩宿主，窄窗口临时全屏，切换和退场�
     restored();
 });
 
+test('分屏胶囊随窗口和视图自动停靠，手动拖动优先且右键复位恢复停靠', async t => {
+    const { entry, window, context } = browser(t);
+    const { document, localStorage } = window;
+    window.innerWidth = 1440;
+    entry.factory().apply(context);
+    const { pill, workbench: compact, overlay } = branchView(document);
+    const toggleLayout = pill.querySelector('[data-action="toggle-layout"]');
+    mockPillRect(window, pill);
+    const assertDocked = (leftChatPx, expectedLeft) => {
+        assert.equal(overlay.dataset.layout, 'split');
+        const { left, right, top } = pill.getBoundingClientRect();
+        assert.equal(left, expectedLeft);
+        assert.ok(left >= 8 && right <= leftChatPx - 8);
+        assert.equal(top, 60);
+    };
+    const assertCentered = () => {
+        assert.equal(pill.style.left, '');
+        assert.equal(pill.style.transform, '');
+        const { left, right } = pill.getBoundingClientRect();
+        assert.equal((left + right) / 2, window.innerWidth / 2);
+    };
+    window.dispatchEvent(new window.Event('resize'));
+    await nextLayout(window);
+    assertCentered();
+    compact.click();
+    await nextLayout(window);
+    assertDocked(547, 169);
+    toggleLayout.click();
+    assert.equal(overlay.dataset.layout, 'fullscreen');
+    assertCentered();
+    toggleLayout.click();
+    assertDocked(547, 169);
+
+    window.innerWidth = 799;
+    window.dispatchEvent(new window.Event('resize'));
+    await nextLayout(window);
+    assert.equal(overlay.dataset.layout, 'fullscreen');
+    assertCentered();
+    window.innerWidth = 800;
+    window.dispatchEvent(new window.Event('resize'));
+    await nextLayout(window);
+    assertDocked(320, 55);
+    compact.click();
+    await nextLayout(window);
+    assert.equal(overlay.hidden, true);
+    assertCentered();
+
+    compact.click();
+    await nextLayout(window);
+    compact.setPointerCapture = () => {};
+    pointer(window, compact, 'pointerdown', 65, 70);
+    pointer(window, compact, 'pointermove', 410, 90);
+    pointer(window, compact, 'pointerup', 410, 90);
+    assert.deepEqual(readSwitchPosition(localStorage), { left: 400, top: 80 });
+    await Promise.resolve();
+    toggleLayout.click();
+    assert.equal(overlay.dataset.layout, 'fullscreen');
+    toggleLayout.click();
+    assert.equal(overlay.dataset.layout, 'split');
+    compact.click();
+    await nextLayout(window);
+    assert.equal(overlay.hidden, true);
+    compact.click();
+    await nextLayout(window);
+    assert.equal(overlay.dataset.layout, 'split');
+    assert.deepEqual(pill.getBoundingClientRect(), rect(400, 80, 210, 32));
+    contextMenu(window, compact).querySelector('[data-action="reset-position"]').click();
+    assert.equal(readSwitchPosition(localStorage), null);
+    assertDocked(320, 55);
+});
+
+test('分屏胶囊优先在左侧避让 Synapse，左侧放不下时回到窗口范围避让', async t => {
+    const { entry, window, context } = browser(t);
+    const { document } = window;
+    window.innerWidth = 1000;
+    window.innerHeight = 700;
+    const synapse = synapseFixture(window).map.parentElement;
+    let synapseRect = rect(12, 60, 110, 32);
+    synapse.getBoundingClientRect = () => synapseRect;
+    entry.factory().apply(context);
+    const { pill, workbench } = branchView(document);
+    mockPillRect(window, pill);
+    workbench.click();
+    await nextLayout(window);
+    assert.deepEqual(pill.getBoundingClientRect(), rect(134, 60, 210, 32));
+
+    synapseRect = rect(100, 60, 80, 32);
+    synapse.classList.add('test-shifted');
+    await nextLayout(window);
+    assert.deepEqual(pill.getBoundingClientRect(), rect(85, 104, 210, 32));
+
+    synapseRect = rect(190, 0, 110, 700);
+    synapse.classList.add('test-tall');
+    await nextLayout(window);
+    assert.deepEqual(pill.getBoundingClientRect(), rect(395, 60, 210, 32));
+});
+
 test('分割条拖动 rAF 合帧调宽且拖拽期不派发 resize，松手统一派发一次并保存，取消自动还原', async t => {
     const { entry, window, context } = browser(t);
     const { document, localStorage } = window;
     window.innerWidth = 1000;
     entry.factory().apply(context);
     const branch = branchView(document);
+    mockPillRect(window, branch.pill);
     branch.workbench.click();
     const splitter = branch.overlay.querySelector('.bl-dsh-splitter');
     assert.equal(splitter.getAttribute('role'), 'separator');
@@ -622,6 +733,7 @@ test('分割条拖动 rAF 合帧调宽且拖拽期不派发 resize，松手统�
     assert.equal(hostWidth(), '620px', 'pointermove 仅排入 rAF，不在此同步重排');
     await nextLayout(window);
     assert.equal(hostWidth(), '670px', '按下位置到分界线的偏移不引起跳动');
+    assert.equal(branch.pill.getBoundingClientRect().left, 60, '拖动预览同帧更新胶囊停靠');
     assert.equal(splitter.getAttribute('aria-valuenow'), '670');
     assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
     assert.equal(resize.mock.callCount(), 0, '拖拽过程中不派发 resize');
@@ -653,10 +765,12 @@ test('分割条拖动 rAF 合帧调宽且拖拽期不派发 resize，松手统�
     assert.equal(resize.mock.callCount(), 1);
     pointer(window, window, 'pointercancel', 500, 300);
     assert.equal(hostWidth(), '670px');
+    assert.equal(branch.pill.getBoundingClientRect().left, 60, '取消拖动时恢复胶囊停靠');
     assert.equal(readSplitRatio(localStorage), 0.67);
     assert.equal(resize.mock.callCount(), 2, '拖拽取消还原宽度时派发一次 resize');
     splitter.dispatchEvent(new window.MouseEvent('dblclick'));
     assert.equal(hostWidth(), '620px');
+    assert.equal(branch.pill.getBoundingClientRect().left, 85);
     assert.equal(localStorage.getItem(WORKBENCH_SPLIT_RATIO_KEY), null);
     for (const [key, expected] of [['ArrowLeft', '650px'], ['ArrowLeft', '680px'], ['ArrowRight', '650px'], ['Home', '620px']]) {
         const event = new window.KeyboardEvent('keydown', { key, cancelable: true });
@@ -716,6 +830,7 @@ test('上下文确认后向同源 iframe 推送会话和 Git 状态，并在 ifr
 
 test('极简单键 8px 防抖区分轻触与拖动，支持方向键微调，双击不再误复位', async t => {
     const { entry, window, context } = browser(t);
+    writeLayoutMode(window.localStorage, 'fullscreen');
     entry.factory().apply(context);
     const { pill, workbench: compact, overlay } = branchView(window.document);
     const label = compact.querySelector('.bl-dsh-compact-label');

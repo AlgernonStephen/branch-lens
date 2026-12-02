@@ -103,22 +103,31 @@ export function clearSwitchPosition(storage: Pick<StorageAccess, 'removeItem'>) 
 }
 
 export function computeAvoidancePosition(
-    baseRect: Rect, obstacles: Rect | Rect[] | null | undefined, viewport: Size, gap = 12
+    baseRect: Rect, obstacles: Rect | Rect[] | null | undefined, viewport: Size, gap = 12, dockWidth?: number
 ): Position | null {
     const rects = Array.isArray(obstacles) ? obstacles : obstacles ? [obstacles] : [];
     const overlaps = ({ left, top }: Position) => rects.some(rect =>
         left < rect.right + gap && left + baseRect.width + gap > rect.left &&
         top < rect.bottom + gap && top + baseRect.height + gap > rect.top);
-    if (!overlaps(baseRect)) return null;
-
-    const candidates: Position[] = rects.flatMap(rect => [
-        { left: Math.ceil(rect.right + gap), top: baseRect.top },
-        { left: Math.floor(rect.left - baseRect.width - gap), top: baseRect.top },
+    const candidates = (base: Position) => rects.flatMap(rect => [
+        { left: Math.ceil(rect.right + gap), top: base.top },
+        { left: Math.floor(rect.left - baseRect.width - gap), top: base.top },
         // 窄窗口横向放不下两个胶囊时，保留可点击的上下位置。
-        { left: baseRect.left, top: Math.ceil(rect.bottom + gap) },
-        { left: baseRect.left, top: Math.floor(rect.top - baseRect.height - gap) }
+        { left: base.left, top: Math.ceil(rect.bottom + gap) },
+        { left: base.left, top: Math.floor(rect.top - baseRect.height - gap) }
     ]);
-    const clamped = candidates.map(position => clampSwitchPosition(position, viewport, baseRect));
+    if (dockWidth !== undefined && dockWidth >= baseRect.width + 2 * margin) {
+        const bounds = { ...viewport, width: dockWidth };
+        const dock = clampSwitchPosition({ left: (dockWidth - baseRect.width) / 2, top: baseRect.top }, bounds, baseRect);
+        if (!overlaps(dock)) return dock;
+        const position = candidates(dock)
+            .map(candidate => clampSwitchPosition(candidate, bounds, baseRect))
+            .find(candidate => !overlaps(candidate));
+        if (position) return position;
+    }
+
+    if (!overlaps(baseRect)) return null;
+    const clamped = candidates(baseRect).map(position => clampSwitchPosition(position, viewport, baseRect));
     return clamped.find(position => !overlaps(position)) ?? clamped[1];
 }
 

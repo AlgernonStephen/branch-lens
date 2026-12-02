@@ -140,7 +140,7 @@ const styleText = `
         background:#f5f7fa; -webkit-app-region:no-drag;
     }
     .bl-dsh-overlay[data-layout="split"] {
-        left:auto; width:var(--bl-dsh-split-width);
+        top:0; left:auto; width:var(--bl-dsh-split-width);
         border-left:1px solid rgba(15,23,42,.10); box-shadow:-8px 0 28px rgba(15,23,42,.08);
     }
     .bl-dsh-overlay[hidden] { display:none; }
@@ -276,7 +276,9 @@ export function mountWorkbench(ctx: WorkbenchContext) {
                 return rect?.width && rect.height ? [rect] : [];
             });
         const bounds = viewport();
-        const position = computeAvoidancePosition(base, obstacles, bounds)
+        const dockWidth = !manual && !overlay.hidden && overlay.dataset.layout === 'split'
+            ? computeSplitWidth(bounds.width, splitRatio).leftChatPx : undefined;
+        const position = computeAvoidancePosition(base, obstacles, bounds, undefined, dockWidth)
             ?? clampSwitchPosition(base, bounds, base);
         if (position.left !== Math.round(base.left) || position.top !== Math.round(base.top)) place(position);
     }
@@ -468,7 +470,8 @@ export function mountWorkbench(ctx: WorkbenchContext) {
             splitter.setAttribute('aria-valuenow', String(split.widthPx));
             splitter.setAttribute('aria-valuetext', `枝镜宽 ${split.widthPx} 像素，对话宽 ${split.leftChatPx} 像素`);
         }
-        setHostSplit(showSplit ? split.widthPx : undefined, { notify: notifyResize });
+        const widthChanged = setHostSplit(showSplit ? split.widthPx : undefined, { notify: notifyResize });
+        if (showSplit && widthChanged && !manual) arrange();
         if (changed) syncFrameLayout();
     }
     function setLayoutMode(mode: WorkbenchLayoutMode) {
