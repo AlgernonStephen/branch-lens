@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>枝镜 BranchLens v0.6.1 安装与上手指引</title>
-  <meta name="description" content="BranchLens（枝镜）v0.6.1 中文安装与交互式上手指引：覆盖默认推荐独立 DeepSeek 多模态与 4 大协议全能自定义 API（含 Ollama 本地免密）、5 大官方编程助手 CLI 多 Agent 派单与跨 Agent 赛马、DeepSeek Harness 插件、CLI 浏览器工作台、macOS 原生 Chrome 轻壳（.dmg）、YAML 配置生成与 MCP 接入。">
+  <title>枝镜 BranchLens v0.6.2 安装与上手指引</title>
+  <meta name="description" content="BranchLens（枝镜）v0.6.2 中文安装与交互式上手指引：覆盖默认推荐独立 DeepSeek 多模态与 4 大协议全能自定义 API（含 Ollama 本地免密）、5 大官方编程助手 CLI 多 Agent 派单与跨 Agent 赛马、DeepSeek Harness 插件、CLI 浏览器工作台、macOS 原生 Chrome 轻壳（.dmg）、YAML 配置生成与 MCP 接入。">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M7%2057V24L24%207H38V21L21%2038V57H7Z%22%20fill%3D%22%23121722%22%2F%3E%3Cpath%20d%3D%22M26%2048V38L57%207V31L40%2048H26Z%22%20fill%3D%22%230071E3%22%2F%3E%3C%2Fsvg%3E">
-  <link rel="stylesheet" href="./styles.css?v=0.6.1">
+  <link rel="stylesheet" href="./styles.css?v=0.6.2">
 </head>
 <body>
   <a class="skip-link" href="#install">跳到安装指引</a>
@@ -44,8 +44,8 @@
       <div class="container">
         <div class="opening-grid">
           <div class="opening-main">
-            <h1 id="page-title">安装并配置枝镜 v0.6.1</h1>
-            <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。v0.6.1 升级<strong>独立 DeepSeek（<code>deepseek-flash</code> 原生多模态）默认推荐与全能自定义 API（4 大协议 + 主流中转站 + Ollama 本地免密）</strong>，延续<strong>统一多 Agent 任务派单与跨 Agent 赛马</strong>（原生适配 <strong>Codex CLI、Antigravity CLI（<code>agy</code>）、Gemini CLI、OpenCode CLI、Claude Code</strong>）及 9 大主流 AI 编程工具的 100% 本地只读对话与执行轨迹聚合——<strong>绝不读取 OAuth / Keychain 凭证、<code>shell: false</code> 安全执行、零反代、零原生二进制膨胀</strong>。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>。</p>
+            <h1 id="page-title">安装并配置枝镜 v0.6.2</h1>
+            <p class="prose">本地 Git 分支对比、实时页面预览、红框视觉批注与开发历程工作台。v0.6.2 升级<strong>独立 DeepSeek（<code>deepseek-flash</code> 原生多模态）默认推荐与全能自定义 API（4 大协议 + 主流中转站 + Ollama 本地免密）</strong>，延续<strong>统一多 Agent 任务派单与跨 Agent 赛马</strong>（原生适配 <strong>Codex CLI、Antigravity CLI（<code>agy</code>）、Gemini CLI、OpenCode CLI、Claude Code</strong>）及 9 大主流 AI 编程工具的 100% 本地只读对话与执行轨迹聚合——<strong>绝不读取 OAuth / Keychain 凭证、<code>shell: false</code> 安全执行、零反代、零原生二进制膨胀</strong>。全部服务仅监听 <code>127.0.0.1</code>，配置与缓存保存在 <code>~/.branch-lens</code>。</p>
           </div>
           <dl class="prereq-strip" aria-label="基础运行前提">
             <div class="prereq-cell">
@@ -79,7 +79,7 @@
               <span class="control-label" id="source-label">获取来源</span>
               <div class="segmented" role="tablist" aria-labelledby="source-label" id="source-tabs">
                 <button type="button" class="seg-item" role="tab" aria-selected="true" data-source="source">GitHub 源码构建（本地 tgz）</button>
-                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.6.1）</button>
+                <button type="button" class="seg-item" role="tab" aria-selected="false" data-source="npm">npm 官方一键安装（0.6.2）</button>
               </div>
             </div>
 
@@ -396,11 +396,11 @@
       </div>
     </section>
 
-    <!-- Section 2.5: v0.6.1 多 Agent 任务派单与 5 大官方 CLI 矩阵 -->
+    <!-- Section 2.5: v0.6.2 多 Agent 任务派单与 5 大官方 CLI 矩阵 -->
     <section class="sheet-section" id="multi-agent" aria-labelledby="multi-agent-title">
       <div class="container">
         <div class="section-head">
-          <h2 id="multi-agent-title">多 Agent 任务派单与跨 Agent 赛马（v0.6.1）</h2>
+          <h2 id="multi-agent-title">多 Agent 任务派单与跨 Agent 赛马（v0.6.2）</h2>
           <p class="prose">在「红框批注」或「点选元素」中圈选界面问题后，可自由指定本机任意已安装的官方编程助手 CLI 执行修改，或同时启动多路<strong>跨 Agent 赛马</strong>（例如 方案 A 交 Codex、方案 B 交 OpenCode、方案 C 交 Claude Code），所有任务均在隔离的 <code>bl/task-*</code> git worktree 沙箱中执行并自动触发视觉验收。</p>
         </div>
 
@@ -605,7 +605,7 @@
               <span class="control-label" id="mcp-mode-label">执行方式</span>
               <div class="segmented" role="radiogroup" aria-labelledby="mcp-mode-label" id="mcp-mode-toggle">
                 <button type="button" class="seg-item" role="radio" aria-checked="true" data-mcp-mode="local">本地源码构建路径</button>
-                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.6.1）</button>
+                <button type="button" class="seg-item" role="radio" aria-checked="false" data-mcp-mode="npx">npx 官方包（npm 0.6.2）</button>
               </div>
             </div>
           </div>
@@ -703,10 +703,10 @@ export default defineConfig({
 
         <div class="faq-list">
           <details class="faq-item" open>
-            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.6.1</code> 或需要离线本地安装怎么办？</span></summary>
+            <summary><span class="faq-q">安装 <code>branch-lens-dsh</code> 时找不到 <code>branch-lens@^0.6.2</code> 或需要离线本地安装怎么办？</span></summary>
             <div class="faq-body">
-              <p class="prose"><code>v0.6.1</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.6.1</code> 导致 404。</p>
-              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.6.1）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.6.1.tgz</code> 和 <code>branch-lens-dsh-0.6.1.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
+              <p class="prose"><code>v0.6.2</code> 已同时支持 <strong>npm 官方安装</strong> 与 <strong>本地双 <code>.tgz</code> 打包安装</strong> 两种方式。若在私有镜像同步延迟、离线内网或本地二次开发场景下，只装插件单包可能会向公网请求 <code>branch-lens@^0.6.2</code> 导致 404。</p>
+              <p class="prose">公网环境可直接切到页面顶部的「npm 官方一键安装（0.6.2）」；离线或源码构建请按「GitHub 源码构建（本地 tgz）」流程：用 <code>npm pack</code> 同时把 <code>branch-lens-0.6.2.tgz</code> 和 <code>branch-lens-dsh-0.6.2.tgz</code> 打包到 <code>~/.branch-lens/dsh-local-packs/</code>，并在对应 DSH 配置档的 <code>package.json</code> 中同时配置 <code>dependencies</code> 与 <code>pnpm.overrides</code>（或 npm <code>overrides</code>）指向这两个本地 <code>file:</code> 绝对路径，最后执行 <code>pnpm install</code>。</p>
             </div>
           </details>
 
@@ -777,7 +777,7 @@ export default defineConfig({
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <p>枝镜 BranchLens v0.6.1 · MIT License · 本指引严格对齐仓库源码与文档</p>
+      <p>枝镜 BranchLens v0.6.2 · MIT License · 本指引严格对齐仓库源码与文档</p>
       <p class="footer-links">
         <a href="https://github.com/AlgernonStephen/branch-lens" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <span aria-hidden="true">·</span>
@@ -929,6 +929,6 @@ export default defineConfig({
     </div>
   </div>
 
-  <script src="./app.js?v=0.6.1"></script>
+  <script src="./app.js?v=0.6.2"></script>
 </body>
 </html>

@@ -142,7 +142,7 @@
       'explain.stop1': '#2 主横幅',
       'explain.stop2': '#3 指标卡',
 
-      'agents.eyebrow': 'v0.6.1 · MULTI-AGENT DISPATCH & RACE',
+      'agents.eyebrow': 'v0.6.2 · MULTI-AGENT DISPATCH & RACE',
       'agents.title': '五大官方编程助手，一键派单或跨 Agent 同题赛马。',
       'agents.lead': '把红框批注或点选元素直接派发给本机任意已安装的官方 CLI，或在隔离 git worktree 中同时拉起多路跨 Agent 赛马（如 Codex vs OpenCode vs Claude Code）并排验收。全程严格仅调用官方 CLI、零凭证读取、shell: false 安全执行。',
       'agents.codexDesc': '完整支持结构化方案、图片附件、MCP 注入、推理强度与历史对话分叉/续接。',
@@ -182,7 +182,7 @@
       'install.tabCli': '命令行 CLI',
       'install.tabMac': 'macOS 桌面端',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': '前往 GitHub Releases 下载 v0.6.1',
+      'closing.cta': '前往 GitHub Releases 下载 v0.6.2',
 
       'footer.tagline': '写给拿 AI 写前端的开发者：在合并代码之前，亲眼看清每一处视觉变化。',
       'footer.colProduct': '功能',
@@ -392,7 +392,7 @@
       'explain.stop1': '#2 Hero banner',
       'explain.stop2': '#3 KPI cards',
 
-      'agents.eyebrow': 'v0.6.1 · MULTI-AGENT DISPATCH & RACE',
+      'agents.eyebrow': 'v0.6.2 · MULTI-AGENT DISPATCH & RACE',
       'agents.title': 'Five official coding CLIs. Dispatch one, or race them head-to-head.',
       'agents.lead': 'Dispatch red-box annotations or picked DOM elements straight to any installed official CLI, or run a cross-agent race in isolated git worktrees (e.g. Codex vs OpenCode vs Claude Code) and compare results side by side. Strictly official CLIs, zero credential reading, and shell: false execution.',
       'agents.codexDesc': 'Full structured plans, image attachments, MCP injection, reasoning effort, and session fork/resume.',
@@ -432,7 +432,7 @@
       'install.tabCli': 'Browser CLI',
       'install.tabMac': 'macOS App',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': 'Download v0.6.1 on GitHub Releases',
+      'closing.cta': 'Download v0.6.2 on GitHub Releases',
 
       'footer.tagline': 'Built for developers shipping UI with coding agents: inspect every visual change before merging.',
       'footer.colProduct': 'Product',
@@ -777,7 +777,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.6.1-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
+        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.6.2-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -791,7 +791,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.6.1-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
+        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.6.2-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -2192,7 +2192,7 @@
   // ==================== 7. Bilingual Feedback Modal with Attachments & Gateway (REQ-047) ====================
   const FB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const FB_MAX_URL_LENGTH = 6000;
-  const FB_VERSION = 'v0.6.1';
+  const FB_VERSION = 'v0.6.2';
   const FB_MAX_ATTACHMENTS = 4;
   const FB_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
   const FB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
