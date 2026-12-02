@@ -12,7 +12,8 @@ export async function describeChanges(ai: AiConfigInput, base: Buffer, annotated
     if (ai.provider === 'gemini') {
         const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
         const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
-        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:generateContent?key=${encodeURIComponent(ai.apiKey)}`;
+        headers['x-goog-api-key'] = ai.apiKey;
+        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:generateContent`;
         body = { contents: [{ parts: [{ text: prompt }, ...images.map(data => ({ inline_data: { mime_type: 'image/png', data } }))] }], generationConfig: { responseMimeType: 'application/json' } };
     }
     else if (ai.provider === 'anthropic') {
@@ -99,7 +100,8 @@ async function requestJsonLlm(ai: AiConfigInput, prompt: string,
     if (ai.provider === 'gemini') {
         const baseUrl = (ai.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
         const versioned = /\/v1(?:beta)?$/.test(baseUrl) ? baseUrl : `${baseUrl}/v1beta`;
-        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:${stream ? 'streamGenerateContent?alt=sse&' : 'generateContent?'}key=${encodeURIComponent(ai.apiKey)}`;
+        headers['x-goog-api-key'] = ai.apiKey;
+        url = `${versioned}/models/${encodeURIComponent(aiModelName(ai))}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
         body = {
             contents: [{
                 parts: [

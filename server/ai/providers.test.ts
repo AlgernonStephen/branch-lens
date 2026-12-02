@@ -1,25 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deferred } from '../test/deferred.js';
-import { callJsonLlmStream, describeChanges } from './providers.js';
-test('Gemini 自动补充版本路径', async () => {
-    const original = globalThis.fetch;
-    let url = '';
-    globalThis.fetch = async (input) => {
-        url = String(input);
-        return Response.json({ candidates: [{ content: { parts: [{ text: '{"summary":"完成","regions":[]}' }] } }] });
-    };
-    try {
-        await describeChanges({
-            provider: 'gemini',
-            apiKey: 'test',
-            baseUrl: 'https://generativelanguage.googleapis.com/'
-        }, Buffer.alloc(0), Buffer.alloc(0), [], [], '');
-        assert.match(url, /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models\//);
-    }
-    finally {
-        globalThis.fetch = original;
-    }
+import { callJsonLlm, callJsonLlmStream, describeChanges } from './providers.js';
+test('Gemini 视觉解读自动补充版本路径，并通过请求头传递密钥', async t => {
+    const apiKey = 'fixture-gemini-key';
+    const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, _init: RequestInit) =>
+        Response.json({ candidates: [{ content: { parts: [{ text: '{"summary":"完成","regions":[]}' }] } }] })
+    );
+    await describeChanges({
+        provider: 'gemini', apiKey, model: 'model/fixture',
+        baseUrl: 'https://generativelanguage.googleapis.com/'
+    }, Buffer.alloc(0), Buffer.alloc(0), [], [], '');
+    const [url, init] = fetch.mock.calls[0].arguments;
+    assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/model%2Ffixture:generateContent');
+    assert.equal(new Headers(init?.headers).get('x-goog-api-key'), apiKey);
+});
+
+test('Gemini 非流式 JSON 请求通过请求头传递密钥', async t => {
+    const apiKey = 'fixture-gemini-key';
+    const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, _init: RequestInit) =>
+        Response.json({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] })
+    );
+    assert.deepEqual(await callJsonLlm({ provider: 'gemini', apiKey, model: 'model/fixture' }, '请返回 JSON'), { ok: true });
+    const [url, init] = fetch.mock.calls[0].arguments;
+    assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/model%2Ffixture:generateContent');
+    assert.equal(new Headers(init?.headers).get('x-goog-api-key'), apiKey);
 });
 test('OpenAI 兼容服务返回 400 时移除响应格式并重试', async () => {
     const original = globalThis.fetch;
@@ -55,7 +60,8 @@ for (const provider of ['openai', 'gemini', 'anthropic'] as const) {
             return encoder.encode('data: ' + JSON.stringify(data) + '\r\n\r\n');
         };
         const deltas: string[] = [];
-        const result = callJsonLlmStream({ provider, apiKey: 'test', model: 'model/fixture' }, '请返回 JSON', {
+        const apiKey = 'test';
+        const result = callJsonLlmStream({ provider, apiKey, model: 'model/fixture' }, '请返回 JSON', {
             onDelta: chunk => { deltas.push(chunk); first.resolve(); }
         });
         const beginning = '```json\n{"message":"开始';
@@ -65,9 +71,11 @@ for (const provider of ['openai', 'gemini', 'anthropic'] as const) {
         source.enqueue(bytes.slice(split));
         await first.promise;
         assert.deepEqual(deltas, [beginning]);
-        const [, init] = fetch.mock.calls[0].arguments as unknown as [string, RequestInit];
-        const [url] = fetch.mock.calls[0].arguments as unknown as [string];
-        if (provider === 'gemini') assert.match(url, /\/v1beta\/models\/model%2Ffixture:streamGenerateContent\?alt=sse&key=test$/);
+        const [url, init] = fetch.mock.calls[0].arguments as unknown as [string, RequestInit];
+        if (provider === 'gemini') {
+            assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/model%2Ffixture:streamGenerateContent?alt=sse');
+            assert.equal(new Headers(init.headers).get('x-goog-api-key'), apiKey);
+        }
         else {
             assert.equal(JSON.parse(String(init.body)).stream, true);
             assert.ok(url.endsWith(provider === 'openai' ? '/chat/completions' : '/messages'));

@@ -307,7 +307,7 @@ test('跨仓、符号链接与非法参数受隔离，空目录和 Git 节点有
     for (const locator of [`git:${f.base}`, `trunk:${f.base}`, `commit:${f.base}`, 'branch:main']) {
         const result = await f.read<ExecutionTraceResponse>(`${traceUrl}?source=git&nodeId=${locator}`);
         assert.equal(result.trace?.source, 'git');
-        assert.equal(result.trace?.emptyReason, '该节点暂无本地 DSH / Codex 执行轨迹记录，下方展示 Git 提交时间线。');
+        assert.equal(result.trace?.emptyReason, '该节点暂无本地 Orca / OpenCode / T3 Code / Cursor / Gemini CLI / Antigravity / Claude Code / DSH / Codex 执行轨迹记录，下方展示 Git 提交时间线。');
         assert.deepEqual(result.trace?.steps.map(step => [step.kind, step.title]), [['commit', '初始版本']]);
         assert.equal(result.trace?.summary.totalDurationMs, undefined);
     }

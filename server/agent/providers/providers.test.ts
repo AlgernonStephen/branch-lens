@@ -39,7 +39,7 @@ test('九项开关默认开启，配置增量合并、并发更新与非法输�
     const f = await fixture(t);
     assert.deepEqual(Object.keys(normalizeSessionSources()), [...LOCAL_SESSION_SOURCES]);
     assert.ok(Object.values(normalizeSessionSources()).every(Boolean));
-    assert.deepEqual(listSessionProviders().map(p => p.id), ['codex', 'dsh']);
+    assert.deepEqual(listSessionProviders().map(p => p.id), [...LOCAL_SESSION_SOURCES]);
     const get = async () => (await (await f.app.request('/api/config')).json()) as AppConfigResponse;
     const initial = await get();
     assert.deepEqual(initial.sessionSources, normalizeSessionSources());
@@ -141,7 +141,7 @@ test('注册顺序、缓存签名和短期探测复用，来源 I/O 故障隔离
     const fail = async () => { throw Object.assign(new Error('存储不可读'), { code: 'EIO' }); };
     t.after(registerSessionProvider(healthy));
     t.after(registerSessionProvider(stub('claude-code', { readChronicleTurns: fail, discoverTraceSessions: fail, detectLocalHome: fail })));
-    const switches = { codex: false, dsh: false };
+    const switches = { codex: false, dsh: false, antigravity: false, 'gemini-cli': false, 't3-code': false, opencode: false, orca: false };
     assert.deepEqual(getEnabledSessionProviders(switches).map(p => p.id), ['claude-code', 'cursor']);
     assert.equal(getSessionProvider('cursor'), healthy);
     assert.deepEqual(await readAllChronicleTurns(async () => true, switches), [
@@ -157,7 +157,7 @@ test('注册顺序、缓存签名和短期探测复用，来源 I/O 故障隔离
     await detectAllSessionSources({ ...switches, cursor: false });
     assert.equal(detect.mock.callCount(), 3);
     const undo = registerSessionProvider(stub('orca', { readChronicleTurns: async () => { throw new TypeError('内部错误'); } }));
-    try { await assert.rejects(readAllChronicleTurns(async () => true, switches), TypeError); }
+    try { await assert.rejects(readAllChronicleTurns(async () => true, { ...switches, orca: true }), TypeError); }
     finally { undo(); }
 });
 

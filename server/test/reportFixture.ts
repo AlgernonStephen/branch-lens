@@ -19,6 +19,12 @@ export async function reportFixture(t: TestContext) {
     t.after(() => rm(dir, { recursive: true, force: true }));
     const home = path.join(dir, 'home'), repo = path.join(dir, 'repo');
     testEnv(t, 'BRANCH_LENS_HOME', home);
+    const sessionHomes = {
+        'claude-code': 'BRANCH_LENS_CLAUDE_HOME', antigravity: 'BRANCH_LENS_ANTIGRAVITY_HOME', 'gemini-cli': 'BRANCH_LENS_GEMINI_CLI_HOME',
+        cursor: 'BRANCH_LENS_CURSOR_HOME', cursorSupport: 'BRANCH_LENS_CURSOR_APP_SUPPORT', 't3-code': 'BRANCH_LENS_T3CODE_HOME',
+        opencode: 'BRANCH_LENS_OPENCODE_HOME', orca: 'BRANCH_LENS_ORCA_HOME'
+    } as const;
+    for (const [source, env] of Object.entries(sessionHomes)) testEnv(t, env, path.join(dir, 'local-tools', source));
     await mkdir(repo);
     const run = (...args: string[]) => git(repo, ...args);
     const write = async (name: string, content: string) => {
@@ -36,5 +42,5 @@ export async function reportFixture(t: TestContext) {
     await run('config', 'user.name', '分支测试');
     await write('src/index.ts', 'export const count = 1;\n');
     const base = await commit('初始版本');
-    return { repo, home, dir, run, write, commit, base };
+    return { repo, home, dir, run, write, commit, base, toolHome: (source: keyof typeof sessionHomes) => path.join(dir, 'local-tools', source) };
 }

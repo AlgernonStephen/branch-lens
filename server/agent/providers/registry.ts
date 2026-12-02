@@ -1,6 +1,13 @@
 import { mapLimit } from '../../git/tree.js';
 import { LOCAL_SESSION_SOURCES, type LocalSessionSource, type SessionSourcesConfig, type SessionSourceStatus } from '../../types.js';
 import { unavailableConversation } from '../conversationFiles.js';
+import { antigravityProvider } from './antigravityProvider.js';
+import { claudeCodeProvider } from './claudeCodeProvider.js';
+import { cursorProvider } from './cursorProvider.js';
+import { geminiCliProvider } from './geminiCliProvider.js';
+import { opencodeProvider } from './opencodeProvider.js';
+import { orcaProvider } from './orcaProvider.js';
+import { t3CodeProvider } from './t3CodeProvider.js';
 import { codexProvider } from './codexProvider.js';
 import { dshProvider } from './dshProvider.js';
 import { SESSION_PROVIDER_METADATA } from './metadata.js';
@@ -10,7 +17,10 @@ import type { ProviderChronicleOptions, ProviderTraceOptions, RepoConversationMa
 
 export { SESSION_PROVIDER_METADATA, isLocalSessionSource } from './metadata.js';
 
-const providers = new Map<LocalSessionSource, SessionProvider>([codexProvider, dshProvider].map(p => [p.id, p]));
+const providers = new Map<LocalSessionSource, SessionProvider>([
+    codexProvider, dshProvider, claudeCodeProvider, antigravityProvider, geminiCliProvider, cursorProvider,
+    t3CodeProvider, opencodeProvider, orcaProvider
+].map(p => [p.id, p]));
 let generation = 0;
 
 export function registerSessionProvider(provider: SessionProvider) {
