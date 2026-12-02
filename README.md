@@ -5,7 +5,7 @@
 平时用 Codex、Claude Code 或 DeepSeek Harness 写代码，写得越快，后面审查和回溯就越容易乱。枝镜把分支拓扑图、多模式页面实时对比、响应式断点矩阵、红框像素批注、Codex 方案审批与多方案竞速、后端代码 AI 解读，以及可按分支或对话回看的项目开发历程画布，全部收进了同一个本地页面里。
 
 <p align="left">
-  <a href="https://github.com/AlgernonStephen/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.6.0-2563eb?style=flat-square" alt="version v0.6.0" /></a>
+  <a href="https://github.com/AlgernonStephen/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.6.1-2563eb?style=flat-square" alt="version v0.6.1" /></a>
   <a href="https://github.com/AlgernonStephen/branch-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D20-334155?style=flat-square" alt="Node 20+" />
   <img src="https://img.shields.io/badge/local-127.0.0.1-0f172a?style=flat-square" alt="127.0.0.1" />
@@ -184,7 +184,7 @@ dsh --profile web
 
 ### 方式三：macOS 原生 Chrome 轻壳桌面客户端（约 12 MB）
 
-不想常驻终端窗口的话，可以在 [GitHub Releases](https://github.com/AlgernonStephen/branch-lens/releases) 下载原生 Swift 6 超轻桌面客户端 `BranchLens-0.6.0-arm64.dmg`（Apple Silicon，安装包约 **12 MB**、解压仅约 **29 MB**，体积较旧版 Electron 瘦身超 **90%**），或者按 [packages/desktop 说明](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/desktop#readme) 本地构建打包。
+不想常驻终端窗口的话，可以在 [GitHub Releases](https://github.com/AlgernonStephen/branch-lens/releases) 下载原生 Swift 6 超轻桌面客户端 `BranchLens-0.6.1-arm64.dmg`（Apple Silicon，安装包约 **12 MB**、解压仅约 **29 MB**，体积较旧版 Electron 瘦身超 **90%**），或者按 [packages/desktop 说明](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/desktop#readme) 本地构建打包。
 
 - **复用本机 Chrome 与 Node.js 20+**：以 Chrome（兼容 Chrome Canary / Edge / Brave / Arc）独立应用窗口运行，配合原生 macOS 菜单栏常驻托盘、原生文件夹选择器和「打开数据目录」，告别冗余内嵌浏览器与高 GPU 占用；未检测到 Chromium 浏览器时自动降级打开系统默认浏览器，开箱引导第一步也会直观提示并附下载与安装指引。
 - **应用内一键远程更新**：支持启动静默检查新版本与「设置 → 关于」一键下载更新，严格校验 SHA-256 与应用签名身份、原子目录互换并支持失败自动回滚。

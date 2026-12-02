@@ -1,5 +1,12 @@
 # 更新日志
 
+## [0.6.1] - 2026-12-02
+
+- **默认推荐独立 `DeepSeek（推荐）` 接口 + 「自定义 API（通用接入）」全协议引擎（REQ-054）**：
+  - **独立 DeepSeek 默认服务商**：扩展 `AiProviderType` 新增 `deepseek` 与 `custom`（100% 兼容旧 `config.json`），全新默认推荐切至独立 **`DeepSeek（推荐）`**（`https://api.deepseek.com/v1`，默认多模态模型 `deepseek-flash` [DeepSeek-V4.1-Flash]，同步支持 `deepseek-v4-pro` 与 `DEEPSEEK_API_KEY` 环境变量；不再依赖已停服旧模型名）。
+  - **统一 4 大线协议通用传输引擎**：重构 `server/ai/providers.ts` 并抽出 `server/ai/{apiConfig,llmProtocol}.ts`，一套简洁引擎统一支持 **`openai-chat`（`/chat/completions`）**、**`openai-responses`（`/responses`）**、**`anthropic`（`/messages`）**、**`gemini`（`:generateContent`）** 4 大线协议（流式 + 非流式）；支持 `auto` / `bearer` / `x-api-key` / `api-key`（Azure OpenAI）/ `x-goog-api-key` / `none`（Ollama / LM Studio / vLLM 本地免密）6 种鉴权方式与可选 `extraHeaders` 自定义请求头（防 CRLF/保留头注入、敏感头自动脱敏、跨服务商严格隔离防泄密、同源重定向守卫）；支持智能完整 URL/查询串保留、`response_format` 400/422 退化重试、纯文本模型截图自动降级纯文本重试、流式自动回退非流式，以及 `<think>...</think>` 思考块与 Markdown 围栏剥离。
+  - **设置页与开箱引导全面升级**：设置 → 「AI 模型与解读」首位呈现 **`DeepSeek（推荐）`**（附官方 Key 入口与模型芯片），其次 `Google Gemini`、`OpenAI`（纯 OpenAI 预设）、`Claude`、**`自定义 API（通用接入）`**（内置 OpenRouter / 硅基流动 / 阿里云百炼 / 火山方舟 / 智谱 GLM / Kimi / Ollama 本地免密 / Azure OpenAI 8 枚一键模板芯片 + `LiquidSelect` 协议与鉴权选择 + 折叠式自定义请求头编辑器，0 原生 `<select>`）、`本机 Codex Agent（只读）` 与 `仅本地像素`；开箱引导 Step 3 同步对齐独立 `deepseek` 与 `custom` 协议选择，全工作台状态灯与缓存签名同步识别免密本地模型，官网与安装指南同步更新至 `v0.6.1`。
+
 ## [0.6.0] - 2026-12-02
 
 - **多 Agent 任务派单与跨 Agent 赛马（合规优先版，REQ-052 & REQ-053）**：
