@@ -1,5 +1,11 @@
 # 更新日志
 
+## [0.6.2] - 2026-12-02
+
+- **消除 DeepSeek Harness 左右分屏顶部死白空带 + 收紧 DSH 嵌入态顶栏垂直占位（REQ-055）**：
+  - **DSH 分屏贴顶贯穿（`packages/dsh-plugin`）**：`.bl-dsh-overlay[data-layout="split"]` 明确设 `top: 0`，使右侧枝镜工作台与分屏竖线从 `y = 0` 贯穿到底部，彻底消除顶部约 48px 死白空带（全屏非系统全屏态继续保留 `--dsh-frame-chrome-top` 避让 macOS 左上角红绿灯）；未手动拖拽的 `.bl-dsh-switch` 在分屏态自动停靠于左侧对话区顶部居中并优先在左侧避让 `dsh-synapse`，零侵入右侧枝镜顶栏，拖动分屏宽度时同帧跟随，切回全屏或关闭枝镜自动恢复居中。
+  - **DSH 嵌入态顶栏与子栏紧凑对齐（`web/**`）**：`useHarnessPageBridge` 首帧绘制前同步读取同源父窗口 `data-layout`，彻底消除首帧高度跳动；左右分屏与默认 `harness-page` 态撤去旧全屏避让的 `56px` 顶距并将 `.bl-topbar` 收紧至 **`48px`** 单行高度（与左侧 DSH 标题栏精准齐平），仅在 `data-dsh-layout="fullscreen"` 保留克制顶距避让；同步微调 `harness-page` 下开发历程（`.bl-ch-header`）与执行轨迹（`.bl-tr-top`）顶部工具栏间距，释放超 `100px` 纵向内容视口。
+
 ## [0.6.1] - 2026-12-02
 
 - **默认推荐独立 `DeepSeek（推荐）` 接口 + 「自定义 API（通用接入）」全协议引擎（REQ-054）**：
