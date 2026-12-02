@@ -1,5 +1,13 @@
 # 更新日志
 
+## [0.5.0] - 2026-12-02
+
+- **9 大主流 AI 编程工具本地只读对话记录统一架构（REQ-051）**：
+  - **统一 `SessionProvider` 抽象与零原生依赖只读 SQLite 引擎**：在 `server/agent/providers/` 建立统一的只读会话提供者注册表、`node:sqlite` 零 C++ 依赖只读封装（WAL 模式数据库通过 APFS CoW 私有临时快照读取，原库 / WAL / SHM 零字节改动）与全链路敏感凭证脱敏，一次迁入 Codex、DeepSeek Harness 并全新接入 **Claude Code、Antigravity（反重力）、Gemini CLI、Cursor、T3 Code、OpenCode、Orca** 共 **9 个本地只读来源**。
+  - **100% 本地只读合规底线**：仅读取磁盘上公开/标准本地对话日志（JSONL / 只读 SQLite），绝不读取任何 OAuth Token / Cookie / 凭证 / `account` / `credential` 表、绝不向厂商发起网络请求、绝不探测或注入官方进程；严格按仓库及关联 worktree 路径隔离，杜绝跨项目串台，同时保持 macOS 原生轻壳安装包维持 `~12 MB` 零体积反弹。
+  - **多来源动态筛选、9 工具克制色标与设置页只读开关**：开发历程画布/纵向编年与执行轨迹全面支持 9 大来源徽标与动态来源筛选器（仅当当前仓库存在多种来源时按需呈现）；「设置 → 本机环境」新增「本地对话记录来源」配置卡，实时显示各工具本机探测状态（已检测到 / 未安装与脱敏路径）、合规声明横条与独立启停开关，支持通过 `PUT /api/config` 持久化即时生效。
+  - **反馈网关日志脱敏加固**：补齐 `services/feedback-worker` 对 `x-goog-api-key` / `x-api-key` 请求头与 `?key=` / `?api_key=` 查询参数的脱敏与回归测试。
+
 ## [0.4.1] - 2026-12-02
 
 - **进入实时对比自动启动已选分支预览，告别多余二次点击（REQ-050）**：

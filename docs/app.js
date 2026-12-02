@@ -167,7 +167,7 @@
       'install.tabCli': '命令行 CLI',
       'install.tabMac': 'macOS 桌面端',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': '前往 GitHub Releases 下载 v0.4.1',
+      'closing.cta': '前往 GitHub Releases 下载 v0.5.0',
 
       'footer.tagline': '写给拿 AI 写前端的开发者：在合并代码之前，亲眼看清每一处视觉变化。',
       'footer.colProduct': '功能',
@@ -402,7 +402,7 @@
       'install.tabCli': 'Browser CLI',
       'install.tabMac': 'macOS App',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': 'Download v0.4.1 on GitHub Releases',
+      'closing.cta': 'Download v0.5.0 on GitHub Releases',
 
       'footer.tagline': 'Built for developers shipping UI with coding agents: inspect every visual change before merging.',
       'footer.colProduct': 'Product',
@@ -747,7 +747,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.4.1-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
+        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.5.0-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -761,7 +761,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.4.1-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
+        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.5.0-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -2162,7 +2162,7 @@
   // ==================== 7. Bilingual Feedback Modal with Attachments & Gateway (REQ-047) ====================
   const FB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const FB_MAX_URL_LENGTH = 6000;
-  const FB_VERSION = 'v0.4.1';
+  const FB_VERSION = 'v0.5.0';
   const FB_MAX_ATTACHMENTS = 4;
   const FB_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
   const FB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;

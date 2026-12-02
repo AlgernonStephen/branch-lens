@@ -240,7 +240,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({ hidden, config }) => {
       });
   }, [hidden, isDesktop]);
 
-  const coreVersion = desktopInfo?.coreVersion || health?.version || config?.version || '0.4.1';
+  const coreVersion = desktopInfo?.coreVersion || health?.version || config?.version || '0.5.0';
   const appVersion = desktopInfo?.appVersion || coreVersion;
   const dataHome = desktopInfo?.dataHome || health?.dataHome || config?.dataHome || '~/.branch-lens';
   const port = health?.port ?? config?.port ?? null;

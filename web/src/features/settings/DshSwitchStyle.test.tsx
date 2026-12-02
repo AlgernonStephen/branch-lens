@@ -102,7 +102,7 @@ async function flush(ms = 20): Promise<void> {
   });
 }
 
-describe('REQ-020-WEB: DSH 顶栏入口双样式联动、bl:branch-count 同步与 AboutTab v0.4.1 兜底', () => {
+describe('REQ-020-WEB: DSH 顶栏入口双样式联动、bl:branch-count 同步与 AboutTab v0.5.0 兜底', () => {
   let container: HTMLDivElement;
   let root: Root;
   let originalParentDescriptor: PropertyDescriptor | undefined;
@@ -360,7 +360,7 @@ describe('REQ-020-WEB: DSH 顶栏入口双样式联动、bl:branch-count 同步�
     );
   });
 
-  it('AboutTab 在 health 与 config 均缺少 version 时兜底展示 v0.4.1', async () => {
+  it('AboutTab 在 health 与 config 均缺少 version 时兜底展示 v0.5.0', async () => {
     vi.spyOn(api, 'getHealth').mockResolvedValue({
       ok: true,
       name: 'branch-lens',
@@ -380,7 +380,7 @@ describe('REQ-020-WEB: DSH 顶栏入口双样式联动、bl:branch-count 同步�
     await flush();
 
     expect(container.querySelector('[data-testid="about-field-version"]')?.textContent).toContain(
-      'v0.4.1',
+      'v0.5.0',
     );
   });
 });

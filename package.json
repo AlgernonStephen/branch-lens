@@ -1,6 +1,6 @@
 {
   "name": "branch-lens",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "BranchLens（枝镜）— 面向 Vite 前端开发的全中文多分支可视化对比与 AI 视觉批注工作台",
   "type": "module",
   "workspaces": [
