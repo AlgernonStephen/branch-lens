@@ -5,7 +5,7 @@
 平时用 Codex、Claude Code 或 DeepSeek Harness 写代码，写得越快，后面审查和回溯就越容易乱。枝镜把分支拓扑图、多模式页面实时对比、响应式断点矩阵、红框像素批注、Codex 方案审批与多方案竞速、后端代码 AI 解读，以及可按分支或对话回看的项目开发历程画布，全部收进了同一个本地页面里。
 
 <p align="left">
-  <a href="https://github.com/AlgernonStephen/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.5.0-2563eb?style=flat-square" alt="version v0.5.0" /></a>
+  <a href="https://github.com/AlgernonStephen/branch-lens/releases"><img src="https://img.shields.io/badge/version-v0.6.0-2563eb?style=flat-square" alt="version v0.6.0" /></a>
   <a href="https://github.com/AlgernonStephen/branch-lens/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D20-334155?style=flat-square" alt="Node 20+" />
   <img src="https://img.shields.io/badge/local-127.0.0.1-0f172a?style=flat-square" alt="127.0.0.1" />
@@ -36,7 +36,7 @@
 | 实时对比 | 独立 worktree 并排拉起两个分支、五种页面对照模式、全仓页面目录与改动页直达、Mock 免登与一键测试登录、页面元素点选、响应式多尺寸矩阵 |
 | 红框批注 | 自动像素比对并标出红框编号、变化占比统计、手动框选补充、一键生成带视觉证据的 PR 描述草稿 |
 | 代码差异与解读 | 纯后端或视觉无变化时自动承接、AI 通俗总结与逐文件 Split/Unified Diff 双视角、右侧逐文件逻辑拆解、优先读原开发 Agent 提交的说明 |
-| Codex 任务协同 | 派任务前先审分步计划与回答追问、多方案分支横向竞速、修改后自动视觉回归验收、多轮追问、关联已有 Codex 会话（支持 fork / resume）且在 Codex Desktop 同步可见 |
+| 多 Agent 任务协同 | 原生支持 **Codex CLI、Antigravity CLI（`agy`）、Gemini CLI、OpenCode CLI、Claude Code** 五大官方编程助手派单与跨 Agent 多方案赛马，只读方案审批、隔离 worktree 显式写授权、自动视觉回归验收与多轮追问（纯 `shell: false` 调用官方 CLI，零 OAuth 凭证读取） |
 | 开发历程 | 泳道画布与纵向编年双视图、按分支 / 按对话需求 / 完整提交三种粒度、后台 AI 润色人话标题与摘要、抽屉自动避让、快速搜索定位、选字引用继续发起任务、导出 Markdown |
 | 多端形态与定制 | 命令行浏览器版、DeepSeek Harness 原生全窗口插件（双样式顶栏入口）、macOS 原生超轻桌面壳（~12 MB DMG · 本机 Chrome 内核 · 支持应用内远程一键更新）、4 套内置外观主题、实时运行日志面板 |
 
@@ -81,16 +81,16 @@
 
 ---
 
-### 4. Codex 任务协同、多方案竞速与自动验收
+### 4. 多 Agent 任务协同、跨 Agent 赛马与自动验收
 
-![Codex 任务方案确认与自动视觉验收](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/codex-task-plan.png)
+![多 Agent 任务方案确认与自动视觉验收](https://github.com/AlgernonStephen/branch-lens/raw/main/docs/images/codex-task-plan.png)
 
-无论是从页面点选元素、红框批注，还是从分支树或开发历程节点发起任务，枝镜都把整个 AI 改代码流程做成了透明可控的工作流：
+无论是从页面点选元素、红框批注，还是从分支树或开发历程节点发起任务，枝镜都把整个 AI 改代码流程做成了透明可控、合规优先的多 Agent 工作流：
 
-- **先看方案再动手**：任务创建后先进入只读分析阶段，在右侧任务抽屉里给出分步修改计划、计划改动文件清单、潜在风险以及待你确认的澄清问题；你可以先回答问题、手动编辑修改计划或打回重写，点「确认执行」后它才会真正写代码。
-- **关联已有 Codex 会话，且在 Codex Desktop 同步可见**：所有 Codex 任务通过本地 App Server 执行，打开 Codex Desktop 就能看到同一条对话记录；发起任务时可以选择新建会话、继续某条历史会话（`resume`），或者从某条历史会话分叉出新分支探索（`fork`），不用重复交代背景。
-- **多方案横向竞速**（Race Mode）：对拿不准的交互或视觉改法，可以基于同一个需求同时跑多条候选方案分支，改完在对比条里直接横向 PK 效果，挑最顺眼的一版一键 squash 采纳，其余分支顺手清理。
-- **自动视觉回归验收与多轮追问**：代码写完后自动重跑预览并截图验收（同时检查是否误伤其他关联页面）；觉得还有小瑕疵，直接在当前任务里发追问（Follow-up）继续微调，直到满意再点采纳。
+- **五大官方编程助手自由切换**：统一接入 **Codex CLI**、**Antigravity CLI（`agy`）**、**Gemini CLI**、**OpenCode CLI** 与 **Claude Code**，全部仅以 `shell: false` 参数数组调用本机未修改官方 CLI，不读取任何 OAuth Token / Cookie / Keychain，不在主工作区直改代码，事件日志落盘自动脱敏；非 Codex 写任务需在「设置 → 编程助手」显式开启隔离 `bl/task-*` worktree 写入授权（Claude Code 另附 `ANTHROPIC_API_KEY` 按量计费合规建议）。
+- **先看方案再动手**：任务创建后先进入只读分析阶段（结束后强校验 worktree 无任何脏改），在右侧任务抽屉里给出分步修改计划、计划改动文件清单、潜在风险以及待你确认的澄清问题；你可以先回答问题、手动编辑修改计划或打回重写，点「确认执行」后它才会真正写代码。
+- **跨 Agent 多方案赛马（Race Mode）**：对拿不准的交互或视觉改法，可以基于同一个需求同时跑多条候选方案分支，甚至让方案 A / B / C 分别由不同 Agent（如 Codex vs OpenCode vs Claude Code）并行实现，改完在对比条里直接横向 PK 效果，挑最顺眼的一版一键 squash 采纳，其余分支顺手清理。
+- **会话续接与自动视觉回归验收**：支持按对应官方 CLI 能力续接/分叉会话（Codex 任务同步可见于 Codex Desktop），代码写完后自动重跑预览并截图验收（同时检查是否误伤其他关联页面）；觉得还有小瑕疵，直接在当前任务里发追问（Follow-up）继续微调，直到满意再点采纳。
 
 ---
 
@@ -184,7 +184,7 @@ dsh --profile web
 
 ### 方式三：macOS 原生 Chrome 轻壳桌面客户端（约 12 MB）
 
-不想常驻终端窗口的话，可以在 [GitHub Releases](https://github.com/AlgernonStephen/branch-lens/releases) 下载原生 Swift 6 超轻桌面客户端 `BranchLens-0.5.0-arm64.dmg`（Apple Silicon，安装包约 **12 MB**、解压仅约 **29 MB**，体积较旧版 Electron 瘦身超 **90%**），或者按 [packages/desktop 说明](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/desktop#readme) 本地构建打包。
+不想常驻终端窗口的话，可以在 [GitHub Releases](https://github.com/AlgernonStephen/branch-lens/releases) 下载原生 Swift 6 超轻桌面客户端 `BranchLens-0.6.0-arm64.dmg`（Apple Silicon，安装包约 **12 MB**、解压仅约 **29 MB**，体积较旧版 Electron 瘦身超 **90%**），或者按 [packages/desktop 说明](https://github.com/AlgernonStephen/branch-lens/tree/main/packages/desktop#readme) 本地构建打包。
 
 - **复用本机 Chrome 与 Node.js 20+**：以 Chrome（兼容 Chrome Canary / Edge / Brave / Arc）独立应用窗口运行，配合原生 macOS 菜单栏常驻托盘、原生文件夹选择器和「打开数据目录」，告别冗余内嵌浏览器与高 GPU 占用；未检测到 Chromium 浏览器时自动降级打开系统默认浏览器，开箱引导第一步也会直观提示并附下载与安装指引。
 - **应用内一键远程更新**：支持启动静默检查新版本与「设置 → 关于」一键下载更新，严格校验 SHA-256 与应用签名身份、原子目录互换并支持失败自动回滚。

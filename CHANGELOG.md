@@ -1,5 +1,12 @@
 # 更新日志
 
+## [0.6.0] - 2026-12-02
+
+- **多 Agent 任务派单与跨 Agent 赛马（合规优先版，REQ-052 & REQ-053）**：
+  - **统一 `AgentAdapter` 架构与五大官方 CLI 完整落地**：新增 `server/agent/adapters/{types,binary,outputParser,streamCli,registry}.ts` 统一任务调度抽象、能力声明（`AgentCapabilities`）与 Zod 容错结构化输出校验，在 100% 保留既有 **Codex CLI**（`codex app-server --stdio`）的同时，完整接入 **Antigravity CLI（`agy -p --output-format stream-json`）**、**Gemini CLI（`gemini -p --output-format stream-json`）**、**OpenCode CLI（`opencode run --format json`）** 与 **Claude Code（`claude -p --output-format stream-json --verbose`）** 五大官方编程助手，并支持旧版 `config.json` 与历史 `AgentTask` 零迁移兼容。
+  - **合规与安全红线内置静态门禁**：100% 仅通过 `shell: false` 参数数组调用本机未修改官方 CLI，严禁读取/转发 OAuth Token / Cookie / Keychain，严禁探测私有端口或充当模型反代；绝不默认开启 `--dangerously-skip-permissions` / `--yolo` / `bypassPermissions`，非 Codex 写任务须由用户在对应 Agent 设置项显式勾选隔离 worktree 写入授权（`allowWorkspaceWrite`）；全部 Agent 统一执行 `plan-first` 事后 `git status --porcelain` 空工作区强断言、进程树退出确认（`terminateProcessTree` + `processExitConfirmed`）与 `events.jsonl` / SSE 全链路敏感密钥脱敏；针对 Claude Code 在设置页与派单弹窗显式提供 Anthropic `ANTHROPIC_API_KEY` 按量计费合规建议（REQ-053）。
+  - **跨 Agent 赛马与全端 UI/UX 去 Codex 硬编码**：顶栏动态展示默认 Agent 与就绪数量；`TaskComposer` 新增顶部 5 大官方 CLI 选择器、按 `capabilities` 动态显隐高级选项、以及同一赛马内为方案 A/B/C 混选不同 Agent 并行对比；「设置 → 编程助手（Agent）」升级展示 5 大 CLI 真实本机检测状态、默认 Agent（`LiquidSelect`）、独立模型/写入授权开关与合规边界说明卡；`TaskPanel`、赛马对比条、分支卡、批注入口、欢迎引导 Step 4 与官网/安装指南全面同步升级。
+
 ## [0.5.0] - 2026-12-02
 
 - **9 大主流 AI 编程工具本地只读对话记录统一架构（REQ-051）**：
