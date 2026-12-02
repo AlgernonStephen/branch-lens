@@ -22,9 +22,11 @@
 
 ### 2.1 `server/store/configStore.ts`
 持久化配置管理（`<HOME>/config.json`）：
-- 存储：`activeRepoPath`, `recentRepos` (最多保留 12 条), `repoConfigs` (按 `repoPath` 映射 `RepoOverrideConfig`), `ai` (`provider`, `apiKey`, `baseUrl`, `model`)。
-- 若配置文件中未配置 `ai.apiKey`，可回退读取环境变量：`OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`。
-- 输出给前端的 `AppConfigResponse` 中，API Key 必须脱敏（仅返回 `hasApiKey` 和类似 `sk-****1234` 的 `apiKeyMasked`）；更新配置时若传入 `apiKey === undefined` 或空占位则保留原 Key，传入空字符串 `""` 时清空 Key。
+- 存储：`activeRepoPath`, `recentRepos` (最多保留 12 条), `repoConfigs` (按 `repoPath` 映射 `RepoOverrideConfig`), `ai` (`provider`, `apiKey`, `baseUrl`, `model`, `apiProtocol`, `authHeader`, `extraHeaders`, `explainSourceMode`, `autoAnalyzeNewBranches`, `autoPreloadAi`)。
+- 默认 `ai` 配置：`provider: 'deepseek'`、`baseUrl: 'https://api.deepseek.com/v1'`、`model: 'deepseek-flash'`（DeepSeek-V4.1-Flash 原生多模态）。
+- 若配置文件中未配置 `ai.apiKey`，可回退读取环境变量：`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY`（或 `GOOGLE_API_KEY`）/ `ANTHROPIC_API_KEY`。
+- 跨服务商切换隔离：`mergeAiUpdate` 在 `patch.provider !== saved.provider` 时不复用旧服务商的 `apiKey`、`baseUrl` 与 `extraHeaders`。
+- 输出给前端的 `AppConfigResponse` 中，API Key 与敏感 `extraHeaders` 必须脱敏（仅返回 `hasApiKey`、`apiKeyMasked`、`requiresApiKey` 与脱敏后的 `extraHeaders`）；更新配置时若传入 `apiKey === undefined` 或掩码占位则保留同服务商原 Key，传入空字符串 `""` 时清空 Key；`extraHeaders` 采用 Patch 合并语义（空字符串 `""` 显式删除某键，原样回传脱敏值保留原密文，最多 16 项，禁止覆写 `Host` / `Content-Length` / `Transfer-Encoding` / `Connection` / `Content-Type` 保留头）。
 
 ### 2.2 `server/git/tree.ts`
 Git 分支拓扑解析与 Diff 引擎（使用 `execFile('git', ...)`，禁止 shell 拼接防止注入）：
@@ -108,10 +110,14 @@ Vite 实例池与生命周期管理：
 
 ### 2.9 `server/ai/providers.ts` & `server/ai/annotate.ts`
 多模态 AI 视觉批注 + 缓存 + 无 Key 智能降级：
-- 支持 3 种 Provider：
-  1. `openai`（OpenAI 兼容格式，默认 baseUrl `https://api.openai.com/v1`，默认 model `gpt-4o-mini`；可兼容 DeepSeek / 通义千问 VL / OpenRouter / 中转站）
-  2. `gemini`（Google Gemini 原生 REST API `generateContent`，默认 model `gemini-2.5-flash`）
-  3. `anthropic`（Claude Messages API，默认 model `claude-3-5-sonnet-latest`）
+- 支持 7 种 Provider（`deepseek` / `gemini` / `openai` / `anthropic` / `custom` / `codex-agent` / `none`）：
+  1. `deepseek`（默认推荐：DeepSeek 官方原生多模态接口，默认 baseUrl `https://api.deepseek.com/v1`，默认 model `deepseek-flash`）
+  2. `gemini`（Google Gemini 原生 REST API `generateContent`，默认 baseUrl `https://generativelanguage.googleapis.com`，默认 model `gemini-2.5-flash`）
+  3. `openai`（OpenAI 官方接口，默认 baseUrl `https://api.openai.com/v1`，默认 model `gpt-4o-mini`）
+  4. `anthropic`（Claude Messages API，默认 baseUrl `https://api.anthropic.com/v1`，默认 model `claude-3-5-sonnet-latest`）
+  5. `custom`（全能通用接入：支持 `openai-chat` / `openai-responses` / `anthropic` / `gemini` 4 大协议、`auto` / `bearer` / `x-api-key` / `api-key` / `x-goog-api-key` / `none` 6 种鉴权方式，以及最多 16 项脱敏自定义请求头；兼容 OpenRouter、硅基流动、阿里云百炼、火山方舟、智谱 GLM、Kimi、Azure OpenAI 与 Ollama / LM Studio 等本地免密服务，`authHeader === 'none'` 时 `requiresApiKey === false` 允许空 Key 测试连通与保存）
+  6. `codex-agent`（本机只读 Codex CLI 沙箱解读，无需外部 API Key）
+  7. `none`（仅本地像素差异与 Git 静态摘要）
 - Prompt 要求严格返回 JSON（带容错解析：剥离 ```json 代码块），结合：
   - 图片 1：原版截图 (`base.png`)
   - 图片 2：新版带 `#1..#N` 编号红框图 (`annotated.png`)

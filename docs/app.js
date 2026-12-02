@@ -135,14 +135,14 @@
       'compare.openExt': '独立打开 ↗',
 
       'explain.title': '点中红框，让 AI 自己交代。',
-      'explain.lead': '两边不一样的地方会自动圈上红框并编好号。点中任意一处，左右同步亮起，底下直接展开原版 A 和对比版 B 的色值、字重和对应源码，不用切去翻 diff。',
+      'explain.lead': '两边不一样的地方会自动圈上红框并编好号。点中任意一处，左右同步亮起，底下直接展开原版 A 和对比版 B 的色值、字重和对应源码；默认推荐独立 DeepSeek（deepseek-flash）原生多模态，同时支持 4 大协议自定义 API、主流中转站与 Ollama 本地免密。',
       'explain.diffCount': '✦ 发现 3 处页面差异',
       'explain.aiBtn': '✦ AI 讲解 · 点红框',
       'explain.stop0': '#1 右上按钮',
       'explain.stop1': '#2 主横幅',
       'explain.stop2': '#3 指标卡',
 
-      'agents.eyebrow': 'v0.6.0 · MULTI-AGENT DISPATCH & RACE',
+      'agents.eyebrow': 'v0.6.1 · MULTI-AGENT DISPATCH & RACE',
       'agents.title': '五大官方编程助手，一键派单或跨 Agent 同题赛马。',
       'agents.lead': '把红框批注或点选元素直接派发给本机任意已安装的官方 CLI，或在隔离 git worktree 中同时拉起多路跨 Agent 赛马（如 Codex vs OpenCode vs Claude Code）并排验收。全程严格仅调用官方 CLI、零凭证读取、shell: false 安全执行。',
       'agents.codexDesc': '完整支持结构化方案、图片附件、MCP 注入、推理强度与历史对话分叉/续接。',
@@ -159,7 +159,7 @@
       'pillars.p2Title': '两版同时跑，不用折腾端口',
       'pillars.p2Desc': '自动用独立 worktree 与空闲端口拉起对比分支或跨 Agent 赛马方案，不用手敲 stash，也不用停掉手头正在跑的服务。',
       'pillars.p3Title': '不配 AI 也能直接上手',
-      'pillars.p3Desc': '自带 4 步轻向导，一分钟就能打开项目。哪怕先不装任何 Agent CLI 或 API Key，分支树、代码对比和双栏预览照样全都能用。',
+      'pillars.p3Desc': '自带 4 步轻向导，一分钟就能打开项目。AI 解读默认推荐 DeepSeek（deepseek-flash），也支持 4 大协议自定义 API、中转站与 Ollama 本地免密；不配任何模型或 CLI，分支树、代码对比和双栏预览照样全都能用。',
 
       'chronicle.title': '过三天回头看，依然记得当初为啥改。',
       'chronicle.lead': '统一只读聚合 Codex、DeepSeek Harness、Claude Code、Antigravity、Gemini CLI、Cursor、T3 Code、OpenCode、Orca 9 大主流 AI 编程工具的本地对话与执行轨迹：原话留作卡片标题、每天配一段大白话复盘，100% 本地只读日志、不读凭证 Token、不联网、零原生二进制膨胀。',
@@ -182,7 +182,7 @@
       'install.tabCli': '命令行 CLI',
       'install.tabMac': 'macOS 桌面端',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': '前往 GitHub Releases 下载 v0.6.0',
+      'closing.cta': '前往 GitHub Releases 下载 v0.6.1',
 
       'footer.tagline': '写给拿 AI 写前端的开发者：在合并代码之前，亲眼看清每一处视觉变化。',
       'footer.colProduct': '功能',
@@ -385,14 +385,14 @@
       'compare.openExt': 'Open ↗',
 
       'explain.title': 'Click any red box. Let AI explain it.',
-      'explain.lead': 'Every visual shift is outlined and numbered automatically. Click any box to light up both sides in sync and inspect Base A vs Branch B tokens, weights, and source files right underneath — never covering either preview.',
+      'explain.lead': 'Every visual shift is outlined and numbered automatically. Click any box to inspect Base A vs Branch B tokens and source files right underneath — defaulting to DeepSeek (deepseek-flash) native multimodal, plus universal Custom APIs across 4 protocols, gateways, and keyless local Ollama.',
       'explain.diffCount': '✦ 3 visual diffs found',
       'explain.aiBtn': '✦ AI Explain · Click box',
       'explain.stop0': '#1 Primary CTA',
       'explain.stop1': '#2 Hero banner',
       'explain.stop2': '#3 KPI cards',
 
-      'agents.eyebrow': 'v0.6.0 · MULTI-AGENT DISPATCH & RACE',
+      'agents.eyebrow': 'v0.6.1 · MULTI-AGENT DISPATCH & RACE',
       'agents.title': 'Five official coding CLIs. Dispatch one, or race them head-to-head.',
       'agents.lead': 'Dispatch red-box annotations or picked DOM elements straight to any installed official CLI, or run a cross-agent race in isolated git worktrees (e.g. Codex vs OpenCode vs Claude Code) and compare results side by side. Strictly official CLIs, zero credential reading, and shell: false execution.',
       'agents.codexDesc': 'Full structured plans, image attachments, MCP injection, reasoning effort, and session fork/resume.',
@@ -409,7 +409,7 @@
       'pillars.p2Title': 'Both branches live, zero port fights',
       'pillars.p2Desc': 'Spins up isolated git worktrees on free local ports automatically for live comparisons or cross-agent races so you never stash work or kill your dev server.',
       'pillars.p3Title': 'Works great even without AI',
-      'pillars.p3Desc': 'Guided 4-step setup gets you running in a minute. Branch tree, code diff, and live compare all work without any Agent CLI or API key.',
+      'pillars.p3Desc': 'Guided 4-step setup gets you running in a minute. Recommended DeepSeek (deepseek-flash) plus universal 4-protocol Custom APIs, relays, and keyless Ollama — or skip AI entirely and still use Branch Tree, code diff, and live compare.',
 
       'chronicle.title': 'Remember why every UI change happened.',
       'chronicle.lead': 'Unifies local conversation history and execution traces across 9 AI coding tools — Codex, DeepSeek Harness, Claude Code, Antigravity, Gemini CLI, Cursor, T3 Code, OpenCode, and Orca. 100% local read-only logs, never reads auth tokens, offline, zero native binary bloat.',
@@ -432,7 +432,7 @@
       'install.tabCli': 'Browser CLI',
       'install.tabMac': 'macOS App',
       'install.tabDsh': 'DeepSeek Harness',
-      'closing.cta': 'Download v0.6.0 on GitHub Releases',
+      'closing.cta': 'Download v0.6.1 on GitHub Releases',
 
       'footer.tagline': 'Built for developers shipping UI with coding agents: inspect every visual change before merging.',
       'footer.colProduct': 'Product',
@@ -777,7 +777,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.6.0-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
+        note: '约 12 MB 原生超轻壳（解压 ~29 MB，告别 300 MB 臃肿客户端），支持应用内一键远程更新。下载 BranchLens-0.6.1-arm64.dmg（Apple Silicon）双击拖入应用程序即可，直接复用本机 Chrome（或 Edge / Brave / Arc）内核与 Node.js 20+，首次启动自动检测环境。',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -791,7 +791,7 @@
       },
       mac: {
         cmd: 'https://github.com/AlgernonStephen/branch-lens/releases',
-        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.6.0-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
+        note: '~12 MB native light shell (~29 MB unpacked, 90% smaller than Electron) with built-in remote auto-update. Download BranchLens-0.6.1-arm64.dmg for Apple Silicon and drag to Applications — runs directly on your local Chrome (or Edge / Brave / Arc) engine and Node.js 20+, auto-checked on first launch.',
       },
       dsh: {
         cmd: 'npm i -g branch-lens-dsh',
@@ -2192,7 +2192,7 @@
   // ==================== 7. Bilingual Feedback Modal with Attachments & Gateway (REQ-047) ====================
   const FB_ISSUES_NEW_URL = 'https://github.com/AlgernonStephen/branch-lens/issues/new';
   const FB_MAX_URL_LENGTH = 6000;
-  const FB_VERSION = 'v0.6.0';
+  const FB_VERSION = 'v0.6.1';
   const FB_MAX_ATTACHMENTS = 4;
   const FB_COMPRESS_THRESHOLD = Math.round(1.8 * 1024 * 1024);
   const FB_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
