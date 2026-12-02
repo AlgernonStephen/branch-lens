@@ -99,14 +99,15 @@ function skipInheritedCodexTurns(turns: Turn[]) {
     return turns.filter(turn => !duplicateIds.has(turn.id));
 }
 
-function addTaskTurns(codex: Turn[], tasks: AgentTask[], anchors: Map<string, ChronicleNode>) {
+function addTaskTurns(sessions: Turn[], tasks: AgentTask[], anchors: Map<string, ChronicleNode>) {
     const turns: Turn[] = [];
     const used = new Set<string>();
     const generated = new Set<string>();
     for (const task of [...tasks].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
         const anchor = anchors.get(task.id);
         const ref = task.taskBranch || undefined;
-        const thread = codex.filter(turn => task.codexSessionId && turn.sessionId === task.codexSessionId && !used.has(turn.id));
+        const id = task.agentSessionId ?? task.codexSessionId;
+        const thread = sessions.filter(turn => id && turn.source === task.agent && turn.sessionId === id && !used.has(turn.id));
         const known = [{
             prompt: task.instruction, createdAt: task.createdAt,
             outcomeSummary: task.initialDelivery?.outcomeSummary ?? (task.followUpCount ? undefined : task.resultSummary ?? task.completionIntent?.summary),
@@ -152,7 +153,7 @@ function addTaskTurns(codex: Turn[], tasks: AgentTask[], anchors: Map<string, Ch
             parent = turn;
         }
     }
-    return [...turns, ...codex.filter(turn => !used.has(turn.id) && !generated.has(turn.id) && turn.branchLensPrompt !== 'initial')];
+    return [...turns, ...sessions.filter(turn => !used.has(turn.id) && !generated.has(turn.id) && (turn.source !== 'codex' || turn.branchLensPrompt !== 'initial'))];
 }
 
 function reportTurns(chronicles: StoredAgentChronicle[], reports: BranchChangeReport[], refShas: Map<string, string>) {
@@ -412,7 +413,8 @@ export async function buildRequirementChronicle(input: {
     }
     const codex = skipInheritedCodexTurns(localTurns('codex', groups.get('codex') ?? [])).sort(chronological);
     groups.delete('codex');
-    const real = [...[...groups].flatMap(([source, turns]) => localTurns(source, turns)), ...addTaskTurns(codex, tasks, byTask)];
+    const sessions = [...groups].flatMap(([source, turns]) => localTurns(source, turns));
+    const real = addTaskTurns([...sessions, ...codex], tasks, byTask);
     const refShas = new Map([...byRef.values()].map(node => [node.ref, node.sha]));
     refShas.set(baseRef, baseSha);
     const reported = reportTurns(input.chronicles, input.reports, refShas).filter(report => {

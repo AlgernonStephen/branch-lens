@@ -462,7 +462,7 @@ test('M2 完整闭环：plan-first 方案 → 确认 → thread/resume 执行 �
         assert.ok(doneTask.taskBranch.startsWith('bl/task-'));
         const report = await resolveBranchReport(fx.repoDir, doneTask.taskBranch);
         assert.deepEqual([report?.source, report?.agentName, report?.baseRef, report?.baseSha, report?.headSha, report?.stale],
-            ['task', 'Codex (BranchLens)', doneTask.sourceRef, oldSourceSha, doneTask.taskBranchSha, false]);
+            ['task', 'Codex CLI (BranchLens)', doneTask.sourceRef, oldSourceSha, doneTask.taskBranchSha, false]);
         assert.match(report!.markdown, /新版欢迎语/);
         assert.match(report!.markdown, /src\/Banner.tsx/);
         const doneVer = normalizeVerification(doneTask.verification);

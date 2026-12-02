@@ -14,7 +14,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { DEFAULT_MAX_FOLLOW_UPS, validateCodexModelName, validateCodexReasoningEffort, type ConfigStore } from '../store/configStore.js';
+import { DEFAULT_MAX_FOLLOW_UPS, validateAgentModelName, validateCodexReasoningEffort, type ConfigStore } from '../store/configStore.js';
 import type { EventBus } from '../events/bus.js';
 import type { InstancePool } from '../runner/pool.js';
 import type { RepoSessionStore } from '../runner/sessionStore.js';
@@ -38,7 +38,8 @@ import {
     type SquashAcceptOptions
 } from './taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './verify.js';
-import type { AgentAdapter } from './adapters/codex.js';
+import { AgentAdapterRegistry } from './adapters/registry.js';
+import { isTaskAgentId, type AgentAdapter, type AgentAdapterInput } from './adapters/types.js';
 import { isCodexSessionMode, isSafeCodexId, sessionTitle } from './sessionBinding.js';
 import {
     type AcceptTaskRequest,
@@ -53,29 +54,45 @@ import {
     type RejectTaskPlanRequest,
     type RepoOverrideConfig,
     type TaskKind,
+    type TaskAgentId,
     type TaskStatus
 } from '../types.js';
 
 const VALID_KINDS = new Set<TaskKind>(['visual-fix', 'code-change', 'cleanup', 'review']);
 type TaskDraft = Omit<AgentTask, 'id' | 'taskBranch'>;
-type DraftQueueEntry = Omit<QueuedTaskEntry, 'taskId'>;
+type DraftQueueEntry = Omit<QueuedTaskEntry, 'taskId' | 'agent'>;
 
-function resolveSessionBinding(req: CreateTaskRequest, config: RepoOverrideConfig) {
+function requestedAgent(value: unknown): TaskAgentId | undefined {
+    if (value === undefined) return undefined;
+    if (!isTaskAgentId(value)) throw new HttpError(400, '无效的任务 Agent');
+    return value;
+}
+
+function resolveSessionBinding(req: CreateTaskRequest, config: RepoOverrideConfig, adapter: AgentAdapter,
+    race: boolean, sharedAgent: TaskAgentId) {
+    const { id, label, capabilities } = adapter;
+    const sameAgent = id === sharedAgent;
     if (req.sessionMode !== undefined && !isCodexSessionMode(req.sessionMode))
-        throw new HttpError(400, '无效的 Codex 会话模式，仅支持 new、fork 或 resume');
-    const defaultMode = config.codexSessionId ? config.codexSessionMode : undefined;
-    const sessionMode = req.sessionMode ?? defaultMode ?? 'new';
+        throw new HttpError(400, '无效的会话模式，仅支持 new、fork 或 resume');
+    const repoSession = id === 'codex' ? config.codexSessionId : undefined;
+    let sessionMode = req.sessionMode ?? (repoSession ? config.codexSessionMode : undefined) ?? 'new';
+    if (race && sessionMode === 'resume') sessionMode = 'fork';
     if (sessionMode === 'new') return { sessionMode };
+    if (!capabilities.resumeSession || (sessionMode === 'fork' && !capabilities.forkSession)) {
+        if (race || !req.sessionMode) return { sessionMode: 'new' as const };
+        throw new HttpError(400, `${label} 不支持所选会话模式（${sessionMode}）`);
+    }
     if (req.baseSessionId !== undefined && typeof req.baseSessionId !== 'string')
-        throw new HttpError(400, '无效的 Codex 对话 ID');
-    const baseSessionId = req.baseSessionId?.trim() || config.codexSessionId?.trim();
-    if (!baseSessionId)
-        throw new HttpError(400, '选择分叉或续接模式时，请先指定要关联的 Codex 对话');
-    if (!isSafeCodexId(baseSessionId))
-        throw new HttpError(400, '无效的 Codex 对话 ID');
+        throw new HttpError(400, `无效的 ${label} 对话 ID`);
+    const baseSessionId = (sameAgent && req.baseSessionId?.trim()) || repoSession?.trim();
+    if (!baseSessionId) {
+        if (race) return { sessionMode: 'new' as const };
+        throw new HttpError(400, `选择分叉或续接模式时，请先指定要关联的 ${label} 对话`);
+    }
+    if (!isSafeCodexId(baseSessionId)) throw new HttpError(400, `无效的 ${label} 对话 ID`);
     if (req.baseSessionTitle !== undefined && typeof req.baseSessionTitle !== 'string')
-        throw new HttpError(400, 'Codex 对话标题必须为字符串');
-    const title = req.baseSessionTitle?.trim() || (baseSessionId === config.codexSessionId ? config.codexSessionTitle : '');
+        throw new HttpError(400, `${label} 对话标题必须为字符串`);
+    const title = (sameAgent && req.baseSessionTitle?.trim()) || (baseSessionId === repoSession ? config.codexSessionTitle : '');
     return { sessionMode, baseSessionId, ...(title ? { baseSessionTitle: sessionTitle(title) } : {}) };
 }
 
@@ -90,7 +107,8 @@ export interface TaskRunnerOptions {
     store: ConfigStore;
     taskStore: TaskStore;
     bus: EventBus;
-    adapter: AgentAdapter;
+    adapter?: AgentAdapterInput;
+    adapters?: AgentAdapterRegistry;
     pool?: InstancePool;
     sessionStore?: RepoSessionStore;
     maxConcurrent?: number;
@@ -120,11 +138,12 @@ function deriveTitle(req: CreateTaskRequest): string {
     return firstLine.slice(0, 48);
 }
 
-function validateTaskOverrides({ model, reasoningEffort }: Pick<CreateTaskRequest, 'model' | 'reasoningEffort'>) {
+function validateTaskOverrides({ model, reasoningEffort }: Pick<CreateTaskRequest, 'model' | 'reasoningEffort'>, adapter: AgentAdapter) {
     try {
         return {
-            ...(model !== undefined && { modelOverride: validateCodexModelName(model) }),
-            ...(reasoningEffort !== undefined && { reasoningEffortOverride: validateCodexReasoningEffort(reasoningEffort) })
+            ...(model !== undefined && { modelOverride: model === '' ? '' : validateAgentModelName(
+                adapter.id === 'codex' && typeof model === 'string' ? model.trim() : model, adapter.label) }),
+            ...(reasoningEffort !== undefined && { reasoningEffortOverride: validateCodexReasoningEffort(reasoningEffort, adapter.label) })
         };
     }
     catch (err) {
@@ -158,7 +177,7 @@ function parseRaceAttempts({ attempts, count }: CreateRaceRequest) {
         if (attempt.instructionSuffix !== undefined && typeof attempt.instructionSuffix !== 'string') {
             throw new HttpError(400, '候选方向要求（instructionSuffix）必须为字符串');
         }
-        return { label, instructionSuffix: attempt.instructionSuffix?.trim(), ...validateTaskOverrides(attempt) };
+        return { ...attempt, agent: requestedAgent(attempt.agent), label, instructionSuffix: attempt.instructionSuffix?.trim() };
     });
 }
 
@@ -166,7 +185,7 @@ export class TaskRunner {
     private readonly store: ConfigStore;
     private readonly taskStore: TaskStore;
     private readonly bus: EventBus;
-    private readonly adapter: AgentAdapter;
+    private readonly options: TaskRunnerOptions & { adapters: AgentAdapterRegistry };
     private readonly pool?: InstancePool;
     private readonly removeWorktreeFn: NonNullable<TaskRunnerOptions['removeWorktreeFn']>;
     private readonly probeProcessFn: NonNullable<TaskRunnerOptions['probeProcessFn']>;
@@ -174,17 +193,17 @@ export class TaskRunner {
     private readonly withTaskLock = createRepoLock(key => key);
 
     private queue: QueuedTaskEntry[] = [];
-    private running = new Map<string, Promise<void>>();
+    private running = new Map<string, { done: Promise<void>; agent: TaskAgentId }>();
     private cancelling = new Set<string>();
     private cleaning = new Set<string>();
     private drainPromise: Promise<void> | null = null;
     private startupRecovery: Promise<number> | null = null;
 
-    constructor(private readonly options: TaskRunnerOptions) {
+    constructor(options: TaskRunnerOptions) {
         this.store = options.store;
         this.taskStore = options.taskStore;
         this.bus = options.bus;
-        this.adapter = options.adapter;
+        this.options = { ...options, adapters: options.adapters ?? new AgentAdapterRegistry({ codex: options.adapter }) };
         this.pool = options.pool;
         this.removeWorktreeFn = options.removeWorktreeFn ?? removeTaskWorktree;
         this.probeProcessFn = options.probeProcessFn ?? probeProcessAlive;
@@ -236,9 +255,8 @@ export class TaskRunner {
 
     async createTask(repoPath: string, req: CreateTaskRequest): Promise<AgentTask> {
         await this.ensureRecovered();
-        const overrides = validateTaskOverrides(req);
-        const { draft, entry } = await this.prepareTask(repoPath, req);
-        const [task] = await this.enqueueDrafts([{ ...draft, ...overrides }], entry);
+        const { draftFor, entry } = await this.prepareTask(repoPath, req);
+        const [task] = await this.enqueueDrafts([draftFor(req)], entry);
         return task;
     }
 
@@ -248,15 +266,14 @@ export class TaskRunner {
             throw new HttpError(400, '只读审查任务不支持多方案赛马');
         }
         const attempts = parseRaceAttempts(req);
-        const { draft, entry } = await this.prepareTask(repoPath, req);
-        const raceDraft = draft.sessionMode === 'resume' && draft.baseSessionId
-            ? { ...draft, sessionMode: 'fork' as const }
-            : draft;
+        const { draftFor, entry } = await this.prepareTask(repoPath, req);
         const raceId = generateTaskId();
-        const drafts = attempts.map(({ label, instructionSuffix, ...overrides }, raceIndex) => {
+        const drafts = attempts.map((attempt, raceIndex) => {
+            const { label, instructionSuffix } = attempt;
+            const draft = draftFor(attempt, true);
             const titleSuffix = ` · ${label}`;
             return {
-                ...raceDraft, ...overrides,
+                ...draft,
                 title: draft.title.slice(0, 80 - titleSuffix.length).trimEnd() + titleSuffix,
                 instruction: instructionSuffix
                     ? `${draft.instruction}\n\n【${label} 方向要求】\n${instructionSuffix}`
@@ -315,8 +332,9 @@ export class TaskRunner {
         }
         if (sourceSha !== undefined) sourceSha = await resolveTaskSourceSha(root, sourceSha);
 
-        const repoConfig = (await this.store.read()).repoConfigs[root] ?? {};
-        const binding = resolveSessionBinding(req, repoConfig);
+        const config = await this.store.read();
+        const sharedAgent = requestedAgent(req.agent) ?? config.agent.defaultAgent ?? 'codex';
+        const repoConfig = config.repoConfigs[root] ?? {};
         const hash = repoHash(root);
         const now = new Date().toISOString();
         const { pickedElements, ...context } = req.context ?? {};
@@ -328,7 +346,7 @@ export class TaskRunner {
             ...(picked.length ? { pickedElements: picked.map(({ source, ...element }) => element) } : {})
         };
 
-        const draft: TaskDraft = {
+        const common: Omit<TaskDraft, 'agent'> = {
             repoHash: hash,
             kind: req.kind,
             title: deriveTitle(req),
@@ -339,10 +357,8 @@ export class TaskRunner {
             worktreePath: null,
             context: nextContext,
             mode: effectiveMode,
-            ...binding,
-            agent: 'codex',
             status: 'draft',
-            codexPid: null,
+            agentPid: null,
             processExitConfirmed: true,
             followUpCount: 0,
             createdAt: now,
@@ -356,7 +372,13 @@ export class TaskRunner {
             pickedElements: picked,
             annotationCacheKey: req.annotationCacheKey
         };
-        return { draft, entry };
+        const draftFor = (input: Pick<CreateTaskRequest, 'agent' | 'model' | 'reasoningEffort'>, race = false): TaskDraft => {
+            const agent = input.agent ?? sharedAgent;
+            const adapter = this.options.adapters.get(agent);
+            return { ...common, agent, ...(agent === 'codex' && { codexPid: null }),
+                ...resolveSessionBinding(req, repoConfig, adapter, race, sharedAgent), ...validateTaskOverrides(input, adapter) };
+        };
+        return { draftFor, entry };
     }
 
     private async saveDraft(draft: TaskDraft): Promise<AgentTask> {
@@ -378,7 +400,7 @@ export class TaskRunner {
         for (const draft of drafts) {
             tasks.push(await this.saveDraft(draft));
         }
-        this.queue.push(...tasks.map(task => ({ ...entry, taskId: task.id })));
+        this.queue.push(...tasks.map(task => ({ ...entry, taskId: task.id, agent: task.agent })));
         void this.drainQueue();
         return tasks;
     }
@@ -421,7 +443,7 @@ export class TaskRunner {
         });
 
         this.queue.push({
-            stage: 'execute',
+            stage: 'execute', agent: updated.agent,
             repoPath,
             repoHash: hash,
             taskId: id
@@ -465,7 +487,7 @@ export class TaskRunner {
         });
 
         this.queue.push({
-            stage: 'plan',
+            stage: 'plan', agent: updated.agent,
             repoPath,
             repoHash: hash,
             taskId: id
@@ -507,6 +529,7 @@ export class TaskRunner {
             if (!current.taskBranch.startsWith('bl/task-')) {
                 throw new HttpError(409, '该任务未生成可继续修改的任务分支，无法发起追问');
             }
+            if (current.processExitConfirmed === false) throw new HttpError(409, '上一轮进程退出状态未确认，无法发起追问');
             if (this.cleaning.has(id)) throw new HttpError(409, '正在清理临时工作区，无法发起追问');
             if (!current.worktreePath) {
                 throw new HttpError(409, '该任务的临时工作区已清理，无法在原工作区继续追问');
@@ -550,7 +573,7 @@ export class TaskRunner {
         });
 
         this.queue.push({
-            stage: 'follow-up',
+            stage: 'follow-up', agent: updated.agent,
             repoPath,
             repoHash: hash,
             taskId: id,
@@ -872,7 +895,7 @@ export class TaskRunner {
 
             this.cancelling.add(id);
             this.options.commitHooks?.onCancelRegistered?.(id);
-            return { queued: false as const, running: this.running.get(id) };
+            return { queued: false as const, agent: current.agent, running: this.running.get(id)?.done };
         });
 
         if (decision.queued) {
@@ -888,7 +911,7 @@ export class TaskRunner {
 
         let terminationError: Error | null = null;
         try {
-            await this.adapter.cancel(id);
+            await this.options.adapters.get(decision.agent).cancel(id);
         }
         catch (error) {
             terminationError = error instanceof Error ? error : new Error(String(error));
@@ -922,7 +945,7 @@ export class TaskRunner {
                     id,
                     {
                         status: 'cancelled',
-                        processExitConfirmed: true,
+                        processExitConfirmed: latest.processExitConfirmed ?? true,
                         error: '任务已取消'
                     },
                     '任务已取消'
@@ -939,7 +962,7 @@ export class TaskRunner {
      * 幂等重试清理残留的任务 worktree（以及 accepted / rejected 任务残留的 `bl/task-*` 分支）：
      * - 仅在确认进程已退出（`processExitConfirmed === true`，或重新探测 PID 确认已退出）时才允许删除 worktree；
      * - 仅当 PID 探测真实返回 `'exited'` 时才持久化 `processExitConfirmed = true`；
-     * - `force=1` 仅对当次请求跳过探测，绝不持久化 `processExitConfirmed = true`；
+     * - 旧 Codex 中断任务允许通过 `force=1` 手动确认当次清理，不持久化退出证据；
      * - 对 `accepted` / `rejected` 状态任务，若存在残留的 `bl/task-*` 分支，校验前缀后复用 hygiene 删除流程清理，
      *   绝不重新执行 squash 合并。
      */
@@ -981,14 +1004,15 @@ export class TaskRunner {
             }
 
             if (current.worktreePath && current.processExitConfirmed === false) {
-                if (!opts.force) {
-                    if (!current.codexPid) {
-                        throw new HttpError(409, '无法确认进程状态（未记录 PID），请确认 Codex 进程已经退出后，使用强制清理');
-                    }
-                    const probe = await this.probeProcessFn(current.codexPid);
-                    if (probe !== 'exited') {
-                        throw new HttpError(409, 'Codex 进程仍可能在运行，已拒绝清理工作区；请确认 Codex 进程已经退出后，使用强制清理');
-                    }
+                // 旧 Codex 中断任务允许用户手动确认。运行期终止失败及其他 Agent 必须取得退出证据。
+                const manualRecovery = current.agent === 'codex' && current.status === 'interrupted';
+                if (!(opts.force && manualRecovery)) {
+                    const name = this.options.adapters.get(current.agent).label.replace(/ CLI$/, '');
+                    const hint = manualRecovery ? `；请确认 ${name} 进程已经退出后，使用强制清理` : '';
+                    const pid = current.agentPid ?? current.codexPid;
+                    if (!pid) throw new HttpError(409, `无法确认进程状态（未记录 PID）${hint}`);
+                    if (await this.probeProcessFn(pid) !== 'exited')
+                        throw new HttpError(409, `${name} 进程仍可能在运行，已拒绝清理工作区${hint}`);
                     await this.updateAndEmitUnlocked(hash, id, { processExitConfirmed: true });
                 }
             }
@@ -1110,7 +1134,7 @@ export class TaskRunner {
     /**
      * MCP `complete_task`：仅允许作用于 `running` 状态任务，只记录“完成意图”（`completionIntent`）
      * 并写入带 seq 的事件日志，绝不立即提交或改动工作区；
-     * 执行流程在确认 Codex 进程退出后合并本轮输出与 `completionIntent`，随后提交、验收并清理。
+     * 执行流程在确认任务进程退出后合并本轮输出与 `completionIntent`，随后提交、验收并清理。
      */
     async completeMcpTask(
         hash: string,
@@ -1163,17 +1187,17 @@ export class TaskRunner {
                 if (cur && CANCELLABLE_TASK_STATUSES.has(cur.status)) {
                     await this.taskStore.update(item.repoHash, item.taskId, {
                         status: 'cancelled',
-                        processExitConfirmed: true,
+                        processExitConfirmed: cur.processExitConfirmed ?? true,
                         error: '任务已取消'
                     });
                 }
             }).catch(() => {});
         }
-        const activeIds = [...this.running.keys()];
-        for (const id of activeIds) {
-            this.cancelling.add(id);
-        }
-        await Promise.all(activeIds.map(id => this.adapter.cancel(id).catch(() => false)));
+        const active = [...this.running];
+        for (const [id] of active) this.cancelling.add(id);
+        await Promise.all(active.map(([id, { agent }]) => this.options.adapters.get(agent).cancel(id).catch(error => {
+            console.error(`取消任务 ${id} 失败`, error);
+        })));
         await this.waitForIdle();
     }
 
@@ -1183,7 +1207,7 @@ export class TaskRunner {
                 await this.drainPromise;
             }
             if (this.running.size > 0) {
-                await Promise.all([...this.running.values()]);
+                await Promise.all([...this.running.values()].map(worker => worker.done));
             }
             else if (this.queue.length > 0) {
                 await this.drainQueue();
@@ -1217,7 +1241,7 @@ export class TaskRunner {
                         this.cancelling.delete(next.taskId);
                         void this.drainQueue();
                     });
-                    this.running.set(next.taskId, worker);
+                    this.running.set(next.taskId, { done: worker, agent: next.agent });
                     worker.catch(error => console.error('保存任务执行结果失败：', error));
                 }
             }

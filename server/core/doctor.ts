@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { findChrome } from '../ai/capture.js';
+import type { AgentAdapterInput } from '../agent/adapters/types.js';
 import type { AppContext } from '../context.js';
 import { git } from '../git/tree.js';
 import type { DoctorCheck, DoctorResponse } from '../types.js';
@@ -10,7 +11,7 @@ import { APP_VERSION } from '../version.js';
 
 const exec = promisify(execFile);
 type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
-const doctorCache = new WeakMap<AppContext['codexAdapter'], Map<string, { report: DoctorResponse; expiresAt: number }>>();
+const doctorCache = new WeakMap<object, Map<string, { report: DoctorResponse; expiresAt: number }>>();
 
 async function detectPackageManager(dir: string): Promise<PackageManager> {
     for (const [file, manager] of [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun']] as const) {
@@ -32,25 +33,27 @@ export interface DoctorProbes {
 }
 
 export async function buildDoctorReport(
-    ctx: Pick<AppContext, 'cwd' | 'store' | 'codexAdapter'>,
+    ctx: Pick<AppContext, 'cwd' | 'store'> & Partial<Pick<AppContext, 'agentRegistry'>> & {
+        codexAdapter: AgentAdapterInput;
+    },
     probes: DoctorProbes = {},
     opts?: { refresh?: boolean }
 ): Promise<DoctorResponse> {
     const platform = probes.platform ?? process.platform;
     const nodeVersion = probes.nodeVersion ?? process.versions.node;
-    const { cwd, store, codexAdapter } = ctx;
+    const { cwd, store, codexAdapter, agentRegistry } = ctx;
     const configuredChrome = process.env.BRANCH_LENS_CHROME_PATH;
     const cacheable = Object.keys(probes).length === 0;
-    const [{ activeRepoPath }, ai, chromeStat] = await Promise.all([
+    const [{ activeRepoPath, agent }, ai, chromeStat] = await Promise.all([
         store.read(), store.effectiveAi(), cacheable && configuredChrome ? fs.stat(configuredChrome).catch(() => undefined) : undefined
     ]);
     const cacheKey = JSON.stringify([cwd, activeRepoPath, platform, process.env.PATH,
         process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA, configuredChrome,
-        chromeStat?.ino, chromeStat?.mode, chromeStat?.ctimeMs, ai.provider, !!ai.apiKey]);
-    let cache = cacheable ? doctorCache.get(codexAdapter) : undefined;
+        chromeStat?.ino, chromeStat?.mode, chromeStat?.ctimeMs, ai.provider, !!ai.apiKey, agent.defaultAgent, agent.agents, agent.codexModel, agent.codexReasoningEffort]);
+    let cache = cacheable ? doctorCache.get(agentRegistry ?? codexAdapter) : undefined;
     if (cacheable && !cache) {
         cache = new Map();
-        doctorCache.set(codexAdapter, cache);
+        doctorCache.set(agentRegistry ?? codexAdapter, cache);
     }
     const hit = cache?.get(cacheKey);
     if (!opts?.refresh && hit && hit.expiresAt > Date.now()) return structuredClone(hit.report);
@@ -60,7 +63,7 @@ export async function buildDoctorReport(
         const windowsWrapper = platform === 'win32' && command !== 'git' && command !== 'bun';
         try {
             const { stdout } = await exec(windowsWrapper ? 'cmd.exe' : command,
-                windowsWrapper ? ['/d', '/c', command, '--version'] : ['--version'], { timeout: 3000 });
+                windowsWrapper ? ['/d', '/c', command, '--version'] : ['--version'], { shell: false, timeout: 3000 });
             return stdout.trim();
         }
         catch {
@@ -101,11 +104,13 @@ export async function buildDoctorReport(
         const [cwdHasGitCommits, manager] = await Promise.all([cwdRepoPath ? gitHasCommits(cwdRepoPath) : false, managerProbe()]);
         return { gitVersion, cwdRepoPath, cwdHasGitCommits, activeRepoValid, ...manager };
     };
-    const [{ gitVersion, cwdRepoPath, cwdHasGitCommits, activeRepoValid, manager, managerVersion }, chrome, codex] = await Promise.all([
+    const [{ gitVersion, cwdRepoPath, cwdHasGitCommits, activeRepoValid, manager, managerVersion }, chrome, status] = await Promise.all([
         gitAndManager(),
         (probes.chrome ?? findChrome)(),
-        codexAdapter.detect()
+        agentRegistry ? agentRegistry.buildStatusResponse(agent)
+            : codexAdapter.detect().then(codex => ({ codex }))
     ]);
+    const { codex } = status;
     const nodeSupported = Number(nodeVersion.split('.')[0]) >= 20;
     const aiReady = !!ai.apiKey || (ai.provider === 'codex-agent' && codex.installed);
     const invalidChrome = !!configuredChrome && configuredChrome !== chrome;
@@ -156,7 +161,7 @@ export async function buildDoctorReport(
                 : '未配置可用的 AI。可使用静态图谱，或在设置中配置 API Key 或可用的 Codex。' },
         repoCheck
     ];
-    const report = { checks, platform, version: APP_VERSION, cwd, cwdIsGitRepo: !!cwdRepoPath, cwdHasGitCommits, cwdRepoPath, activeRepoPath };
+    const report = { ...('agents' in status ? status : {}), checks, platform, version: APP_VERSION, cwd, cwdIsGitRepo: !!cwdRepoPath, cwdHasGitCommits, cwdRepoPath, activeRepoPath };
     // 空仓库的首次提交须立即反映在自检和选仓流程中。
     if (cache && (!cwdRepoPath || cwdHasGitCommits)) {
         cache.set(cacheKey, { report: structuredClone(report), expiresAt: Date.now() + 60_000 });

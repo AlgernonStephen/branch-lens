@@ -1,61 +1,19 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
-import { promisify } from 'node:util';
+import path from 'node:path';
 import { terminateProcessTree, type TerminateProcessTreeOptions } from '../../core/processTree.js';
 import { buildCodexMcpConfigArgs } from '../../mcp/codexArgs.js';
 import { DEFAULT_CODEX_MODEL, DEFAULT_CODEX_REASONING_EFFORT } from '../../store/configStore.js';
-import type { AgentConfig, AgentEventBrief, CodexSessionMode, TaskPlan } from '../../types.js';
+import type { CodexSessionMode } from '../../types.js';
 import { isSafeCodexId } from '../sessionBinding.js';
 import { CodexAppServer } from './codexAppServer.js';
+import { detectCliBinary, officialCliPaths, resolveCliBinary } from './binary.js';
+import { parseAgentOutput } from './outputParser.js';
+import { TASK_AGENT_META, type AgentAdapter, type AgentDetectResult as CodexDetectResult,
+    type AgentRunOptions as CodexRunOptions, type AgentRunOutcome as CodexRunOutcome } from './types.js';
 
-const execFileAsync = promisify(execFile);
-
-export type CodexSandboxMode = 'workspace-write' | 'read-only';
-
-export interface CodexDetectResult {
-    installed: boolean;
-    version?: string;
-}
-
-export interface CodexStructuredResult {
-    summary?: string;
-    changedFiles?: string[];
-    deviations?: string[];
-    checks?: Array<{ command: string; passed: boolean; output: string | null }>;
-    needsHuman?: string | null;
-    notes?: string | null;
-}
-
-export interface CodexRunOptions {
-    taskId: string;
-    repoPath?: string;
-    title?: string;
-    worktreePath: string;
-    sandbox: CodexSandboxMode;
-    model?: string;
-    reasoningEffort?: AgentConfig['codexReasoningEffort'];
-    prompt: string;
-    images: string[];
-    schemaPath: string;
-    resultPath: string;
-    /** 未指定时沿用旧调用约定：有 resumeSessionId 则续接，否则新建。 */
-    sessionAction?: CodexSessionMode;
-    /** fork 的父会话或 resume 的目标会话。 */
-    resumeSessionId?: string;
-    /** resume 不可用时退回新开会话所使用的完整提示词（含已确认方案或完整上下文） */
-    fallbackPrompt?: string;
-    /** resume 退回新开会话时使用的附图列表（默认沿用 options.images） */
-    fallbackImages?: string[];
-    /** 是否向 Codex CLI 注入 BranchLens MCP Server 及工具逐项放行配置 */
-    enableMcp?: boolean;
-    /** 可选覆盖 MCP `-c` 参数（用于测试或自定义入口） */
-    mcpConfigArgs?: string[];
-    timeoutMs?: number;
-    cancelGraceMs?: number;
-    onPid?: (pid: number) => void | Promise<void>;
-    onEvent?: (rawLine: string, brief: AgentEventBrief) => void | Promise<void>;
-    onSessionId?: (sessionId: string) => void | Promise<void>;
-}
+export type { AgentAdapterInput as AgentAdapter, AgentDetectResult as CodexDetectResult, AgentSandboxMode as CodexSandboxMode,
+    AgentStructuredResult as CodexStructuredResult, AgentRunOptions as CodexRunOptions, AgentRunOutcome as CodexRunOutcome } from './types.js';
 
 type ReadOnlyExplanationOptions = Omit<CodexRunOptions, 'schemaPath' | 'resultPath'> & {
     sandbox: 'read-only';
@@ -64,45 +22,6 @@ type ReadOnlyExplanationOptions = Omit<CodexRunOptions, 'schemaPath' | 'resultPa
     threadName: string;
 };
 type AppServerRunOptions = CodexRunOptions | ReadOnlyExplanationOptions;
-
-export interface CodexRunOutcome {
-    status: 'succeeded' | 'failed' | 'cancelled';
-    exitCode: number | null;
-    codexSessionId?: string;
-    codexPid?: number;
-    /** 是否已确认子进程树彻底退出；仅在为 true 时调用方才允许清理 worktree */
-    processExitConfirmed: boolean;
-    error?: string;
-    /** 若终止进程树本身发生错误（如 EPERM / taskkill 失败），设为 true，调用方严禁继续清理 worktree */
-    terminationFailed?: boolean;
-    /** 本次是否实际经由 `thread/resume` 完成 */
-    usedResume?: boolean;
-    usedSessionMode?: CodexSessionMode;
-    /** 若 resume 失败并自动退回新会话，记录退回原因供诊断 */
-    fallbackReason?: string;
-    structured?: CodexStructuredResult;
-    /** 通用原始结构化 JSON（如 plan.schema.json 的 TaskPlan 输出） */
-    rawStructured?: unknown;
-    planStructured?: TaskPlan;
-}
-
-export interface AgentAdapter {
-    readonly id: 'codex';
-    detect(): Promise<CodexDetectResult>;
-    run(options: CodexRunOptions): Promise<CodexRunOutcome>;
-    cancel(taskId: string): Promise<boolean>;
-}
-
-function isTaskPlanShape(value: unknown): value is TaskPlan {
-    if (!value || typeof value !== 'object' || Array.isArray(value))
-        return false;
-    const obj = value as Record<string, unknown>;
-    return typeof obj.summary === 'string'
-        && Array.isArray(obj.steps)
-        && Array.isArray(obj.files)
-        && Array.isArray(obj.risks)
-        && Array.isArray(obj.questions);
-}
 
 interface ActiveCodexProcess {
     cancelled: boolean;
@@ -116,6 +35,10 @@ export interface CodexAdapterOptions {
 
 export class CodexAdapter implements AgentAdapter {
     readonly id = 'codex' as const;
+    readonly label = TASK_AGENT_META.codex.label;
+    readonly docsUrl = TASK_AGENT_META.codex.docsUrl;
+    readonly installCommand = TASK_AGENT_META.codex.installCommand;
+    readonly capabilities = TASK_AGENT_META.codex.capabilities;
     private active = new Map<string, ActiveCodexProcess>();
     private readonly binary: string;
     private readonly terminateOptions?: Omit<TerminateProcessTreeOptions, 'graceMs' | 'initialSignal'>;
@@ -131,14 +54,7 @@ export class CodexAdapter implements AgentAdapter {
     }
 
     async detect(): Promise<CodexDetectResult> {
-        try {
-            const { stdout, stderr } = await execFileAsync(this.binary, ['--version'], { timeout: 10000 });
-            const version = (stdout || stderr).trim();
-            return { installed: true, version: version || '已安装' };
-        }
-        catch {
-            return { installed: false };
-        }
+        return detectCliBinary(this.binary, this.binary === 'codex' ? officialCliPaths('codex') : []);
     }
 
     async cancel(taskId: string): Promise<boolean> {
@@ -204,10 +120,13 @@ export class CodexAdapter implements AgentAdapter {
         options: AppServerRunOptions, active: ActiveCodexProcess, outputSchema: unknown,
         action: CodexSessionMode, sessionId?: string
     ): Promise<{ outcome: CodexRunOutcome; attachFailed?: boolean }> {
-        if (active.cancelled) return { outcome: { status: 'cancelled', exitCode: null, processExitConfirmed: true } };
         const repoPath = options.repoPath || options.worktreePath;
         const mcpArgs = options.enableMcp ? options.mcpConfigArgs ?? buildCodexMcpConfigArgs() : [];
-        const child = spawn(this.binary, ['app-server', ...mcpArgs, '--stdio'], {
+        const binary = await resolveCliBinary(this.binary, this.binary === 'codex' ? officialCliPaths('codex') : []);
+        if (!binary) return { outcome: { status: 'failed', exitCode: null, processExitConfirmed: true,
+            error: '未检测到 codex 命令，请先安装 Codex CLI' } };
+        if (active.cancelled) return { outcome: { status: 'cancelled', exitCode: null, processExitConfirmed: true } };
+        const child = spawn(binary, ['app-server', ...mcpArgs, '--stdio'], {
             cwd: repoPath, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe']
         });
         let eventError: Error | undefined;
@@ -342,13 +261,14 @@ export class CodexAdapter implements AgentAdapter {
         const exit = await exited;
         clearTimeout(shutdownTimer);
         clearTimeout(timer);
-        const terminationError = await termination;
+        const terminationError = await terminate();
         active.stop = undefined;
         rpc.close();
         await queue;
 
         const outcome: CodexRunOutcome = {
-            status: 'failed', exitCode: exit.code, codexPid: pid, codexSessionId: rpc.threadId,
+            status: 'failed', exitCode: exit.code, agentPid: pid, agentSessionId: rpc.threadId,
+            codexPid: pid, codexSessionId: rpc.threadId,
             usedResume: action === 'resume', usedSessionMode: action,
             processExitConfirmed: !terminationError
         };
@@ -372,8 +292,15 @@ export class CodexAdapter implements AgentAdapter {
             try {
                 const text = rpc.finalMessage;
                 if (text?.trim()) {
-                    if ('resultPath' in options) await fs.writeFile(options.resultPath, text, 'utf8');
-                    Object.assign(outcome, parseOutput(text.trim()));
+                    if ('resultPath' in options) {
+                        await fs.writeFile(options.resultPath, text, 'utf8');
+                        const mode = path.basename(options.schemaPath) === 'plan.schema.json' ? 'plan' : 'result';
+                        Object.assign(outcome, parseAgentOutput(text, mode));
+                    } else {
+                        // 只读解读有独立的调用方 schema，原始 JSON 由该调用方校验。
+                        try { outcome.rawStructured = JSON.parse(text); }
+                        catch { outcome.rawStructured = text; }
+                    }
                 }
                 else if ('resultPath' in options) {
                     // 追问复用 resultPath，仅有 MCP 完成意图的轮次不能沿用上轮结果。
@@ -387,23 +314,4 @@ export class CodexAdapter implements AgentAdapter {
         }
         return { outcome, attachFailed: attaching && !rpc.hadWorkProgress && !timedOut };
     }
-}
-
-function parseOutput(text: string): Pick<CodexRunOutcome, 'structured' | 'rawStructured' | 'planStructured'> {
-    let rawStructured: unknown;
-    try {
-        rawStructured = JSON.parse(text);
-    }
-    catch {
-        return { rawStructured: text, structured: { summary: text } };
-    }
-    if (!rawStructured || typeof rawStructured !== 'object' || Array.isArray(rawStructured)) return { rawStructured };
-    const obj = rawStructured as CodexStructuredResult;
-    const structured = {
-        ...obj,
-        summary: typeof obj.summary === 'string' ? obj.summary : undefined,
-        notes: typeof obj.notes === 'string' ? obj.notes : null,
-        needsHuman: typeof obj.needsHuman === 'string' ? obj.needsHuman : null
-    };
-    return { rawStructured, structured, planStructured: isTaskPlanShape(obj) ? obj : undefined };
 }

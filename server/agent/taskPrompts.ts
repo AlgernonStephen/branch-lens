@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { normalizeVerification, type AgentTask, type TaskKind, type TaskPlan } from '../types.js';
+import { normalizeVerification, type AgentCapabilities, type AgentTask, type TaskKind, type TaskPlan } from '../types.js';
 import { dataHome } from '../store/configStore.js';
 import { CODEX_MCP_PROMPT_ADDON } from '../mcp/codexArgs.js';
-import type { CodexRunOptions } from './adapters/codex.js';
+import type { AgentRunOptions } from './adapters/types.js';
 import { loadPromptTemplate, renderTemplate } from './prompts/loader.js';
 
 const KIND_ADDONS: Record<TaskKind, string> = {
@@ -15,9 +15,9 @@ const KIND_ADDONS: Record<TaskKind, string> = {
 
 export type ExecutionStage = 'plan' | 'direct' | 'execute' | 'follow-up';
 
-export function formatPlanMarkdown(plan: TaskPlan | undefined, fallbackText?: string): string {
+export function formatPlanMarkdown(plan: TaskPlan | undefined, fallbackText?: string, agentLabel = 'Codex'): string {
     if (!plan) {
-        return fallbackText?.trim() || 'Codex 未输出结构化方案正文';
+        return fallbackText?.trim() || `${agentLabel} 未输出结构化方案正文`;
     }
     const lines: string[] = [];
     lines.push(`## 方案概要`);
@@ -75,16 +75,18 @@ interface PromptInput {
     followUpMessage?: string;
     attachVerification?: boolean;
     enableMcp: boolean;
+    capabilities: AgentCapabilities;
+    agentLabel: string;
 }
 
-type TaskPrompt = Pick<CodexRunOptions, 'prompt' | 'images' | 'fallbackPrompt' | 'fallbackImages'>;
+type TaskPrompt = Pick<AgentRunOptions, 'prompt' | 'images' | 'fallbackPrompt' | 'fallbackImages'>;
 
-export async function buildTaskPrompt(input: PromptInput): Promise<TaskPrompt> {
+async function renderTaskPrompt(input: PromptInput): Promise<TaskPrompt> {
     const { stage, task, screenshots, contextMdPath, typecheckCommand } = input;
     const kindAddon = renderTemplate(KIND_ADDONS[task.kind], { sourceRef: task.sourceRef, baseRef: input.baseBranch });
     const scope = {
-        contextPath: contextMdPath, typecheckCommand, hasImages: screenshots.length > 0,
-        kindAddon, mcpAddon: input.enableMcp ? CODEX_MCP_PROMPT_ADDON : ''
+        contextPath: contextMdPath, typecheckCommand, hasImages: input.capabilities.imageAttachments && screenshots.length > 0,
+        kindAddon, mcpAddon: input.capabilities.mcpInjection && input.enableMcp ? CODEX_MCP_PROMPT_ADDON : ''
     };
     if (stage === 'plan') {
         const template = await loadPromptTemplate('plan.prompt.md');
@@ -115,11 +117,37 @@ export async function buildTaskPrompt(input: PromptInput): Promise<TaskPrompt> {
 
     const template = await loadPromptTemplate('execute.prompt.md');
     const full = renderTemplate(template, { ...scope, resumed: false, approvedPlan: task.editedPlan || task.plan || task.instruction });
-    if (stage === 'execute' && task.codexSessionId) {
+    if (stage === 'execute' && (task.agentSessionId ?? task.codexSessionId)) {
         return {
             prompt: renderTemplate(template, { ...scope, resumed: true, hasImages: false, editedPlan: task.editedPlan }),
             images: [], fallbackPrompt: full, fallbackImages: screenshots
         };
     }
     return { prompt: full, images: screenshots };
+}
+
+export async function buildTaskPrompt(input: PromptInput): Promise<TaskPrompt> {
+    const rendered = await renderTaskPrompt(input);
+    const { capabilities, agentLabel } = input;
+    const adapt = (prompt: string, images: string[]) => {
+        if (!capabilities.imageAttachments) {
+            const paths = [...new Set([...input.screenshots, ...images])];
+            if (paths.length) prompt += `\n\n参考截图路径\n${paths.join('\n')}\n请结合 context.md 的 DOM 和红框上下文定位元素（${agentLabel} 使用路径引用）。`;
+        }
+        if (!capabilities.structuredSchema) {
+            const fields = input.stage === 'plan'
+                ? 'summary、steps（regionId、action、detail）、files（path、change 为 modify/create/delete）、risks、questions、confidence（high/medium/low）'
+                : 'summary、changedFiles、deviations、checks（command、passed、output）、needsHuman、notes';
+            prompt += `\n\n结构化 JSON 输出契约\n请包含 ${fields}，最后用单个 \`\`\`json 代码块输出完整 JSON 对象。`;
+        }
+        return prompt;
+    };
+    return {
+        prompt: adapt(rendered.prompt, rendered.images),
+        images: capabilities.imageAttachments ? rendered.images : [],
+        ...(rendered.fallbackPrompt !== undefined && {
+            fallbackPrompt: adapt(rendered.fallbackPrompt, rendered.fallbackImages ?? rendered.images),
+            fallbackImages: capabilities.imageAttachments ? rendered.fallbackImages : []
+        })
+    };
 }

@@ -347,7 +347,32 @@ export interface AgentVerifyConfig {
 
 export type CodexReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
+export const TASK_AGENT_IDS = ['codex', 'antigravity', 'gemini-cli', 'opencode', 'claude-code'] as const;
+export type TaskAgentId = (typeof TASK_AGENT_IDS)[number];
+
+export interface AgentCapabilities {
+  planReadOnly: boolean;
+  structuredSchema: boolean;
+  streamEvents: boolean;
+  resumeSession: boolean;
+  forkSession: boolean;
+  imageAttachments: boolean;
+  mcpInjection: boolean;
+  modelOverride: boolean;
+  reasoningEffort: boolean;
+  complianceNotice?: string;
+}
+
+export interface AgentPerConfig {
+  model?: string;
+  reasoningEffort?: CodexReasoningEffort;
+  /** 是否在隔离 bl/task-* worktree 内自动批准文件修改。 */
+  allowWorkspaceWrite?: boolean;
+}
+
 export interface AgentConfig {
+  defaultAgent?: TaskAgentId;
+  agents?: Partial<Record<TaskAgentId, AgentPerConfig>>;
   codexModel: string;
   codexReasoningEffort?: CodexReasoningEffort;
   maxConcurrentTasks?: number;
@@ -385,6 +410,9 @@ export interface DoctorCheck {
 
 export interface DoctorResponse {
   checks: DoctorCheck[];
+  agents?: Record<TaskAgentId, AgentInstallStatus>;
+  defaultAgent?: TaskAgentId;
+  codex?: AgentStatusResponse['codex'];
   platform: NodeJS.Platform;
   version?: string;
   cwd?: string;
@@ -1126,8 +1154,10 @@ export interface AgentTask {
   untrackedCopiedFiles?: string[];
   context: TaskContext;
   mode: 'plan-first' | 'direct';
-  agent: 'codex';
+  agent: TaskAgentId;
   status: TaskStatus;
+  agentSessionId?: string;
+  agentPid?: number | null;
   codexSessionId?: string;
   codexPid?: number | null;
   sessionMode?: CodexSessionMode;
@@ -1201,6 +1231,7 @@ export interface AgentEventBrief {
 }
 
 export interface CreateTaskRequest {
+  agent?: TaskAgentId;
   sessionMode?: CodexSessionMode;
   baseSessionId?: string;
   baseSessionTitle?: string;
@@ -1217,6 +1248,7 @@ export interface CreateTaskRequest {
 }
 
 export interface RaceAttemptInput {
+  agent?: TaskAgentId;
   label?: string;
   model?: string;
   reasoningEffort?: CodexReasoningEffort;
@@ -1233,13 +1265,33 @@ export interface CreateRaceResponse {
   tasks: AgentTask[];
 }
 
+export interface AgentInstallStatus extends AgentPerConfig {
+  id: TaskAgentId;
+  label: string;
+  installed: boolean;
+  version?: string;
+  binaryPath?: string;
+  installCommand?: string;
+  docsUrl: string;
+  capabilities: AgentCapabilities;
+}
+
+/** 兼容旧客户端已保存的仅含 codex 的状态。 */
 export interface AgentStatusResponse {
+  defaultAgent?: TaskAgentId;
+  agents?: Record<TaskAgentId, AgentInstallStatus>;
   codex: {
     installed: boolean;
     version?: string;
     model: string;
     reasoningEffort?: CodexReasoningEffort;
   };
+}
+
+/** 当前 /api/agent/status 的完整返回契约。 */
+export interface MultiAgentStatusResponse extends AgentStatusResponse {
+  defaultAgent: TaskAgentId;
+  agents: Record<TaskAgentId, AgentInstallStatus>;
 }
 
 export interface SpotlightElementSnapshot {

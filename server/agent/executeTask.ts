@@ -4,9 +4,10 @@ import { saveBranchReport } from '../store/branchReportStore.js';
 import { renderBranchReportMarkdown } from '../store/branchReportMarkdown.js';
 import { chooseBaseBranch, git, inspectRepo } from '../git/tree.js';
 import { isCurrentProcessRuntimeLive } from '../mcp/runtime.js';
-import type { AgentEventBrief, AgentTask, BranchChangeReport, CodexSessionMode, PickedElement, TaskCompletionIntent, TaskStatus, TaskVerification } from '../types.js';
+import type { TaskAgentId, AgentEventBrief, AgentTask, BranchChangeReport, CodexSessionMode, PickedElement, TaskCompletionIntent, TaskStatus, TaskVerification } from '../types.js';
 import type { TaskRunnerOptions } from './taskRunner.js';
-import type { CodexRunOutcome, CodexStructuredResult } from './adapters/codex.js';
+import type { AgentRunOutcome, AgentStructuredResult } from './adapters/types.js';
+import type { AgentAdapterRegistry } from './adapters/registry.js';
 import { CANCELLABLE_TASK_STATUSES } from './stateMachine.js';
 import { generateContextBundle } from './contextBundle.js';
 import { getPromptFilePath } from './prompts/loader.js';
@@ -17,6 +18,7 @@ import {
 import { skippedVerification, verifyTask } from './verify.js';
 
 export interface QueuedTaskEntry {
+    agent: TaskAgentId;
     stage: ExecutionStage;
     repoPath: string;
     repoHash: string;
@@ -28,28 +30,32 @@ export interface QueuedTaskEntry {
     expectedOldBranchSha?: string;
 }
 
-function sessionForStage(task: AgentTask, stage: ExecutionStage): { sessionAction: CodexSessionMode; resumeSessionId?: string } {
-    if (task.codexSessionId && (stage === 'execute' || stage === 'follow-up'
+function sessionForStage(task: AgentTask, stage: ExecutionStage, canResume: boolean): { sessionAction: CodexSessionMode; resumeSessionId?: string } {
+    if (!canResume) return { sessionAction: 'new' };
+    const id = task.agentSessionId ?? task.codexSessionId;
+    if (id && (stage === 'execute' || stage === 'follow-up'
         || (stage === 'plan' && (task.sessionMode === 'fork' || task.sessionMode === 'resume')))) {
-        return { sessionAction: 'resume', resumeSessionId: task.codexSessionId };
+        return { sessionAction: 'resume', resumeSessionId: id };
     }
-    if ((stage === 'plan' || stage === 'direct') && !task.codexSessionId && !task.usedSessionMode
+    if ((stage === 'plan' || stage === 'direct') && !id && !task.usedSessionMode
         && (task.sessionMode === 'fork' || task.sessionMode === 'resume') && task.baseSessionId) {
         return { sessionAction: task.sessionMode, resumeSessionId: task.baseSessionId };
     }
     return { sessionAction: 'new' };
 }
 
-function sessionAfterRun(task: AgentTask, action: CodexSessionMode, outcome: CodexRunOutcome) {
-    // 回退后旧线程不再代表任务当前会话，即使新 CLI 没有输出线程 ID。
-    if (outcome.fallbackReason) {
-        return { usedSessionMode: 'new' as const, codexSessionId: outcome.codexSessionId };
-    }
+function sessionFields(agent: TaskAgentId, agentSessionId: string | undefined) {
+    return { agentSessionId, ...(agent === 'codex' && { codexSessionId: agentSessionId }) };
+}
+
+function sessionAfterRun(task: AgentTask, action: CodexSessionMode, outcome: AgentRunOutcome, reportedId?: string) {
+    const previous = task.agentSessionId ?? task.codexSessionId;
+    const id = outcome.agentSessionId ?? outcome.codexSessionId ?? reportedId;
+    if (outcome.fallbackReason) return { usedSessionMode: 'new' as const, ...sessionFields(task.agent, id) };
+    const used = outcome.usedSessionMode ?? (outcome.status === 'succeeded' ? action : undefined);
     return {
-        usedSessionMode: action === 'resume' && task.codexSessionId
-            ? task.usedSessionMode ?? outcome.usedSessionMode
-            : outcome.usedSessionMode,
-        codexSessionId: outcome.codexSessionId ?? (action === 'resume' ? task.codexSessionId : undefined)
+        usedSessionMode: action === 'resume' && previous ? task.usedSessionMode ?? used : used,
+        ...sessionFields(task.agent, id ?? (action === 'resume' ? previous : undefined))
     };
 }
 
@@ -80,7 +86,7 @@ async function detectTypecheckCommand(repoPath: string): Promise<string> {
  * 优先采用当前轮次的结构化结果，缺失的字段由 MCP `complete_task` 补充。
  */
 function mergeTaskOutcome(
-    structured?: CodexStructuredResult,
+    structured?: AgentStructuredResult,
     intent?: TaskCompletionIntent | null
 ): { summary: string | null; notes: string | null; needsHuman: string | null } {
     const structuredSummary = structured?.summary?.trim() ?? '';
@@ -150,11 +156,13 @@ async function runAutoVerification(
     }
 }
 
-export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOptions, lifecycle: TaskLifecycle) {
+export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOptions & { adapters: AgentAdapterRegistry }, lifecycle: TaskLifecycle) {
     const { taskStore, createWorktreeFn: createWorkspace = createTaskWorktree } = options;
     const { stage, repoPath, repoHash: hash, taskId, annotationCacheKey } = entry;
     let worktreePath: string | null = null;
-    let currentCodexPid: number | null = null;
+    let agentPid: number | null = null;
+    let reportedSessionId: string | undefined;
+    const pidFields = () => ({ agentPid, ...(entry.agent === 'codex' && { codexPid: agentPid }) });
     let processExitConfirmed = true;
     let untrackedCopiedFiles: string[] = [];
     // 追问阶段失败时如果原任务分支已存在，切勿删除仍被后续采纳/拒绝使用的 worktree
@@ -171,7 +179,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         else if (worktreePath && !preserveWorktreeOnFailure) {
             cleanup = await lifecycle.cleanup(worktreePath);
         }
-        await save({ ...cleanup, status, error, codexPid: currentCodexPid, processExitConfirmed, ...patch },
+        await save({ ...cleanup, status, error, ...pidFields(), processExitConfirmed, ...patch },
             timeline ?? (status === 'cancelled' ? '任务已取消' : undefined));
     };
 
@@ -213,13 +221,16 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             return;
         }
         let task = started;
+        const adapter = options.adapters.get(task.agent);
+        const { capabilities, label } = adapter;
         worktreePath = task.worktreePath;
         untrackedCopiedFiles = task.untrackedCopiedFiles || [];
 
-        const pubConfig = await options.store.public();
-        const agentConfig = pubConfig.agent;
-        const enableMcp = agentConfig.enableMcp !== false && await isCurrentProcessRuntimeLive();
-        if (!enableMcp && agentConfig.enableMcp !== false) {
+        const [agentConfig, repoConfig] = await Promise.all([options.store.effectiveAgent(), options.store.getRepoConfig(repoPath)]);
+        const profile = agentConfig.agents?.[task.agent];
+        const wantsMcp = capabilities.mcpInjection && agentConfig.enableMcp !== false;
+        const enableMcp = wantsMcp && await isCurrentProcessRuntimeLive();
+        if (wantsMcp && !enableMcp) {
             await emitEvent(
                 JSON.stringify({ type: 'branch_lens.mcp_skipped', reason: 'runtime_not_listening' }),
                 { ts: new Date().toISOString(), kind: 'status', text: 'MCP 未启用：主服务未监听' }
@@ -232,7 +243,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 repoPath,
                 taskId,
                 task.sourceRef,
-                pubConfig.repoConfig.copyFiles,
+                repoConfig.copyFiles,
                 { sourceSha: task.sourceSha }
             );
             worktreePath = workspace.worktreePath;
@@ -259,7 +270,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         const needsContextBundle = !hasContextFile || stage === 'direct' || (stage === 'plan' && !task.plan);
         let baseBranch: string;
         if (needsContextBundle) {
-            const treeInfo = await inspectRepo(repoPath, pubConfig.repoConfig.baseBranch);
+            const treeInfo = await inspectRepo(repoPath, repoConfig.baseBranch);
             baseBranch = treeInfo.baseBranch;
             const sourceNode = treeInfo.branches.find(b => b.ref === task.sourceRef);
             const bundle = await generateContextBundle({
@@ -269,7 +280,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 sourceShortSha: (task.sourceSha || '').slice(0, 7) || 'HEAD',
                 framework: treeInfo.framework,
                 packageManager: treeInfo.packageManager,
-                devCommand: pubConfig.repoConfig.devCommand || treeInfo.detectedDevCommand,
+                devCommand: repoConfig.devCommand || treeInfo.detectedDevCommand,
                 typecheckCommand,
                 changedFiles: sourceNode?.changedFiles || [],
                 pickedElements: entry.pickedElements,
@@ -293,13 +304,13 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 git(repoPath, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'),
                 git(repoPath, 'branch', '--show-current')
             ]);
-            baseBranch = chooseBaseBranch(branches.split('\n').filter(Boolean), current, pubConfig.repoConfig.baseBranch);
+            baseBranch = chooseBaseBranch(branches.split('\n').filter(Boolean), current, repoConfig.baseBranch);
         }
 
-        const session = sessionForStage(task, stage);
+        const session = sessionForStage(task, stage, capabilities.resumeSession);
         const prompt = await buildTaskPrompt({
             stage, task, contextMdPath, screenshots, typecheckCommand, baseBranch,
-            followUpMessage: entry.followUpMessage, attachVerification: entry.attachVerification, enableMcp
+            followUpMessage: entry.followUpMessage, attachVerification: entry.attachVerification, enableMcp, capabilities, agentLabel: label
         });
         const planning = stage === 'plan';
         const schemaPath = await getPromptFilePath(planning ? 'plan.schema.json' : 'result.schema.json');
@@ -308,39 +319,49 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             return;
         }
 
-        const outcome = await options.adapter.run({
+        const freshStage = session.sessionAction === 'new' && (stage === 'execute' || stage === 'follow-up');
+        const readOnly = planning || task.kind === 'review';
+        const codex = task.agent === 'codex';
+        const model = task.modelOverride ?? profile?.model;
+        processExitConfirmed = false;
+        const outcome = await adapter.run({
             ...prompt,
             ...session,
-            fallbackPrompt: prompt.fallbackPrompt ?? (session.resumeSessionId ? prompt.prompt : undefined),
-            fallbackImages: prompt.fallbackImages ?? (session.resumeSessionId ? prompt.images : undefined),
+            prompt: (freshStage && prompt.fallbackPrompt) || prompt.prompt,
+            images: freshStage ? prompt.fallbackImages ?? prompt.images : prompt.images,
+            fallbackPrompt: prompt.fallbackPrompt ?? (freshStage || session.resumeSessionId ? prompt.prompt : undefined),
+            fallbackImages: prompt.fallbackImages ?? (freshStage || session.resumeSessionId ? prompt.images : undefined),
             taskId, repoPath, title: task.title, worktreePath, enableMcp, schemaPath,
-            sandbox: planning || task.kind === 'review' ? 'read-only' : 'workspace-write',
-            model: task.modelOverride || agentConfig.codexModel,
-            reasoningEffort: task.reasoningEffortOverride || agentConfig.codexReasoningEffort,
+            sandbox: readOnly ? 'read-only' : 'workspace-write',
+            allowWorkspaceWrite: !readOnly && (codex || profile?.allowWorkspaceWrite === true),
+            model: capabilities.modelOverride ? model || (codex ? agentConfig.codexModel : undefined) : undefined,
+            reasoningEffort: capabilities.reasoningEffort
+                ? task.reasoningEffortOverride ?? profile?.reasoningEffort ?? (codex ? agentConfig.codexReasoningEffort : undefined)
+                : undefined,
             resultPath: planning ? taskStore.planFilePath(hash, taskId) : taskStore.resultFilePath(hash, taskId),
             timeoutMs: options.timeoutMs ?? (agentConfig.timeoutMinutes ?? 20) * 60_000,
             cancelGraceMs: options.cancelGraceMs,
             onPid: async pid => {
-                currentCodexPid = pid;
-                processExitConfirmed = false;
-                await save({ codexPid: pid, processExitConfirmed: false });
+                agentPid = pid;
+                await save({ ...pidFields(), processExitConfirmed: false });
             },
-            onSessionId: async codexSessionId => {
-                await save({ codexSessionId });
+            onSessionId: async id => {
+                reportedSessionId = id;
+                await save(sessionFields(task.agent, id));
             },
             onEvent: emitEvent
         });
-        currentCodexPid = outcome.codexPid ?? currentCodexPid;
-        processExitConfirmed = outcome.processExitConfirmed;
-        const sessionUpdate = sessionAfterRun(task, session.sessionAction, outcome);
+        agentPid = outcome.agentPid ?? outcome.codexPid ?? agentPid;
+        processExitConfirmed = outcome.processExitConfirmed && !outcome.terminationFailed;
+        const sessionUpdate = sessionAfterRun(task, session.sessionAction, outcome, reportedSessionId);
         task = await save(sessionUpdate);
         const processInfo = {
-            codexPid: currentCodexPid,
+            ...pidFields(),
             processExitConfirmed,
             ...sessionUpdate
         };
-        if (!processExitConfirmed || outcome.terminationFailed) {
-            const error = outcome.error || '终止 Codex 进程树失败，已保留临时工作区';
+        if (!processExitConfirmed) {
+            const error = outcome.error || `终止 ${label} 进程树失败，已保留临时工作区`;
             await save({
                 ...processInfo, status: 'failed', worktreePath, error, cleanupError: error, processExitConfirmed: false
             });
@@ -351,7 +372,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             return;
         }
         if (outcome.status === 'failed') {
-            await finishEarly('failed', outcome.error || (planning ? '方案生成失败' : 'Codex 执行失败'), processInfo);
+            await finishEarly('failed', outcome.error || (planning ? `${label} 方案生成失败` : `${label} 执行失败`), processInfo);
             return;
         }
 
@@ -360,7 +381,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             const roCheck = await verifyWorktreeReadOnlyAndDiscard(worktreePath, untrackedCopiedFiles);
             if (!roCheck.clean) {
                 const fileSummary = roCheck.dirtyFiles.slice(0, 8).join('、');
-                const violationMsg = `方案阶段违反只读约束：Codex 在分析阶段修改了工作区文件（${fileSummary || '存在未提交改动'}），已丢弃全部改动并中止任务，请重新发起。`;
+                const violationMsg = `方案阶段违反只读约束：${label} 在分析阶段修改了工作区文件（${fileSummary || '存在未提交改动'}），已丢弃全部改动并中止任务，请重新发起。`;
                 await emitEvent(
                     JSON.stringify({ type: 'branch_lens.readonly_violation', files: roCheck.dirtyFiles }),
                     { ts: new Date().toISOString(), kind: 'error', text: violationMsg }
@@ -371,7 +392,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
 
             const planMarkdown = formatPlanMarkdown(
                 outcome.planStructured,
-                outcome.structured?.summary
+                outcome.structured?.summary, label
             );
 
             // 在 task:<id> 锁内做最终取消边界检查后再进入 awaiting
@@ -397,7 +418,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
             return;
         }
 
-        // 确认 Codex 进程退出后，读取运行期经由 MCP complete_task 记录的 completionIntent 并与 -o 结构化结果合并
+        // 确认任务进程退出后，将 MCP 完成意图与本轮结构化结果合并
         const latestAfterExec = await taskStore.get(hash, taskId);
         const merged = mergeTaskOutcome(outcome.structured, latestAfterExec?.completionIntent);
 
@@ -429,7 +450,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 }
                 await lifecycle.update({
                     status: 'committing',
-                    codexPid: currentCodexPid,
+                    ...pidFields(),
                     processExitConfirmed: true
                 }, '正在提交修改到任务分支');
                 return true;
@@ -499,7 +520,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
                 const markdown = [renderBranchReportMarkdown(content), '## 已提交文件', '', ...files,
                     ...(task.planStructured ? ['', '## 任务方案', '', formatPlanMarkdown(task.planStructured)] : [])].join('\n');
                 await saveBranchReport(repoPath, {
-                    ...content, markdown, source: 'task', agentName: 'Codex (BranchLens)', ref: commitRes.taskBranch,
+                    ...content, markdown, source: 'task', agentName: `${label} (BranchLens)`, ref: commitRes.taskBranch,
                     headSha: commitRes.commitSha, baseRef: task.sourceRef, baseSha: task.sourceSha
                 });
             } catch (error) {
@@ -562,7 +583,7 @@ export async function executeTask(entry: QueuedTaskEntry, options: TaskRunnerOpt
         const message = status === 'cancelled' ? '任务已取消' : (error instanceof Error ? error.message : String(error));
         if (error instanceof TaskWorkspaceError && error.worktreePath) {
             await save({ status, error: message, worktreePath: error.worktreePath, cleanupError: error.cleanupError || error.message,
-                codexPid: currentCodexPid, processExitConfirmed });
+                ...pidFields(), processExitConfirmed });
             return;
         }
         await finishEarly(status, message);

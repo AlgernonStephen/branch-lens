@@ -1,4 +1,4 @@
-import { CodexAdapter } from './agent/adapters/codex.js';
+import { AgentAdapterRegistry } from './agent/adapters/registry.js';
 import { reportUsage, runReportSubmitCli } from './cli/reportCommand.js';
 import { chronicleUsage, runChronicleSubmitCli } from './cli/chronicleCommand.js';
 import { parseStartOptions, usageError } from './cli/startOptions.js';
@@ -21,7 +21,7 @@ const help = `BranchLens（枝镜） ${APP_VERSION}
   -h, --help      显示帮助。
 
 子命令
-  doctor                检查 Node.js、Git、包管理器、Chrome、Codex、AI 与仓库。
+  doctor                检查 Node.js、Git、包管理器、Chrome、任务 Agent、AI 与仓库。
   mcp                   通过标准输入输出启动 MCP 服务。
   report submit --help  查看分支说明提交用法。
   ${chronicleUsage}`;
@@ -35,10 +35,11 @@ async function main(args: string[]) {
     }
     else if (args[0] === 'doctor') {
         if (args.length > 1) usageError(`未知参数 ${args[1]}。`);
+        const agentRegistry = new AgentAdapterRegistry();
         const report = await buildDoctorReport({
             cwd: process.cwd(),
             store: new ConfigStore(),
-            codexAdapter: new CodexAdapter()
+            agentRegistry, codexAdapter: agentRegistry.get('codex')
         });
         console.log(`枝镜环境自检 ${report.version}`);
         const labels = { node: 'Node.js', git: 'Git', packageManager: '包管理器', chrome: 'Chrome', codex: 'Codex', ai: 'AI', repo: 'Git 仓库' };
@@ -47,6 +48,9 @@ async function main(args: string[]) {
             console.log(`[${statuses[status]}] ${labels[id]} · ${detail}`);
             if (fixCommand) console.log(`  修复命令 ${fixCommand}`);
             if (docsUrl) console.log(`  参考文档 ${docsUrl}`);
+        }
+        for (const agent of Object.values(report.agents ?? {})) {
+            if (agent.id !== 'codex') console.log(`[${agent.installed ? '正常' : '提示'}] ${agent.label} · ${agent.version || '未检测到命令'}`);
         }
         if (report.checks.some(check => check.status === 'missing')) process.exitCode = 1;
     }

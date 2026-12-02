@@ -2,6 +2,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { TASK_AGENT_IDS, type AgentPerConfig } from '../types.js';
+import { isTaskAgentId, TASK_AGENT_META } from '../agent/adapters/types.js';
 import type { AgentConfig, AiConfigInput, AiProviderType, AppConfigResponse, CodexReasoningEffort, ExplainSourceMode, RecentRepoItem, RepoAuthConfig, RepoAuthConfigUpdate, RepoConfigUpdate, RepoOverrideConfig, SessionSourcesConfig } from '../types.js';
 import { detectAllSessionSources, isLocalSessionSource, normalizeSessionSources } from '../agent/providers/registry.js';
 import { findChrome } from '../ai/capture.js';
@@ -35,6 +37,10 @@ const defaults = (): Config => ({
         autoPreloadAi: true
     },
     agent: {
+        defaultAgent: 'codex',
+        agents: Object.fromEntries(TASK_AGENT_IDS.map(id => [id, id === 'codex'
+            ? { model: DEFAULT_CODEX_MODEL, reasoningEffort: DEFAULT_CODEX_REASONING_EFFORT, allowWorkspaceWrite: true }
+            : { allowWorkspaceWrite: false }])),
         codexModel: DEFAULT_CODEX_MODEL,
         codexReasoningEffort: DEFAULT_CODEX_REASONING_EFFORT,
         maxFollowUps: DEFAULT_MAX_FOLLOW_UPS,
@@ -44,19 +50,51 @@ const defaults = (): Config => ({
         }
     }
 });
-export function validateCodexModelName(model: unknown): string {
-    if (typeof model !== 'string')
-        throw new Error('Codex 模型名称必须为字符串');
-    const trimmed = model.trim();
-    if (!trimmed || trimmed.startsWith('-') || /[\x00-\x20\x7f]/.test(trimmed))
-        throw new Error('Codex 模型名称格式无效');
-    return trimmed;
+export function validateAgentModelName(model: unknown, label = 'Agent'): string {
+    if (typeof model !== 'string') throw new Error(`${label} 模型名称必须为字符串`);
+    if (!model || model.startsWith('-') || /[\s\p{Cc}]/u.test(model)) throw new Error(`${label} 模型名称格式无效`);
+    return model;
 }
-export function validateCodexReasoningEffort(value: unknown): CodexReasoningEffort {
+export function validateCodexModelName(model: unknown): string {
+    return validateAgentModelName(typeof model === 'string' ? model.trim() : model, 'Codex');
+}
+export function validateCodexReasoningEffort(value: unknown, label = 'Codex'): CodexReasoningEffort {
     switch (value) {
         case 'low': case 'medium': case 'high': case 'xhigh': case 'max': return value;
-        default: throw new Error('Codex 推理强度仅支持 low、medium、high、xhigh 或 max');
+        default: throw new Error(`${label} 推理强度仅支持 low、medium、high、xhigh 或 max`);
     }
+}
+
+function mergeAgentProfiles(current: AgentConfig, patch: Partial<AgentConfig>): AgentConfig {
+    const next = { ...current, agents: { ...current.agents } };
+    if (patch.defaultAgent !== undefined) {
+        if (!isTaskAgentId(patch.defaultAgent)) throw new Error('无效的默认任务 Agent');
+        next.defaultAgent = patch.defaultAgent;
+    }
+    const codex = { ...next.agents.codex };
+    if (patch.codexModel !== undefined) codex.model = next.codexModel = validateCodexModelName(patch.codexModel);
+    if (patch.codexReasoningEffort !== undefined)
+        codex.reasoningEffort = next.codexReasoningEffort = validateCodexReasoningEffort(patch.codexReasoningEffort);
+    next.agents.codex = codex;
+    if (patch.agents !== undefined) {
+        if (!isPlainObject(patch.agents)) throw new Error('各 Agent 配置必须为对象');
+        for (const [id, values] of Object.entries(patch.agents)) {
+            if (!isTaskAgentId(id)) throw new Error(`未知的任务 Agent：${id}`);
+            if (!isPlainObject(values)) throw new Error(`${id} 配置必须为对象`);
+            const profile: AgentPerConfig = { ...next.agents[id] };
+            const label = TASK_AGENT_META[id].label;
+            if (values.model !== undefined) profile.model = values.model === '' ? '' : validateAgentModelName(values.model, label);
+            if (values.reasoningEffort !== undefined) profile.reasoningEffort = validateCodexReasoningEffort(values.reasoningEffort, label);
+            if (values.allowWorkspaceWrite !== undefined) {
+                if (typeof values.allowWorkspaceWrite !== 'boolean') throw new Error(`${label} 的 allowWorkspaceWrite 必须为布尔值`);
+                profile.allowWorkspaceWrite = values.allowWorkspaceWrite;
+            }
+            next.agents[id] = profile;
+        }
+    }
+    if (next.agents.codex.model) next.codexModel = next.agents.codex.model;
+    next.codexReasoningEffort = next.agents.codex.reasoningEffort;
+    return next;
 }
 
 export function validateExplainSourceMode(value: unknown): ExplainSourceMode {
@@ -225,8 +263,12 @@ function normalizeConfig(parsed: Partial<Config>): Config {
         ...parsed,
         ai: readAi(parsed.ai, base.ai),
         agent: {
-            codexModel: validateCodexModelName(agent?.codexModel || DEFAULT_CODEX_MODEL),
-            codexReasoningEffort: validateCodexReasoningEffort(agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT),
+            ...mergeAgentProfiles(base.agent, {
+                defaultAgent: isTaskAgentId(agent?.defaultAgent) ? agent.defaultAgent : 'codex',
+                codexModel: agent?.codexModel || DEFAULT_CODEX_MODEL,
+                codexReasoningEffort: agent?.codexReasoningEffort ?? DEFAULT_CODEX_REASONING_EFFORT,
+                agents: agent?.agents
+            }),
             maxConcurrentTasks: agent?.maxConcurrentTasks,
             timeoutMinutes: agent?.timeoutMinutes,
             maxFollowUps: agent?.maxFollowUps ?? DEFAULT_MAX_FOLLOW_UPS,
@@ -408,13 +450,7 @@ export class ConfigStore {
         }
         if (input.agent !== undefined) {
             if (!isPlainObject(input.agent)) throw new Error('Agent 配置必须为对象');
-            const nextAgent: AgentConfig = { ...c.agent };
-            if (input.agent.codexModel !== undefined) {
-                nextAgent.codexModel = validateCodexModelName(input.agent.codexModel);
-            }
-            if (input.agent.codexReasoningEffort !== undefined) {
-                nextAgent.codexReasoningEffort = validateCodexReasoningEffort(input.agent.codexReasoningEffort);
-            }
+            const nextAgent = mergeAgentProfiles(c.agent, input.agent);
             if (input.agent.maxConcurrentTasks !== undefined) {
                 const n = input.agent.maxConcurrentTasks;
                 if (!Number.isInteger(n) || n < 1 || n > 8)

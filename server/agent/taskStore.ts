@@ -1,3 +1,5 @@
+import { isTaskAgentId } from './adapters/types.js';
+import { redactText } from './providers/redact.js';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -214,8 +216,12 @@ export class TaskStore {
             const normalizedVerification = parsed.verification !== undefined
                 ? normalizeVerification(parsed.verification)
                 : undefined;
+            const agent = isTaskAgentId(parsed.agent) ? parsed.agent : 'codex';
+            const agentSessionId = parsed.agentSessionId ?? parsed.codexSessionId;
+            const agentPid = parsed.agentPid !== undefined ? parsed.agentPid : parsed.codexPid;
             return {
-                ...parsed,
+                ...parsed, agent, agentSessionId, agentPid,
+                ...(agent === 'codex' && { codexSessionId: agentSessionId, codexPid: agentPid }),
                 ...(normalizedVerification !== undefined ? { verification: normalizedVerification } : {}),
                 version: normalizeVersion(parsed.version)
             };
@@ -272,6 +278,13 @@ export class TaskStore {
                     updatedAt: now
                 };
 
+            if (nextBase.agent === 'codex') {
+                // 旧调用方仍可只写 codex 字段。两套名称在内存、事件和磁盘中指向同一轮次。
+                const id = nextBase.agentSessionId === current.agentSessionId ? nextBase.codexSessionId : nextBase.agentSessionId;
+                const pid = nextBase.agentPid === current.agentPid ? nextBase.codexPid : nextBase.agentPid;
+                Object.assign(nextBase, { agentSessionId: id, codexSessionId: id, agentPid: pid, codexPid: pid });
+            }
+
             // 显式状态机强校验：任何跨状态持久化都必须通过 TASK_TRANSITIONS 迁移表
             if (nextBase.status !== current.status) {
                 assertValidTaskTransition(validId, current.status, nextBase.status);
@@ -315,14 +328,14 @@ export class TaskStore {
             this.eventSeqs.set(seqKey, seq);
 
             const sequencedBrief: AgentEventBrief = {
-                ...brief,
+                ...brief, text: redactText(brief.text),
                 seq
             };
             await fs.mkdir(path.dirname(file), { recursive: true });
             const record: StoredEventLine = {
                 ts: sequencedBrief.ts,
                 brief: sequencedBrief,
-                raw: rawLine
+                raw: redactText(rawLine)
             };
             await fs.appendFile(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
             return sequencedBrief;

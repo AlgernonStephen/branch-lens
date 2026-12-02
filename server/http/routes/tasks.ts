@@ -10,7 +10,6 @@ import { getTaskExecutionTrace } from '../../ai/executionTrace.js';
 import { HttpError } from '../errors.js';
 import type {
     AcceptTaskRequest,
-    AgentStatusResponse,
     ApproveTaskPlanRequest,
     CreateRaceRequest,
     CreateTaskRequest,
@@ -27,19 +26,8 @@ export function register(app: Hono, ctx: AppContext): void {
     };
 
     app.get('/api/agent/status', async (c) => {
-        const [detected, agentCfg] = await Promise.all([
-            ctx.codexAdapter.detect(),
-            ctx.store.effectiveAgent()
-        ]);
-        const body: AgentStatusResponse = {
-            codex: {
-                installed: detected.installed,
-                ...(detected.version ? { version: detected.version } : {}),
-                model: agentCfg.codexModel,
-                reasoningEffort: agentCfg.codexReasoningEffort
-            }
-        };
-        return c.json(body);
+        const agentConfig = await ctx.store.effectiveAgent();
+        return c.json(await ctx.agentRegistry.buildStatusResponse(agentConfig));
     });
 
     app.get('/api/agent/codex-sessions', async (c) => {

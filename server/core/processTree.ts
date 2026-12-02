@@ -34,7 +34,7 @@ function defaultKill(pid: number, signal: NodeJS.Signals | 0): void {
 }
 
 async function defaultExecFile(file: string, args: string[]): Promise<ExecFileOutput> {
-    return execFileAsync(file, args);
+    return execFileAsync(file, args, { shell: false });
 }
 
 export type ProcessProbeState = 'alive' | 'exited' | 'unknown';

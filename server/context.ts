@@ -12,7 +12,8 @@ import { agentOnlyReason, reportBranchAnalysis } from './ai/reportAnalysis.js';
 import { createEventBus, type BusEvent, type EventBus } from './events/bus.js';
 import { TaskStore } from './agent/taskStore.js';
 import { TERMINAL_TASK_STATUSES } from './agent/stateMachine.js';
-import { CodexAdapter, type AgentAdapter } from './agent/adapters/codex.js';
+import { AgentAdapterRegistry } from './agent/adapters/registry.js';
+import type { AgentAdapter, AgentAdapterInput } from './agent/adapters/types.js';
 import { TaskRunner, type TaskCommitHooks, type TaskRunnerOptions } from './agent/taskRunner.js';
 import type { SquashAcceptOptions } from './agent/taskWorkspace.js';
 import type { AnnotateForVerifyFn, DiscoverRoutesForVerifyFn } from './agent/verify.js';
@@ -21,7 +22,7 @@ import { generateMcpToken } from './mcp/runtime.js';
 import { HttpError } from './http/errors.js';
 import type { TerminateProcessTreeOptions } from './core/processTree.js';
 import type { capturePage } from './ai/capture.js';
-import type { AgentTask, BranchAnalysis, BranchLensHost, DshActiveContext, RepoTreeResponse } from './types.js';
+import type { TaskAgentId, AgentTask, BranchAnalysis, BranchLensHost, DshActiveContext, RepoTreeResponse } from './types.js';
 
 export { snapshotFolder };
 
@@ -146,7 +147,8 @@ export interface AppContextOptions {
     host?: BranchLensHost;
     startedAt?: string;
     cwd?: string;
-    codexAdapter?: AgentAdapter;
+    agentAdapters?: Partial<Record<TaskAgentId, AgentAdapter>>;
+    codexAdapter?: AgentAdapterInput;
     taskMaxConcurrent?: number;
     taskTimeoutMs?: number;
     taskCancelGraceMs?: number;
@@ -184,6 +186,7 @@ export interface AppContext {
     pool: InstancePool;
     bus: EventBus;
     taskStore: TaskStore;
+    agentRegistry: AgentAdapterRegistry;
     codexAdapter: AgentAdapter;
     taskRunner: TaskRunner;
     mcpToken: string;
@@ -275,7 +278,10 @@ export function createAppContext(options: AppContextOptions): AppContext {
         if (TERMINAL_TASK_STATUSES.has(task.status)) scheduleChronicleUpdate(task.repoHash);
     });
     const taskStore = new TaskStore();
-    const codexAdapter = options.codexAdapter ?? new CodexAdapter();
+    const agentRegistry = new AgentAdapterRegistry({
+        ...options.agentAdapters, ...(options.codexAdapter && { codex: options.codexAdapter })
+    });
+    const codexAdapter = agentRegistry.get('codex');
     const mcpToken = options.mcpToken || generateMcpToken();
     let repoGeneration = 0;
     let treeGeneration = 0;
@@ -625,7 +631,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         store,
         taskStore,
         bus,
-        adapter: codexAdapter,
+        adapters: agentRegistry,
         pool,
         sessionStore,
         maxConcurrent: options.taskMaxConcurrent,
@@ -657,7 +663,7 @@ export function createAppContext(options: AppContextOptions): AppContext {
         pool,
         bus,
         taskStore,
-        codexAdapter,
+        agentRegistry, codexAdapter,
         taskRunner,
         mcpToken,
         mcpCapturePageFn: options.mcpCapturePageFn,

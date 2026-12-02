@@ -205,11 +205,13 @@ async function projectTask(task: AgentTask, taskStore: TaskStore) {
 }
 
 async function taskTrace(repo: string, task: AgentTask, taskStore: TaskStore, index: Catalog, workspace: TraceWorkspace) {
-    const codex = workspace.sessionSources?.codex !== false && getSessionProvider('codex');
-    const id = task.codexSessionId;
-    if (codex && id && safeId.test(id)) {
-        const handle = index.handles.find(h => h.source === 'codex' && h.sessionId === id) ??
-            await readSessionData(() => discoverTaskCodexTrace(codex, index.matches, taskWorktreePath(repo, task.id), id), undefined);
+    const id = task.agentSessionId ?? task.codexSessionId;
+    const provider = workspace.sessionSources?.[task.agent] !== false && getSessionProvider(task.agent);
+    if (provider && id && safeId.test(id)) {
+        let handle = index.handles.find(h => h.source === task.agent && h.sessionId === id);
+        if (!handle && task.agent === 'codex') {
+            handle = await readSessionData(() => discoverTaskCodexTrace(provider, index.matches, taskWorktreePath(repo, task.id), id), undefined);
+        }
         const trace = handle && (await localDetail(handle, index.scope))?.trace;
         if (trace?.steps.length) return { ...trace, taskId: task.id };
     }
@@ -219,7 +221,7 @@ async function taskTrace(repo: string, task: AgentTask, taskStore: TaskStore, in
 export async function getTaskExecutionTrace(repo: string, taskStore: TaskStore, taskId: string,
     workspace: TraceWorkspace = {}): Promise<ExecutionTraceResponse> {
     const task = await taskStore.require(repoHash(repo), validateTaskId(taskId));
-    const index = await catalog(repo, taskStore, workspace, task.codexSessionId);
+    const index = await catalog(repo, taskStore, workspace, task.agentSessionId ?? task.codexSessionId);
     return { repoPath: repo, trace: await taskTrace(repo, task, taskStore, index, workspace), sessions: index.sessions };
 }
 
@@ -304,7 +306,7 @@ export async function getChronicleExecutionTrace(repo: string, taskStore: TaskSt
                 focusTurnIndex: positiveIndex(query.turnIndex) ? query.turnIndex : positiveIndex(focus) ? focus : undefined };
         }
     }
-    const index = await catalog(repo, taskStore, workspace, task?.codexSessionId ?? id);
+    const index = await catalog(repo, taskStore, workspace, task?.agentSessionId ?? task?.codexSessionId ?? id);
     const latest = !task && !id && query.nodeId === undefined ? index.sessions.find(s => !isLocalSessionSource(directSource) || s.source === directSource) : undefined;
     let trace: ExecutionTrace | null = null;
     let focused = nodeIndex;
