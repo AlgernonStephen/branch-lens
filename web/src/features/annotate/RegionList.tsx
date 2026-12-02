@@ -164,7 +164,7 @@ export const RegionList: React.FC<RegionListProps> = ({
                         onKeyDown={(e) => {
                           if (e.code === 'Space') e.stopPropagation();
                         }}
-                        placeholder="写下想让 Codex 如何修改这处界面…"
+                        placeholder="写下想让编程助手如何修改这处界面…"
                         className="w-full p-2 text-xs leading-relaxed rounded-lg outline-none resize-y"
                         style={{
                           background: 'var(--bg)',

@@ -30,6 +30,12 @@ import {
 import { normalizeVerification, type AgentEventBrief, type AgentTask } from '../../types';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { copyTextToClipboard } from '../../ui/clipboard';
+import {
+  formatResumeCommand,
+  getAgentMeta,
+  getTaskSessionId,
+  resolveAgentStatuses,
+} from '../../ui/taskAgentsMeta';
 import { PlanCard } from './PlanCard';
 import { RaceComparisonStrip, formatRaceLabel } from './RaceComparisonStrip';
 import { TaskActionBar } from './TaskActionBar';
@@ -107,7 +113,7 @@ const TaskEventRow: React.FC<{ ev: AgentEventBrief }> = React.memo(({ ev }) => (
         <span>·</span>
         <span>{formatTime(ev.ts)}</span>
       </div>
-      {/* 严格使用 React 文本节点渲染，防止 Codex 输出触发 XSS */}
+      {/* 严格使用 React 文本节点渲染，防止 Agent 输出触发 XSS */}
       <div
         className="whitespace-pre-wrap break-words mono text-[11.5px]"
         style={{
@@ -131,6 +137,7 @@ export const TaskPanel: React.FC = () => {
   const pushToast = useUiStore((s) => s.pushToast);
 
   const config = useRepoStore((s) => s.config);
+  const agentStatus = useTaskStore((s) => s.agentStatus);
   const tasks = useTaskStore((s) => s.tasks);
   const selectedTaskId = useTaskStore((s) => s.selectedTaskId);
   const loadingTasks = useTaskStore((s) => s.loadingTasks);
@@ -174,10 +181,17 @@ export const TaskPanel: React.FC = () => {
     activeTaskId ? !!s.truncatedByTaskId[activeTaskId] : false,
   );
   const maxFollowUps = config?.agent?.maxFollowUps ?? 5;
+  const resolvedAgentStatuses = useMemo(
+    () => resolveAgentStatuses(agentStatus, config?.agent),
+    [agentStatus, config?.agent],
+  );
+  const selectedAgentMeta = selectedTask ? getAgentMeta(selectedTask.agent) : null;
+  const selectedSessionId = selectedTask ? getTaskSessionId(selectedTask) ?? '' : '';
 
   const handleCopyResumeCommand = async (task: AgentTask) => {
-    if (!task.codexSessionId) return;
-    const cmd = `codex resume ${task.codexSessionId}`;
+    const sessionId = getTaskSessionId(task);
+    if (!sessionId) return;
+    const cmd = formatResumeCommand(task.agent, sessionId);
     const ok = await copyTextToClipboard(cmd);
     setCopyResumeStatus({ taskId: task.id, state: ok ? 'copied' : 'failed' });
   };
@@ -366,7 +380,7 @@ export const TaskPanel: React.FC = () => {
     <>
       <aside
         role="complementary"
-        aria-label="Codex 任务面板"
+        aria-label="Agent 任务面板"
         data-trace-expanded={detailTab === 'trace' && selectedTask ? 'true' : 'false'}
         className="bl-task-drawer fixed right-0 bottom-0 z-40 w-[480px] max-w-[94vw] flex flex-col"
       >
@@ -376,7 +390,7 @@ export const TaskPanel: React.FC = () => {
           style={{ borderBottom: '1px solid var(--hair)' }}
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-sm font-semibold">Codex 任务</span>
+            <span className="text-sm font-semibold">Agent 任务</span>
             <span className="bl-count-badge">{tasks.length}</span>
           </div>
           <div className="flex items-center gap-2">
@@ -408,20 +422,22 @@ export const TaskPanel: React.FC = () => {
         >
           {groupedList.length === 0 ? (
             <div className="py-6 text-center text-xs" style={{ color: 'var(--faint)' }}>
-              暂无 Codex 任务。在「AI 批注」模式选中区域后，可点击“交给 Codex”发起任务。
+              暂无 Agent 任务。在「AI 批注」或「点选元素」中选中目标后，即可派发给已安装的编程助手 CLI。
             </div>
           ) : (
             groupedList.map((entry) => {
               if (entry.kind === 'single') {
                 const { task } = entry;
                 const selected = selectedTask?.id === task.id;
+                const taskAgentMeta = getAgentMeta(task.agent);
                 return (
                   <button
                     key={task.id}
                     type="button"
                     onClick={() => void selectTask(task.id)}
-                    className="bl-task-card w-full text-left px-2.5 py-2 space-y-0.5"
+                    className="bl-task-card w-full text-left px-2.5 py-2 space-y-1"
                     data-selected={selected ? 'true' : undefined}
+                    data-task-agent={taskAgentMeta.id}
                   >
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <span className="text-xs font-medium truncate">{task.title}</span>
@@ -431,10 +447,22 @@ export const TaskPanel: React.FC = () => {
                       className="flex items-center justify-between gap-2 text-[11px] mono"
                       style={{ color: 'var(--faint)' }}
                     >
-                      <span className="truncate">
-                        {task.sourceRef}
-                        {task.taskBranch ? ` → ${task.taskBranch}` : ''}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className="bl-agent-pill-badge mono shrink-0"
+                          title={`执行 Agent：${taskAgentMeta.label}`}
+                        >
+                          <span
+                            className="bl-agent-dot"
+                            style={{ background: taskAgentMeta.colorToken }}
+                          />
+                          <span>{taskAgentMeta.shortLabel}</span>
+                        </span>
+                        <span className="truncate">
+                          {task.sourceRef}
+                          {task.taskBranch ? ` → ${task.taskBranch}` : ''}
+                        </span>
+                      </div>
                       <span className="shrink-0">{formatTime(task.createdAt)}</span>
                     </div>
                   </button>
@@ -444,6 +472,8 @@ export const TaskPanel: React.FC = () => {
               const groupSelected = selectedTask?.raceId === entry.raceId;
               const leadTask = entry.tasks[0];
               const groupTitle = leadTask.title.replace(/\s*[·-]\s*方案\s*[A-Z0-9]+$/i, '').trim() || leadTask.title;
+              const groupMultiAgents =
+                new Set(entry.tasks.map((t) => getAgentMeta(t.agent).id)).size > 1;
 
               return (
                 <div
@@ -479,18 +509,33 @@ export const TaskPanel: React.FC = () => {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {entry.tasks.map((attempt, idx) => {
                       const chipSelected = selectedTask?.id === attempt.id;
+                      const chipAgentMeta = getAgentMeta(attempt.agent);
                       return (
                         <button
                           key={attempt.id}
                           type="button"
                           data-race-chip={attempt.id}
+                          data-race-chip-agent={chipAgentMeta.id}
                           data-active={chipSelected ? 'true' : undefined}
                           onClick={() => void selectTask(attempt.id)}
+                          title={`${formatRaceLabel(attempt, idx)} · ${chipAgentMeta.label}`}
                           className="bl-race-chip inline-flex items-center gap-1"
                         >
+                          <span
+                            className="bl-agent-dot"
+                            style={{ background: chipAgentMeta.colorToken }}
+                          />
                           <span className="text-[11px] font-medium">
                             {formatRaceLabel(attempt, idx)}
                           </span>
+                          {groupMultiAgents && (
+                            <span
+                              className="mono text-[10px]"
+                              style={{ color: 'var(--muted)' }}
+                            >
+                              {chipAgentMeta.shortLabel}
+                            </span>
+                          )}
                           <TaskStatusBadge status={attempt.status} />
                         </button>
                       );
@@ -567,23 +612,43 @@ export const TaskPanel: React.FC = () => {
               )}
 
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 space-y-0.5">
+                <div className="min-w-0 space-y-1">
                   <div className="font-semibold text-[13px] break-words">{selectedTask.title}</div>
                   <div className="mono text-[11px] flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--muted)' }}>
+                    {selectedAgentMeta && (
+                      <span
+                        className="bl-agent-pill-badge mono"
+                        data-testid="task-detail-agent-badge"
+                        data-task-agent={selectedAgentMeta.id}
+                        title={`执行 Agent：${selectedAgentMeta.label}`}
+                      >
+                        <span
+                          className="bl-agent-dot"
+                          style={{ background: selectedAgentMeta.colorToken }}
+                        />
+                        <span>{selectedAgentMeta.label}</span>
+                      </span>
+                    )}
                     <span>
                       #{selectedTask.id} · {selectedTask.sourceRef}
                       {selectedTask.taskBranch ? ` → ${selectedTask.taskBranch}` : ''}
                     </span>
-                    {(selectedTask.modelOverride || selectedTask.reasoningEffortOverride) && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[10px]"
-                        style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
-                      >
-                        {[selectedTask.modelOverride, selectedTask.reasoningEffortOverride]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    )}
+                    {(() => {
+                      const effectiveModel =
+                        selectedTask.modelOverride ||
+                        (selectedAgentMeta ? resolvedAgentStatuses[selectedAgentMeta.id]?.model : undefined);
+                      const tags = [effectiveModel, selectedTask.reasoningEffortOverride].filter(Boolean);
+                      if (tags.length === 0) return null;
+                      return (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px]"
+                          style={{ background: 'var(--surface)', border: '1px solid var(--hair)' }}
+                          data-testid="task-detail-model-tag"
+                        >
+                          {tags.join(' · ')}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
                 <TaskStatusBadge status={selectedTask.status} />
@@ -591,7 +656,7 @@ export const TaskPanel: React.FC = () => {
 
               {(selectedTask.sessionMode === 'fork' ||
                 selectedTask.sessionMode === 'resume' ||
-                selectedTask.codexSessionId) && (
+                Boolean(selectedSessionId)) && (
                 <div
                   data-task-session-binding="true"
                   className="px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[11px]"
@@ -602,7 +667,7 @@ export const TaskPanel: React.FC = () => {
                       const sessionDisplay =
                         selectedTask.baseSessionTitle?.trim() ||
                         selectedTask.baseSessionId?.trim().slice(0, 8) ||
-                        selectedTask.codexSessionId?.trim().slice(0, 8) ||
+                        selectedSessionId.slice(0, 8) ||
                         '';
                       if (
                         selectedTask.sessionMode === 'fork' &&
@@ -637,18 +702,20 @@ export const TaskPanel: React.FC = () => {
                       ) {
                         return <span style={{ color: '#d97706' }}>关联已降级为独立会话</span>;
                       }
-                      const shortId = selectedTask.codexSessionId?.trim().slice(0, 8) || '';
+                      const shortId = selectedSessionId.slice(0, 8);
+                      const agentLabel = selectedAgentMeta?.shortLabel ?? 'Agent';
                       return (
                         <span className="mono">
-                          {shortId ? `Codex 会话：${shortId}` : 'Codex 会话'}
+                          {shortId ? `${agentLabel} 会话：${shortId}` : `${agentLabel} 会话`}
                         </span>
                       );
                     })()}
                   </div>
 
-                  {selectedTask.codexSessionId && (
+                  {selectedSessionId && selectedAgentMeta && (
                     <button
                       type="button"
+                      data-testid="task-copy-resume-btn"
                       onClick={() => void handleCopyResumeCommand(selectedTask)}
                       className="inline-flex items-center gap-1 shrink-0 mono text-[10.5px] hover:underline underline-offset-4"
                       style={{
@@ -658,7 +725,7 @@ export const TaskPanel: React.FC = () => {
                             ? '#d97706'
                             : 'var(--accent)',
                       }}
-                      title={`复制并在终端续接：codex resume ${selectedTask.codexSessionId}`}
+                      title={`复制并在终端续接：${formatResumeCommand(selectedTask.agent, selectedSessionId)}`}
                     >
                       {copyResumeStatus?.taskId === selectedTask.id &&
                       copyResumeStatus.state === 'copied' ? (
@@ -672,7 +739,7 @@ export const TaskPanel: React.FC = () => {
                       ) : (
                         <>
                           <Copy size={11} />
-                          <span>复制 codex resume</span>
+                          <span>复制 {selectedAgentMeta.resumeCommandPrefix}</span>
                         </>
                       )}
                     </button>
@@ -720,7 +787,7 @@ export const TaskPanel: React.FC = () => {
                       onClick={() => setSettingsOpen(true, 'agent')}
                       className="underline underline-offset-4 font-medium"
                     >
-                      前往设置更换 Codex 模型 →
+                      前往设置调整 Agent 模型 →
                     </button>
                   )}
                 </div>
@@ -926,7 +993,7 @@ export const TaskPanel: React.FC = () => {
         title="确认强制清理残留工作区"
         description={
           forceConfirmTask
-            ? `后端无法确认任务 #${forceConfirmTask.id} 的 Codex 进程是否已完全退出。请确认本机已无对应 Codex 进程运行后，再继续强制删除临时 worktree：${forceConfirmTask.worktreePath}`
+            ? `后端无法确认任务 #${forceConfirmTask.id} 的 ${getAgentMeta(forceConfirmTask.agent).label} 进程是否已完全退出。请确认本机已无对应任务进程运行后，再继续强制删除临时 worktree：${forceConfirmTask.worktreePath}`
             : undefined
         }
         warnings={[

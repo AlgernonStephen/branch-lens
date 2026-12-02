@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Flame, GitCompare } from 'lucide-react';
 import { normalizeVerification, type AgentTask } from '../../types';
 import { LiquidSelect } from '../../ui/LiquidSelect';
+import { getAgentMeta } from '../../ui/taskAgentsMeta';
 import { getTaskStatusMeta } from './taskStatusMeta';
 
 export interface RaceComparisonStripProps {
@@ -66,6 +67,9 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
 
   if (sorted.length === 0) return null;
 
+  const hasMultiAgents =
+    new Set(sorted.map((t) => getAgentMeta(t.agent).id)).size > 1;
+
   const taskA = comparable.find((t) => t.id === pairAId) ?? comparable[0];
   const taskB =
     comparable.find((t) => t.id === pairBId && t.id !== taskA?.id) ??
@@ -81,7 +85,7 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
         <div className="flex items-center gap-1.5">
           <Flame size={13} style={{ color: 'var(--accent)' }} />
           <span className="caps" style={{ color: 'var(--accent)' }}>
-            多方案赛马对比
+            {hasMultiAgents ? '跨 Agent 赛马对比' : '多方案赛马对比'}
           </span>
           <span className="mono text-[10.5px]" style={{ color: 'var(--muted)' }}>
             {sorted.length} 路
@@ -97,10 +101,15 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
                   size="xs"
                   minMenuWidth={128}
                   value={taskA.id}
-                  options={comparable.map((t, idx) => ({
-                    value: t.id,
-                    label: formatRaceLabel(t, idx),
-                  }))}
+                  options={comparable.map((t, idx) => {
+                    const label = formatRaceLabel(t, idx);
+                    return {
+                      value: t.id,
+                      label: hasMultiAgents
+                        ? `${label} (${getAgentMeta(t.agent).shortLabel})`
+                        : label,
+                    };
+                  })}
                   onChange={(nextA) => {
                     setPairAId(nextA);
                     if (nextA === pairBId) {
@@ -119,10 +128,15 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
                   value={taskB.id}
                   options={comparable
                     .filter((t) => t.id !== taskA.id)
-                    .map((t, idx) => ({
-                      value: t.id,
-                      label: formatRaceLabel(t, idx),
-                    }))}
+                    .map((t, idx) => {
+                      const label = formatRaceLabel(t, idx);
+                      return {
+                        value: t.id,
+                        label: hasMultiAgents
+                          ? `${label} (${getAgentMeta(t.agent).shortLabel})`
+                          : label,
+                      };
+                    })}
                   onChange={setPairBId}
                 />
               </>
@@ -145,6 +159,7 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
         {sorted.map((attempt, idx) => {
           const active = attempt.id === selectedTaskId;
           const statusMeta = getTaskStatusMeta(attempt.status);
+          const agentMeta = getAgentMeta(attempt.agent);
           const verifyBadge = verificationBadgeText(attempt);
           const filesCount = attempt.changedFiles?.length ?? 0;
 
@@ -153,6 +168,7 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
               key={attempt.id}
               type="button"
               data-race-compare-card={attempt.id}
+              data-race-agent={agentMeta.id}
               data-active={active ? 'true' : undefined}
               onClick={() => onSelectTask(attempt.id)}
               className="bl-race-card text-left p-2 space-y-1.5"
@@ -173,13 +189,26 @@ export const RaceComparisonStrip: React.FC<RaceComparisonStripProps> = ({
                 </span>
               </div>
 
-              {(attempt.modelOverride || attempt.reasoningEffortOverride) && (
-                <div className="mono text-[10px] truncate" style={{ color: 'var(--muted)' }}>
-                  {[attempt.modelOverride, attempt.reasoningEffortOverride]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </div>
-              )}
+              <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                <span
+                  className="bl-agent-pill-badge mono"
+                  data-race-agent-badge={agentMeta.id}
+                  title={`执行 Agent：${agentMeta.label}`}
+                >
+                  <span
+                    className="bl-agent-dot"
+                    style={{ background: agentMeta.colorToken }}
+                  />
+                  <span>{agentMeta.shortLabel}</span>
+                </span>
+                {(attempt.modelOverride || attempt.reasoningEffortOverride) && (
+                  <span className="mono text-[10px] truncate" style={{ color: 'var(--muted)' }}>
+                    {[attempt.modelOverride, attempt.reasoningEffortOverride]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
+              </div>
 
               <div className="flex items-center justify-between gap-1.5 text-[10.5px] mono">
                 <span style={{ color: 'var(--faint)' }}>

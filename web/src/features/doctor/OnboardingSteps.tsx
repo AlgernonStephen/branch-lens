@@ -16,14 +16,25 @@ import {
 } from 'lucide-react';
 import { api } from '../../api';
 import { useHost } from '../../hooks/useHost';
-import type { AiConfigInput, AiProviderType, AppConfigResponse, DoctorCheck, DoctorResponse } from '../../types';
+import {
+  TASK_AGENT_IDS,
+  type AiConfigInput,
+  type AiProviderType,
+  type AppConfigResponse,
+  type DoctorCheck,
+  type DoctorResponse,
+} from '../../types';
 import { copyTextToClipboard } from '../../ui/clipboard';
 import { LiquidSelect, type LiquidSelectOption } from '../../ui/LiquidSelect';
+import {
+  countInstalledAgents,
+  getAgentMeta,
+  resolveDoctorAgentStatuses,
+} from '../../ui/taskAgentsMeta';
 import { validateAiBaseUrl } from '../settings/presets';
 import { isSafeHttpsUrl } from './DoctorChecklist';
 import {
   AI_ONBOARDING_PRESETS,
-  CODEX_INSTALL_COMMAND,
   formatAiProviderLabel,
   getAiPresetById,
   repoBasename,
@@ -914,11 +925,12 @@ export const Step3AiConfig: React.FC<Step3AiConfigProps> = ({
 };
 
 /* ============================================================================
-   Step 4 · 编程助手（Codex CLI，可选）& 完成进入
+   Step 4 · 可选 · 编程助手 CLI（多 Agent）& 完成进入
    ============================================================================ */
 
 export interface Step4CodexFinishProps {
   report: DoctorResponse | null;
+  config?: AppConfigResponse | null;
   doctorLoading: boolean;
   onRecheckDoctor: () => void | Promise<void>;
   selectedRepoPath: string | null;
@@ -929,6 +941,7 @@ export interface Step4CodexFinishProps {
 
 export const Step4CodexFinish: React.FC<Step4CodexFinishProps> = ({
   report,
+  config = null,
   doctorLoading,
   onRecheckDoctor,
   selectedRepoPath,
@@ -936,7 +949,7 @@ export const Step4CodexFinish: React.FC<Step4CodexFinishProps> = ({
   onPrev,
   onFinish,
 }) => {
-  const [copiedCodex, setCopiedCodex] = useState(false);
+  const [copiedAgentId, setCopiedAgentId] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<number | null>(null);
 
@@ -950,22 +963,24 @@ export const Step4CodexFinish: React.FC<Step4CodexFinishProps> = ({
     };
   }, []);
 
-  const codexCheck = findCheck(report?.checks ?? [], 'codex');
-  const codexReady = codexCheck?.status === 'ok';
-  const codexCmd = codexCheck?.fixCommand || CODEX_INSTALL_COMMAND;
-  const safeCodexDocs = isSafeHttpsUrl(codexCheck?.docsUrl) ? codexCheck?.docsUrl : null;
+  const agentStatuses = useMemo(
+    () => resolveDoctorAgentStatuses(report, config),
+    [report, config],
+  );
+  const installedCount = countInstalledAgents(agentStatuses);
+  const anyReady = installedCount > 0;
 
-  const handleCopyCodex = useCallback(async () => {
-    const ok = await copyTextToClipboard(codexCmd);
+  const handleCopyAgentCmd = useCallback(async (agentId: string, cmd: string) => {
+    const ok = await copyTextToClipboard(cmd);
     if (!ok || !mountedRef.current) return;
-    setCopiedCodex(true);
+    setCopiedAgentId(agentId);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
     }
     copyTimerRef.current = window.setTimeout(() => {
-      if (mountedRef.current) setCopiedCodex(false);
+      if (mountedRef.current) setCopiedAgentId(null);
     }, 1800);
-  }, [codexCmd]);
+  }, []);
 
   return (
     <section
@@ -974,13 +989,25 @@ export const Step4CodexFinish: React.FC<Step4CodexFinishProps> = ({
       className="bl-onboard-step-body space-y-5"
     >
       <div className="space-y-2">
-        <div className="space-y-1">
-          <h1 id="bl-step4-heading" className="bl-onboard-title">
-            编程助手（Codex CLI）
-          </h1>
-          <p className="bl-onboard-subtitle">
-            连接本机 Codex CLI 后，可以直接把红框批注派发成自动修改任务。
-          </p>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div className="space-y-1 min-w-0 flex-1">
+            <h1 id="bl-step4-heading" className="bl-onboard-title">
+              可选 · 编程助手 CLI（多 Agent）
+            </h1>
+            <p className="bl-onboard-subtitle">
+              支持任意已安装的官方 CLI 在隔离 git worktree 内派发改代码任务或跨 Agent 多方案赛马，不影响主工作区。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onRecheckDoctor()}
+            disabled={doctorLoading}
+            data-testid="recheck-codex-btn"
+            className="bl-doctor-mini-btn shrink-0 disabled:opacity-50"
+          >
+            <RefreshCw size={12} className={doctorLoading ? 'animate-spin' : undefined} />
+            <span>{doctorLoading ? '检测中…' : '重新检测'}</span>
+          </button>
         </div>
 
         <div
@@ -988,92 +1015,120 @@ export const Step4CodexFinish: React.FC<Step4CodexFinishProps> = ({
           data-testid="onboarding-codex-optional-banner"
         >
           <Terminal size={14} className="shrink-0" style={{ color: 'var(--accent)' }} />
-          <span>可选 · 不装也能正常使用分支树、对比与批注</span>
+          <span>可选 · 即使暂不安装，也能完整使用分支树、实时双预览、代码对比与开发历程</span>
         </div>
       </div>
 
-      {/* Codex 探测状态卡片 */}
-      {codexReady ? (
-        <div className="bl-onboard-codex-card" data-ready="true" data-testid="onboarding-codex-ready">
-          <div className="flex items-start gap-3">
-            <CheckCircle2
-              size={18}
-              className="shrink-0 mt-0.5"
-              style={{ color: 'var(--bl-ok-ink)' }}
-            />
-            <div className="min-w-0 space-y-1 flex-1">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[14px] font-semibold" style={{ color: 'var(--ink)' }}>
-                  已检测到本机 Codex CLI
-                </span>
-                <span className="bl-status-badge" data-status="ok">
-                  已就绪
-                </span>
-              </div>
-              <p className="mono text-[12px] m-0 break-words" style={{ color: 'var(--muted)' }}>
-                {codexCheck?.detail}
-              </p>
-              <p className="text-[12px] leading-relaxed m-0 pt-1" style={{ color: 'var(--muted)' }}>
-                进入工作台后，可在红框批注中一键派发修复任务，或在设置里切换只读 Codex Agent 解读。
-              </p>
-            </div>
-          </div>
+      {/* 5 个官方 CLI 探测状态列表 */}
+      <div
+        data-testid={anyReady ? 'onboarding-codex-ready' : 'onboarding-codex-missing'}
+        data-ready={anyReady ? 'true' : 'false'}
+        className="space-y-2.5"
+      >
+        <div className="flex items-center justify-between gap-2 text-[12px]">
+          <span className="font-semibold" style={{ color: 'var(--ink)' }}>
+            {anyReady
+              ? `已检测到 ${installedCount} / ${TASK_AGENT_IDS.length} 个官方编程助手 CLI`
+              : '暂未检测到已安装的编程助手 CLI'}
+          </span>
+          <span className="mono text-[11px]" style={{ color: 'var(--faint)' }}>
+            100% 本机官方 CLI · 零凭证读取
+          </span>
         </div>
-      ) : (
-        <div className="bl-onboard-codex-card" data-ready="false" data-testid="onboarding-codex-missing">
-          <div className="space-y-3">
-            <div className="flex items-start justify-between gap-2 flex-wrap">
-              <div className="space-y-1">
-                <div className="text-[14px] font-semibold" style={{ color: 'var(--ink)' }}>
-                  暂未检测到 Codex CLI
+
+        <ul className="bl-onboard-agent-list m-0 p-0 list-none" data-testid="onboarding-agent-list">
+          {TASK_AGENT_IDS.map((id) => {
+            const st = agentStatuses[id];
+            const meta = getAgentMeta(id);
+            const cmd = st.installCommand || meta.installCommand;
+            const safeDocs = isSafeHttpsUrl(st.docsUrl) ? st.docsUrl : null;
+            const isCopied = copiedAgentId === id;
+
+            return (
+              <li
+                key={id}
+                data-testid={`onboarding-agent-card-${id}`}
+                data-onboarding-agent={id}
+                data-ready={st.installed ? 'true' : 'false'}
+                className="bl-onboard-agent-row"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {st.installed ? (
+                      <CheckCircle2
+                        size={15}
+                        className="shrink-0"
+                        style={{ color: 'var(--bl-ok-ink)' }}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span
+                        className="bl-agent-dot shrink-0"
+                        style={{ background: meta.colorToken, opacity: 0.7 }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="text-[13px] font-semibold" style={{ color: 'var(--ink)' }}>
+                      {st.label}
+                    </span>
+                    <span className="mono text-[10.5px]" style={{ color: 'var(--faint)' }}>
+                      {meta.binaryName}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {st.installed && st.version && (
+                      <span
+                        className="mono text-[11px] truncate max-w-[180px]"
+                        style={{ color: 'var(--muted)' }}
+                        title={st.version}
+                      >
+                        {st.version}
+                      </span>
+                    )}
+                    <span
+                      className="bl-status-badge"
+                      data-status={st.installed ? 'ok' : 'warn'}
+                    >
+                      {st.installed ? '已就绪' : '未安装'}
+                    </span>
+                  </div>
                 </div>
-                <p className="text-[12.5px] leading-relaxed m-0" style={{ color: 'var(--muted)' }}>
-                  如果需要自动派发修复任务，可在终端安装后点一下重新检测；暂时不用也可以直接进入工作台。
-                </p>
-              </div>
-            </div>
 
-            <div className="bl-onboard-cmd-block">
-              <code className="mono text-[12px] break-all flex-1 min-w-0">{codexCmd}</code>
-              <button
-                type="button"
-                onClick={() => void handleCopyCodex()}
-                data-testid="copy-codex-cmd-btn"
-                className="bl-doctor-mini-btn shrink-0"
-                title={`复制命令：${codexCmd}`}
-              >
-                {copiedCodex ? <Check size={12} /> : <Copy size={12} />}
-                <span>{copiedCodex ? '已复制' : '复制'}</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => void onRecheckDoctor()}
-                disabled={doctorLoading}
-                data-testid="recheck-codex-btn"
-                className="bl-doctor-mini-btn disabled:opacity-50"
-              >
-                <RefreshCw size={12} className={doctorLoading ? 'animate-spin' : undefined} />
-                <span>{doctorLoading ? '检测中…' : '重新检测'}</span>
-              </button>
-              {safeCodexDocs && (
-                <a
-                  href={safeCodexDocs}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-doctor-docs="codex"
-                  className="bl-doctor-mini-btn no-underline"
-                >
-                  <span>安装说明</span>
-                  <ExternalLink size={11} />
-                </a>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                {!st.installed && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <div className="bl-doctor-cmd flex-1 min-w-[200px]">
+                      <code className="truncate">{cmd}</code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyAgentCmd(id, cmd)}
+                        data-testid={id === 'codex' ? 'copy-codex-cmd-btn' : `copy-agent-cmd-${id}`}
+                        className="bl-doctor-mini-btn shrink-0"
+                        title={`复制命令：${cmd}`}
+                      >
+                        {isCopied ? <Check size={11} /> : <Copy size={11} />}
+                        <span>{isCopied ? '已复制' : '复制'}</span>
+                      </button>
+                    </div>
+                    {safeDocs && (
+                      <a
+                        href={safeDocs}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-doctor-docs={id}
+                        className="bl-doctor-mini-btn no-underline shrink-0"
+                      >
+                        <span>官方文档</span>
+                        <ExternalLink size={11} />
+                      </a>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
 
       {/* 三枚当前就绪概况轻胶囊 */}
       <div
@@ -1090,9 +1145,11 @@ export const Step4CodexFinish: React.FC<Step4CodexFinishProps> = ({
           <span className="bl-onboard-summary-dot" aria-hidden="true" />
           <span>AI 解读：{aiConfigured ? '已配置' : '稍后配置'}</span>
         </div>
-        <div className="bl-onboard-summary-pill" data-ready={codexReady ? 'true' : 'false'}>
+        <div className="bl-onboard-summary-pill" data-ready={anyReady ? 'true' : 'false'}>
           <span className="bl-onboard-summary-dot" aria-hidden="true" />
-          <span>Codex：{codexReady ? '已就绪' : '未安装'}</span>
+          <span>
+            编程助手：{anyReady ? `${installedCount}/${TASK_AGENT_IDS.length} 已就绪` : '暂未安装'}
+          </span>
         </div>
       </div>
 
@@ -1121,3 +1178,5 @@ export const Step4CodexFinish: React.FC<Step4CodexFinishProps> = ({
     </section>
   );
 };
+
+export const Step4AgentsFinish = Step4CodexFinish;

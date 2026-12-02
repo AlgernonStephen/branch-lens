@@ -527,3 +527,151 @@
   background: rgba(255, 255, 255, 0.18);
   border-color: transparent;
 }
+
+/* ==========================================================================
+   REQ-052 / REQ-053：多 Agent 任务徽标、TaskComposer 5-Agent 选择器与合规提示条
+   ========================================================================== */
+.bl-agent-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  line-height: 1.4;
+  font-weight: 600;
+  padding: 1px 6px;
+  border: 1px solid var(--hair-strong);
+  color: var(--ink);
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+[data-style="glass"] .bl-agent-pill-badge {
+  border-radius: 999px;
+  padding: 1.5px 7px;
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-agent-pill-badge {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.bl-agent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--accent);
+}
+
+.bl-composer-agent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 560px) {
+  .bl-composer-agent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bl-composer-agent-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 7px 9px;
+  min-width: 0;
+  text-align: left;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, opacity 0.16s ease;
+}
+
+.bl-composer-agent-card:hover {
+  border-color: var(--rule);
+}
+
+.bl-composer-agent-card[data-installed="false"] {
+  opacity: 0.68;
+  border-style: dashed;
+}
+
+.bl-composer-agent-card[data-active="true"] {
+  opacity: 1;
+  border-style: solid;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg));
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+[data-style="glass"] .bl-composer-agent-card {
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.56);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-composer-agent-card {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+[data-style="glass"] .bl-composer-agent-card[data-active="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 80%, rgba(255, 255, 255, 0.72));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-composer-agent-card[data-active="true"] {
+  background: color-mix(in srgb, var(--accent-soft) 95%, rgba(255, 255, 255, 0.06));
+}
+
+.bl-compliance-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  border: 1px solid rgba(217, 119, 6, 0.36);
+  background: rgba(217, 119, 6, 0.09);
+  color: var(--ink);
+}
+
+[data-theme="dark"] .bl-compliance-notice {
+  border-color: rgba(251, 191, 36, 0.34);
+  background: rgba(251, 191, 36, 0.11);
+}
+
+[data-style="glass"] .bl-compliance-notice {
+  border-radius: 11px;
+}
+
+.bl-compliance-notice-title {
+  font-weight: 600;
+  color: #b45309;
+}
+
+[data-theme="dark"] .bl-compliance-notice-title {
+  color: #fbbf24;
+}
+
+.bl-soft-info-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.48;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+[data-style="glass"] .bl-soft-info-notice {
+  border-radius: 10px;
+}

@@ -271,23 +271,27 @@ describe('M4-1 多方案赛马 UI（TaskComposer + TaskPanel + RaceComparisonStr
     expect(createRaceSpy).toHaveBeenCalledTimes(1);
     expect(createRaceSpy).toHaveBeenCalledWith(
       expect.objectContaining({
+        agent: 'codex',
         kind: 'code-change',
         title: '重构缓存层',
         instruction: '优化缓存失效策略',
         sourceRef: 'main',
         attempts: [
           {
+            agent: 'codex',
             label: '保守修复',
             model: 'gpt-6.2-astra',
             reasoningEffort: 'xhigh',
             instructionSuffix: '最小改动不改公开接口',
           },
           {
+            agent: 'codex',
             label: '重构版',
             reasoningEffort: 'max',
             instructionSuffix: '拆分子模块并补充测试',
           },
           {
+            agent: 'codex',
             label: '方案 C',
           },
         ],
@@ -443,5 +447,66 @@ describe('M4-1 多方案赛马 UI（TaskComposer + TaskPanel + RaceComparisonStr
     expect(warnToast).toBeDefined();
     expect(warnToast?.detail).toContain('已同步清理同组 2 个候选方案');
     expect(warnToast?.detail).toContain('清理候选 ra3 工作区时目录被占用');
+  });
+
+  it('REQ-052 跨 Agent 赛马对比条展示不同 Agent 徽标（Codex / OpenCode / Claude Code）并支持并排对比', async () => {
+    const enterCompareSpy = vi.fn(async () => {});
+    useCompareStore.setState({ enterCompare: enterCompareSpy });
+
+    const attemptCodex = makeTask('xr1', 'done', {
+      agent: 'codex',
+      raceId: 'xrace-1',
+      raceIndex: 0,
+      raceTotal: 3,
+      raceLabel: '方案 A',
+      title: '跨 Agent 布局优化 · 方案 A',
+      taskBranch: 'bl/task-xr1-codex',
+      modelOverride: 'gpt-6.2-sol',
+    });
+    const attemptOpenCode = makeTask('xr2', 'done', {
+      agent: 'opencode',
+      raceId: 'xrace-1',
+      raceIndex: 1,
+      raceTotal: 3,
+      raceLabel: '方案 B',
+      title: '跨 Agent 布局优化 · 方案 B',
+      taskBranch: 'bl/task-xr2-opencode',
+      modelOverride: 'opencode/big-pickle',
+    });
+    const attemptClaude = makeTask('xr3', 'done', {
+      agent: 'claude-code',
+      raceId: 'xrace-1',
+      raceIndex: 2,
+      raceTotal: 3,
+      raceLabel: '方案 C',
+      title: '跨 Agent 布局优化 · 方案 C',
+      taskBranch: 'bl/task-xr3-claude',
+      modelOverride: 'claude-sonnet-4-5',
+    });
+
+    useTaskStore.setState({
+      tasks: [attemptCodex, attemptOpenCode, attemptClaude],
+      selectedTaskId: 'xr1',
+      eventsByTaskId: { xr1: [], xr2: [], xr3: [] },
+      historyLoaded: { xr1: true, xr2: true, xr3: true },
+    });
+
+    await act(async () => {
+      root.render(<TaskPanel />);
+    });
+
+    const strip = container.querySelector('[data-race-strip="xrace-1"]')!;
+    expect(strip).not.toBeNull();
+    expect(strip.textContent).toContain('跨 Agent 赛马对比');
+    expect(strip.querySelector('[data-race-agent-badge="codex"]')?.textContent).toContain('Codex');
+    expect(strip.querySelector('[data-race-agent-badge="opencode"]')?.textContent).toContain('OpenCode');
+    expect(strip.querySelector('[data-race-agent-badge="claude-code"]')?.textContent).toContain('Claude Code');
+
+    // 上方赛马芯片同样展示各 Agent 短标
+    expect(container.querySelector('[data-race-chip="xr2"]')?.textContent).toContain('OpenCode');
+    expect(container.querySelector('[data-race-chip="xr3"]')?.textContent).toContain('Claude Code');
+
+    // 严格 0 原生 select
+    expect(container.querySelectorAll('select')).toHaveLength(0);
   });
 });

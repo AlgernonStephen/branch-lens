@@ -303,7 +303,7 @@ export const WelcomeDoctorView: React.FC = () => {
                 onClick={() => setSettingsOpen(true, 'agent')}
                 className="sheet-link"
               >
-                Codex 设置
+                编程助手设置
               </button>
               <button
                 type="button"
@@ -521,6 +521,7 @@ export const WelcomeDoctorView: React.FC = () => {
             {step === 4 && (
               <Step4CodexFinish
                 report={report}
+                config={config}
                 doctorLoading={loading}
                 onRecheckDoctor={() => void loadDoctor()}
                 selectedRepoPath={effectiveSelectedRepoPath}

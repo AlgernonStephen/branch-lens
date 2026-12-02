@@ -14,6 +14,7 @@ import { ApiError } from '../../api';
 import { normalizeVerification, type AcceptTaskResult, type AgentTask } from '../../types';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { copyText } from '../../ui/clipboard';
+import { getAgentMeta } from '../../ui/taskAgentsMeta';
 import { getTaskStatusMeta } from './taskStatusMeta';
 
 export interface AcceptConflictDetail {
@@ -393,7 +394,7 @@ export const TaskActionBar: React.FC<TaskActionBarProps> = ({
             className="flex items-center gap-1 text-[11px] font-medium"
           >
             <MessageSquarePlus size={12} style={{ color: 'var(--accent)' }} />
-            <span>继续追问 Codex</span>
+            <span>继续追问 {getAgentMeta(task.agent).shortLabel}</span>
           </label>
           <span
             className="mono text-[10.5px]"

@@ -9,6 +9,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import type { AgentTask, TaskPlanFile } from '../../types';
+import { getAgentMeta } from '../../ui/taskAgentsMeta';
 import { SafeMarkdown } from './SafeMarkdown';
 import { getTaskStatusMeta } from './taskStatusMeta';
 
@@ -55,6 +56,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
 
   const canAct = task.status === 'awaiting' && busyAction === null;
   const statusMeta = getTaskStatusMeta(task.status);
+  const agentShortLabel = getAgentMeta(task.agent).shortLabel;
   const disabledHint =
     task.status !== 'awaiting'
       ? `当前状态为「${statusMeta.label}」，仅「待确认」状态可操作方案`
@@ -98,7 +100,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
     if (!canAct) return;
     const trimmed = rejectFeedback.trim();
     if (!trimmed) {
-      setLocalError('请填写打回反馈或回答 Codex 的疑问');
+      setLocalError(`请填写打回反馈或回答 ${agentShortLabel} 的疑问`);
       return;
     }
     setBusyAction('reject');
@@ -170,7 +172,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
           <div className="flex items-center justify-between gap-2">
             <div className="bl-plan-questions-title flex items-center gap-1.5 font-semibold text-[12px]">
               <HelpCircle size={14} className="shrink-0" />
-              <span>Codex 有疑问，建议先回答再执行</span>
+              <span>{agentShortLabel} 有疑问，建议先回答再执行</span>
             </div>
             {canAct && (
               <button
@@ -388,7 +390,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
             value={rejectFeedback}
             onChange={(e) => setRejectFeedback(e.target.value)}
             rows={4}
-            placeholder="请说明方案需要调整的地方，或回答 Codex 提出的问题…"
+            placeholder={`请说明方案需要调整的地方，或回答 ${agentShortLabel} 提出的问题…`}
             className="w-full p-2.5 text-[11.5px] leading-relaxed rounded-lg outline-none resize-y"
             style={{
               background: 'var(--bg)',
@@ -451,7 +453,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({ task, onApprove, onRejectPla
         <button
           type="button"
           disabled={!canAct}
-          title={disabledHint || '填写反馈让 Codex 重新输出方案'}
+          title={disabledHint || `填写反馈让 ${agentShortLabel} 重新输出方案`}
           onClick={() => {
             setSubMode((m) => (m === 'reject' ? 'none' : 'reject'));
             setLocalError(null);

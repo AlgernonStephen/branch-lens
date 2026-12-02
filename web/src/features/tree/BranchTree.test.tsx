@@ -448,7 +448,7 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
       );
     });
 
-    expect(container.textContent).toContain('Codex');
+    expect(container.textContent).toContain('Agent');
     const compareSourceBtn = Array.from(container.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === '和源分支对比',
     ) as HTMLButtonElement;
@@ -457,6 +457,66 @@ describe('BranchTree 交互与 BranchNodeCard React.memo', () => {
       compareSourceBtn.click();
     });
     expect(onComparePair).toHaveBeenCalledWith('feat/hero', 'bl/task-a1b2-fix-btn');
+
+    // 当传入 tasksByBranch 时，动态显示对应 Agent 短标（如 OpenCode / Claude Code）而非写死 Codex
+    const opencodeTask: AgentTask = {
+      id: 't-oc-1',
+      repoHash: 'aabbccddeeff',
+      agent: 'opencode',
+      kind: 'visual-fix',
+      title: '修复按钮间距',
+      instruction: '调整间距',
+      sourceRef: 'feat/hero',
+      taskBranch: 'bl/task-a1b2-fix-btn',
+      worktreePath: '/tmp/wt-oc-1',
+      context: { regions: [] },
+      mode: 'direct',
+      status: 'done',
+      version: 1,
+      followUpCount: 0,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await act(async () => {
+      root.render(
+        <BranchTree
+          repoName="demo"
+          visualStyle="glass"
+          branches={[base, feat, taskBranch]}
+          baseBranch="main"
+          instances={{}}
+          selectedA="main"
+          selectedB={null}
+          onTogglePick={vi.fn()}
+          onClearSelection={vi.fn()}
+          onSwapSelection={vi.fn()}
+          onEnterCompare={vi.fn()}
+          onEnterAnnotate={vi.fn()}
+          onQuickCompareWithBase={vi.fn()}
+          onComparePair={onComparePair}
+          onOpenFileDiff={vi.fn()}
+          onBatchSnapshot={vi.fn()}
+          onSnapshotSingle={vi.fn()}
+          snapshottingRef={null}
+          batchSnapshotting={false}
+          snapshotProgress=""
+          aiHasKey={false}
+          aiModel="gemini-2.5-flash"
+          autoAnalyze={true}
+          onToggleAutoAnalyze={vi.fn()}
+          analyzingRefs={{}}
+          batchAnalyzing={false}
+          analysisProgress=""
+          onAnalyzeBranch={vi.fn()}
+          onAnalyzeAll={vi.fn()}
+          onCleanWorktrees={vi.fn()}
+          cleaning={false}
+          taskSourceByBranch={{ 'bl/task-a1b2-fix-btn': 'feat/hero' }}
+          tasksByBranch={{ 'bl/task-a1b2-fix-btn': [opencodeTask] }}
+        />,
+      );
+    });
+    expect(container.textContent).toContain('OpenCode');
   });
 
   it('分支卡片显示关联任务数，点击展开任务时间线（创建→方案→执行→验收→已采纳）且不误触分支选点', async () => {

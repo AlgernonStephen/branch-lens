@@ -117,7 +117,7 @@ export const BranchTree: React.FC<BranchTreeProps> = (props) => {
     useUiStore.getState().pushToast({
       tone: 'info',
       title: '未配置 AI Key，当前展示本地摘要',
-      detail: '配置 Gemini / OpenAI / Anthropic Key 或启用本机 Codex 后，可获得更精准的 AI 语义与视觉解读。',
+      detail: '配置 Gemini / OpenAI / Anthropic Key 或启用本机编程助手 CLI 后，可获得更精准的 AI 语义与视觉解读。',
       actionLabel: '去配置 AI →',
       onAction: () => useUiStore.getState().setSettingsOpen(true, 'ai'),
       durationMs: 6500,

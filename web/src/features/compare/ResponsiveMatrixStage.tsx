@@ -26,6 +26,12 @@ import type {
 } from '../../types';
 import { ChromeMissingBanner } from '../../ui/ChromeMissingBanner';
 import {
+  getAgentMeta,
+  getEffectiveDefaultAgent,
+  getInitialComposerAgent,
+  resolveAgentStatuses,
+} from '../../ui/taskAgentsMeta';
+import {
   buildStageCacheKey,
   matrixStageCache,
   type MatrixLayerId,
@@ -99,6 +105,19 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
   const annotateProgress = useAnnotationStore((s) => s.annotateProgress);
   const setAnnotateProgress = useAnnotationStore((s) => s.setAnnotateProgress);
   const chromeMissing = useRepoStore((s) => s.config?.chromePath === null);
+  const agentConfig = useRepoStore((s) => s.config?.agent);
+  const agentStatus = useTaskStore((s) => s.agentStatus);
+  const targetAgentMeta = useMemo(
+    () =>
+      getAgentMeta(
+        getInitialComposerAgent(
+          resolveAgentStatuses(agentStatus, agentConfig),
+          getEffectiveDefaultAgent(agentStatus, agentConfig),
+          agentStatus !== null,
+        ),
+      ),
+    [agentConfig, agentStatus],
+  );
   const repoHash = useRepoStore((s) => s.repo?.repoHash ?? null);
   const baseSha = useRepoStore(
     (s) => (baseRef ? s.repo?.branches.find((b) => b.ref === baseRef)?.sha ?? null : null),
@@ -482,7 +501,7 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
               多路由 × 多视口响应式视觉对比矩阵
             </div>
             <p className="text-xs max-w-md leading-relaxed" style={{ color: 'var(--muted)' }}>
-              在上方勾选需要巡检的路由与断点视口（默认手机 / 平板 / 桌面，上限 12 格），点击「生成响应式矩阵」一次对比各断点画面差异，并可一键切回对应视口或派发给 Codex 修复。
+              在上方勾选需要巡检的路由与断点视口（默认手机 / 平板 / 桌面，上限 12 格），点击「生成响应式矩阵」一次对比各断点画面差异，并可一键切回对应视口或派发给编程助手（Agent）修复。
             </p>
           </div>
         ) : (
@@ -672,9 +691,10 @@ export const ResponsiveMatrixStage: React.FC<ResponsiveMatrixStageProps> = ({
                                     onClick={() => handleDispatchCell(cell)}
                                     className="bl-card-action inline-flex items-center gap-1 text-[11px] font-medium"
                                     style={{ color: 'var(--accent)' }}
+                                    title={`派发给 ${targetAgentMeta.label}（可在弹窗中切换任意已安装 Agent 或多 Agent 赛马）`}
                                   >
                                     <Sparkles size={11} />
-                                    <span>交给 Codex</span>
+                                    <span>交给 {targetAgentMeta.shortLabel}</span>
                                   </button>
                                 </div>
                               </div>

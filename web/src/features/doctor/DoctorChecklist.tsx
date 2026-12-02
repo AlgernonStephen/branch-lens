@@ -33,10 +33,10 @@ const CHECK_META: Record<DoctorCheck['id'], CheckMeta> = {
     settingsLabel: '本机环境',
   },
   codex: {
-    label: 'Codex CLI',
+    label: '编程助手 CLI',
     tier: '可选',
     settingsTab: 'agent',
-    settingsLabel: 'Agent 设置',
+    settingsLabel: '编程助手设置',
   },
   ai: {
     label: 'AI 模型配置',

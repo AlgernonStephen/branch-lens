@@ -1219,4 +1219,124 @@ describe('REQ-009 / REQ-011 / REQ-038 4 步引导向导、0-Commit 空仓库引�
       window.history.replaceState({}, '', '/');
     }
   });
+
+  it('REQ-052 Step 4 展示 5 大官方编程助手 CLI 探测状态与复制安装命令，且跳过引导后底栏显示「编程助手设置」', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    vi.spyOn(api, 'getDoctor').mockResolvedValue(
+      makeDoctorReport({
+        agents: {
+          codex: {
+            id: 'codex',
+            label: 'Codex CLI',
+            installed: true,
+            version: '0.172.0',
+            docsUrl: 'https://github.com/openai/codex',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: true,
+              mcpInjection: true, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          antigravity: {
+            id: 'antigravity',
+            label: 'Antigravity CLI',
+            installed: false,
+            installCommand: 'agy install',
+            docsUrl: 'javascript:alert(1)',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: false, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          'gemini-cli': {
+            id: 'gemini-cli',
+            label: 'Gemini CLI',
+            installed: false,
+            installCommand: 'npm i -g @google/gemini-cli',
+            docsUrl: 'https://geminicli.com/docs/cli/headless/',
+            capabilities: {
+              planReadOnly: true, structuredSchema: false, streamEvents: true,
+              resumeSession: true, forkSession: false, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: false,
+            },
+          },
+          opencode: {
+            id: 'opencode',
+            label: 'OpenCode CLI',
+            installed: true,
+            version: '1.2.4',
+            docsUrl: 'https://opencode.ai/docs/cli/',
+            capabilities: {
+              planReadOnly: true, structuredSchema: false, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: true,
+              mcpInjection: false, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          'claude-code': {
+            id: 'claude-code',
+            label: 'Claude Code',
+            installed: false,
+            installCommand: 'npm i -g @anthropic-ai/claude-code',
+            docsUrl: 'https://docs.anthropic.com/en/docs/claude-code/cli-reference',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: false,
+            },
+          },
+        },
+      }),
+    );
+
+    await act(async () => {
+      root.render(<WelcomeDoctorView />);
+      await Promise.resolve();
+    });
+
+    // Step 1 -> Step 2 -> Step 3 -> Step 4
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-next-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-step2-skip-btn"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-ai-skip-btn"]') as HTMLButtonElement).click();
+    });
+
+    const step4 = container.querySelector('[data-testid="onboarding-step-4"]')!;
+    expect(step4).not.toBeNull();
+    expect(step4.textContent).toContain('可选 · 编程助手 CLI（多 Agent）');
+    expect(step4.textContent).toContain('已检测到 2 / 5 个官方编程助手 CLI');
+    for (const id of ['codex', 'antigravity', 'gemini-cli', 'opencode', 'claude-code']) {
+      expect(step4.querySelector(`[data-onboarding-agent="${id}"]`)).not.toBeNull();
+    }
+
+    // 不安全的 javascript: 文档链接被过滤
+    const agyRow = step4.querySelector('[data-onboarding-agent="antigravity"]')!;
+    expect(agyRow.querySelector('a')).toBeNull();
+
+    // 未安装项支持复制安装命令
+    const copyGeminiBtn = step4.querySelector(
+      '[data-testid="copy-agent-cmd-gemini-cli"]',
+    ) as HTMLButtonElement;
+    expect(copyGeminiBtn).not.toBeNull();
+    await act(async () => {
+      copyGeminiBtn.click();
+      await Promise.resolve();
+    });
+    expect(writeTextMock).toHaveBeenCalledWith('npm i -g @google/gemini-cli');
+
+    // 完成 Step 4 进入回访快捷页：底栏显示「编程助手设置」
+    await act(async () => {
+      (container.querySelector('[data-testid="onboarding-finish-btn"]') as HTMLButtonElement).click();
+    });
+    expect(container.textContent).toContain('编程助手设置');
+  });
 });

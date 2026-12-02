@@ -5,6 +5,7 @@ import { resolveApiUrl } from '../../api';
 import { prefetchWorkspaceMode } from '../../app/workspaceLoaders';
 import { TiltGlass } from '../../ui/TiltGlass';
 import { REPORT_SOURCE_LABELS } from '../../ui/explainSource';
+import { getAgentBadgeLabel, getAgentMeta } from '../../ui/taskAgentsMeta';
 import type { AgentTask, BranchNode, PreviewInstance } from '../../types';
 import { BranchAnalysisPanel } from './BranchAnalysisPanel';
 import { BranchTaskTimeline } from './BranchTaskTimeline';
@@ -155,8 +156,12 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
   const pickState = isB ? 'b' : isA ? 'a' : undefined;
   const isRunning = instance?.status === 'ready';
   const analysis = branch.aiAnalysis ?? null;
-  const isCodexTaskBranch = branch.ref.startsWith('bl/task-') || !!codexSourceRef;
+  const isTaskBranch = branch.ref.startsWith('bl/task-') || !!codexSourceRef;
   const compareSourceRef = codexSourceRef || branch.parentBranch || baseBranch;
+  const ownerTask = branchTasks?.find((t) => t.taskBranch === branch.ref);
+  const taskAgentId = ownerTask?.agent;
+  const taskAgentMeta = taskAgentId ? getAgentMeta(taskAgentId) : null;
+  const taskBadgeLabel = getAgentBadgeLabel(taskAgentId);
   const canDelete = !branch.isBase && !branch.isWorkingTree && !branch.isCurrent && !!onRequestDeleteBranch;
 
   const backendCount = branch.changedBackendFilesCount ?? 0;
@@ -214,13 +219,22 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
             >
               {branch.label}
             </span>
-            {isCodexTaskBranch && (
+            {isTaskBranch && (
               <span
                 className="bl-codex-badge mono shrink-0 inline-flex items-center gap-1"
-                title={`由 Codex 任务生成（源分支：${compareSourceRef}）`}
+                data-task-agent={taskAgentId ?? 'agent'}
+                title={`由 ${taskAgentMeta ? taskAgentMeta.label : 'Agent'} 任务生成（源分支：${compareSourceRef}）`}
               >
-                <Sparkles size={10} />
-                Codex
+                {taskAgentMeta ? (
+                  <span
+                    className="bl-agent-dot"
+                    style={{ background: taskAgentMeta.colorToken }}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Sparkles size={10} />
+                )}
+                <span>{taskBadgeLabel}</span>
               </span>
             )}
             {isPureBackend && (
@@ -481,13 +495,13 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               }}
               className="bl-card-action inline-flex items-center gap-1 font-medium"
               style={{ color: timelineOpen ? 'var(--accent)' : 'var(--muted)' }}
-              title={`查看该分支关联的 ${branchTasks.length} 个 Codex 任务时间线`}
+              title={`查看该分支关联的 ${branchTasks.length} 个 Agent 任务时间线`}
             >
               <Clock size={11} />
               <span>任务 {branchTasks.length}</span>
             </button>
           )}
-          {isCodexTaskBranch && (
+          {isTaskBranch && (
             <button
               type="button"
               onClick={() => onComparePair(compareSourceRef, branch.ref)}
@@ -500,7 +514,7 @@ const BranchNodeCardInner: React.FC<BranchNodeCardProps> = ({
               和源分支对比
             </button>
           )}
-          {!branch.isBase && !isCodexTaskBranch && (
+          {!branch.isBase && !isTaskBranch && (
             <button
               type="button"
               onClick={() => onQuickCompareWithBase(branch, false)}

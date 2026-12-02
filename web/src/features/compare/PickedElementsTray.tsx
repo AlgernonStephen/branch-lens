@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, Crosshair, FileCode2, Sparkles, Trash2, X } from 'lucide-react';
-import { useUiStore } from '../../stores';
+import { useRepoStore, useTaskStore, useUiStore } from '../../stores';
+import {
+  getAgentMeta,
+  getEffectiveDefaultAgent,
+  getInitialComposerAgent,
+  resolveAgentStatuses,
+} from '../../ui/taskAgentsMeta';
 import type { PickedElementEntry } from './hooks/useElementPicker';
 import { formatPickedSourceLocation } from './lib/pickedElement';
 
@@ -22,6 +28,15 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
   onSendToCodex,
 }) => {
   const pushToast = useUiStore((s) => s.pushToast);
+  const agentStatus = useTaskStore((s) => s.agentStatus);
+  const agentConfig = useRepoStore((s) => s.config?.agent);
+  const targetAgentMeta = getAgentMeta(
+    getInitialComposerAgent(
+      resolveAgentStatuses(agentStatus, agentConfig),
+      getEffectiveDefaultAgent(agentStatus, agentConfig),
+      agentStatus !== null,
+    ),
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -239,11 +254,11 @@ export const PickedElementsTray: React.FC<PickedElementsTrayProps> = ({
                 title={
                   anyVerifying
                     ? '正在完成服务端源码路径校验，请稍候'
-                    : '携带全部已点选元素打开任务派发弹窗'
+                    : `携带全部已点选元素打开任务派发弹窗（默认 ${targetAgentMeta.label}，可在弹窗切换任意已安装 Agent 或多 Agent 赛马）`
                 }
               >
                 <Sparkles size={11} />
-                <span>{anyVerifying ? '校验中…' : '交给 Codex'}</span>
+                <span>{anyVerifying ? '校验中…' : `交给 ${targetAgentMeta.shortLabel}`}</span>
               </button>
             </div>
           </div>

@@ -784,6 +784,43 @@
   border-color: var(--bl-ok-border);
 }
 
+/* Step 4：多 Agent 5 官方 CLI 探测列表 */
+.bl-onboard-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bl-onboard-agent-row {
+  padding: 11px 13px;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bl-onboard-agent-row[data-ready="true"] {
+  background: var(--bl-ok-bg);
+  border-color: var(--bl-ok-border);
+}
+
+[data-style="glass"] .bl-onboard-agent-row {
+  border-radius: 14px;
+  border-color: var(--hair);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-onboard-agent-row {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-style="glass"] .bl-onboard-agent-row[data-ready="true"] {
+  background: var(--bl-ok-bg);
+  border-color: var(--bl-ok-border);
+}
+
 /* Step 4：就绪概况三枚轻胶囊 */
 .bl-onboard-summary-strip {
   display: flex;

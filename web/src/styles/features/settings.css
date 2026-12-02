@@ -795,3 +795,85 @@
     padding-top: 2px;
   }
 }
+
+/* ==========================================================================
+   REQ-052 / REQ-053：设置页「编程助手（Agent）」5 官方 CLI 配置卡片与安全边界卡
+   ========================================================================== */
+.bl-agent-cfg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bl-agent-cfg-card {
+  padding: 12px;
+  border: 1px solid var(--hair-strong);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bl-agent-cfg-card[data-default="true"] {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--hair-strong));
+}
+
+[data-style="glass"] .bl-agent-cfg-card {
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.54);
+  border-color: rgba(145, 164, 188, 0.28);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-agent-cfg-card {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(188, 210, 243, 0.14);
+}
+
+[data-style="glass"] .bl-agent-cfg-card[data-default="true"] {
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+}
+
+.bl-agent-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--hair);
+  white-space: nowrap;
+}
+
+[data-style="glass"] .bl-agent-cap-pill {
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+[data-style="glass"][data-theme="dark"] .bl-agent-cap-pill {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.bl-agent-write-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--hair);
+}
+
+.bl-agent-boundary-card {
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--diff-add-ink) 28%, var(--hair));
+  background: color-mix(in srgb, var(--diff-add-bg) 55%, var(--surface));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-style="glass"] .bl-agent-boundary-card {
+  border-radius: 14px;
+}

@@ -19,7 +19,7 @@ import {
 } from '../settings/codexPresets';
 import { findLatestModelErrorTask, isTaskActive } from '../tasks/taskStatusMeta';
 import { AppearanceControls, AppearanceMenu } from './AppearanceMenu';
-import { CodexStatusPill } from './CodexStatusPill';
+import { AgentStatusPill } from './CodexStatusPill';
 import { ModeTabs } from './ModeTabs';
 import { RepoSwitcher } from './RepoSwitcher';
 
@@ -288,8 +288,9 @@ export const TopBar: React.FC = () => {
 
       {/* 右：核心工具入口（harness-panel 紧凑模式下将日志与外观收敛至更多菜单） */}
       <div className="bl-topbar-right flex items-center gap-1.5 shrink-0">
-        <CodexStatusPill
+        <AgentStatusPill
           agentStatus={agentStatus}
+          agentConfig={config?.agent}
           configuredModel={configuredModel}
           configuredEffort={configuredEffort}
           modelErrorMessage={modelErrorMessage}

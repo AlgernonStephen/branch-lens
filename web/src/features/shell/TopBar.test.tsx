@@ -155,7 +155,7 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       pill.click();
     });
 
-    const dialog = container.querySelector('[role="dialog"][aria-label="Codex 状态详情"]');
+    const dialog = container.querySelector('[role="dialog"][aria-label="编程助手状态详情"]');
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain('0.172.0');
     expect(dialog?.textContent).toContain('gpt-6.2-astra');
@@ -196,7 +196,7 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     await act(async () => {
       pill.click();
     });
-    const dialog = container.querySelector('[role="dialog"][aria-label="Codex 状态详情"]');
+    const dialog = container.querySelector('[role="dialog"][aria-label="编程助手状态详情"]');
     expect(dialog?.textContent).toContain('gpt-6.2-astra');
     expect(dialog?.textContent).toContain('high');
   });
@@ -537,19 +537,112 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     expect(taskBtn.style.color).toBe('');
     expect(logBtn.style.color).toBe('');
 
-    // 打开 Codex 未安装弹层并一键复制 npm install -g @openai/codex
+    // 全部 5 个 Agent CLI 均未安装时显示温和琥珀点「未检测到 Agent CLI」，点击直达「设置 → 编程助手」
     const missingPill = container.querySelector('[data-codex-state="missing"]') as HTMLButtonElement;
+    expect(missingPill).not.toBeNull();
+    expect(missingPill.textContent).toContain('未检测到 Agent CLI');
     await act(async () => {
       missingPill.click();
     });
-    const copyBtn = container.querySelector('[data-testid="codex-pill-copy-install"]') as HTMLButtonElement;
-    expect(copyBtn).not.toBeNull();
-    await act(async () => {
-      copyBtn.click();
-      await Promise.resolve();
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('agent');
+    expect(writeTextMock).not.toHaveBeenCalled();
+  });
+
+  it('REQ-052 AgentStatusPill 动态展示多 Agent 就绪数量与默认 Agent，并在弹层列出 5 大官方 CLI', async () => {
+    useTaskStore.setState({
+      agentStatus: {
+        defaultAgent: 'opencode',
+        codex: { installed: true, version: '0.172.0', model: 'gpt-6.2-astra', reasoningEffort: 'high' },
+        agents: {
+          codex: {
+            id: 'codex',
+            label: 'Codex CLI',
+            installed: true,
+            version: '0.172.0',
+            model: 'gpt-6.2-astra',
+            reasoningEffort: 'high',
+            docsUrl: 'https://github.com/openai/codex',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: true,
+              mcpInjection: true, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          antigravity: {
+            id: 'antigravity',
+            label: 'Antigravity CLI',
+            installed: false,
+            docsUrl: 'https://antigravity.google/docs/cli/headless',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: false, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          'gemini-cli': {
+            id: 'gemini-cli',
+            label: 'Gemini CLI',
+            installed: false,
+            docsUrl: 'https://geminicli.com/docs/cli/headless/',
+            capabilities: {
+              planReadOnly: true, structuredSchema: false, streamEvents: true,
+              resumeSession: true, forkSession: false, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: false,
+            },
+          },
+          opencode: {
+            id: 'opencode',
+            label: 'OpenCode CLI',
+            installed: true,
+            version: '1.2.4',
+            model: 'opencode/big-pickle',
+            docsUrl: 'https://opencode.ai/docs/cli/',
+            capabilities: {
+              planReadOnly: true, structuredSchema: false, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: true,
+              mcpInjection: false, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          'claude-code': {
+            id: 'claude-code',
+            label: 'Claude Code',
+            installed: true,
+            version: '2.0.1',
+            docsUrl: 'https://docs.anthropic.com/en/docs/claude-code/cli-reference',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: false,
+            },
+          },
+        },
+      },
     });
-    expect(writeTextMock).toHaveBeenCalledWith('npm install -g @openai/codex');
-    expect(copyBtn.textContent).toContain('已复制');
+    useRepoStore.setState({ config: null });
+
+    await act(async () => {
+      root.render(<TopBar />);
+    });
+
+    const pill = container.querySelector('[data-agent-state="ready"]') as HTMLButtonElement;
+    expect(pill).not.toBeNull();
+    expect(pill.getAttribute('data-default-agent')).toBe('opencode');
+    expect(pill.getAttribute('data-installed-count')).toBe('3');
+    expect(pill.textContent?.trim()).toBe('OpenCode · 3 可用');
+    expect(pill.getAttribute('title')).toContain('OpenCode CLI');
+    expect(pill.getAttribute('title')).toContain('opencode/big-pickle');
+
+    await act(async () => {
+      pill.click();
+    });
+    const dialog = container.querySelector('[role="dialog"][aria-label="编程助手状态详情"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('Codex CLI');
+    expect(dialog?.textContent).toContain('OpenCode CLI');
+    expect(dialog?.textContent).toContain('Claude Code');
+    expect(dialog?.textContent).toContain('Antigravity CLI');
+    expect(dialog?.textContent).toContain('Gemini CLI');
   });
 
   it('REQ-040: TopBar 品牌按钮渲染纯矢量「03 棱镜折枝」双 path 徽标（无旧圆点），跟随主题变量', async () => {

@@ -38,7 +38,7 @@ export const PROVIDER_DEFAULTS: Record<
   'codex-agent': {
     baseUrl: '',
     model: '',
-    hint: '直接调用本机已安装的 Codex CLI（只读沙箱）解读分支差异，无需配置外部 API 密钥；自动复用「Agent（Codex）」页签中的模型与推理强度设置。',
+    hint: '直接调用本机已安装的 Codex CLI（只读沙箱）解读分支差异，无需配置外部 API 密钥；自动复用「编程助手（Agent）」页签中的 Codex 模型与推理强度设置。',
   },
   none: {
     baseUrl: '',

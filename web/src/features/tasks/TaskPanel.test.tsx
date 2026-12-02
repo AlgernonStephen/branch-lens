@@ -469,7 +469,7 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
       },
     });
 
-    // 1. Codex 未安装
+    // 1. 全部 5 个 Agent CLI 未安装
     useTaskStore.setState({
       agentStatus: { codex: { installed: false, model: 'gpt-6.1-terra' } },
       tasks: [],
@@ -477,7 +477,7 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
     await act(async () => {
       root.render(<TopBar />);
     });
-    expect(container.textContent).toContain('Codex 未安装');
+    expect(container.textContent).toContain('未检测到 Agent CLI');
 
     // 2. 已安装且正常（顶栏保持紧凑 Codex 胶囊，悬停 title 与点击弹层展示版本、模型与推理强度）
     await act(async () => {
@@ -928,5 +928,91 @@ describe('TaskPanel、TaskComposer、taskStore 一致性与 TopBar Codex 状态'
     });
     expect(phases.length).toBeGreaterThan(baseline);
     expect(container.textContent).toContain('active-msg');
+  });
+
+  it('REQ-052 TaskPanel 展示「Agent 任务」面板、单任务 Agent 徽标与模型，并按 5 大官方 CLI 生成对应终端续接命令', async () => {
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const cases = [
+      { id: 'ta-codex', agent: 'codex' as const, sessionId: 'sess-cx-1', expectedCmd: 'codex resume sess-cx-1', expectedLabel: 'Codex CLI', expectedPrefix: 'codex resume' },
+      { id: 'ta-agy', agent: 'antigravity' as const, sessionId: 'conv-agy-2', expectedCmd: 'agy --conversation conv-agy-2', expectedLabel: 'Antigravity CLI', expectedPrefix: 'agy --conversation' },
+      { id: 'ta-gemini', agent: 'gemini-cli' as const, sessionId: 'gem-3', expectedCmd: 'gemini --resume gem-3', expectedLabel: 'Gemini CLI', expectedPrefix: 'gemini --resume' },
+      { id: 'ta-oc', agent: 'opencode' as const, sessionId: 'oc-4', expectedCmd: 'opencode -s oc-4', expectedLabel: 'OpenCode CLI', expectedPrefix: 'opencode -s' },
+      { id: 'ta-claude', agent: 'claude-code' as const, sessionId: 'cc-5', expectedCmd: 'claude --resume cc-5', expectedLabel: 'Claude Code', expectedPrefix: 'claude --resume' },
+    ];
+
+    const tasks = cases.map((c) =>
+      makeTask(c.id, 'done', {
+        agent: c.agent,
+        title: `任务 ${c.agent}`,
+        agentSessionId: c.sessionId,
+        modelOverride: `${c.agent}-model`,
+      }),
+    );
+
+    useUiStore.setState({ taskPanelOpen: true });
+    useTaskStore.setState({
+      tasks,
+      selectedTaskId: 'ta-codex',
+      eventsByTaskId: Object.fromEntries(tasks.map((t) => [t.id, []])),
+      historyLoaded: Object.fromEntries(tasks.map((t) => [t.id, true])),
+    });
+
+    await act(async () => {
+      root.render(<TaskPanel />);
+    });
+
+    const drawer = container.querySelector('aside[aria-label="Agent 任务面板"]');
+    expect(drawer).not.toBeNull();
+    expect(drawer?.textContent).toContain('Agent 任务');
+
+    for (const c of cases) {
+      await act(async () => {
+        useTaskStore.setState({ selectedTaskId: c.id });
+      });
+      const detailBadge = container.querySelector('[data-testid="task-detail-agent-badge"]');
+      expect(detailBadge?.getAttribute('data-task-agent')).toBe(c.agent);
+      expect(detailBadge?.textContent).toContain(c.expectedLabel);
+      expect(container.querySelector('[data-testid="task-detail-model-tag"]')?.textContent).toContain(
+        `${c.agent}-model`,
+      );
+
+      const copyBtn = container.querySelector('[data-testid="task-copy-resume-btn"]') as HTMLButtonElement;
+      expect(copyBtn).not.toBeNull();
+      expect(copyBtn.textContent).toContain(c.expectedPrefix);
+      await act(async () => {
+        copyBtn.click();
+        await Promise.resolve();
+      });
+      expect(writeTextMock).toHaveBeenLastCalledWith(c.expectedCmd);
+    }
+
+    // 模型报错跳转按钮已去 Codex 硬编码
+    await act(async () => {
+      useTaskStore.setState({
+        tasks: [
+          makeTask('ta-err', 'failed', {
+            agent: 'opencode',
+            error: 'Model is not supported for this account',
+          }),
+        ],
+        selectedTaskId: 'ta-err',
+        eventsByTaskId: { 'ta-err': [] },
+        historyLoaded: { 'ta-err': true },
+      });
+    });
+    const modelErrBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('前往设置调整 Agent 模型'),
+    ) as HTMLButtonElement;
+    expect(modelErrBtn).toBeDefined();
+    await act(async () => {
+      modelErrBtn.click();
+    });
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe('agent');
   });
 });

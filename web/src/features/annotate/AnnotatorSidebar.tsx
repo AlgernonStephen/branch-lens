@@ -1,6 +1,13 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { GripHorizontal, Maximize2, Minimize2, Sparkles } from 'lucide-react';
+import { useRepoStore, useTaskStore } from '../../stores';
 import type { AnnotationResult } from '../../types';
+import {
+  getAgentMeta,
+  getEffectiveDefaultAgent,
+  getInitialComposerAgent,
+  resolveAgentStatuses,
+} from '../../ui/taskAgentsMeta';
 import { ChangedFilesList } from './ChangedFilesList';
 import { RegionList } from './RegionList';
 import type { VerificationOverlayConfig } from './RegionOverlay';
@@ -216,14 +223,25 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
     result && selectedId !== null
       ? result.regions.find((r) => r.id === selectedId) ?? null
       : null;
+  const agentStatus = useTaskStore((s) => s.agentStatus);
+  const agentConfig = useRepoStore((s) => s.config?.agent);
+  const targetAgentMeta = getAgentMeta(
+    getInitialComposerAgent(
+      resolveAgentStatuses(agentStatus, agentConfig),
+      getEffectiveDefaultAgent(agentStatus, agentConfig),
+      agentStatus !== null,
+    ),
+  );
+
   const canDispatch = validCheckedIds.length > 0 || activeRegion !== null;
   const showDispatch = Boolean(result && regionsCount > 0 && onDispatchToCodex && canDispatch);
   const dispatchLabel =
     validCheckedIds.length > 0
-      ? `交给 Codex（已选 ${validCheckedIds.length} 处）`
+      ? `交给 ${targetAgentMeta.shortLabel}（已选 ${validCheckedIds.length} 处）`
       : activeRegion
-        ? `交给 Codex（当前 #${String(activeRegion.id).padStart(2, '0')}）`
-        : '交给 Codex';
+        ? `交给 ${targetAgentMeta.shortLabel}（当前 #${String(activeRegion.id).padStart(2, '0')}）`
+        : `交给 ${targetAgentMeta.shortLabel}`;
+  const dispatchTooltip = `${dispatchLabel} · 可在弹窗中切换任意已安装的 Agent 或发起跨 Agent 多方案赛马`;
 
   const affectedOtherRoutes = (verificationOverlay?.otherRouteEffects ?? []).filter(
     (item) => typeof item.totalDiffRatio === 'number' && item.totalDiffRatio >= 0.0001,
@@ -301,7 +319,7 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
               type="button"
               data-testid="annotate-inspector-pill-dispatch"
               aria-label={dispatchLabel}
-              title={dispatchLabel}
+              title={dispatchTooltip}
               onClick={(e) => {
                 e.stopPropagation();
                 onDispatchToCodex();
@@ -309,7 +327,7 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
               className="bl-inspector-pill-dispatch"
             >
               <Sparkles size={11} />
-              <span>交给 Codex</span>
+              <span>交给 {targetAgentMeta.shortLabel}</span>
             </button>
           </>
         )}
@@ -579,6 +597,7 @@ export const AnnotatorSidebar: React.FC<AnnotatorSidebarProps> = ({
             type="button"
             onClick={onDispatchToCodex}
             data-testid="annotate-dispatch-codex"
+            title={dispatchTooltip}
             className="sheet-btn sheet-btn-primary w-full"
             style={{ height: 34, fontSize: 12.5 }}
           >

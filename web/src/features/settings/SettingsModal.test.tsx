@@ -309,7 +309,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     });
 
     const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Agent（Codex）',
+      (b) => b.textContent?.trim() === '编程助手（Agent）',
     )!;
     await act(async () => {
       agentTabBtn.click();
@@ -363,12 +363,19 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
 
     expect(updateSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        agent: {
+        agent: expect.objectContaining({
+          defaultAgent: 'codex',
           codexModel: 'gpt-6.2-custom',
           codexReasoningEffort: 'xhigh',
           maxConcurrentTasks: 4,
           timeoutMinutes: 30,
-        },
+          agents: expect.objectContaining({
+            codex: expect.objectContaining({
+              model: 'gpt-6.2-custom',
+              reasoningEffort: 'xhigh',
+            }),
+          }),
+        }),
       }),
     );
   });
@@ -619,7 +626,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     });
 
     const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Agent（Codex）',
+      (b) => b.textContent?.trim() === '编程助手（Agent）',
     )!;
     await act(async () => {
       agentTabBtn.click();
@@ -992,7 +999,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(keyInput.compareDocumentPosition(strategyGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const agentTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Agent（Codex）',
+      (b) => b.textContent?.trim() === '编程助手（Agent）',
     )!;
     await act(async () => {
       agentTabBtn.click();
@@ -1003,7 +1010,7 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
       copyBtn.click();
       await Promise.resolve();
     });
-    expect(writeTextMock).toHaveBeenCalledWith('npm install -g @openai/codex');
+    expect(writeTextMock).toHaveBeenCalledWith('npm i -g @openai/codex');
     expect(copyBtn.textContent).toContain('已复制');
   });
 
@@ -1409,5 +1416,156 @@ describe('SettingsModal 跨 Tab 状态保持与 API Key 脱敏/清空逻辑', ()
     expect(updateSpy).not.toHaveBeenCalled();
     expect(useUiStore.getState().settingsOpen).toBe(false);
     expect(useUiStore.getState().feedbackOpen).toBe(true);
+  });
+
+  it('REQ-052 编程助手（Agent）页展示 5 大官方 CLI 状态、LiquidSelect 切换默认 Agent、单 Agent 模型与写入授权开关、合规边界与重新检测', async () => {
+    const updateSpy = vi.spyOn(api, 'updateConfig').mockResolvedValue(makeConfig());
+    const loadAgentStatusSpy = vi.spyOn(useTaskStore.getState(), 'loadAgentStatus').mockResolvedValue();
+
+    useUiStore.setState({ settingsOpen: true, settingsTab: 'agent' });
+    useTaskStore.setState({
+      agentStatus: {
+        defaultAgent: 'codex',
+        codex: { installed: true, version: 'codex-cli 0.172.0', model: 'gpt-6.2-astra', reasoningEffort: 'high' },
+        agents: {
+          codex: {
+            id: 'codex',
+            label: 'Codex CLI',
+            installed: true,
+            version: '0.172.0',
+            model: 'gpt-6.2-astra',
+            reasoningEffort: 'high',
+            docsUrl: 'https://github.com/openai/codex',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: true,
+              mcpInjection: true, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          antigravity: {
+            id: 'antigravity',
+            label: 'Antigravity CLI',
+            installed: false,
+            installCommand: 'agy install',
+            docsUrl: 'https://antigravity.google/docs/cli/headless',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: false, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          'gemini-cli': {
+            id: 'gemini-cli',
+            label: 'Gemini CLI',
+            installed: false,
+            installCommand: 'npm i -g @google/gemini-cli',
+            docsUrl: 'https://geminicli.com/docs/cli/headless/',
+            capabilities: {
+              planReadOnly: true, structuredSchema: false, streamEvents: true,
+              resumeSession: true, forkSession: false, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: false,
+            },
+          },
+          opencode: {
+            id: 'opencode',
+            label: 'OpenCode CLI',
+            installed: true,
+            version: '1.2.4',
+            docsUrl: 'https://opencode.ai/docs/cli/',
+            capabilities: {
+              planReadOnly: true, structuredSchema: false, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: true,
+              mcpInjection: false, modelOverride: true, reasoningEffort: true,
+            },
+          },
+          'claude-code': {
+            id: 'claude-code',
+            label: 'Claude Code',
+            installed: true,
+            version: '2.0.1',
+            docsUrl: 'https://docs.anthropic.com/en/docs/claude-code/cli-reference',
+            capabilities: {
+              planReadOnly: true, structuredSchema: true, streamEvents: true,
+              resumeSession: true, forkSession: true, imageAttachments: false,
+              mcpInjection: false, modelOverride: true, reasoningEffort: false,
+              complianceNotice: '外部工具调度场景建议优先配置按量计费的 ANTHROPIC_API_KEY。',
+            },
+          },
+        },
+      },
+    });
+
+    await act(async () => {
+      root.render(<SettingsModal />);
+    });
+
+    const agentSection = container.querySelector('[data-settings-tab="agent"]')!;
+    expect(agentSection).not.toBeNull();
+    // 严格 0 原生 select
+    expect(container.querySelectorAll('select')).toHaveLength(0);
+    expect(agentSection.textContent).toContain('3 / 5');
+    for (const id of ['codex', 'antigravity', 'gemini-cli', 'opencode', 'claude-code']) {
+      expect(agentSection.querySelector(`[data-agent-config-card="${id}"]`)).not.toBeNull();
+    }
+
+    // 合规提示与安全边界卡片可见
+    expect(
+      agentSection.querySelector('[data-testid="agent-settings-claude-compliance"]')?.textContent,
+    ).toContain('ANTHROPIC_API_KEY');
+    const boundaryCard = agentSection.querySelector('[data-testid="agent-compliance-boundary-card"]');
+    expect(boundaryCard?.textContent).toContain('shell: false');
+    expect(boundaryCard?.textContent).toContain('OAuth');
+
+    // 点击重新检测调用 loadAgentStatus
+    const refreshBtn = agentSection.querySelector('[data-testid="agent-settings-refresh"]') as HTMLButtonElement;
+    await act(async () => {
+      refreshBtn.click();
+    });
+    expect(loadAgentStatusSpy).toHaveBeenCalledTimes(1);
+
+    // 使用 LiquidSelect 将默认任务 Agent 切为 opencode
+    const defaultTrigger = agentSection.querySelector('[data-testid="agent-default-select"]') as HTMLButtonElement;
+    await act(async () => {
+      defaultTrigger.click();
+    });
+    const opencodeOpt = document.body.querySelector(
+      '[data-testid="agent-default-select-menu"] [data-option-value="opencode"]',
+    ) as HTMLButtonElement;
+    expect(opencodeOpt).not.toBeNull();
+    await act(async () => {
+      opencodeOpt.click();
+    });
+
+    // 为 opencode 配置模型并显式开启工作区写入授权开关
+    const opencodeModelInput = agentSection.querySelector('#bl-agent-model-opencode') as HTMLInputElement;
+    const opencodeWriteSwitch = agentSection.querySelector(
+      '[data-testid="agent-write-switch-opencode"]',
+    ) as HTMLButtonElement;
+    expect(opencodeWriteSwitch.getAttribute('aria-checked')).toBe('false');
+    await act(async () => {
+      setInputValue(opencodeModelInput, 'opencode/big-pickle');
+      opencodeWriteSwitch.click();
+    });
+    expect(opencodeWriteSwitch.getAttribute('aria-checked')).toBe('true');
+
+    // 提交保存
+    const form = container.querySelector('form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agent: expect.objectContaining({
+          defaultAgent: 'opencode',
+          agents: expect.objectContaining({
+            opencode: expect.objectContaining({
+              model: 'opencode/big-pickle',
+              allowWorkspaceWrite: true,
+            }),
+          }),
+        }),
+      }),
+    );
   });
 });

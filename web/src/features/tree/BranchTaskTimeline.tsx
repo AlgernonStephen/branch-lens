@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, Clock } from 'lucide-react';
 import type { AgentTask, TaskStatus, TaskTimelineEntry } from '../../types';
+import { getAgentMeta } from '../../ui/taskAgentsMeta';
 import { getTaskStatusMeta } from '../tasks/taskStatusMeta';
 
 export interface BranchTaskTimelineProps {
@@ -180,6 +181,7 @@ export const BranchTaskTimeline: React.FC<BranchTaskTimelineProps> = ({ tasks, o
           const stages = buildTaskStages(task);
           const entries = resolveEntries(task);
           const statusMeta = getTaskStatusMeta(task.status);
+          const agentMeta = getAgentMeta(task.agent);
           return (
             <div
               key={task.id}
@@ -189,6 +191,18 @@ export const BranchTaskTimeline: React.FC<BranchTaskTimelineProps> = ({ tasks, o
             >
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="bl-agent-pill-badge mono shrink-0"
+                    data-task-agent={task.agent}
+                    title={agentMeta.label}
+                  >
+                    <span
+                      className="bl-agent-dot"
+                      style={{ background: agentMeta.colorToken }}
+                      aria-hidden="true"
+                    />
+                    <span>{agentMeta.shortLabel}</span>
+                  </span>
                   <span className="font-medium truncate">{task.title}</span>
                   <span
                     className="bl-task-badge mono shrink-0"
