@@ -1186,19 +1186,20 @@
 }
 
 /* ==========================================================================
-   REQ-055（演进自 REQ-013）：DSH 嵌入态（harness-page）顶栏分级高度
-   - 左右分屏态与默认态（非 fullscreen）：右侧枝镜已贴顶且 .bl-dsh-switch 停靠在左侧对话区，
-     彻底去除 56px 顶距并收紧至 48px 单行顶栏，与左侧 DSH 标题栏高度视觉平齐；
+   REQ-056（演进自 REQ-055 / REQ-013）：DSH 嵌入态（harness-page）顶栏分级高度
+   - 左右分屏态与默认态（非 fullscreen）：保留分屏贴顶无缝背景与贯通竖线，
+     将顶栏高度调至 62px 并配合 padding-top: 14px / padding-bottom: 8px，
+     将顶栏内容温柔下移 ~14px 补回顶部呼吸感（避免紧贴 macOS 窗口上沿与右上圆角）；
    - 全屏覆盖态（data-dsh-layout="fullscreen"）：仅此时保留克制顶距，避让 y=12..44px 悬浮胶囊。
    ========================================================================== */
 [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
 [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
 :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"],
 [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] {
-  height: 48px;
-  min-height: 48px;
-  padding-top: 0;
-  padding-bottom: 0;
+  height: 62px;
+  min-height: 62px;
+  padding-top: 14px;
+  padding-bottom: 8px;
 }
 
 [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-brand-title,
@@ -1277,9 +1278,9 @@
   [data-style="glass"][data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar,
   :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"],
   [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] {
-    height: 48px;
-    min-height: 48px;
-    padding: 0 12px;
+    height: 62px;
+    min-height: 62px;
+    padding: 14px 12px 8px;
   }
 
   [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,
@@ -1332,8 +1333,8 @@
   :root:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"],
   [data-style="glass"]:not([data-dsh-layout="fullscreen"]) .bl-topbar[data-host="harness-page"] {
     height: auto;
-    min-height: 46px;
-    padding: 6px 12px;
+    min-height: 60px;
+    padding: 14px 12px 8px;
   }
 
   [data-host="harness-page"]:not([data-dsh-layout="fullscreen"]) .bl-topbar .bl-nav-tabs,

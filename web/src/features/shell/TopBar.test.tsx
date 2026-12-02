@@ -1103,7 +1103,7 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
     expect(container.querySelector('[data-testid="topbar-ai-dot"]')).not.toBeNull();
   });
 
-  it('REQ-055: DSH 嵌入态区分左右分屏（48px 紧凑单行顶栏，无 56px 顶距）与全屏覆盖（保留 48px 避让）并同步收紧开发历程与执行轨迹工具栏', async () => {
+  it('REQ-055 & REQ-056: DSH 嵌入态区分左右分屏（62px 顶栏 + 14px/8px 顶部呼吸感，无 56px 旧顶距）与全屏覆盖（保留 48px 避让）并同步收紧开发历程与执行轨迹工具栏', async () => {
     // 1. 验证 harness-page 在 split 与 fullscreen 两种 data-dsh-layout 下均严守 REQ-013（不折叠紧凑模式）
     try {
       window.history.replaceState({}, '', '/branch-lens/?host=harness-page');
@@ -1124,7 +1124,7 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       window.history.replaceState({}, '', '/');
     }
 
-    // 2. shell.css 契约：非全屏 harness-page 收紧至 48px 且彻底去除旧 56px 顶距 / 108px 最小高度
+    // 2. shell.css 契约（REQ-056 微调）：非全屏 harness-page 顶栏为 62px + 14px/8px 内边距，彻底去除旧 56px 顶距 / 108px 最小高度
     const shellCss = fs.readFileSync(
       path.resolve(__dirname, '../../styles/features/shell.css'),
       'utf8',
@@ -1136,10 +1136,26 @@ describe('REQ-006 瘦身顶栏、CodexStatusPill、AppearanceMenu 与下沉 Rout
       shellCss.match(
         /\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar[\s\S]*?\{[^}]*\}/,
       )?.[0] ?? '';
-    expect(splitTopbarBlock).toContain('height: 48px;');
-    expect(splitTopbarBlock).toContain('min-height: 48px;');
-    expect(splitTopbarBlock).toContain('padding-top: 0;');
-    expect(splitTopbarBlock).toContain('padding-bottom: 0;');
+    expect(splitTopbarBlock).toContain('height: 62px;');
+    expect(splitTopbarBlock).toContain('min-height: 62px;');
+    expect(splitTopbarBlock).toContain('padding-top: 14px;');
+    expect(splitTopbarBlock).toContain('padding-bottom: 8px;');
+
+    const splitMidTopbarBlock =
+      shellCss.match(
+        /@media\s*\(max-width:\s*980px\)\s+and\s+\(min-width:\s*721px\)\s*\{\s*\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar[\s\S]*?\{[^}]*\}/,
+      )?.[0] ?? '';
+    expect(splitMidTopbarBlock).toContain('height: 62px;');
+    expect(splitMidTopbarBlock).toContain('min-height: 62px;');
+    expect(splitMidTopbarBlock).toContain('padding: 14px 12px 8px;');
+
+    const splitNarrowTopbarBlock =
+      shellCss.match(
+        /@media\s*\(max-width:\s*720px\)\s*\{\s*\[data-host="harness-page"\]:not\(\[data-dsh-layout="fullscreen"\]\)\s+\.bl-topbar[\s\S]*?\{[^}]*\}/,
+      )?.[0] ?? '';
+    expect(splitNarrowTopbarBlock).toContain('height: auto;');
+    expect(splitNarrowTopbarBlock).toContain('min-height: 60px;');
+    expect(splitNarrowTopbarBlock).toContain('padding: 14px 12px 8px;');
 
     // 内部品牌、导航胶囊、按钮均同步微调垂直比例
     expect(shellCss).toMatch(
